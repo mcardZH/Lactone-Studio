@@ -6,13 +6,16 @@ import { periodicPesOperationAvailable } from './periodic-capabilities';
 import type { SharedModelConstraints } from '../../core/modeling/contracts';
 import { supportsXtbAlpb, usesXtbSccIterations } from '../../core/xtb-capabilities';
 import { confirmCoordinateSelection } from '../application/coordinate-selection';
-import {validXtbResourceOverride} from '../resource-preferences';
+import {isNetGpuBatchLimit,validXtbResourceOverride} from '../resource-preferences';
 import { modelCoordinateKey, projectSharedConstraintsByAtomNumber, retainSharedConstraints } from '../constraints';
 import { PES_SCHEMA, isPesNetMethod, type PesCard, type PesCoordinate, type PesExpressionDraft, type PesGeometry, type PesGroup,
-  type PesHessianReference, type PesMethodDraft, type PesParameters, type PesRequest, type PesRunIdentity } from './contracts';
+  type PesHessianReference, type PesMethodDraft, type PesParameters, type PesRequest, type PesRun, type PesRunIdentity } from './contracts';
 import { defaultParameters, effectivePesPathParameters, legacyDefaultParameters, nebPresetParameters, parameterVisible, pesParameterSections, usesPesExecutionProfile, isSellaTsAlgorithm, isPesScanOptimizer, effectivePesScanAlgorithm, sellaPresetParameters, projectedForcePreset, PES_CONVERGENCE_OPTIONS, GSM_CONVERGENCE_PRESETS, PES_DEFAULT_HESSIAN_STEP_BOHR, PES_IRC_NUMBER_FIELDS, type PesParameterField } from './defaults';
 import { compilePesExpression, scanAxisDefinition } from './expressions';
 import { createPesFfModel, pesFfModelMatches, pesSourceFfModel } from './ff-model';
+import { dispersionForNewNetRun, matchesNetDispersionDevice, observedNetDispersion, sameNetDispersion } from './dispersion';
+import { appliedNetSolvation, matchesNetSolvationEvidence, netMethodSupportsSolvation, sameNetSolvation } from './net-solvation';
+import { netMethodMatchesScope } from './net-model-settings';
 import { pesPathCellAlignment } from './path-cell-alignment';
 
 export function numberDraft(raw: string, label: string): number {
@@ -58,7 +61,7 @@ function compileParameters(algorithm: string, draft: PesParameters, allowed?: Re
       parameters.electronicTemperatureK = parameterValue({ key: 'electronicTemperatureK', label: '电子温度', initial: '300', minimum: 0 }, merged.electronicTemperatureK);
       parameters.maxSccIterations = parameterValue({ key: 'maxSccIterations', label: 'SCC迭代上限', initial: '250', minimum: 1, integer: true }, merged.maxSccIterations);
     }
-    if (isSellaTsAlgorithm(algorithm) || isPesScanOptimizer(algorithm)) {
+    if (isSellaTsAlgorithm(algorithm) || (isPesScanOptimizer(algorithm) && algorithm !== 'tric-scan')) {
       if (merged.coordinateSystem !== 'xyz' && merged.coordinateSystem !== 'ric') throw Error('请选择有效的Sella坐标系。');
       parameters.coordinateSystem = merged.coordinateSystem;
     }
@@ -263,17 +266,179 @@ function orderedPathStructure(source: Structure, target: Structure, name: string
 
 export type PesWorkbenchInput = { operation: 'ts' | 'hessian' | 'irc' };
 
-function initialIrcHessian(group: PesGroup, source: PesGeometry) {
+type StoredPesHessian = Partial<PesHessianReference> & {
+  derivativeMethod?: string;
+  xtbCurvature?: unknown;
+  source?: { runId?: string; frameId?: string; netSolvation?: unknown; xtbCurvature?: unknown };
+};
+
+const xtbCurvatureFingerprints = {
+  libxtb: ['librarySha256', 'manifestSha256'],
+  tblite: ['librarySha256'],
+  'native-xtb': ['executableSha256', 'parameterDigest'],
+} as const;
+
+function curvatureRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+function checkedXtbCurvature(value: unknown, method: PesRequest['method']) {
+  const data = curvatureRecord(value);
+  const provider = data?.provider;
+  if (provider !== 'libxtb' && provider !== 'tblite' && provider !== 'native-xtb') return;
+  const identity = curvatureRecord(data?.engineIdentity);
+  if (!identity) return;
+  const accuracy = data?.accuracy, temperature = data?.electronicTemperatureK;
+  if (typeof accuracy !== 'number' || !Number.isFinite(accuracy) || accuracy <= 0) return;
+  if (temperature !== null && (typeof temperature !== 'number' || !Number.isFinite(temperature) || temperature < 0)) return;
+  if (usesXtbSccIterations(method) !== (temperature !== null)) return;
+  const engineIdentity: Record<string, string> = {};
+  for (const key of xtbCurvatureFingerprints[provider]) {
+    const digest = identity[key];
+    if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) return;
+    engineIdentity[key] = digest;
+  }
+  return { provider, accuracy, electronicTemperatureK: temperature, engineIdentity };
+}
+
+function observedXtbCurvature(owner: PesRun, hessian: StoredPesHessian) {
+  if (hessian.xtbCurvature !== undefined) return checkedXtbCurvature(hessian.xtbCurvature, owner.request.method);
+  const result = owner.result?.provenance;
+  const nativeHessian = hessian.derivativeMethod === 'native-xtb-unprojected-hessian.out';
+  if (!nativeHessian && hessian.derivativeMethod !== 'central-unprojected-physical-gradient-difference') return;
+  // In historical runs the frame evaluator and the unprojected Hessian can
+  // come from different engines. Use the evidence of the actual derivative.
+  const evidence = nativeHessian && result?.engine !== 'native-xtb' ? curvatureRecord(result?.nativeAuxiliaryProvider) : result;
+  if (nativeHessian && (evidence?.engine !== 'native-xtb' ||
+    curvatureRecord(evidence.lastHessianEvaluation)?.sourceField !== 'hessian.out' ||
+    (owner.request.operation !== 'irc' && owner.request.parameters.policyVersion !== 'v212'))) return;
+  const settings = curvatureRecord(evidence?.engine === 'native-xtb' ? evidence.requestedElectronicSettings : evidence?.providerSettings);
+  const accuracy = settings?.accuracy ?? evidence?.accuracy;
+  const temperature = usesXtbSccIterations(owner.request.method)
+    ? settings?.electronicTemperatureK ?? evidence?.electronicTemperatureK : null;
+  return checkedXtbCurvature({ provider: evidence?.engine, accuracy, electronicTemperatureK: temperature,
+    engineIdentity: evidence?.engineIdentity }, owner.request.method);
+}
+
+function savedXtbCurvature(group: PesGroup, candidate: PesRun) {
+  const seen = new Set<string>();
+  let owner = candidate;
+  while (!seen.has(owner.request.id)) {
+    seen.add(owner.request.id);
+    const hessian = owner.result?.hessian as StoredPesHessian | undefined;
+    if (!hessian) return;
+    if (hessian.derivativeMethod !== 'reused-physical-hessian') return observedXtbCurvature(owner, hessian);
+    const source = hessian.source;
+    if (source?.xtbCurvature !== undefined) return checkedXtbCurvature(source.xtbCurvature, owner.request.method);
+    const previous = typeof source?.runId === 'string' ? group.runs[source.runId] : undefined;
+    const previousHessian = previous?.result?.hessian as StoredPesHessian | undefined;
+    if (!previous || !source?.frameId || previousHessian?.frameId !== source.frameId ||
+      previous.request.method !== owner.request.method || previous.request.charge !== owner.request.charge ||
+      previous.request.uhf !== owner.request.uhf || !sameNetSolvation(previous.request.solvation, owner.request.solvation)) return;
+    owner = previous;
+  }
+}
+
+function checkedAnySolvNeighbors(value: unknown, atomCount: number) {
+  if (!value || typeof value !== 'object') return;
+  const { correctionDevice, neighborMode, neighborPrecision } = value as {
+    correctionDevice?: unknown; neighborMode?: unknown; neighborPrecision?: unknown;
+  };
+  if (correctionDevice !== 'cpu' && correctionDevice !== 'cuda') return;
+  if (neighborPrecision !== undefined && neighborPrecision !== 'float32') return;
+  const directMode = atomCount > 2000 ? 'cell-list-direct-distance-fp32' : 'direct-distance-fp32';
+  if (neighborMode === directMode)
+    return { correctionDevice, neighborMode, ...(neighborPrecision ? { neighborPrecision } : {}) };
+  // The pinned legacy cdist switches to GEMM only above 25 atoms. Above
+  // 2,000 the legacy and current builds use the same direct cell-list kernel.
+  // The expanded dot-product distances can change cutoff membership on
+  // either CPU or CUDA, including with full float32 multiplication.
+  const legacyDirect = atomCount <= 25 || atomCount > 2000;
+  if (neighborMode === undefined && legacyDirect) return { correctionDevice };
+}
+
+function anySolvCurvatureNeighbors(group: PesGroup, candidate: PesRun) {
+  const seen = new Set<string>();
+  let owner = candidate;
+  while (!seen.has(owner.request.id)) {
+    seen.add(owner.request.id);
+    const hessian = owner.result?.hessian as StoredPesHessian | undefined;
+    if (!hessian || owner.request.solvation?.model !== 'anysolv') return;
+    const atomCount = owner.request.structure.atoms.length;
+    if (hessian.derivativeMethod !== 'reused-physical-hessian')
+      return checkedAnySolvNeighbors(owner.result?.provenance.netSolvation, atomCount);
+    const source = hessian.source;
+    if (source?.netSolvation !== undefined) return checkedAnySolvNeighbors(source.netSolvation, atomCount);
+    // A reused Hessian describes its original derivative route. The receiving
+    // IRC's own energy and gradient provenance belongs to its new evaluations.
+    const original = typeof source?.runId === 'string' ? group.runs[source.runId] : undefined;
+    const originalHessian = original?.result?.hessian as StoredPesHessian | undefined;
+    if (!original || !source?.frameId || originalHessian?.frameId !== source.frameId
+      || original.request.structure.atoms.length !== atomCount
+      || original.request.method !== owner.request.method || original.request.charge !== owner.request.charge
+      || original.request.uhf !== owner.request.uhf || !sameNetSolvation(original.request.solvation, owner.request.solvation)
+      || !sameNetDispersion(original.request.dispersion, owner.request.dispersion)) return;
+    owner = original;
+  }
+}
+
+function initialIrcHessian(group: PesGroup, source: PesGeometry,
+  current: Pick<PesRequest, 'method' | 'charge' | 'uhf' | 'solvation' | 'dispersion' | 'constraints' | 'parameters'>) {
   const run = source.source?.runId ? group.runs[source.source.runId] : undefined;
   const candidates = run ? [run, ...Object.values(group.runs).filter(item => item !== run).reverse()] : Object.values(group.runs).reverse();
   const atoms = source.structure.atoms;
+  const fixedCellTblite = isPeriodic(source.structure) && (current.method === 'gfn1' || current.method === 'gfn2');
+  const temperature = usesXtbSccIterations(current.method)
+    ? (fixedCellTblite ? 300 : current.parameters.electronicTemperatureK ?? 300) : null;
+  const frozen = new Set(current.constraints.frozenAtomIds);
+  const neededDofs = atoms.flatMap((atom, index) => frozen.has(atom.id!) ? [] : [3 * index, 3 * index + 1, 3 * index + 2]);
   for (const candidate of candidates) {
-    const h = candidate.result?.hessian as Partial<PesHessianReference> | undefined;
-    if (!h?.matrixHartreePerBohr2 || h.atomIds?.length !== atoms.length || h.geometryAngstrom?.length !== atoms.length || !atoms.every((atom, i) =>
+    const request = candidate.request;
+    if (request.method !== current.method || request.charge !== current.charge || request.uhf !== current.uhf
+      || !sameNetDispersion(request.dispersion, current.dispersion)
+      || !sameNetSolvation(request.solvation, current.solvation)) continue;
+    const provenance = candidate.result?.provenance;
+    const net = isPesNetMethod(request.method);
+    const primaryDevice = request.parameters.device === 'cpu' ? 'cpu' : 'gpu';
+    if (net && !matchesNetSolvationEvidence(request.solvation, provenance?.netSolvation, primaryDevice)) continue;
+    const observedDispersion = observedNetDispersion(provenance?.netDispersion);
+    if (!sameNetDispersion(observedDispersion, request.dispersion)) continue;
+    const dispersionDevice = (provenance?.netDispersion as { device?: unknown } | undefined)?.device;
+    if (net && request.dispersion && dispersionDevice !== undefined &&
+      !matchesNetDispersionDevice(request.dispersion, primaryDevice, dispersionDevice)) continue;
+    const weightSha256 = provenance?.weightSha256;
+    const engine = provenance?.engine;
+    const head = typeof provenance?.head === 'string' ? provenance.head : null;
+    if (net && (typeof weightSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(weightSha256)
+      || typeof engine !== 'string' || !engine)) continue;
+    const h = candidate.result?.hessian as StoredPesHessian | undefined;
+    if (!Array.isArray(h?.matrixHartreePerBohr2) || h.atomIds?.length !== atoms.length || h.geometryAngstrom?.length !== atoms.length || !atoms.every((atom, i) =>
       h.atomIds?.[i] === atom.id && h.geometryAngstrom?.[i]?.length === 3 && h.geometryAngstrom[i].every((value, axis) => value === [atom.x, atom.y, atom.z][axis]))) continue;
+    if (h.space?.kind === 'cartesian-active') {
+      const activeDofs = h.space.activeDofs;
+      if (!Array.isArray(activeDofs)) continue;
+      const availableDofs = new Set(activeDofs);
+      if (h.matrixHartreePerBohr2.length !== activeDofs.length ||
+        !neededDofs.every(index => availableDofs.has(index))) continue;
+    } else if (h.matrixHartreePerBohr2.length !== 3 * atoms.length) continue;
+    // Only the initial derivative of this explicit IRC is affected. The
+    // saved Hessian, modes and energy stay available in their original run.
+    const anySolvNeighbors = request.solvation?.model === 'anysolv' ? anySolvCurvatureNeighbors(group, candidate) : undefined;
+    if (request.solvation?.model === 'anysolv' && !anySolvNeighbors) continue;
+    const xtbCurvature = net ? undefined : savedXtbCurvature(group, candidate);
+    if (!net && (!xtbCurvature || xtbCurvature.accuracy !== current.parameters.accuracy ||
+      xtbCurvature.electronicTemperatureK !== temperature ||
+      (fixedCellTblite ? xtbCurvature.provider === 'libxtb' : xtbCurvature.provider !== 'libxtb'))) continue;
     return { matrixHartreePerBohr2: h.matrixHartreePerBohr2, atomIds: h.atomIds, geometryAngstrom: h.geometryAngstrom,
       ...(h.space ? { space: h.space } : {}), ...(h.cell ? { cell: h.cell } : {}),
-      source: { runId: candidate.request.id, frameId: h.frameId ?? '', method: candidate.request.method } };
+      ...(h.frozenAtomIds ? { frozenAtomIds: h.frozenAtomIds } : {}),
+      source: { runId: request.id, frameId: h.frameId ?? '', method: request.method, charge: request.charge,
+        uhf: request.uhf, solvation: current.solvation ?? null,
+        ...(anySolvNeighbors ? { netSolvation: anySolvNeighbors } : {}),
+        ...(xtbCurvature ? { xtbCurvature } : {}),
+        ...(observedDispersion && { dispersion: request.dispersion, dispersionMethod: observedDispersion.method }),
+        ...(dispersionDevice === 'cpu' || dispersionDevice === 'cuda' ? { dispersionDevice } : {}),
+        ...(weightSha256 && engine ? { weightSha256, engine, head } : {}) } };
   }
 }
 
@@ -295,19 +460,25 @@ export function preparePesRequest(group: PesGroup, identity: PesRunIdentity, sou
   const operation = 'card' in input ? input.card.kind : input.operation;
   const draft = card ?? group.ts;
   const method: PesMethodDraft = group.sharedMethod ?? draft.method;
-  if (isPesNetMethod(method.method)) throw Error('此版本提供 xTB 计算，请选择本次计算级别。');
+  const net = isPesNetMethod(method.method);
+  const dispersion = dispersionForNewNetRun(method.method, method.dispersion);
   const periodic = isPeriodic(source.structure);
+  if (isPesNetMethod(method.method) && !netMethodMatchesScope(method.method, periodic))
+    throw Error('所选 NET 计算级别不支持当前体系。');
+  if (net && periodic && !source.structure.cell?.pbc.every(Boolean))
+    throw Error('固定晶胞 NET 需要完整 XYZ 周期。请确认三个周期方向和实际晶胞。');
   if (method.method === 'gxtb') throw Error('本工程选用 g-xTB。此势能面操作尚未支持该方法，请修改工程计算级别。');
   if (method.method === 'mcgfnff') throw Error('mcGFN-FF 已停用，请重新选择计算级别。');
   const calculationAlgorithm = operation === 'hessian' ? 'numeric' : operation === 'irc' ? 'sella-irc'
     : operation === 'scan' ? effectivePesScanAlgorithm(draft.algorithm, periodic) : draft.algorithm;
   if (periodic && !periodicPesOperationAvailable(method.method, operation, calculationAlgorithm))
     throw Error('所选计算级别尚未开放该周期计算入口。');
-  if (operation === 'irc' && method.method === 'gfnff') throw Error('请选择支持反应路径追踪的 GFN-xTB 计算级别。');
-  const gasOnly = periodic || method.method === 'gfn0';
+  if (operation === 'irc' && method.method === 'gfnff') throw Error('请选择支持反应路径追踪的 GFN-xTB 或 NET 计算级别。');
+  const gasOnly = periodic || net || method.method === 'gfn0';
   if (!gasOnly && method.solvationModel !== 'none' && (method.solvationModel !== 'alpb' || !supportsXtbAlpb(method.method, method.solvent)))
     throw Error('当前计算级别不支持所选溶剂，请改选气相或可用的ALPB溶剂。');
-  const solvation = !gasOnly && method.solvationModel === 'alpb' ? { model: 'alpb' as const, solvent: method.solvent } : undefined;
+  const solvation = netMethodSupportsSolvation(method.method, periodic) ? appliedNetSolvation(method.netSolvation)
+    : !gasOnly && method.solvationModel === 'alpb' ? { model: 'alpb' as const, solvent: method.solvent } : undefined;
   const constraints = prepareConstraints(group, source);
   const algorithm = operation === 'scan' ? calculationAlgorithm : draft.algorithm;
   const inputParameters = draft.parametersByAlgorithm[draft.algorithm] ?? {};
@@ -326,9 +497,18 @@ export function preparePesRequest(group: PesGroup, identity: PesRunIdentity, sou
   }
   const parameters = compileParameters(algorithm, selected, operation === 'hessian' ? new Set(['maxSccIterations']) : undefined, method.method);
   parameters.policyVersion = 'v212';
-  parameters.accuracy = operation === 'ts' || operation === 'hessian' || operation === 'irc' ? .1 : 1;
+  if (!net) parameters.accuracy = operation === 'ts' || operation === 'hessian' || operation === 'irc' ? .1 : 1;
   parameters.hessianStepBohr = group.hessianStepBohr ?? PES_DEFAULT_HESSIAN_STEP_BOHR;
   if (periodic) parameters.coordinateSystem = 'xyz';
+  if (net) {
+    parameters.device = method.device ?? 'gpu';
+    if(algorithm==='ci-neb'&&parameters.device==='gpu'&&card?.netGpuBatchLimit!==undefined){
+      if(!isNetGpuBatchLimit(card.netGpuBatchLimit))throw Error('GPU 每批最大构象数无效。');
+      parameters.netGpuBatchLimit=card.netGpuBatchLimit;
+    }
+    delete parameters.maxSccIterations;
+    delete parameters.electronicTemperatureK;
+  }
   if (algorithm === 'de-gsm') {
     const preset = inputParameters.gsmConvergencePreset ?? 'loose';
     if (typeof preset !== 'string' || !Object.hasOwn(PES_CONVERGENCE_OPTIONS, preset)) throw Error('请选择有效的节点收敛标准。');
@@ -352,7 +532,8 @@ export function preparePesRequest(group: PesGroup, identity: PesRunIdentity, sou
       if (!Number.isSafeInteger(Number(mode)) || Number(mode) < 1) throw Error('请选择有效的 IRC 起始模态。');
       parameters.mode = Number(mode);
     }
-    const hessian = initialIrcHessian(group, source);
+    const hessian = initialIrcHessian(group, source, { method: method.method, charge: electronic.charge,
+      uhf: electronic.multiplicity - 1, solvation, dispersion, constraints, parameters });
     if (hessian) parameters.initialHessian = hessian;
   }
   const coordinates = new Map<string, PesCoordinate>();
@@ -403,16 +584,17 @@ export function preparePesRequest(group: PesGroup, identity: PesRunIdentity, sou
     includeCoordinates(reaction.coordinates);
   }
   const inherited = !card ? pesSourceFfModel(group, source) : undefined;
-  const ffModel = method.method === 'gfnff' ? (pesFfModelMatches(inherited, source.structure, electronic.charge, electronic.multiplicity, solvation)
-    ? structuredClone(inherited) : createPesFfModel(identity.runId, source.structure, electronic.charge, electronic.multiplicity, solvation)) : undefined;
+  const ffSolvation = solvation?.model === 'alpb' ? solvation : undefined;
+  const ffModel = method.method === 'gfnff' ? (pesFfModelMatches(inherited, source.structure, electronic.charge, electronic.multiplicity, ffSolvation)
+    ? structuredClone(inherited) : createPesFfModel(identity.runId, source.structure, electronic.charge, electronic.multiplicity, ffSolvation)) : undefined;
   const overrides=draft.resourceOverrides;
   const field=algorithm==='ci-neb'||algorithm==='fsm'?'xtbBatchParallelism':'xtbSingleTaskThreads';
-  const override=field==='xtbBatchParallelism'?card?.resourceOverrides?.xtbBatchParallelism:overrides?.xtbSingleTaskThreads;
+  const override=net?undefined:(field==='xtbBatchParallelism'?card?.resourceOverrides?.xtbBatchParallelism:overrides?.xtbSingleTaskThreads);
   if(!validXtbResourceOverride(override))throw Error('任务的 xTB 线程数或并行数须为正整数。');
   return { schema: PES_SCHEMA, id: identity.runId, sourceDocumentId: source.documentId, runIdentity: identity, operation, algorithm: calculationAlgorithm,
     method: method.method, structure: { ...source.structure, ...electronic }, charge: electronic.charge, uhf: electronic.multiplicity - 1,
     ...(override===undefined?{}:{resourceOverrides:{[field]:override}}),
-    ...(solvation ? { solvation } : {}), ...(ffModel ? { ffModel } : {}), constraints, coordinates: [...coordinates.values()], parameters };
+    ...(solvation ? { solvation } : {}), ...(dispersion ? { dispersion } : {}), ...(ffModel ? { ffModel } : {}), constraints, coordinates: [...coordinates.values()], parameters };
 }
 
 function pathWireStructure(structure: Structure): Structure {

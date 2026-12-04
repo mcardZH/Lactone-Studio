@@ -1,4 +1,8 @@
 import {createWorkspaceFileActions,guardTwoDImport,type WorkspaceFileContext,type WorkspaceImportAgent} from '../mcp/workspace-file-actions';
+import {useDockedInputPreviewCount} from '../opus-review-edition';
+import {useEsLivePrototypeExtension,type EsPrototypeContext} from '../prototype-extension';
+import WorkspaceDayNightToggle from '../WorkspaceDayNightToggle';
+import {resolveInputSectionFromTarget,setActiveInputSection} from '../input-preview-linkage';
 import {resolveResultCamera} from '../mcp/result-camera';
 import {captureStructureExportDocument} from '../../modeling/application/structure-export-snapshot';
 import {presentedVibrationStructure} from '../results/vibration-animation';
@@ -11,6 +15,7 @@ import {followInputChanges} from '../mcp/input-drafts';
 import type {InputToolsContext} from '../mcp/input-tools';
 import type {ScienceToolsContext} from '../mcp/science-tools';
 import {checkGxtb} from '../mcp/science-tools';
+import {createFingertipMcpPort} from '../mcp/fingertip-port';
 import {pesRequestEvidence,scienceModelRuntime,type RetainedOrdinaryOptimizationRequest,type ScienceOptOptions,type ScienceOptSubmission} from '../mcp/science-runtime';
 import {WorkspaceChanges} from '../mcp/changes';
 import {useWorkspaceTools} from '../mcp/use-workspace-tools';
@@ -24,7 +29,7 @@ import type {CoreToolContext,BatchReceipt} from '../mcp/workspace-tools';
 import {WorkspaceColumns,WorkspaceColumnDivider,fitWorkspaceColumns,readWorkspaceColumnGeometry,useWorkspaceColumns} from "./WorkspaceColumns";
 import type {WorkspaceLayoutPort,WorkspaceLayoutSnapshot} from '../mcp/auxiliary-tools';
 import {beginWorkspaceDividerDrag,moveWorkspaceDividerDrag,endWorkspaceDividerDrag} from './workspace-divider-drag';
-import {Fragment,Suspense,lazy,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode,type CSSProperties,type MouseEvent,type PointerEvent as ReactPointerEvent} from 'react';
+import {Fragment,Suspense,lazy,memo,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode,type CSSProperties,type MouseEvent,type PointerEvent as ReactPointerEvent} from 'react';
 import {createImportResourceClosures} from './workspace-import-resources';
 import {ProjectUiStore,ProjectUiScope,ProjectNativeDetailsBoundary,ProjectUiRestoreBoundary} from '../../projects/ui-state';
 import {registerImportedModelSources,forgetImportedModelSources,commitImportedModelSourceBundle} from '../../projects/import-sources';
@@ -41,19 +46,29 @@ import type {ManagedSourceOrigin,MonitorSnapshotTarget} from '../../task-system/
 import {useTaskWorkspace} from '../task-system/useTaskWorkspace';
 import {confirmSynchronousOperation} from '../confirmation';
 import {useProjectWorkspace} from '../../projects/use-project-workspace';
+import {FingertipWorkspaceContext,FingertipWorkspaceOwner} from './fingertip/workspace-owner';
+import type {SavedFingertipFrameGraph} from './fingertip/frame-presentation';
+import {fingertipChildConfiguration,fingertipChildFragment,fingertipInitialObservation,fingertipSnapshotCard,type FingertipDocumentActions,type FingertipSnapshotSource} from './fingertip/workspace-source';
+import {fingertipFrameRef,fingertipFrameRequest,type FingertipRequest,type FingertipState} from '../../modeling/fingertip/contracts';
+import {canonicalFreezeRows} from '../../modeling/application/canonical-freezes';
+import DetachablePlotSurface from '../results/DetachablePlotSurface';
+import {emptyFingertipState,type FingertipControllerDependencies} from '../../modeling/fingertip/controller';
+import {getFrozenAtomIds} from '../../core/modeling';
+import {effectiveModelCoordinates} from '../../modeling/constraints';
 import {captureWorkspaceProject,captureWorkspaceModelSnapshots,markCapturedWorkspaceModelsApplied,decodeWorkspaceProject,type WorkspaceModelSnapshot} from '../../projects/workspace-snapshot';
 import {encodeDiagnostic,decodeDiagnostic,type DiagnosticProjectSnapshot} from '../../projects/diagnostic-snapshot';
 import {forgetAnalysisProjectDocument,describeAnalysisProjectDocument,subscribeAnalysisProjectState,getAnalysisProjectRevision,captureAnalysisCitationSnapshots} from '../../projects/analysis-state';
+import {forgetSurfaceMaterialSelectionsForDocument} from '../../projects/surface-project-materials';
 import CitationDialog from '../citations/CitationDialog';
 import {appendCipUsage,appendPreparedInput,emptyCitationState,restoreCitationState,retainedCitationState,type PreparedCitationInput} from '../citations/state';
-import {cipReceiptSourceMatches,collectPesCitationFacts,collectWorkspaceCitationFacts,readCommittedTwoDCitationFacts,retainedCitationAnalysisInstances,retainedCitationOwnerIds,scientificFileCitationIdentity,type CitationFact,type CitationRegistry} from '../../citations';
+import {cipReceiptSourceMatches,collectCubeCitationFacts,collectFingertipCitationFacts,collectPesCitationFacts,collectWorkspaceCitationFacts,readCommittedTwoDCitationFacts,retainedCitationAnalysisInstances,retainedCitationOwnerIds,scientificFileCitationIdentity,type CitationFact,type CitationRegistry} from '../../citations';
+import {getProjectCubeMaterialsRevision,listProjectCubeMaterials} from '../../projects/cube-material-registry';
 import citationRegistryData from '../../citations/data/registry.json';
 import type {AdvancedProjectSnapshot} from '../../projects/advanced-snapshot';
-import {ConformerRecoveryPanel} from './ConformerRecoveryPanel';
-import type {ConformerRecoveryBridge,ConformerRecoveryItem} from '../../modeling/advanced/conformer-recovery';
+import NumericInput from '../NumericInput';
 import {bindAdvancedPathDesktopBridge,bindConformerSamplingDesktopBridge,bindAissDesktopBridge} from '../../modeling/advanced/desktop-bridge';
 import {createPortal,flushSync} from 'react-dom';
-import {Atom,FileCode2,ChartNoAxesCombined,X,Workflow,Boxes,ListChecks,FolderPlus} from 'lucide-react';
+import {Atom,FileCode2,ChartNoAxesCombined,X,Workflow,Boxes,ListChecks,FolderPlus,Plus} from 'lucide-react';
 import AdvancedModelingNavigation,{type AdvancedModelingRoute} from './AdvancedModelingNavigation';
 import type {StructureTransformCandidate} from '../../core/modeling/contracts';
 import AdvancedWorkspace,{buildConformerResultCollections,conformerCollectionRevision} from '../advanced/AdvancedWorkspace';
@@ -61,6 +76,13 @@ import {restoreConformerStages} from '../advanced/conformer-draft-hydration';
 import {releaseMixedConformerPageCache} from '../advanced/MixedConformerWorkspace';
 import {conformerInitialHasInformation} from '../advanced/conformer-initial-state';
 import {advancedElectronicOwnerCurrent,validAdvancedElectronicDraft,type AdvancedElectronicState} from '../advanced/electronic-state-sync';
+import GridWorkbench from '../grid-processing/GridWorkbench';
+import {gridGenerationFromProjectStructure,gridProjectAttachmentCandidate,gridProjectExtraSourceCandidate,gridProjectStructureCandidate,
+ readGridSubmittedTrajectoryFrame,type GridSubmittedTrajectoryFrame} from '../grid-processing/grid-project-material-sources';
+import type {GridProjectMaterialCandidate} from '../grid-processing/grid-workbench-material-actions';
+import {gridStructureSource,gridWavefunctionSource} from '../grid-processing/grid-generation';
+import {useGridFileQueue} from '../grid-processing/useGridFileQueue';
+import {useGridWorkspaceProjection} from '../grid-processing/useGridWorkspaceProjection';
 import AdvancedWorkflowNavigation,{type AdvancedSection,type ConformerSamplingChoice} from '../advanced/AdvancedWorkflowNavigation';
 import {createConformerTrajectory,type ConformerResultCollection} from '../../modeling/conformers/trajectory';
 import type {AdvancedResultFrame,AdvancedTaskRecord} from '../../modeling/advanced/contracts';
@@ -93,9 +115,11 @@ import {createBatchInputSession,batchInputRepresentative,batchInputInitialConstr
 import {createDocumentRuntimeOwner,type DocumentRuntimeOwner} from '../../modeling/application/document-runtime-owner';
 import {createDynamicsPort} from '../../modeling/dynamics/port';
 import {desktopBridge} from '../../modeling/platform/desktop';
-import {createWorkspaceRegistry,protectedPesDocument,workspaceTrajectoryKey,type WorkspaceDocumentEntry,type WorkspaceLabelOrigin} from '../../modeling/workspace-registry';
+import {createWorkspaceRegistry,protectedFingertipDocument,protectedPesDocument,workspaceTrajectoryKey,type WorkspaceDocumentEntry,type WorkspaceFingertipGroup,type WorkspaceFingertipSourceFrame,type WorkspaceLabelOrigin} from '../../modeling/workspace-registry';
 import {editableImportedStructureElectronicState} from '../../core/base-electronic-state';
-import type {PesGeometry,PesNode,PesRecoveryItem,PesRun} from '../../modeling/pes/contracts';
+import type {PesGeometry,PesNode,PesRun} from '../../modeling/pes/contracts';
+import {DEFAULT_NET_DISPERSION,netMethodAddsDispersion} from '../../modeling/pes/dispersion';
+import {appliedNetSolvation,netMethodSupportsSolvation} from '../../modeling/pes/net-solvation';
 import {pesConstraintReference,resolvePesConstraintDefinitions} from '../../modeling/pes/request';
 import type {WorkspaceSpaceOptimizationRequest} from '../results/analysis-canvas';
 import {ordinaryOptimizationInput,pesOrdinaryOptimizationInput,prepareOrdinaryOptimization,runPesOrdinaryOptimization} from './pes-ordinary-optimization';
@@ -108,10 +132,11 @@ import {pesTabResultCursor,selectedPesTabResultCursor,type RetainedPesTabResultC
 import {createPlaybackCollection,initialPlaybackFrame} from '../../results/playback-collection';
 import {initialScientificFrame} from '../results/scientific-presentation';
 import {assertPesWorkspaceCommandAllowed,matchesPesDocumentRemoval,pesReaderVisible,pesRunActive,pesWorkspaceBindings,settlePesWorkspaceRuns,usePesWorkspaceIntegration} from './usePesWorkspaceIntegration';
-import {currentPesCanvas,pesNodeObserving,retainPesCanvases,updatePesCanvas,type PesCanvasCache} from './pes-canvas-publication';
+import {createPesCanvasStore,pesNodeObserving} from './pes-canvas-publication';
 
 import {automaticStem} from '../../core/naming';
 import {periodicWorkingStructure} from '../../core/modeling/periodic-working-structure';
+import {isPeriodic,requireConfirmedPeriodicity} from '../../core/periodic';
 import type {JsonValue,WorkspaceActivationStamp,WorkspaceDesktopBridge,WorkspaceModule,WorkspaceTaskSource} from '../../modeling/workspace-contracts';
 import type {DynamicsController} from '../../modeling/dynamics/controller';
 import {importWorkspaceItems,type WorkspaceImportItem} from '../../results/import-workspace';
@@ -134,7 +159,7 @@ import {fileDisplayDocument,usePostprocessWorkspace} from '../results/usePostpro
 import {assertOrbitalSourcesIdle} from '../results/useOrbitalField';
 import DialogShell from '../DialogShell';
 import {workspaceTabDragMoved,workspaceTabTargetContains,resolveWorkspaceTabDropIntent} from './workspace-tab-drag';
-import WorkspaceTab,{WorkspaceTabCloseIcon,WorkspaceTabMenu,WorkspaceTabNameEditor,type WorkspaceTabMenuAnchor} from './WorkspaceTab';
+import WorkspaceTab,{WorkspaceTabCloseIcon,WorkspaceTabMenu,WorkspaceTabNameEditor,type WorkspaceTabMenuAnchor,type WorkspaceTabMenuItem} from './WorkspaceTab';
 import {emptyTabGroupPresentation,moveWorkspaceTabItems,restoreTabGroupPresentation,scientificTabGroup,tabGroupId} from './workspace-tab-groups';
 import {isOrdinaryPesTabCandidate,pesTabAdmissionIssue} from '../../modeling/pes/tab-admission';
 import {useWorkspacePageValue} from './workspace-page-context';
@@ -148,7 +173,7 @@ import {workspaceFreezeEditingAllowed,isConformerWorkspaceResult,commitConformer
 import {createConformerDisplayRestoration} from '../../modeling/conformers/playback-display';
 import {createConformerCollectionPublisher,conformerCollectionSourcesCurrent,conformerCollectionMatchesCurrent,conformerCollectionMatchesPublished,createAdvancedHydrationProjectionBaseline,conformerPlaybackFrameIndex,conformerTrajectoryObservedSource,prepareConformerPublication,restoredConformerPublicationResult,retirePreparedConformerPublication} from './workspace-conformer-publication';
 import {previewImportDescription,postprocessDocumentEngine,postprocessDocumentTask} from '../results/postprocess-import-policy';
-import {postprocessDifferences,disposePostprocessFileDocument} from '../../results/postprocess-document';
+import {postprocessDifferences,disposePostprocessFileDocument,postprocessWavefunctionFrame} from '../../results/postprocess-document';
 import type {PostprocessPlotSnapshot} from '../results/PostprocessPresentation';
 import {filePathPlotScope,retainedFilePathPlots,type FilePathPlotSnapshot} from '../results/file-path-plot';
 import {resultFile,type ScientificSourceFile} from '../../results/input-file';
@@ -250,9 +275,10 @@ export interface DocumentWorkspaceSurface extends MultiStructureSourceActions {
  onOpenSettings?():void;
  onRuntime(controller:DynamicsController|null):void;onElectronicConfirmation(confirmed:boolean):void;
  onDraftState(engine:'gaussian'|'orca',value:JsonValue,dirty:boolean,agentWrite?:boolean):void;
- sharedLayout:boolean;toolHost:HTMLElement|null;toolbarHost:HTMLElement|null;inputHost:HTMLElement|null;
+ sharedLayout:boolean;toolHost:HTMLElement|null;toolbarHost:HTMLElement|null;inputHost:HTMLElement|null;inputPreviewHost?:HTMLElement|null;
  onToolSurfaceChange(surface:ReactNode):void;onModelToolsChange?(surface:ReactNode):void;onToolbarSurfaceChange(surface:ReactNode):void;onLegendSurfaceChange(surface:ReactNode):void;presentationActive?:boolean;
- onLeftToolSurfaceChange(surface:ReactNode):void;
+ onLeftToolSurfaceChange(surface:ReactNode):void; onFingertipResultsSurfaceChange?(surface:ReactNode):void;
+ fingertipActions?:FingertipDocumentActions;
  onSourceRolesChange(roles:{documentId:string;label:string}[]):void;onCancelSourcePick():void;
  onSavedName(name:string):void;onActivate():void;
  onViewportState(state:WorkspaceViewportState):void;onViewportController(controller:WorkspaceViewportController|null):void;
@@ -330,7 +356,11 @@ export async function prepareWorkspaceElectronicSource(p:{registry:ReturnType<ty
  assertLifetimeCurrent?():void;
  assertSourceCurrent():void;copyRequired:boolean;confirmCopy():Promise<boolean>;
  createCopy(source:ElectronicStateSourceContext):WorkspaceDocumentEntry;onCommitted?(entry:WorkspaceDocumentEntry):void}):Promise<ConfirmedElectronicSnapshot|null>{
- const error=validateElectronicStateDraft(p.context,p.draft);if(error)throw Error(error);assertAdvancedIsolated(p.context);
+ const error=validateElectronicStateDraft(p.context,p.draft);if(error)throw Error(error);
+ if(isPeriodic(p.context.structure)){
+  if(p.context.structure.dimension===2||!requireConfirmedPeriodicity(p.context.structure).pbc.every(Boolean))
+   throw Error('固定晶胞单点需要已确认三轴周期性的三维结构。');
+ }else assertAdvancedIsolated(p.context);
  const values=electronicDraftValues(p.draft)!;
  const guard=()=>{p.assertLifetimeCurrent?.();const entry=p.registry.assertCurrent(p.owner);if(entry.sourceEpoch!==p.sourceEpoch)throw Error('电子态来源已更换，请重新取用。');p.assertSourceCurrent();return entry;};
  const original=guard();
@@ -375,8 +405,8 @@ export function restoreWorkspaceXtbSettings(value:{electronicDrafts?:unknown;tas
  * automatic canvas/binding never becomes a newly selected singlepoint input.
  * Real result/trajectory roles and explicitly observed source frames retain
  * their protected source/copy workflow. */
-export function workspaceXtbUsesWorkingModelInput(entry:Pick<WorkspaceDocumentEntry,'result'|'legacyResult'|'analysisBinding'|'trajectory'|'conformerGroup'|'pesGroup'>,observed?:AdvancedFrameSource):boolean{
- return !protectedPesDocument(entry)&&!entry.result&&!entry.legacyResult&&!entry.analysisBinding&&!entry.trajectory&&!entry.conformerGroup
+export function workspaceXtbUsesWorkingModelInput(entry:Pick<WorkspaceDocumentEntry,'result'|'legacyResult'|'analysisBinding'|'trajectory'|'conformerGroup'|'pesGroup'|'fingertipGroup'>,observed?:AdvancedFrameSource):boolean{
+ return !protectedPesDocument(entry)&&!protectedFingertipDocument(entry)&&!entry.result&&!entry.legacyResult&&!entry.analysisBinding&&!entry.trajectory&&!entry.conformerGroup
   &&!observed?.ref.sourceId&&!observed?.ref.taskId;
 }
 export function workspaceInputFrameSource(entry:WorkspaceDocumentEntry,canvas:AnalysisCanvas|undefined,
@@ -408,21 +438,112 @@ function ImportGeometryDialog({name,jobs,choose,cancel,ownerDocument}:{
   <label>作业 <select value={jobId} onChange={event=>{setJobId(event.target.value);setFrame('');}}>
    {jobs.map(value=><option key={value.id} value={value.id}>{value.label} · {value.frames.length} 帧</option>)}
   </select></label>
-  <label>帧 <input type="number" min={1} max={job.frames.length} step={1} value={frame} placeholder={String(job.frames.length)} onChange={event=>setFrame(event.target.value)}/></label>
+  <label>帧 <NumericInput stepper min={1} max={job.frames.length} step={1} value={frame} placeholder={String(job.frames.length)} onChange={event=>setFrame(event.target.value)}/></label>
   <div className="modal-buttons"><button disabled={!valid} onClick={()=>choose(job,index)}>载入结构</button><button onClick={cancel}>取消</button></div>
  </DialogShell>;
 }
+
+const EMPTY_WORKSPACE_INPUT_ROLES: NonNullable<DocumentWorkspaceSurface['workspaceInputRoles']> = [];
+
+function isDocumentSurfaceIdleHidden(s: DocumentWorkspaceSurface): boolean {
+ return !s.active && !s.viewportActive && !s.presentationActive && !s.inputActive && !s.detachedViewportActive;
+}
+
+const DocumentCanvasSurface = memo(function DocumentCanvasSurface({surface,pesCanvases,renderDocument}:{
+ surface:DocumentWorkspaceSurface;
+ pesCanvases?:ReturnType<typeof createPesCanvasStore>;
+ renderDocument(surface:DocumentWorkspaceSurface):ReactNode;
+}) {
+ const {id,epoch}=surface.entry;
+ const subscribe=useCallback((listener:()=>void)=>pesCanvases?.subscribeDocument(id,listener)??(()=>{}),[pesCanvases,id]);
+ const read=useCallback(()=>pesCanvases?.read({id,epoch}),[pesCanvases,id,epoch]);
+ const projection=useSyncExternalStore(subscribe,read,read);
+ if(!projection)return renderDocument(surface);
+ const pesObservation=Boolean(surface.pesObservation||projection.observation);
+ return renderDocument({...surface,analysisCanvas:projection.canvas,pesObservation,
+  freezeEditingAllowed:surface.freezeEditingAllowed&&!pesObservation});
+}, (prev, next) => {
+ if (prev.pesCanvases !== next.pesCanvases || prev.renderDocument !== next.renderDocument) return false;
+ const a = prev.surface, b = next.surface;
+ if (!isDocumentSurfaceIdleHidden(a) || !isDocumentSurfaceIdleHidden(b)) return false;
+ return a.entry === b.entry
+  && a.module === b.module
+  && a.sharedLayout === b.sharedLayout
+  && a.analysisCanvas === b.analysisCanvas
+  && a.displaySettings === b.displaySettings
+  && a.sharedShowAxes === b.sharedShowAxes
+  && a.legendVisible === b.legendVisible
+  && a.legendExpanded === b.legendExpanded
+  && a.toolIntent === b.toolIntent
+  && a.twoDActive === b.twoDActive
+  && a.inputTaskId === b.inputTaskId
+  && a.toolHost === b.toolHost
+  && a.toolbarHost === b.toolbarHost
+  && a.inputHost === b.inputHost
+  && a.inputPreviewHost === b.inputPreviewHost
+  && a.viewportDockTarget === b.viewportDockTarget
+  && a.sources === b.sources
+  && a.batchInputSession === b.batchInputSession
+  && a.initialCameraView === b.initialCameraView
+  && a.initialViewTransform === b.initialViewTransform
+  && a.workspaceCanUndo === b.workspaceCanUndo
+  && a.workspaceCanRedo === b.workspaceCanRedo
+  && a.pesObservation === b.pesObservation
+  && a.freezeEditingAllowed === b.freezeEditingAllowed
+  && a.advancedModelingRoute === b.advancedModelingRoute
+  && a.samplingSphereDraft === b.samplingSphereDraft
+  && a.structureAnalysisActive === b.structureAnalysisActive
+  && a.structureAnalysisRequestedPage === b.structureAnalysisRequestedPage
+  && a.linkedAtomsActive === b.linkedAtomsActive
+  && a.onAtomNumberPick === b.onAtomNumberPick
+  && a.workspaceDocumentPickMode === b.workspaceDocumentPickMode
+  && a.workspaceDocumentPickSelected === b.workspaceDocumentPickSelected
+  && (a.workspaceInputRoles?.length ?? 0) === 0
+  && (b.workspaceInputRoles?.length ?? 0) === 0
+  && a.documentRuntime === b.documentRuntime;
+});
+
+const MemoizedPostprocessResultView = memo(PostprocessResultView, (prev, next) => {
+ if (prev.active || next.active || prev.selected || next.selected) return false;
+ return prev.document === next.document
+  && prev.modelDocument === next.modelDocument
+  && prev.available === next.available
+  && prev.requestedTrajectoryCursor === next.requestedTrajectoryCursor
+  && prev.toolHost === next.toolHost
+  && prev.display === next.display;
+});
+
+const MemoizedTrajectoryWorkspace = memo(TrajectoryWorkspace, (prev, next) => {
+ if (prev.active || next.active) return false;
+ return prev.result === next.result && prev.displaySettings === next.displaySettings;
+});
 
 export default function WorkspaceShell(props:{renderDocument(surface:DocumentWorkspaceSurface):ReactNode}) {
  const [projectUi]=useState(()=>new ProjectUiStore());
  return <ProjectUiScope store={projectUi} scope={['workspace']}><ResultsMcpProvider><ProjectWorkspaceShell {...props} projectUi={projectUi}/></ResultsMcpProvider></ProjectUiScope>;
 }
+const analysisProjectRevisionSource={read:getAnalysisProjectRevision,subscribe:subscribeAnalysisProjectState};
+
 function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surface:DocumentWorkspaceSurface):ReactNode;projectUi:ProjectUiStore}) {
  const desktop=window.sciyueDesktop;
  const workbench=useWorkbenchLayout();
  const [registry]=useState(()=>{const value=createWorkspaceRegistry();value.addDocument();return value;});
  const state=useSyncExternalStore(registry.subscribe,registry.getSnapshot,registry.getSnapshot);
- const recoveryBridge=desktop?.listConformerRecovery&&desktop.openConformerRecovery&&desktop.readConformerRecovery&&desktop.closeConformerRecovery&&desktop.discardConformerRecovery?desktop as ConformerRecoveryBridge:undefined;
+ const [fingertips]=useState(()=>new FingertipWorkspaceOwner());
+ const fingertipVersion=useSyncExternalStore(fingertips.subscribe,fingertips.getVersion,fingertips.getVersion);
+ const fingertipRestoreGeneration=useRef(0);
+ const fingertipProjectDocuments=useRef(new Set<string>()),capturedFingertipDocuments=useRef(new Set<string>());
+ const readFingertipCitationFacts=useRef<((documentIds:readonly string[])=>Promise<{facts:CitationFact[];warnings:string[]}>)|undefined>(undefined);
+ useEffect(()=>()=>{
+  readFingertipCitationFacts.current=undefined;
+  void fingertips.reset().catch(cause=>console.warn('指尖建模资源释放未完成。',cause));
+ },[fingertips]);
+ const [gridTabId,setGridTabId]=useState<string>();
+ const gridTabIdentity=useRef<string|undefined>(undefined);
+ const gridReturnDocument=useRef<string|undefined>(undefined);
+ const unsavedGridProject=useRef(crypto.randomUUID());
+ const workspaceNavigation=useRef({changeAdvancedSection,navigateModule});
+ workspaceNavigation.current={changeAdvancedSection,navigateModule};
  const activePageId=state.views.find(view=>view.id===state.activeViewId)?.documentId;
  const activeConformerGroup=state.documents.find(entry=>entry.id===activePageId)?.conformerGroup;
  const [error,setError]=useState(''),[reading,setReading]=useState(false),[readProgress,setReadProgress]=useState<number|null>(null),[readCancelPending,setReadCancelPending]=useState(false),[importCloseFailed,setImportCloseFailed]=useState(false);
@@ -451,9 +572,19 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   return accepted;
  }
  const prepareProjectOptimization=()=>legacyCalculationPending.current?pes.ensure():Promise.resolve();
- const [pesCanvases,setPesCanvases]=useState<PesCanvasCache>(()=>new Map());
- const pesCanvasesRef=useRef(pesCanvases);pesCanvasesRef.current=pesCanvases;
+ const [pesCanvases]=useState(createPesCanvasStore);
  const pesSubmittedFrames=useRef(new WeakMap<WorkspaceDocumentEntry['store'],{sourceEpoch:number;revision:number;frame:PesGeometry|null}>());
+ const gridSubmittedTrajectories=useRef(new WeakMap<WorkspaceDocumentEntry['store'],{
+  sourceEpoch:number;submitted:SubmittedScientificFrame;bondIdentity:AnalysisCanvas['frameBondIdentity'];constraints?:AnalysisCanvas['pesConstraints'];
+ }>());
+ function retainGridTrajectoryFrame(entry:WorkspaceDocumentEntry,canvas:AnalysisCanvas,submitted:SubmittedScientificFrame|undefined){
+  if(!submitted||canvas.displayOnlySourcePreview)return;
+  const previous=gridSubmittedTrajectories.current.get(entry.store);
+  if(previous?.submitted===submitted&&previous.sourceEpoch===entry.sourceEpoch)return;
+  const bondIdentity=canvas.result===submitted.result&&canvas.frameIndex===submitted.index?canvas.frameBondIdentity:undefined;
+  const constraints=canvas.result===submitted.result?canvas.pesConstraints:undefined;
+  gridSubmittedTrajectories.current.set(entry.store,{sourceEpoch:entry.sourceEpoch,submitted,bondIdentity,constraints});
+ }
  const pesCanvasPublishers=useRef(new Map<string,{epoch:string;publish:(id:string,value:PesWorkspaceProjection|null)=>void}>());
  const [collapsedPesGroups,setCollapsedPesGroups]=useState<Record<string,boolean>>({});
  const [tabGroups,setTabGroups]=useState(emptyTabGroupPresentation);
@@ -472,7 +603,14 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
     const revision=current.store.getSnapshot().revision;
     pesSubmittedFrames.current.set(current.store,{sourceEpoch:current.sourceEpoch,revision,frame:value.readSubmittedFrame()??null});
    }
-   setPesCanvases(previous=>updatePesCanvas(previous,owner,value));
+   if(value)retainGridTrajectoryFrame(current,value.canvas,value.canvas.readSubmittedScientificFrame?.());
+   // The retained view is used for a later detach or for queries after the
+   // tab becomes hidden. Do not leave the frame from the last shell render.
+   const previous=pesCanvases.read(owner);
+   const presented=pagePresentations.current.get(id);
+   if(value&&previous&&value.canvas!==previous.canvas&&presented?.analysisCanvas===previous.canvas)
+    pagePresentations.current.set(id,{...presented,analysisCanvas:value.canvas});
+   pesCanvases.publish(owner,value);
   };
   pesCanvasPublishers.current.set(entry.id,{epoch:entry.epoch,publish});return publish;
  }
@@ -574,7 +712,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  const analysisCanvasesRef=useRef(analysisCanvases);analysisCanvasesRef.current=analysisCanvases;
  type PendingEdit={request:Readonly<ScientificEditRequest>;stamp:WorkspaceActivationStamp;frameKey:string};
  const [pendingEdit,setPendingEdit]=useState<PendingEdit|null>(null),[editChoiceBusy,setEditChoiceBusy]=useState(false),[pendingEditError,setPendingEditError]=useState('');
- const [pendingSourceCopy,setPendingSourceCopy]=useState<{resolve(copy:boolean):void;purpose?:'file-import'|'xtb-electronic-state'}|null>(null);
+ const [pendingSourceCopy,setPendingSourceCopy]=useState<{resolve(copy:boolean):void;purpose?:'file-import'|'xtb-electronic-state'|'fingertip-frame'}|null>(null);
  const pendingSourceCopyRef=useRef(pendingSourceCopy);pendingSourceCopyRef.current=pendingSourceCopy;
  const sourceCopyBusy=useRef(false);
  useEffect(()=>()=>pendingSourceCopyRef.current?.resolve(false),[]);
@@ -593,10 +731,16 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  const [advancedConfigurationHost,setAdvancedConfigurationHost]=useState<HTMLDivElement|null>(null),[advancedResultHost,setAdvancedResultHost]=useState<HTMLDivElement|null>(null);
  const inheritedNavigation=useRef(new Map<string,{section:AdvancedSection|null;sampling:ConformerSamplingChoice|null}>());
  const [advancedSection,setAdvancedSection]=useWorkspacePageValue<AdvancedSection|null>(activePageId,state.documents.find(entry=>entry.id===activePageId)?.pesGroup?'path':activeConformerGroup?'conformer':activePageId?inheritedNavigation.current.get(activePageId)?.section??null:null,'advancedSection');
+ // These two workbenches consume the current scientific source in their
+ // shell-owned input controls. Playback views subscribe at the document.
+ const shellReadsPesFrame=state.module==='input'||state.module==='advanced'&&advancedSection==='xtb2';
+ const readPesRevision=shellReadsPesFrame?pesCanvases.getRevision:pesCanvases.getLayoutRevision;
+ const pesCanvasRevision=useSyncExternalStore(shellReadsPesFrame?pesCanvases.subscribe:pesCanvases.subscribeLayout,readPesRevision,readPesRevision);
  const [conformerGroups,setConformerGroups]=useState<Record<string,{label:string;labelOrigin?:WorkspaceLabelOrigin;collapsed:boolean;samplingOperation?:ConformerSamplingChoice|null}>>({});
  const [conformerSamplingChoice,setConformerSamplingChoice]=useWorkspacePageValue<ConformerSamplingChoice|null>(activePageId,activeConformerGroup?conformerGroups[activeConformerGroup.taskId]?.samplingOperation??null:activePageId?inheritedNavigation.current.get(activePageId)?.sampling??null:null,'conformerSamplingChoice');
  const [tabRename,setTabRename]=useState<{kind:'tab'|'group';id:string}|null>(null);
  const [tabMenu,setTabMenu]=useState<{kind:'tab'|'group';id:string;anchor:WorkspaceTabMenuAnchor}|null>(null);
+ const [tabDragPreview,setTabDragPreview]=useState<{sourceKind:'tab'|'group';sourceId:string;targetType:'tab'|'group';targetId:string;position?:'before'|'after';allowed:boolean;hint?:string;anchorX?:number}|null>(null);
  const [conformerFrameOrders,setConformerFrameOrders]=useState<Record<string,ConformerFrameOrder>>({});
  const [conformerViewControls,setConformerViewControls]=useState<Record<string,ReactNode>>({});
  const conformerCollectionCache=useRef(new WeakMap<AdvancedTaskRecord,ConformerResultCollection[]>());
@@ -648,6 +792,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
       if(cursor)submittedPesTabResults.current.set(entry.store,{...cursor,sourceEpoch:entry.sourceEpoch});
      }
      if(submitted){
+      if(entry)retainGridTrajectoryFrame(entry,value,submitted);
       if(entry?.trajectory&&entry.legacyResult===submitted.result)submittedConformerInputs.current.set(entry.store,submitted);
      }
      if(value.scientificFrameReady&&value.frameIndex!==undefined){
@@ -682,8 +827,45 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   return id;
  },[]);
  const [inputHosts,setInputHosts]=useState<Record<string,HTMLDivElement|null>>({});
+ const [inputPreviewHost,setInputPreviewHost]=useState<HTMLDivElement|null>(null);
+ const inputPanelRef=useRef<HTMLElement|null>(null);
+ const dockedInputPreviewCount=useDockedInputPreviewCount();
+ const linkedInputCardRef=useRef<HTMLElement|null>(null);
+ useEffect(()=>{
+  const panel=inputPanelRef.current;
+  if(!panel){
+   if(linkedInputCardRef.current){delete linkedInputCardRef.current.dataset.opusLinked;linkedInputCardRef.current=null;}
+   return;
+  }
+  const onEvent=(event:Event)=>{
+   const sec=resolveInputSectionFromTarget(event.target);
+   if(!sec)return;
+   setActiveInputSection(sec);
+   const el=event.target instanceof Element?(event.target.closest<HTMLElement>('[data-input-section]')??event.target.closest<HTMLElement>('.input-task-name-row')):null;
+   if(linkedInputCardRef.current&&linkedInputCardRef.current!==el)delete linkedInputCardRef.current.dataset.opusLinked;
+   if(el){el.dataset.opusLinked='true';linkedInputCardRef.current=el;}
+  };
+  const onLeave=(event:PointerEvent)=>{
+   const nextTarget=event.relatedTarget instanceof Element?event.relatedTarget:null;
+   if(nextTarget?.closest('.opus-docked-preview'))return;
+   if(linkedInputCardRef.current){delete linkedInputCardRef.current.dataset.opusLinked;linkedInputCardRef.current=null;}
+   const activeEl=document.activeElement;
+   if(!(activeEl instanceof HTMLSelectElement&&panel.contains(activeEl)))setActiveInputSection(null);
+  };
+  panel.addEventListener('pointerover',onEvent,true);
+  panel.addEventListener('focusin',onEvent,true);
+  panel.addEventListener('click',onEvent,true);
+  panel.addEventListener('pointerleave',onLeave);
+  return ()=>{
+   panel.removeEventListener('pointerover',onEvent,true);
+   panel.removeEventListener('focusin',onEvent,true);
+   panel.removeEventListener('click',onEvent,true);
+   panel.removeEventListener('pointerleave',onLeave);
+  };
+ },[]);
  const inputHostCallbacks=useRef(new Map<string,(node:HTMLDivElement|null)=>void>());
  function inputHostRef(id:string){let callback=inputHostCallbacks.current.get(id);if(!callback){callback=node=>setInputHosts(previous=>previous[id]===node?previous:{...previous,[id]:node});inputHostCallbacks.current.set(id,callback);}return callback;}
+ const [fingerResultSurface]=useState(createOwnedSharedSurface);
  const [toolSurface]=useState(createSharedSurface),[modelToolsSurface]=useState(createOwnedSharedSurface),[toolbarSurface]=useState(createSharedSurface),[legendSurface]=useState(createSharedSurface);
  const [leftToolSurface]=useState(createOwnedSharedSurface),[leftToolPublishedOwner,setLeftToolPublishedOwner]=useState<string|null>(null);
  const leftToolOwner:SharedSurfaceOwner|null=activePageId&&(['modeling','advanced-modeling'].includes(state.module)||state.module==='advanced'&&advancedSection==='path')?{documentId:activePageId,module:state.module,route:JSON.stringify(state.module==='advanced-modeling'?advancedModelingRoute:state.module==='advanced'?advancedSection:null)}:null;
@@ -697,7 +879,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  const [,setInputHistoryRevision]=useState(0);
  const notifyInputHistoryChange=useCallback(()=>setInputHistoryRevision(value=>value+1),[]);
  const [newInputTarget,setNewInputTarget]=useState<string|null>(null);
- const [advancedInputTarget,setAdvancedInputTarget]=useState<{source:AdvancedFrameSource;previousTaskId?:string}|null>(null);
+ const [advancedInputTarget,setAdvancedInputTarget]=useState<{source:AdvancedFrameSource;previousTaskId?:string;create?:()=>string}|null>(null);
  type BorrowedBatch=BorrowedBatchInput;
  const [borrowedBatch,setBorrowedBatch]=useState<BorrowedBatch|null>(null),[cancelBatchConfirm,setCancelBatchConfirm]=useState(false);
  const borrowedBatchRef=useRef(borrowedBatch);borrowedBatchRef.current=borrowedBatch;
@@ -822,7 +1004,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   setConformerViewControls(previous=>previous[ownerId]===value?previous:{...previous,[ownerId]:value});
  };},[activeId]);
  const active=state.documents.find(entry=>entry.id===activeId);
- const pesCanvas=currentPesCanvas(pesCanvases,active);
+ const pesCanvas=pesCanvases.read(active);
  useTransientLayerScope(rootElement.current?.ownerDocument??(typeof document==='undefined'?null:document),JSON.stringify([taskWorkspace.opened?'tasks':state.module,activeId,advancedSection,activeId?activeAnalysisResults[activeId]?.result?.id:undefined]));
  const scrollPageKey=JSON.stringify([activeId,state.module,advancedSection,advancedModelingRoute]);
  useLayoutEffect(()=>{const root=rootElement.current;if(!root)return;for(const node of root.querySelectorAll<HTMLElement>('[data-page-scroll]')){const saved=pageScroll.current.get(scrollPageKey+':'+node.dataset.pageScroll);node.scrollTop=saved?.top??0;node.scrollLeft=saved?.left??0;}},[scrollPageKey,restoringDocumentViews]);
@@ -841,15 +1023,47 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  const guardedStores=useRef(new WeakSet<WorkspaceDocumentEntry['store']>());
  function protectedConformerSource(id:string,source=advancedObservationsRef.current[id]){const entry=registry.getSnapshot().documents.find(row=>row.id===id);if(entry?.conformerGroup)return entry.conformerGroup.role!=='initial';if(entry&&isConformerWorkspaceResult(entry))return true;const task=source?.ref.taskId?advancedController?.getSnapshot().tasks.find(row=>row.id===source.ref.taskId):undefined;return !!task&&(task.spec.kind==='conformer-search'||!!task.mixedSampling);}
  function currentSourceCanvas(entry:WorkspaceDocumentEntry){
-  const presented=currentPesCanvas(pesCanvasesRef.current,entry)?.canvas??pagePresentations.current.get(entry.id)?.analysisCanvas;
+  const presented=pesCanvases.read(entry)?.canvas??pagePresentations.current.get(entry.id)?.analysisCanvas;
   const trajectory=entry.trajectory&&registry.analysisAvailable(entry.id)?analysisCanvasesRef.current[entry.id]:undefined;
   return scientificSourceCanvas(activeXtbCanvasFor(entry),scientificSourceCanvas(presented,trajectory));
  }
+ function currentFingertipFrame(id:string){
+  if(registry.getSnapshot().module!=='advanced-modeling'||registry.stamp().documentId!==id||pagePresentations.current.get(id)?.advancedModelingRoute?.category!=='fingertip')return;
+  const port=viewportControllers.current.get(id)?.model;
+  const submitted=port?.fingertipSubmission?.();
+  if(!submitted||!port?.captureFingertipFrame)return;
+  return {...submitted,port,get document(){
+   const actual=port.captureFingertipFrame!();
+   if(actual.key!==submitted.key)throw Error('显示帧已经变化，请重新读取。');
+   return actual.document;
+  }};
+ }
+ function observedFingertipSource(entry:WorkspaceDocumentEntry,allowRetained=false){
+  const current=currentFingertipFrame(entry.id);
+  if(current||!allowRetained)return current;
+  const port=viewportControllers.current.get(entry.id)?.model;
+  const retained=port?.readLastPresentedFingertipFrame?.(),key=retained?.identity.requestId;
+  if(!port||!retained||!key)return;
+  const {run,frame,structure}=retained;
+  return {port,run,frame,key,get document(){
+   if(port.readLastPresentedFingertipFrame?.()?.identity.requestId!==key)throw Error('显示帧已经变化，请重新读取。');
+   const source=entry.store.getSnapshot(),request=fingertipFrameRequest(run,frame);
+   const freeze=canonicalFreezeRows(structure,request.constraints.filter(row=>row.action==='freeze'),source.coordinateObjects);
+   return {...source,draft:{...source.draft,structure},coordinateObjects:freeze.coordinateObjects,
+    electronicStateConfirmed:Number.isSafeInteger(request.charge)&&Number.isSafeInteger(request.multiplicity),
+    sharedConstraints:{canonical:true as const,frozenAtomIds:[...request.frozenAtomIds],coordinates:freeze.coordinates}};
+  }};
+ }
  function scientificFrameKey(id:string){
   const entry=registry.getSnapshot().documents.find(row=>row.id===id);
-  return JSON.stringify([scientificCanvasKey(entry?currentSourceCanvas(entry):undefined),advancedObservationsRef.current[id]?.ref??null]);
+  return currentFingertipFrame(id)?.key??JSON.stringify([scientificCanvasKey(entry?currentSourceCanvas(entry):undefined),advancedObservationsRef.current[id]?.ref??null]);
  }
- const installAnalysisGuard=(entry:WorkspaceDocumentEntry)=>{if(!guardedStores.current.has(entry.store)){entry.store.setScientificEditGuard?.(createWorkspaceScientificEditGuard(entry,{
+ const installAnalysisGuard=(entry:WorkspaceDocumentEntry)=>{
+  if(protectedFingertipDocument(entry)){
+   const model=entry.store.getSnapshot();
+   if(!model.analysisBindingId)entry.store.bindAnalysisContext?.('fingertip-observation:'+entry.id,model.id,model.revision);
+  }
+  if(!guardedStores.current.has(entry.store)){entry.store.setScientificEditGuard?.(createWorkspaceScientificEditGuard(entry,{
   currentEntry:()=>registry.getSnapshot().documents.find(row=>row.id===entry.id),
   currentTask:taskId=>advancedIntegration.current.controller?.getSnapshot().tasks.find(row=>row.id===taskId),
   confirm:(request,current)=>{
@@ -1027,9 +1241,23 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  const pathBridge=desktop?.startAdvancedPath&&desktop.commandAdvancedPath&&desktop.onAdvancedPathEvent?bindAdvancedPathDesktopBridge({startAdvancedPath:desktop.startAdvancedPath.bind(desktop),commandAdvancedPath:desktop.commandAdvancedPath.bind(desktop),onAdvancedPathEvent:desktop.onAdvancedPathEvent.bind(desktop)}):null;
  const samplingBridge=desktop?.startConformerSampling&&desktop.commandConformerSampling&&desktop.onConformerSamplingEvent?bindConformerSamplingDesktopBridge({startConformerSampling:desktop.startConformerSampling.bind(desktop),commandConformerSampling:desktop.commandConformerSampling.bind(desktop),onConformerSamplingEvent:desktop.onConformerSamplingEvent.bind(desktop),readConformerSamplingResult:desktop.readConformerSamplingResult?.bind(desktop),releaseConformerSamplingResult:desktop.releaseConformerSamplingResult?.bind(desktop)}):null;
  const aissBridge=desktop?.startAiss&&desktop.commandAiss&&desktop.onAissEvent?bindAissDesktopBridge({startAiss:desktop.startAiss.bind(desktop),commandAiss:desktop.commandAiss.bind(desktop),onAissEvent:desktop.onAissEvent.bind(desktop)}):null;
- const controller=new AdvancedController({bridge,pathBridge,samplingBridge,aissBridge,conformerBatchBridge:createDesktopConformerBatchBridge(desktop?.conformerBatchCommand&&desktop.onConformerBatchProgress?{conformerBatchCommand:desktop.conformerBatchCommand.bind(desktop),onConformerBatchProgress:desktop.onConformerBatchProgress.bind(desktop)}:null),resolveInitialSource:taskId=>captureConformerInitial(taskId),onConformerResultsReady:(task,onProgress)=>advancedIntegration.current.prepare(controller,task,onProgress),resolveResources:()=>{const value=computeSnapshotRef.current;if(!value||!value.writable||value.error)throw Error('当前计算资源尚未就绪，请确认全局资源设置。');return value;},
+ const netSinglepointBridge=desktop?.startNetSinglepoint&&desktop.stopPes&&desktop.onPesEvent?{startNetSinglepoint:desktop.startNetSinglepoint.bind(desktop),stopPes:desktop.stopPes.bind(desktop),onPesEvent:desktop.onPesEvent.bind(desktop)}:null;
+ const controller=new AdvancedController({projectNetDispersion:()=>optimizationRef.current.calculationLevel.dispersion,bridge,netSinglepointBridge,pathBridge,samplingBridge,aissBridge,conformerBatchBridge:createDesktopConformerBatchBridge(desktop?.conformerBatchCommand&&desktop.onConformerBatchProgress?{conformerBatchCommand:desktop.conformerBatchCommand.bind(desktop),onConformerBatchProgress:desktop.onConformerBatchProgress.bind(desktop)}:null),resolveInitialSource:taskId=>captureConformerInitial(taskId),onConformerResultsReady:(task,onProgress)=>advancedIntegration.current.prepare(controller,task,onProgress),resolveResources:()=>{const value=computeSnapshotRef.current;if(!value||!value.writable||value.error)throw Error('当前计算资源尚未就绪，请确认全局资源设置。');return value;},
   workerResourceBridge:desktop?.acquireWorkerResources&&desktop.cancelWorkerResources&&desktop.releaseWorkerResources?{acquireWorkerResources:desktop.acquireWorkerResources.bind(desktop),cancelWorkerResources:desktop.cancelWorkerResources.bind(desktop),releaseWorkerResources:desktop.releaseWorkerResources.bind(desktop)}:undefined,
-  currentSourceGuard:source=>{if(source.ref.taskId){if(retainedAdvancedGeometrySource(controller,source))return;throw Error('该高级结果帧的任务身份或内容不匹配。');}const entry=registry.document(source.ref.documentId);if(!advancedSourceGeometryCurrent(source))throw Error('高级任务来源结构已修改或关闭，请重新取用。');if(source.ref.sourceId&&entry.analysisBinding&&!registry.analysisAvailable(entry.id))throw Error('来源分析已失效，请重新取用有效结构帧。');},
+  currentSourceGuard:source=>{
+   if(frameAccess.assertCapturedAdvancedFrameCurrent(source)){
+    const owner=registry.document(source.ref.documentId);
+    if(owner.epoch!==source.ref.documentEpoch||closingTransactions.current.has(owner.id))throw Error('高级任务来源已关闭或更换。');
+    return;
+   }
+   if(source.ref.taskId){
+    if(retainedAdvancedGeometrySource(controller,source))return;
+    throw Error('该高级结果帧的任务身份或内容不匹配。');
+   }
+   const entry=registry.document(source.ref.documentId);
+   if(!advancedSourceGeometryCurrent(source))throw Error('高级任务来源结构已修改或关闭，请重新取用。');
+   if(source.ref.sourceId&&entry.analysisBinding&&!registry.analysisAvailable(entry.id))throw Error('来源分析已失效，请重新取用有效结构帧。');
+  },
   onElectronicResult:async(bundle,context)=>{
    const projectEpoch=projectIdentityEpoch.current;
    const guardOwner=()=>{if(advancedIntegration.current.controller!==controller||restoringProject.current||projectIdentityEpoch.current!==projectEpoch)throw Error('单点项目已更换，原生产物保留但未关联迟到结果。');};guardOwner();
@@ -1057,6 +1285,27 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  const analysisLayout=state.module==='analysis'&&(Boolean(fileCurrent)||!active?.result||Boolean(activeId&&postprocess.documents[activeId]));
  const advancedLayout=state.module==='advanced';
  const pesLayout=advancedLayout&&advancedSection==='path';
+ const gridEntry=state.documents.find(entry=>entry.id===gridTabId);
+ const gridLayout=advancedLayout&&activeId!==undefined&&activeId===gridTabId;
+ const gridEpoch=projectIdentityEpoch.current;
+ const [visitedGridEpoch,setVisitedGridEpoch]=useState<number>();
+ useEffect(()=>{if(gridLayout)setVisitedGridEpoch(gridEpoch);},[gridLayout,gridEpoch]);
+ const gridFileQueue=useGridFileQueue(projectIdentityEpoch.current,state.documents,active);
+ const gridProjection=useGridWorkspaceProjection({
+  active:gridLayout&&!ownerHidden&&!taskWorkspace.opened&&!closingPending,
+  entry:gridEntry, projectEpoch:projectIdentityEpoch.current,
+ });
+ useEffect(()=>{
+  if(restoringDocumentViews||state.module!=='advanced'||advancedSection!=='grid'||!activeId||activeId===gridTabIdentity.current)return;
+  const epoch=projectIdentityEpoch.current,view=state.activeViewId;
+  let current=true;
+  queueMicrotask(()=>{
+   if(!current||projectIdentityEpoch.current!==epoch||registry.getSnapshot().activeViewId!==view)return;
+   // Legacy saves stored a grid page under a normal model view.
+   setAdvancedSection(null);openGridSection();
+  });
+  return ()=>{current=false;};
+ },[restoringDocumentViews,state.module,state.activeViewId,advancedSection,activeId]);
  const activePesLink=active?.pesGroup;
  const activePesGroup=activePesLink?pes.controller?.getSnapshot().groups.find(group=>group.id===activePesLink.groupId):undefined;
  // A hidden PES tab still owns its prepared trajectory. Track actual Store
@@ -1072,7 +1321,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   candidateGroup:id=>tabGroups.members[id],
   controller:pes.controller,
   pesFrame:entry=>{
-   const projected=currentPesCanvas(pesCanvasesRef.current,entry);
+   const projected=pesCanvases.read(entry);
    if(projected?.readSubmittedFrame)return projected.readSubmittedFrame()??null;
    const prior=pesSubmittedFrames.current.get(entry.store);
    if(!prior)return undefined;
@@ -1132,11 +1381,11 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  }
  function xtbUsesWorkingModel(entry:WorkspaceDocumentEntry){
   return workspaceXtbUsesWorkingModelInput(entry,advancedObservationsRef.current[entry.id])&&
-   !currentPesCanvas(pesCanvasesRef.current,entry)?.observation;
+   !gridPesFrameProtected(entry);
  }
  function xtbSourceCanvas(entry:WorkspaceDocumentEntry){
   if(xtbUsesWorkingModel(entry))return;
-  const pesSource=currentPesCanvas(pesCanvasesRef.current,entry);
+  const pesSource=pesCanvases.read(entry);
   if(pesSource?.observation)return pesSource.canvas;
   return scientificSourceCanvas(entry.trajectory?analysisCanvasesRef.current[entry.id]:xtbCanvasFor(entry),
    registry.analysisAvailable(entry.id)?analysisCanvasesRef.current[entry.id]??lastScientificCanvases.current.get(entry.id):undefined);
@@ -1149,7 +1398,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  };},[activeId,advancedObservations]);
  const sharedLayout=((state.module==='modeling'||state.module==='input')&&!active?.result)||analysisLayout||advancedLayout||advancedModelingLayout;
  const advancedCanvases=useMemo<Record<string,AnalysisCanvas>>(()=>{
-  if(!advancedLayout||pesLayout)return{};
+  if(!advancedLayout||pesLayout||gridLayout)return{};
   const canvases:Record<string,AnalysisCanvas>={};
   for(const entry of state.documents){if(entry.trajectory)continue;
    if(entry.conformerGroup?.role==='initial'&&!xtbAnalysisLayout){const task=advancedController?.getSnapshot().tasks.find(row=>row.id===entry.conformerGroup!.taskId),document=entry.store.getSnapshot(),candidate=advancedLayers[entry.id],layers=candidate?.targetId===entry.id&&advancedSourceGeometryCurrent(candidate.source)?candidate:undefined;
@@ -1166,7 +1415,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    const displayDocument=layers?.previewStructure?{...staticDocument,draft:{...staticDocument.draft,structure:layers.previewStructure}}:staticDocument;
    canvases[entry.id]={document:displayDocument,staticDocument,modelEditingBlocked:Boolean(layers?.previewStructure),prepareModelEdit:()=>structuredClone(source.structure),measurementOwnerKey:JSON.stringify(source.ref),viewport:{analysisAtomCapture:!xtbAnalysisLayout&&entry.id===activeId?advancedCapture:undefined,multiframeDisplay:layers?.multiframeDisplay,samplingSphere:layers?.samplingSphere,resultHighlights:atomIds?{atomIds:[...atomIds],bondPairs:[]}:undefined,viewTransform:identityTransform()},onViewReady:()=>{},onExport:()=>{},useWorkspaceImageExport:true,exportAvailable:true,exporting:false};
   }return canvases;
- },[advancedLayout,pesLayout,xtbAnalysisLayout,activeId,advancedObservations,registry,advancedCapture,advancedLayers,advancedTaskHighlights,state.version,advancedStatusProjection]);
+ },[advancedLayout,pesLayout,gridLayout,xtbAnalysisLayout,activeId,advancedObservations,registry,advancedCapture,advancedLayers,advancedTaskHighlights,state.version,advancedStatusProjection]);
  const trajectoryCanvases=useMemo<Record<string,AnalysisCanvas>>(()=>{
   const values:Record<string,AnalysisCanvas>={};
   for(const entry of state.documents){const base=analysisCanvases[entry.id],binding=entry.trajectory;if(!base||!binding)continue;
@@ -1199,17 +1448,21 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   if(source.ref.taskId){const bindingId=snapshot.analysisBindingId??`advanced-observation:${crypto.randomUUID()}`;entry.store.bindAnalysisContext?.(bindingId,snapshot.id,snapshot.revision);advancedObservationBindings.current.set(target,{source,bindingId});installAnalysisGuard(entry);}
   advancedObservationSerial.current++;setAdvancedObservations(previous=>({...previous,[target]:source}));
  }
- useEffect(()=>{if(!advancedLayout||pesLayout||xtbAnalysisLayout||!activeId)return;const previous=advancedObservations[activeId],entry=registry.document(activeId);if(entry.trajectory||!entry.store.getSnapshot().draft.structure.atoms.length)return;if(entry.store.hasTransaction?.())return;if(previous&&(entry.conformerGroup?.role!=='initial'&&retainedAdvancedSource(advancedController?.getSnapshot()??{tasks:[],activeNative:null,queue:[],ignoredEvents:0,disposed:false},previous)||previous.ref.documentId===entry.id&&previous.ref.documentEpoch===entry.epoch&&previous.ref.revision===entry.store.getSnapshot().revision&&(entry.conformerGroup?.role!=='initial'||workspaceSourceGeometryKey(previous.structure)===workspaceSourceGeometryKey(entry.store.getSnapshot().draft.structure))))return;let alive=true;const serial=advancedObservationSerial.current;void captureCurrentAdvancedSource(false).then(source=>{if(alive&&serial===advancedObservationSerial.current)setAdvancedObservations(values=>({...values,[activeId]:source}));}).catch(cause=>{if(alive&&serial===advancedObservationSerial.current)setError(cause instanceof Error?cause.message:String(cause));});return()=>{alive=false;};},[advancedLayout,pesLayout,xtbAnalysisLayout,activeId,state.version]);
+ useEffect(()=>{if(!advancedLayout||pesLayout||xtbAnalysisLayout||gridLayout||!activeId)return;const previous=advancedObservations[activeId],entry=registry.document(activeId);if(entry.trajectory||!entry.store.getSnapshot().draft.structure.atoms.length)return;if(entry.store.hasTransaction?.())return;if(previous&&(entry.conformerGroup?.role!=='initial'&&retainedAdvancedSource(advancedController?.getSnapshot()??{tasks:[],activeNative:null,queue:[],ignoredEvents:0,disposed:false},previous)||previous.ref.documentId===entry.id&&previous.ref.documentEpoch===entry.epoch&&previous.ref.revision===entry.store.getSnapshot().revision&&(entry.conformerGroup?.role!=='initial'||workspaceSourceGeometryKey(previous.structure)===workspaceSourceGeometryKey(entry.store.getSnapshot().draft.structure))))return;let alive=true;const serial=advancedObservationSerial.current;void captureCurrentAdvancedSource(false).then(source=>{if(alive&&serial===advancedObservationSerial.current)setAdvancedObservations(values=>({...values,[activeId]:source}));}).catch(cause=>{if(alive&&serial===advancedObservationSerial.current)setError(cause instanceof Error?cause.message:String(cause));});return()=>{alive=false;};},[advancedLayout,pesLayout,xtbAnalysisLayout,activeId,state.version]);
  const inputTask=state.inputTask,inputOwnerId=inputTask?.documentId;
  const documents=[...state.documents].sort((a,b)=>{const ai=order.indexOf(a.id),bi=order.indexOf(b.id);return(ai<0?1e9:ai)-(bi<0?1e9:bi);});
- const pendingConformerInitialEdit=Boolean(pendingEdit&&documents.find(entry=>entry.id===pendingEdit.request.documentId)?.conformerGroup?.role==='initial');
+ const pendingSourceEntry=pendingEdit&&documents.find(entry=>entry.id===pendingEdit.request.documentId);
+ const pendingFingertipCopy=Boolean(pendingSourceEntry&&protectedFingertipDocument(pendingSourceEntry));
+ const pendingConformerInitialEdit=Boolean(pendingSourceEntry&&pendingSourceEntry.conformerGroup?.role==='initial');
  const availablePesGroups=new Set(documents.flatMap(entry=>entry.pesGroup?[entry.pesGroup.groupId]:[]));
  const tabGroup=(entry:WorkspaceDocumentEntry|undefined)=>{
   const group=tabGroupId(entry,tabGroups);
   return group&&(group===scientificTabGroup(entry)||Object.hasOwn(tabGroups.groups,group)||availablePesGroups.has(group))?group:undefined;
  };
- const tabEntries=new Map(documents.filter(entry=>!detached[entry.id]&&!retiredConformerReader(entry)).map(entry=>[entry.id,entry]));
- const tabMembers=new Map<string,WorkspaceDocumentEntry[]>(Object.keys(tabGroups.groups).map(id=>[id,[]]));
+ const tabEntries=new Map(documents.filter(entry=>!detached[entry.id]&&!retiredConformerReader(entry)
+  &&(entry.id!==gridTabId||state.views.some(view=>view.documentId===entry.id))).map(entry=>[entry.id,entry]));
+ const tabMembers=new Map<string,WorkspaceDocumentEntry[]>(Object.keys(tabGroups.groups).filter(id=>
+  !id.startsWith('fingertip-')||documents.some(entry=>entry.fingertipGroup?.groupId===id)).map(id=>[id,[]]));
  // Ownership survives detaching the view. The group header is still a drop
  // target while every member is docked elsewhere.
  for(const entry of documents){
@@ -1218,7 +1471,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   if(!tabMembers.has(group))tabMembers.set(group,[]);
   if(tabEntries.has(entry.id))tabMembers.get(group)!.push(entry);
  }
- const initialPosition=(entry:WorkspaceDocumentEntry)=>entry.pesGroup?.kind==='initial'?0:entry.conformerGroup?.role==='initial'?entry.conformerGroup.initialIndex??0:Infinity;
+ const initialPosition=(entry:WorkspaceDocumentEntry)=>entry.pesGroup?.kind==='initial'||entry.fingertipGroup?.role==='initial'?0:entry.conformerGroup?.role==='initial'?entry.conformerGroup.initialIndex??0:Infinity;
  for(const members of tabMembers.values())members.sort((left,right)=>initialPosition(left)===initialPosition(right)?0:initialPosition(left)-initialPosition(right));
  const tabRowIds=[...new Set([...order,...documents.map(entry=>entry.id),...tabMembers.keys()].flatMap(id=>{
   const entry=tabEntries.get(id);
@@ -1226,7 +1479,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  }))];
  const tabDocuments=tabRowIds.flatMap(id=>tabMembers.get(id)??[tabEntries.get(id)!]);
  const tabOrderItems=tabRowIds.flatMap(id=>[id,...(tabMembers.get(id)??[]).map(entry=>entry.id)]);
- const internalModels=documents.filter(entry=>(!entry.result||analysisLayout&&Boolean(postprocess.documents[entry.id])||advancedLayout&&entry.id===activeId)&&!detached[entry.id]);
+ const internalModels=documents.filter(entry=>(entry.id!==gridTabId||gridLayout)&&(!entry.result||analysisLayout&&Boolean(postprocess.documents[entry.id])||advancedLayout&&entry.id===activeId)&&!detached[entry.id]);
  const displayedDocumentId=sharedLayout?(internalModels.some(entry=>entry.id===activeId)?activeId:internalModels.some(entry=>entry.id===mainDocumentId)?mainDocumentId:internalModels[0]?.id):activeId;
  const presentationOwner=useRef(displayedDocumentId);presentationOwner.current=displayedDocumentId;
  const presentationCallbacks=useRef(new Map<string,{onToolbarSurfaceChange(surface:ReactNode):void;onLegendSurfaceChange(surface:ReactNode):void}>());
@@ -1234,15 +1487,15 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  const documentSignature=state.documents.map(entry=>entry.id).join('|');
  useEffect(()=>{
   const entries=registry.getSnapshot().documents.filter(entry=>entry.pesGroup);
-  setPesCanvases(previous=>retainPesCanvases(previous,entries));
+  pesCanvases.retain(entries);
   for(const [id,publisher] of pesCanvasPublishers.current)if(!entries.some(entry=>entry.id===id&&entry.epoch===publisher.epoch))pesCanvasPublishers.current.delete(id);
- },[registry,state.version]);
+ },[registry,state.version,pesCanvases]);
  useEffect(()=>{for(const entry of registry.getSnapshot().documents)installAnalysisGuard(entry);},[documentSignature,registry]);
  useEffect(()=>{for(const entry of registry.getSnapshot().documents)if(!entry.result)installAnalysisGuard(entry);},[registry,documentSignature]);
  const portableToolsAvailable=Boolean(desktop?.portableTools);
  const linkedControls=useLinkedWorkspace(registry,activeId,id=>{
   const entry=registry.getSnapshot().documents.find(item=>item.id===id);
-  return Boolean(entry&&!entry.result&&!reading&&!closingTransactions.current.has(id)&&!['starting','running','pausing','paused','stopping'].includes(entry.runtime.phase)&&!viewportControllers.current.get(id)?.isBusy());
+  return Boolean(entry&&id!==gridTabId&&!entry.result&&!reading&&!closingTransactions.current.has(id)&&!['starting','running','pausing','paused','stopping'].includes(entry.runtime.phase)&&!viewportControllers.current.get(id)?.isBusy());
  },()=>{setSourcePick(null);setDeckMode(value=>value==='single'?'tiled':value);changeDisplaySettings({...displaySettings,atomNumbers:true,elementNames:true});},setError);
  const selectingMembers=useRef(false);selectingMembers.current=linkedControls.selecting;
  const linkedControlsLive=useRef(linkedControls);linkedControlsLive.current=linkedControls;
@@ -1255,13 +1508,18 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  const requestPortableTools=useCallback((request:PortableToolsRequest):Promise<PortableToolsResponse>=>{
   if(!desktop?.portableTools)return Promise.reject(new Error('便携运行数据接口不可用。'));return desktop.portableTools(request);
  },[desktop]);
- const activateDocument=useCallback((id:string,fromExternal=false)=>{
+ const activateDocument=useCallback((id:string,fromExternal=false,requestedModule?:WorkspaceModule)=>{
   if(sourcePickLive.current||selectingMembers.current)return;
   const documentId=id;
-  const view=registry.getSnapshot().views.find(value=>value.documentId===documentId);
+  const snapshot=registry.getSnapshot(),view=snapshot.views.find(value=>value.documentId===documentId);
+  const departing=snapshot.views.find(value=>value.id===snapshot.activeViewId);
   if(!view)return;flushSync(()=>{
    advancedPorts.current.postprocess.selectFile(null);
-   registry.activate(view.id);
+   const gridId=gridTabIdentity.current;
+   if(documentId===gridId&&departing?.documentId!==gridId)gridReturnDocument.current=departing?.documentId;
+   const entry=registry.document(documentId);
+   registry.activate(view.id,documentId===gridId?'advanced':requestedModule??(protectedFingertipDocument(entry)
+    ?'advanced-modeling':departing?.documentId===gridId?view.module:undefined));
    if(!detachedPlacement.current[documentId])setMainDocumentId(documentId);
   });
  },[registry]);
@@ -1275,23 +1533,13 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   pes.controller?.setActiveNode(groupId,node.id);
   activateDocument(entry.id);registry.setModule('advanced');
  }
- async function openSavedPesRun(item:PesRecoveryItem,guard:()=>void){
-  await pes.ensure();
-  guard();
-  const controller=pes.getController();
-  if(!controller||!desktop?.claimPesRecovery||!desktop.closePesRecovery)throw Error('当前工作台无法读取势能面恢复结果。');
-  const claim=await desktop.claimPesRecovery(item.id);
-  let committed=false;
-  try{
-   guard();
-   const {groupId,nodeId}=await controller.recoverCompletedRun(claim,guard);
-   committed=true;
-   guard();
-   const node=controller.getSnapshot().groups.find(group=>group.id===groupId)?.nodes.find(value=>value.id===nodeId);
-   if(node)activatePesNode(groupId,node);
-  }finally{if(!committed)await desktop.closePesRecovery(item.id);}
- }
- async function changeAdvancedSection(section:AdvancedSection|null){
+ async function changeAdvancedSection(section:AdvancedSection|null):Promise<void>{
+  if(section==='grid'){openGridSection();return;}
+  if(gridTabIsActive()){
+   activateDocument(regularWorkspaceDocument(),false,section===null?undefined:'advanced');
+   if(section===null||gridTabIsActive())return;
+   return workspaceNavigation.current.changeAdvancedSection(section);
+  }
   if(section!=='path'){
    advancedSectionRef.current=section;setAdvancedSection(section);setAdvancedCapture(undefined);setError('');return;
   }
@@ -1309,9 +1557,9 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    if(entry.pesGroup&&!handoff?.frame){advancedSectionRef.current='path';setAdvancedSection('path');controller.setActiveNode(entry.pesGroup.groupId,entry.pesGroup.nodeId);setError('');return;}
    if(!handoff?.frame&&(entry.store.hasTransaction?.()||['starting','running','pausing','paused','stopping'].includes(entry.runtime.phase)))throw Error('请先结束当前结构运行或几何预览。');
    const model=entry.store.getSnapshot();
-   const derived=Boolean(entry.result||entry.legacyResult||entry.trajectory||entry.conformerGroup||protectedConformerSource(entry.id)||
+   const derived=Boolean(entry.result||entry.legacyResult||entry.trajectory||entry.conformerGroup||protectedConformerSource(entry.id)||protectedFingertipDocument(entry)||
      registry.analysisAvailable(entry.id)&&(entry.analysisBinding||advancedPorts.current.postprocess.documents[entry.id])||advancedObservationsRef.current[entry.id]?.ref.taskId);
-   const displayed=derived&&!handoff?.frame?await readCurrentWorkspaceSource(true,true):undefined;
+   const displayed=derived&&!handoff?.frame?await readCurrentWorkspaceSource(true,true,protectedFingertipDocument(entry)):undefined;
    registry.assertCurrent(stamp);
    if(projectEpoch!==projectIdentityEpoch.current||registry.getSnapshot().module!=='advanced')throw Error('当前势能面入口已切换。');
    const geometry:PesGeometry=handoff?.frame??(displayed?{documentId:entry.id,revision:displayed.ref.revision,structure:scientificFrameForCanvasModel(displayed.structure,currentSourceCanvas(entry)),originFrame:displayed.ref,label:entry.label}
@@ -1330,7 +1578,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   const stamp=registry.stamp(),entry=registry.assertCurrent(stamp),link=entry.pesGroup,controller=pes.controller;
   const module=registry.getSnapshot().module;
   const inContext=module==='advanced'&&advancedSectionRef.current==='path'||allowModeling&&
-   Boolean(currentPesCanvas(pesCanvasesRef.current,entry))&&module!=='plot'&&!(module==='analysis'&&advancedPorts.current.postprocess.fileOwnerId);
+   Boolean(pesCanvases.read(entry))&&module!=='plot'&&!(module==='analysis'&&advancedPorts.current.postprocess.fileOwnerId);
   if(!link||!controller||!inContext||taskWorkspace.isOpen())throw Error('当前势能面文档已切换，请重新操作。');
   const group=controller.getSnapshot().groups.find(row=>row.id===link.groupId);
   if(!group)throw Error('当前势能面组尚未恢复。');
@@ -1403,7 +1651,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  function changePesConstraints(constraints:SharedModelConstraints){
   const {entry,group,link}=currentPesTarget();
   if(pesRunActive(group,link.nodeId)&&!protectedPesDocument(entry))throw Error('请先停止当前优化并等待结束，再修改此页的冻结定义。');
-  const observed=protectedPesDocument(entry)||Boolean(pesCanvas?.documentId===entry.id&&pesCanvas.observation);
+  const observed=protectedPesDocument(entry)||Boolean(pesCanvases.read(entry)?.observation);
   const owner=observed?registry.getSnapshot().documents.find(row=>row.pesGroup?.groupId===group.id&&row.pesGroup.nodeId===group.initialNodeId&&!protectedPesDocument(row)):entry;
   if(!owner)return;
   if(pesRunActive(group,owner.pesGroup!.nodeId))throw Error('请先停止初始页的优化并等待结束，再修改冻结定义。');
@@ -1671,7 +1919,15 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
     active={activeHere} displaySettings={displaySettings} onDisplaySettingsChange={changeDisplaySettings} onExtract={extractFrame} onPrepareIrc={entry.legacyResult.engine==='gaussian'||entry.legacyResult.engine==='orca'?structure=>prepareIrc(structure,entry.legacyResult!.engine as 'gaussian'|'orca'):undefined} onExport={exportWorkspaceResult} onError={setError}/></div>;
  }
  function inputSourceFor(entry:WorkspaceDocumentEntry){
-  if(!entry.trajectory&&!protectedPesDocument(entry)&&!currentPesCanvas(pesCanvasesRef.current,entry)?.observation)
+  if(protectedFingertipDocument(entry)){
+   const finger=observedFingertipSource(entry,true);
+   if(!finger)return;
+   const document=finger.document,structure=document.draft.structure;
+   if(!structure.atoms.length||!Number.isSafeInteger(structure.charge)||!Number.isSafeInteger(structure.multiplicity)||structure.multiplicity!<1)return;
+   return {documentId:entry.id,documentEpoch:entry.epoch,sourceEpoch:entry.sourceEpoch,revision:document.revision,structure,
+    charge:structure.charge!,multiplicity:structure.multiplicity!,label:`${entry.label} · 帧 ${finger.frame.index+1}`,confirmed:true,geometryUnits:'angstrom' as const};
+  }
+  if(!entry.trajectory&&!protectedPesDocument(entry)&&!pesCanvases.read(entry)?.observation)
    return entry.result?undefined:registry.source(entry.id);
   const retained=submittedConformerInputs.current.get(entry.store);
   const sameFrame=retained&&entry.trajectory?.frameIds[retained.index]===entry.trajectory?.currentFrameId&&
@@ -1710,14 +1966,40 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  }
  function requestNewInputTask(){
   const snapshot=registry.getSnapshot(),id=snapshot.views.find(view=>view.id===snapshot.activeViewId)?.documentId;
-  if(!id||registry.document(id).result||protectedPesDocument(registry.document(id))){setError('请先激活一个可编辑模型。');return;}
+  if(!id||registry.document(id).result||protectedPesDocument(registry.document(id))||protectedFingertipDocument(registry.document(id))){setError('请先激活一个可编辑模型。');return;}
   const previous=registry.document(id);
   if(previous&&(previous.inputDirty.gaussian||previous.inputDirty.orca))setNewInputTarget(id);else startNewInputTask(id);
  }
- async function navigateModule(module:WorkspaceModule){
+ async function navigateModule(module:WorkspaceModule,returnedFromGrid=false):Promise<void>{
   taskWorkspace.leave();
+  if(module!=='advanced'&&gridTabIsActive()){
+   activateDocument(regularWorkspaceDocument());
+   if(gridTabIsActive())return;
+   return workspaceNavigation.current.navigateModule(module,true);
+  }
   if(module!=='advanced'||registry.getSnapshot().module!=='advanced')pesModuleSource.current=undefined;
   if(module==='input'&&borrowedBatchRef.current){activateDocument(borrowedBatchRef.current.documentId);registry.setModule('input');return;}
+  if((module==='input'||module==='modeling')&&active&&protectedFingertipDocument(active)){
+   if(sourceCopyBusy.current)return;
+   sourceCopyBusy.current=true;
+   try{
+    const stamp=registry.stamp(),entry=registry.assertCurrent(stamp);
+    const frame=observedFingertipSource(entry,returnedFromGrid);
+    if(!frame)throw Error('请先显示所需的完整指尖轨迹帧。');
+    frame.port.fingertipPlayback?.({action:'pause'});
+    const create=()=>{
+     const owner=registry.assertCurrent(stamp);
+     if(observedFingertipSource(owner,returnedFromGrid)?.key!==frame.key)throw Error('当前显示帧已变化，请重新创建快照。');
+     return fingertipSnapshotDocument(owner,{run:frame.run,frame:frame.frame,structure:frame.document.draft.structure}).id;
+    };
+    if(module==='input')prepareAdvancedInput(await readCurrentWorkspaceSource(true,false,returnedFromGrid),false,create);
+    else if(await confirmConformerCopy(stamp,'fingertip-frame')){
+     create();registry.setModule('modeling');
+    }
+   }catch(cause){setError(cause instanceof Error?cause.message:String(cause));}
+   finally{sourceCopyBusy.current=false;}
+   return;
+  }
   if(module==='input'&&activeId&&(active?.trajectory||active&&protectedPesDocument(active)||state.module==='advanced'&&advancedObservationsRef.current[activeId]?.ref.taskId)){
    void captureCurrentAdvancedSource().then(source=>prepareAdvancedInput(source)).catch(cause=>setError(cause instanceof Error?cause.message:String(cause)));return;
   }
@@ -1754,12 +2036,15 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    registry.setModule(module);setError('');
   }catch(cause){setError(cause instanceof Error?cause.message:String(cause));}
  }
- async function readCurrentWorkspaceSource(preferObserved=true,editingContext=false):Promise<ElectronicStateSourceContext>{
+ async function readCurrentWorkspaceSource(preferObserved=true,editingContext=false,allowRetainedFingertip=false):Promise<ElectronicStateSourceContext>{
   const stamp=registry.stamp(),entry=registry.assertCurrent(stamp),snapshot=entry.store.getSnapshot();
   const xtbCurrent=editingContext&&xtbAnalysisLayout;
   const canvas=xtbCurrent?xtbSourceCanvas(entry):preferObserved||protectedPesDocument(entry)?currentSourceCanvas(entry):undefined;
-  const submitted=canvas?.readSubmittedScientificFrame?.();
-  const currentFrameKey=()=>xtbCurrent?xtbScientificFrameKey(entry.id):scientificFrameKey(entry.id);
+  const retainedPesFrame=xtbCurrent&&gridPesFrameProtected(entry)?gridTrajectoryFrame(entry,canvas):undefined;
+  const submitted=canvas?.readSubmittedScientificFrame?.()??retainedPesFrame?.submitted;
+  const retainFinger=allowRetainedFingertip||xtbCurrent&&protectedFingertipDocument(entry);
+  const finger=preferObserved?observedFingertipSource(entry,retainFinger):undefined;
+  const currentFrameKey=()=>finger?observedFingertipSource(entry,retainFinger)?.key:xtbCurrent?xtbScientificFrameKey(entry.id):scientificFrameKey(entry.id);
   const frameKey=currentFrameKey(),sourceEpoch=entry.sourceEpoch;
   const guard=()=>{
    registry.assertCurrent(stamp);
@@ -1772,6 +2057,15 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    capturedSourceGeometry.current.set(key,workspaceSourceGeometryKey(snapshot.draft.structure));
    return source;
   }
+  if(finger){
+   const document=finger.document;
+   const capture=editingContext?captureWorkspaceElectronicSourceContext:captureWorkspaceAdvancedSource;
+   const source=await capture({document,documentEpoch:entry.epoch,label:entry.label,guard});
+   const frameRef=fingertipFrameRef(finger.run,finger.frame);
+   return remember({...source,ref:{...source.ref,sourceId:finger.run.id,runId:finger.run.id,taskId:finger.run.taskId,collectionId:finger.run.id,
+    sourceRevision:fingertipFrameRequest(finger.run,finger.frame).sourceKey,sourceFrameIndex:finger.frame.index,frameId:frameRef.frameId,stageId:frameRef.segmentId}});
+  }
+  if(preferObserved&&protectedFingertipDocument(entry))throw Error('请先显示所需的完整指尖轨迹帧。');
   if(canvas?.readSubmittedScientificFrame&&!submitted)throw Error('请先显示所需的完整科学帧。');
   if(submitted&&entry.trajectory&&entry.legacyResult===submitted.result&&registry.analysisAvailable(entry.id)){
    const trajectory=entry.trajectory;
@@ -1792,23 +2086,30 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   const frameIndex=submitted?.index??(result&&canvas?.result===result?canvas.frameIndex:
    result&&latestFrame?.resultId===result.id?latestFrame.frameIndex:result?.frames.length===1?0:undefined);
   if(result&&canvas?.scientificFrameReady===false&&!submitted)throw Error('请先显示所需的完整科学帧。');
-  if(protectedPesDocument(entry)&&!canvas)throw Error('请先显示势能面来源的完整科学结构。');
+  if(protectedPesDocument(entry)&&!canvas&&!submitted)throw Error('请先显示势能面来源的完整科学结构。');
   if(!submitted&&(['starting','running','pausing','paused','stopping'].includes(entry.runtime.phase)||entry.store.hasTransaction?.()))
    throw Error('请先结束当前结构运行或几何预览，再取用完整帧。');
   const displayDocument=!result?canvas?.scientificDocument??canvas?.staticDocument:undefined;
+  const archived=retainedPesFrame&&gridSubmittedTrajectories.current.get(entry.store);
+  const constraints=canvas?.pesConstraints??(archived&&archived.submitted===submitted?archived.constraints:undefined);
   const document={...snapshot,
-   ...(canvas?.pesConstraints?{sharedConstraints:canvas.pesConstraints}:{}),
+   ...(constraints?{sharedConstraints:constraints}:{}),
    ...(displayDocument?{draft:{...snapshot.draft,structure:displayDocument.draft.structure}}:{})};
   const capture=editingContext?captureWorkspaceElectronicSourceContext:captureWorkspaceAdvancedSource;
   const source=await capture({document,documentEpoch:entry.epoch,label:entry.label,result,frameIndex,submitted,guard});
-  return remember(source);
+  return remember(submitted&&source.ref.frameId===submitted.frameId&&!source.ref.stageId
+   ?{...source,ref:{...source.ref,stageId:submitted.stageId}}:source);
  }
  function captureCurrentAdvancedSource(preferObserved=true):Promise<AdvancedFrameSource>{return readCurrentWorkspaceSource(preferObserved,false);}
  function sameElectronicContext(a:ElectronicStateSourceContext,b:ElectronicStateSourceContext){return electronicDraftSourceKey(a)===electronicDraftSourceKey(b)&&JSON.stringify(a.structure)===JSON.stringify(b.structure)&&JSON.stringify(a.stamp)===JSON.stringify(b.stamp);}
  function xtbScientificFrameKey(targetId:string){
   const entry=registry.document(targetId);
   if(xtbUsesWorkingModel(entry))return JSON.stringify(['working-model-input',targetId]);
-  return entry.trajectory?scientificFrameKey(targetId):JSON.stringify([scientificCanvasKey(xtbSourceCanvas(entry)),advancedObservationsRef.current[targetId]?.ref??null]);
+  if(protectedFingertipDocument(entry))return JSON.stringify(['fingertip',observedFingertipSource(entry,true)?.key]);
+  const canvas=xtbSourceCanvas(entry);
+  const frame=gridPesFrameProtected(entry)?gridTrajectoryFrame(entry,canvas)?.submitted:undefined;
+  if(frame)return JSON.stringify([frame.result.id,frame.publicationRevision,frame.stageId,frame.frameId,frame.index]);
+  return entry.trajectory?scientificFrameKey(targetId):JSON.stringify([scientificCanvasKey(canvas),advancedObservationsRef.current[targetId]?.ref??null]);
  }
  function currentXtbScientificFrameIdentity(targetId:string){
   const entry=registry.document(targetId),document=entry.store.getSnapshot();
@@ -1824,7 +2125,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   const source=await readCurrentWorkspaceSource(true,true);if(projectIdentityEpoch.current!==xtbRenderedProjectEpoch)throw Error('项目来源已变化，未发布旧帧。');registry.assertCurrent(owner);assertXtbTargetCurrent(owner.documentId);
   rememberXtbContext(source,owner);setXtbElectronicContexts(previous=>({...previous,[owner.documentId]:source}));return source;
  }
- async function confirmConformerCopy(stamp:WorkspaceActivationStamp,purpose?:'file-import'|'xtb-electronic-state'){
+ async function confirmConformerCopy(stamp:WorkspaceActivationStamp,purpose?:'file-import'|'xtb-electronic-state'|'fingertip-frame'){
   const copy=detachedPlacement.current[stamp.documentId]&&hostBridge?.confirmWorkspaceScientificEdit
    ?(await hostBridge.confirmWorkspaceScientificEdit({...authFor(stamp.documentId),expectedRevision:stamp.revision,copyOnly:true,...(purpose==='file-import'?{purpose}:{})})).decision==='copy'
    :await new Promise<boolean>(resolve=>setPendingSourceCopy({resolve,purpose}));setPendingSourceCopy(null);return copy;
@@ -1847,9 +2148,10 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  }
  const electronicOwnerStamp=registry.stamp(),xtbRenderedOwner=electronicOwnerStamp.documentId===activeId?electronicOwnerStamp:null,xtbRenderedProjectEpoch=projectIdentityEpoch.current;
  const activeXtbCanvas=active&&xtbAnalysisLayout?xtbSourceCanvas(active):undefined;
- const xtbVisibleScientificFrameReady=!active||xtbUsesWorkingModel(active)||
-  (activeXtbCanvas?Boolean(scientificCanvasStructure(activeXtbCanvas,true)):
-   !active.trajectory&&!active.result&&!protectedPesDocument(active));
+ const xtbVisibleScientificFrameReady=!active||xtbUsesWorkingModel(active)||(protectedFingertipDocument(active)
+  ?Boolean(observedFingertipSource(active,true)):gridPesFrameProtected(active)
+   ?Boolean(gridTrajectoryFrame(active,activeXtbCanvas)||!activeXtbCanvas?.result&&scientificCanvasStructure(activeXtbCanvas,true))
+   :activeXtbCanvas?Boolean(scientificCanvasStructure(activeXtbCanvas,true)):!active.trajectory&&!active.result);
  const xtbVisibleScientificIdentity=activeId&&xtbAnalysisLayout?currentXtbScientificFrameIdentity(activeId):undefined;
  const xtbLiveElectronicContext=useMemo<ElectronicStateSourceContext|undefined>(()=>{
   if(!active||!xtbAnalysisLayout)return;
@@ -1873,11 +2175,15 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    if(xtbScientificFrameKey(parent.id)!==lease.frameKey)throw Error('当前显示帧已变化，请重新取用电子态。');
    if(lease.historical){const task=advancedController?.getSnapshot().tasks.find(task=>task.id===lease.historical!.taskId),run=task?.runs.find(run=>run.id===lease.historical!.runId);
     if(!task||task.spec.kind!=='singlepoint'||!run||!sameElectronicContext(task.spec.source,context))throw Error('历史单点来源已关闭或更换。');
+   }else if(protectedFingertipDocument(parent)){
+    const observed=observedFingertipSource(parent,true),frame=observed&&fingertipFrameRef(observed.run,observed.frame);
+    if(!frame||context.ref.runId!==frame.runId||context.ref.stageId!==frame.segmentId||context.ref.frameId!==frame.frameId)
+     throw Error('指尖运行、计算段或显示帧已变化，请重新取用电子态。');
    }else if(context.ref.taskId){if(!advancedController||!retainedAdvancedSource(advancedController.getSnapshot(),context))throw Error('结果帧的任务来源已变化。');}
    else if(!context.ref.sourceId&&JSON.stringify(parent.store.getSnapshot().draft.structure)!==JSON.stringify(context.structure))throw Error('当前结构或电子态已变化，请重新取用。');
   };
   const snapshot=parent.store.getSnapshot(),copyRequired=!!lease.historical||!!context.ref.taskId||!!context.ref.sourceId||!!parent.result||!!parent.legacyResult||!!parent.analysisBinding||!!parent.trajectory||!!parent.conformerGroup||protectedPesDocument(parent)||
-   Boolean(currentPesCanvas(pesCanvasesRef.current,parent)?.observation)||!!snapshot.analysisBindingId;
+   Boolean(pesCanvases.read(parent)?.observation)||!!snapshot.analysisBindingId;
   if(sourceCopyBusy.current)throw Error('请先完成当前来源选择。');sourceCopyBusy.current=true;
   try{
    const pose=currentViewPose(parent.id),module=registry.getSnapshot().module;
@@ -2010,9 +2316,11 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    ownerAdapters.current.set(entry.id,adapter);refreshOwnerAdapters(value=>value+1);void adapter.ready.catch(()=>{});return adapter;
  }
  useEffect(()=>{
-  if(!hostBridge)return;
+  // Reopening may retain every document ID while replacing all of its native
+  // owners. Register the restored owners after the old ones have retired.
+  if(!hostBridge||restoringDocumentViews)return;
   for(const value of registry.getSnapshot().documents)ensureOwnerAdapter(registry.document(value.id));
- },[registry,documentSignature,hostBridge,activateDocument]);
+ },[registry,documentSignature,hostBridge,activateDocument,restoringDocumentViews]);
  function authFor(id:string){const membership=ownerAdapters.current.get(id)?.getState().membership;if(!membership)throw new Error('文档尚未连接，请稍后重试。');return {documentId:id,membershipNonce:membership.membershipNonce};}
  async function resolveScientificEdit(choice:'current'|'copy'|'cancel'){
   const intent=pendingEditRef.current;if(!intent||editChoiceInFlight.current)return;
@@ -2024,11 +2332,20 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    registry.assertCurrent(intent.stamp);
    if(!intent.request.resultSource&&scientificFrameKey(entry.id)!==intent.frameKey)throw Error('当前观察帧已切换，未执行旧的编辑。');
    if(!entry.store.getPendingScientificEdit?.())throw Error('本次编辑尚未形成有效操作，请重新操作。');
-   if(choice==='current'){if(protectedConformerSource(entry.id))throw Error('构象来源只允许在新标签页继续；原始帧未修改。');entry.store.resolvePendingScientificEdit?.('current');}
+   if(choice==='current'){if(protectedConformerSource(entry.id)||protectedFingertipDocument(entry))throw Error('轨迹只允许在新标签页继续编辑。');entry.store.resolvePendingScientificEdit?.('current');}
    else{
-    const pose=currentViewPose(entry.id);
-    flushSync(()=>{child=registry.copyForModeling(intent.stamp,{acceptPendingEdit:true});inheritedViews.current.set(child.id,pose);});
-    activateDocument(child!.id);registry.setModule('modeling');opened=true;
+    if(protectedFingertipDocument(entry)){
+     const source=currentFingertipFrame(entry.id);
+     if(!source)throw Error('当前指尖帧尚未就绪，请先暂停并定位所需帧。');
+     const geometry=entry.store.getPendingScientificEditBase?.()??source.document.draft.structure;
+     flushSync(()=>{child=fingertipSnapshotDocument(entry,{run:source.run,frame:source.frame,structure:geometry},
+      target=>{entry.store.resolvePendingScientificEdit?.('copy',target);});});
+    }else{
+     const pose=currentViewPose(entry.id);
+     flushSync(()=>{child=registry.copyForModeling(intent.stamp,{acceptPendingEdit:true});inheritedViews.current.set(child.id,pose);});
+     activateDocument(child!.id);registry.setModule('modeling');
+    }
+    opened=true;
     const adapter=ensureOwnerAdapter(child!);if(adapter){await adapter.ready;await adapter.flush();}
    }
    setError('');
@@ -2050,7 +2367,8 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  useEffect(()=>{
   if(!pendingEdit||pendingEdit.request.documentId!==activeId||!detachedPlacement.current[pendingEdit.request.documentId]||!hostBridge?.confirmWorkspaceScientificEdit||nativeEditPrompt.current===pendingEdit)return;
   nativeEditPrompt.current=pendingEdit;
-  void hostBridge.confirmWorkspaceScientificEdit({...authFor(pendingEdit.request.documentId),expectedRevision:pendingEdit.request.revision,copyOnly:protectedConformerSource(pendingEdit.request.documentId),...(pendingEditError?{problem:pendingEditError.slice(0,2048)}:{})})
+  void hostBridge.confirmWorkspaceScientificEdit({...authFor(pendingEdit.request.documentId),expectedRevision:pendingEdit.request.revision,
+   copyOnly:protectedConformerSource(pendingEdit.request.documentId)||protectedFingertipDocument(registry.document(pendingEdit.request.documentId)),...(pendingEditError?{problem:pendingEditError.slice(0,2048)}:{})})
    .then(answer=>{if(pendingEditRef.current===pendingEdit)void resolveScientificEdit(answer.decision);})
    .catch(cause=>{setError(cause instanceof Error?cause.message:String(cause));if(pendingEditRef.current===pendingEdit)void resolveScientificEdit('cancel');});
  },[pendingEdit,hostBridge,activeId,pendingEditError]);
@@ -2064,6 +2382,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  }
  function retireDocumentPresentation(entry:WorkspaceDocumentEntry){
   const id=entry.id;
+  fingertipProjectDocuments.current.delete(id);
   retireConformerPreparation(entry);
   if(linkedControls.linked?.documentIds.includes(id))linkedControls.clear();
   setAdvancedObservations(previous=>{const next={...previous};delete next[id];return next;});lastScientificCanvases.current.delete(id);trajectoryFrames.current.delete(id);
@@ -2110,6 +2429,12 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   for(const owner of impact.dataOwners)if(owner.kind==='postprocess'&&pp.describeClose(owner.documentId).revision!==owner.revision)throw Error('待丢弃分析来源已变化，请重新确认。');
   for(const owner of impact.dataOwners)if(owner.kind==='analysis-runtime'&&describeAnalysisDocumentClose(owner.documentId,[...discardSourceIds(owner.documentId)]).revision!==owner.revision)throw Error('关联分析owner已变化，请重新确认。');
   for(const owner of impact.dataOwners)if(owner.kind==='analysis-project'&&describeAnalysisProjectDocument(owner.documentId,[...discardSourceIds(owner.documentId)]).revision!==owner.revision)throw Error('关联分析内容已变化，请重新确认。');
+  const fingertipStates=fingertips.states();
+  for(const owner of impact.dataOwners)if(owner.kind==='fingertip'&&owner.revision!==undefined&&
+   fingertipDiscardRevision(owner.documentId,fingertipStates.get(owner.documentId))!==owner.revision)throw Error('指尖建模设置已变化，请重新确认。');
+ }
+ function fingertipDiscardRevision(id:string,state:FingertipState|undefined){
+  return state?String(state.revision):fingertipProjectDocuments.current.has(id)?'saved':'empty';
  }
  async function buildDiscardImpact(id:string,wholeTask=false){
   const entry=registry.document(id),epoch=entry.epoch;
@@ -2119,7 +2444,15 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   const conformerPlan=task?advancedController!.planDiscardConformer(wholeTask?{taskId:task.id}:conformerDiscardSelection(entry)):undefined;
   const pp=advancedPorts.current.postprocess;
   const dataOwners=registry.getSnapshot().documents.flatMap(document=>{const sourceIds=[...discardSourceIds(document.id)],summary=pp.describeClose(document.id),analysis=describeAnalysisDocumentClose(document.id,sourceIds),saved=describeAnalysisProjectDocument(document.id,sourceIds);return[{documentId:document.id,label:`${document.label}的分析来源与结果`,kind:'postprocess',revision:summary.revision,hasData:summary.hasData},{documentId:document.id,label:`${document.label}的分析内容`,kind:'analysis-runtime',revision:analysis.revision,hasData:analysis.hasData},{documentId:document.id,label:`${document.label}的已保存分析内容`,kind:'analysis-project',revision:saved.revision,hasData:saved.hasData}];});
-  const additionalDocumentIds=wholeTask?registry.getSnapshot().documents.filter(document=>entry.pesGroup?document.pesGroup?.groupId===entry.pesGroup.groupId:taskId&&(document.conformerGroup?.taskId===taskId||document.trajectory?.identity.taskId===taskId)).map(document=>document.id):[];
+  const fingertipStates=fingertips.states();
+  for(const document of registry.getSnapshot().documents){
+   const state=fingertipStates.get(document.id);
+   const hasData=fingertipProjectDocuments.current.has(document.id)||Boolean(state&&(state.revision||state.cards.length||state.runs.length))||fingertips.hasLive(document.id);
+   dataOwners.push({documentId:document.id,label:`${document.label}的指尖建模设置与结果`,kind:'fingertip',revision:fingertipDiscardRevision(document.id,state),hasData});
+  }
+  const additionalDocumentIds=wholeTask?registry.getSnapshot().documents.filter(document=>entry.fingertipGroup
+   ?document.fingertipGroup?.groupId===entry.fingertipGroup.groupId:entry.pesGroup?document.pesGroup?.groupId===entry.pesGroup.groupId
+   :taskId&&(document.conformerGroup?.taskId===taskId||document.trajectory?.identity.taskId===taskId)).map(document=>document.id):[];
   const impact=planWorkspaceDiscard(registry,id,{conformerPlan,dataOwners,additionalDocumentIds});
   assertDiscardOwners(impact);return impact;
  }
@@ -2135,6 +2468,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  }
  async function executeDiscard(impact:WorkspaceDiscardImpact):Promise<TabCloseReceipt>{
   if(impact.documents.some(row=>closingTransactions.current.has(row.id)))return {status:'blocked',removed:[],error:'工作区已经在关闭指定模型。'};
+  const projectEpoch=projectIdentityEpoch.current;
   for(const row of impact.documents)closingTransactions.current.add(row.id);
   setClosingPendingIds(previous=>[...new Set([...previous,...impact.registryPlan.documentIds])]);
   let execution:WorkspaceDiscardExecution|undefined;const runtimeCloses:Awaited<ReturnType<typeof prepareDocumentRuntimeClose>>[]=[];
@@ -2147,6 +2481,8 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
      const entries=value.documents.map(row=>registry.document(row.id));
      await Promise.all(entries.map(entry=>ownerAdapters.current.get(entry.id)?.flush()));
      assertDiscardOwners(value);
+     await Promise.all(entries.map(entry=>fingertips.stop(entry.id)));
+     assertDiscardOwners(value);
      for(const entry of entries)runtimeCloses.push(await prepareDocumentRuntimeClose(entry.id));
      // Native authorizations belong to the still-live adapters. Capture them
      // now; release must never query a registry entry removed by commit.
@@ -2154,7 +2490,8 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
      const pp=advancedPorts.current.postprocess;
      const retainedSources=[...new Set(registry.getSnapshot().documents.filter(entry=>!value.registryPlan.documentIds.includes(entry.id)).flatMap(entry=>[...discardSourceIds(entry.id)]))];
      const analysis=prepareAnalysisDocumentClose(entries.map(entry=>entry.id),[...new Set(native.flatMap(row=>row.sourceIds))],retainedSources),sources=entries.map(entry=>pp.prepareClose(entry.id));
-     return [{ownerId:'document-runtime-owners',commit(){},release:async()=>{for(const prepared of runtimeCloses)prepared.commit();}},{ownerId:'workspace-analysis-and-sources',
+     return [{ownerId:'document-runtime-owners',commit(){},release:async()=>{for(const prepared of runtimeCloses)prepared.commit();}},
+     {ownerId:'fingertip',commit(){},release:async()=>{for(const entry of entries)await fingertips.close(entry.id);}},{ownerId:'workspace-analysis-and-sources',
       assertCurrent:()=>{analysis.assertCurrent?.();for(const source of sources)source.assertCurrent?.();},
       commit:()=>{analysis.commit();for(const source of sources)source.commit();},
       release:async()=>{await analysis.release();const settled=await Promise.allSettled(sources.map(source=>source.release())),failures=settled.filter((row):row is PromiseRejectedResult=>row.status==='rejected');if(failures.length)throw new AggregateError(failures.map(row=>row.reason),'部分分析来源仍待释放。');},
@@ -2167,7 +2504,21 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
       },
       release:async()=>{
        const liveSources=[...new Set(registry.getSnapshot().documents.flatMap(entry=>[...discardSourceIds(entry.id)]))];
-       for(const row of native){if(!row.done){if(row.auth&&hostBridge){if(row.requestId&&hostBridge.replyWorkspaceDocumentClose)await hostBridge.replyWorkspaceDocumentClose({...row.auth,requestId:row.requestId,status:'closed'});else await hostBridge.closeWorkspaceDocument(row.auth);}row.done=true;}if(!row.importDone){await forgetImportedModelSources(row.id);forgetAnalysisProjectDocument(row.id,row.sourceIds,liveSources);row.importDone=true;}}
+       for(const row of native){
+        if(!row.done){
+         if(row.auth&&hostBridge){
+          if(row.requestId&&hostBridge.replyWorkspaceDocumentClose)await hostBridge.replyWorkspaceDocumentClose({...row.auth,requestId:row.requestId,status:'closed'});
+          else await hostBridge.closeWorkspaceDocument(row.auth);
+         }
+         row.done=true;
+        }
+        if(!row.importDone){
+         await forgetImportedModelSources(row.id);
+         forgetAnalysisProjectDocument(row.id,row.sourceIds,liveSources);
+         if(projectIdentityEpoch.current===projectEpoch)await forgetSurfaceMaterialSelectionsForDocument(row.id);
+         row.importDone=true;
+        }
+       }
       },
      }];
     },
@@ -2223,6 +2574,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   const entry=registry.document(id);
   if(documentRuntimeOwners.current.get(id)?.owner.isBusy()||viewportControllers.current.get(id)?.isBusy()||inputControllers.current.get(id)?.isBusy())throw new Error('文档仍有运行中的计算或文件任务，请先停止并取得结束回执。');
   if(['starting','running','pausing','paused','stopping'].includes(entry.runtime.phase))throw new Error('文档仍在运行或暂停，请先停止并取得结束回执。');
+  if(!discard&&fingertips.hasLive(id))throw Error('指尖建模仍在运行，请先停止或确认丢弃。');
   if(!discard&&(entry.store.getSnapshot().draft.dirty||entry.inputDirty.gaussian||entry.inputDirty.orca))throw new Error('模型或输入草稿有未保存修改。');
  }
  async function cancelClose(id:string){
@@ -2235,17 +2587,22 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  }
  async function close(id:string,discard=false,commitClose?:()=>Promise<void>){
   if(closingTransactions.current.has(id))return;closingTransactions.current.add(id);setClosingPendingIds(previous=>[...previous,id]);registry.invalidateActivation();
+  const projectEpoch=projectIdentityEpoch.current;
   let closingOwner:Pick<WorkspaceDocumentEntry,'id'|'epoch'>|undefined,runtimeClose:Awaited<ReturnType<typeof prepareDocumentRuntimeClose>>|undefined;
   try{
    const entry=registry.document(id);
    closingOwner={id:entry.id,epoch:entry.epoch};
    guardClose(id,discard);const adapter=ownerAdapters.current.get(id);if(adapter)await adapter.flush();guardClose(id,discard);
+   if(discard)await fingertips.stop(id);
    runtimeClose=await prepareDocumentRuntimeClose(id);
    const requestId=closeRequests.current.get(id)?.requestId;
    if(requestId&&hostBridge?.replyWorkspaceDocumentClose)await hostBridge.replyWorkspaceDocumentClose({...authFor(id),requestId,status:'closed'});
    else if(adapter&&hostBridge)await hostBridge.closeWorkspaceDocument(authFor(id));
    const closeWarnings=await postprocess.close(id);if(commitClose)await commitClose();else await registry.closeDocument(id,discard);runtimeClose.commit();
-   retireDocumentPresentation(entry);closeRequests.current.delete(id);await forgetImportedModelSources(id);forgetAnalysisProjectDocument(id);
+   retireDocumentPresentation(entry);closeRequests.current.delete(id);await forgetImportedModelSources(id);
+   forgetAnalysisProjectDocument(id);
+   await fingertips.close(id);
+   if(projectIdentityEpoch.current===projectEpoch)await forgetSurfaceMaterialSelectionsForDocument(id);
    if(!registry.getSnapshot().documents.length)registry.addDocument();setCloseConfirmIds(previous=>previous.filter(value=>value!==id));setError(closeWarnings.length?`分析已关闭；释放提示：${closeWarnings.join('；')}`:'');
   }catch(cause){if(registry.getSnapshot().documents.some(entry=>entry.id===id))runtimeClose?.cancel();else runtimeClose?.commit();setError(String(cause instanceof Error?cause.message:cause));await cancelClose(id);}
   finally{
@@ -2256,10 +2613,10 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    }
   }
  }
- async function askClose(id:string){
+ async function askClose(id:string,wholeTask=false){
   if(registry.document(id).pesGroup){requestClose(id);return;}
   if(closingTransactions.current.has(id))return;const serial=++discardConfirmSerial.current;
-  try{const impact=await buildDiscardImpact(id);if(serial!==discardConfirmSerial.current)return;
+  try{const impact=await buildDiscardImpact(id,wholeTask);if(serial!==discardConfirmSerial.current)return;
    if(impact.requiresConfirmation){discardImpactRef.current=impact;setDiscardImpact(impact);setClosing(id);setCloseConfirmIds([...impact.registryPlan.documentIds]);}
    else await executeDiscard(impact);
   }catch(cause){if(serial!==discardConfirmSerial.current)return;setError(cause instanceof Error?cause.message:String(cause));await cancelClose(id);}
@@ -2283,6 +2640,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   });
  },[advancedController,registry,activateDocument]);
  function requestClose(id:string){
+  if(id===gridTabIdentity.current){closeGridSection();return;}
   const entry=registry.document(id);
   if(entry.pesGroup){setPesClosing({groupId:entry.pesGroup.groupId,nodeId:entry.pesGroup.kind==='initial'?undefined:entry.pesGroup.nodeId,label:entry.label,requesterDocumentId:closeRequests.current.has(id)?id:undefined});return;}
   if(borrowedBatchRef.current?.documentId===id){setCancelBatchConfirm(true);return;}
@@ -2357,10 +2715,10 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
      const meaningful=registry.getSnapshot().documents.some(entry=>entry.store.getSnapshot().draft.dirty||entry.inputDirty.gaussian||entry.inputDirty.orca||Boolean(entry.conformerGroup)||Boolean(entry.pesGroup)||Boolean(entry.legacyResult))||Object.keys(advancedPorts.current.postprocess.documents).length>0||Object.keys(advancedPorts.current.postprocess.fileDocuments).length>0||projectInfo.current.dirty;
      const twoDNotice=twoDRuntime.current?.hasContent()?'关闭窗口会清除本次二维会话草稿和编辑历史；保存.es只保存正式项目，不保存此临时画板。已生成的三维和正式来源按项目保存。':undefined;
      const running=projectRunning.current();
-     const stopOwnedWork=request.scope==='window'&&running?prepareOwnedProjectStop.current():undefined;
+     const stopOwnedWork=request.scope==='window'&&running?prepareOwnedProjectStop.current():fingertips.hasLive()?()=>fingertips.stop():undefined;
      if((meaningful||running||twoDNotice)&&!await projectClose.current(running,twoDNotice,stopOwnedWork)){await desktop.completeApplicationClosePreparation!({requestId:request.requestId,status:'cancelled'});return;}
      // The owner may accept new work after a close choice became visible.
-     if(request.scope==='window'&&projectRunning.current())throw Error('本项目仍有活动任务或已有新的计算，请重新确认关闭。');
+     if(fingertips.hasLive()||request.scope==='window'&&projectRunning.current())throw Error('本项目仍有活动任务或已有新的计算，请重新确认关闭。');
      await twoDRuntime.current?.stop();
      for(const entry of registry.getSnapshot().documents){entry.store.markApplied();for(const engine of ['gaussian','orca'] as const)if(entry.drafts[engine]!==undefined)registry.setDraft(entry.id,engine,entry.drafts[engine]!,false);}
      await Promise.all([...ownerAdapters.current.values()].map(adapter=>adapter.flush()));
@@ -2380,22 +2738,25 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  },[desktop]);
  const sourceSignature=JSON.stringify(state.documents.map(entry=>[entry.id,entry.epoch,entry.sourceEpoch,entry.label,entry.electronicStateConfirmed,entry.pesGroup?.kind]));
  const ordinaryInputSources=useMemo(()=>{
-  return state.documents.filter(entry=>!entry.result&&!entry.trajectory&&!protectedPesDocument(entry)&&
+  return state.documents.filter(entry=>!entry.result&&!entry.trajectory&&!protectedPesDocument(entry)&&!protectedFingertipDocument(entry)&&
    entry.store.getSnapshot().draft.structure.atoms.length>0).map(entry=>registry.source(entry.id));
  },[registry,sourceSignature]);
  const sources=useMemo(()=>{
   if(state.module!=='input')return ordinaryInputSources;
   const observationIds=new Set<string>(),observed:WorkspaceTaskSource[]=[];
   for(const entry of state.documents){
-   if(!entry.trajectory&&!protectedPesDocument(entry)&&!currentPesCanvas(pesCanvases,entry)?.observation)continue;
+   if(!entry.trajectory&&!protectedPesDocument(entry)&&!protectedFingertipDocument(entry)&&!pesCanvases.read(entry)?.observation)continue;
    observationIds.add(entry.id);
    const source=inputSourceFor(entry);
    if(source)observed.push(source);
   }
   return [...ordinaryInputSources.filter(source=>!observationIds.has(source.documentId)),...observed];
- },[ordinaryInputSources,state.module,sourceSignature,analysisCanvases,pesCanvases]);
+ },[ordinaryInputSources,state.module,sourceSignature,analysisCanvases,pesCanvases,pesCanvasRevision,fingertipVersion]);
  const createDocument=useCallback(()=>{
-  advancedPorts.current.postprocess.selectFile(null);registry.addDocument();setError('');
+  const current=registry.getSnapshot(),fromGrid=current.views.find(view=>view.id===current.activeViewId)?.documentId===gridTabIdentity.current;
+  advancedPorts.current.postprocess.selectFile(null);registry.addDocument();
+  if(fromGrid)registry.setModule('modeling');
+  setError('');
  },[registry]);
  async function loadLibraryStructure(entry:StructureLibraryEntry,snapshot:Structure){
   importController.current?.abort();const controller=new AbortController();importController.current=controller;libraryLoadController.current=controller;
@@ -2505,6 +2866,15 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    if(agent?.expectedProjectEpoch!==undefined&&agent.expectedProjectEpoch!==String(projectIdentityEpoch.current))throw Error('导入所属项目已变化。');
   }
   verifyAgentScope();
+  if(!agent&&(resultChoice==='auto'||resultChoice==='ask')){
+   if(files.length&&(gridTabIsActive()||files.some(file=>/\.cube?$/i.test(file.name)))){
+    try{
+     const entry=openGridSection();
+     gridFileQueue.enqueue(files,entry,projectIdentityEpoch.current);
+    }catch(cause){setError(cause instanceof Error?cause.message:String(cause));}
+    return;
+   }
+  }
   if(agent&&(importController.current||advancedPorts.current.postprocess.isBusy()))throw Error('当前导入尚在进行。');
   if(importResourceClosures.current.failedCount){const message='结构来源的读取资源仍待关闭，请先重试取消读取。';setError(message);if(agent)throw Error(message);return;}
   try{const candidates=await Promise.allSettled(files.map(isTwoDImportFile));verifyAgentScope();if(candidates.some(value=>value.status==='fulfilled'&&value.value)){if(files.length!==1)throw Error('二维图纸或图片请单独导入，其他文件尚未处理。');const opened=await openTwoDFiles(files,agent?.signal,agent);if(agent&&!opened)throw toolError('TWO_D_IMPORT_CANCELLED','二维导入已取消，原草稿已保留。');return;}}catch(cause){if(agent)throw cause;setError(cause instanceof Error?cause.message:String(cause));return;}
@@ -2730,14 +3100,14 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   pendingCameraRestores.current.delete(id);
   void Promise.resolve(controller.dispatch({type:'camera',view:pending.view})).catch(cause=>setError(cause instanceof Error?cause.message:String(cause)));
  }
- function prepareAdvancedInput(source:AdvancedFrameSource,confirmed=false){
-  try{const previous=registry.getSnapshot().inputTask,old=previous?registry.document(previous.documentId):null;
+ function prepareAdvancedInput(source:AdvancedFrameSource,confirmed=false,create?:()=>string){
+  try{const previous=create?registry.priorInputTask():registry.getSnapshot().inputTask,old=previous?registry.document(previous.documentId):null;
    if(borrowedBatchRef.current)throw Error('请先完成或取消当前批量输入会话。');
    if(confirmed&&advancedInputTarget?.previousTaskId!==previous?.id)throw Error('输入任务已变化，请重新准备输入。');
    registry.assertCurrentInputTaskIdle();
    const pose=currentViewPose();
-   const result=prepareAdvancedFrameInput(source,{hasDirtyInput:Boolean(old&&(old.inputDirty.gaussian||old.inputDirty.orca)),busy:Boolean(previous&&inputControllers.current.get(previous.documentId)?.isBusy()),create:fragment=>{const entry=registry.addFragmentDocument({...fragment,structure:scientificFrameForModel(fragment.structure)});inheritedViews.current.set(entry.id,pose);return entry.id;},start:startNewInputTask},confirmed);
-   if(result==='confirmation-required')setAdvancedInputTarget({source,previousTaskId:previous?.id});else setAdvancedInputTarget(null);
+   const result=prepareAdvancedFrameInput(source,{hasDirtyInput:Boolean(old&&(old.inputDirty.gaussian||old.inputDirty.orca)),busy:Boolean(previous&&inputControllers.current.get(previous.documentId)?.isBusy()),create:create??(fragment=>{const entry=registry.addFragmentDocument({...fragment,structure:scientificFrameForModel(fragment.structure)});inheritedViews.current.set(entry.id,pose);return entry.id;}),start:startNewInputTask},confirmed);
+   if(result==='confirmation-required')setAdvancedInputTarget({source,previousTaskId:previous?.id,create});else setAdvancedInputTarget(null);
   }catch(cause){setError(cause instanceof Error?cause.message:String(cause));}
  }
  function prepareIrc(structure:Structure,engine:'gaussian'|'orca',confirmed=false){
@@ -2749,10 +3119,154 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    const intent=prepareIrcIntent(structure,engine),copy=structuredClone(scientificFrameForModel(structure));copy.notes.push(...intent.notices);const entry=registry.addPreparedInput(copy,intent,`${automaticStem(copy.name)}-irc`);registry.beginInputTask(entry.id);inputControllers.current.get(old?.id??'')?.cancel();setSourceRoles({});setPreparedInputTarget(null);registry.setModule('input');setError(intent.notices.join(' '));}
   catch(cause){setError(cause instanceof Error?cause.message:String(cause));}
  }
- function surface(entry:WorkspaceDocumentEntry):DocumentWorkspaceSurface {
+ function renderSurface(entry:WorkspaceDocumentEntry){
+  const {observePesCanvas,...modelSurface}=surface(entry);
+  return <DocumentCanvasSurface surface={modelSurface} pesCanvases={observePesCanvas?pesCanvases:undefined} renderDocument={renderDocument}/>;
+ }
+ function fingertipMembership(entry:WorkspaceDocumentEntry):WorkspaceFingertipGroup {
+  if(entry.fingertipGroup)return entry.fingertipGroup;
+  const group:WorkspaceFingertipGroup={groupId:`fingertip-${entry.id}`,label:entry.label,role:'initial'};
+  // A source already owned by another scientific workspace keeps its group.
+  if(!entry.pesGroup&&!entry.conformerGroup)registry.setFingertipGroup(entry.id,group,'Initial');
+  return group;
+ }
+ useLayoutEffect(()=>{
+  if(!advancedModelingLayout||advancedModelingRoute?.category!=='fingertip'||!activeId)return;
+  const entry=registry.getSnapshot().documents.find(row=>row.id===activeId);
+  if(entry&&!entry.fingertipGroup&&!entry.pesGroup&&!entry.conformerGroup&&!entry.trajectory&&!entry.result)fingertipMembership(entry);
+ },[advancedModelingLayout,advancedModelingRoute?.category,activeId,registry]);
+ function showFingertipDocument(entry:WorkspaceDocumentEntry) {
+  const route={category:'fingertip',task:'fingertip'} as const;
+  derivedModelingRoutes.current.set(entry.id,route);
+  const key=JSON.stringify(['workspace','workspace-page.advancedModelingRoute']);
+  projectUi.set(key,{...projectUi.get<Record<string,AdvancedModelingRoute>>(key,{}),[entry.id]:route});
+  const view=registry.getSnapshot().views.find(value=>value.documentId===entry.id);
+  if(view){registry.activate(view.id);registry.setModule('advanced-modeling');setMainDocumentId(entry.id);}
+ }
+ function fingertipDependencies(child:WorkspaceDocumentEntry,sourceLevel?:FingertipRequest['level']):FingertipControllerDependencies {
+  const readSource=()=>{
+    const model=child.store.getSnapshot(),structure=model.draft.structure;
+    const held=registry.document(child.id);
+    if(held.epoch!==child.epoch||held.store!==child.store)throw Error('指尖来源标签已关闭或更换。');
+    return {documentId:child.id,modelId:structure.id,sourceRevision:model.revision,
+     sourceKey:JSON.stringify([child.id,child.epoch,structure.id,model.revision]),structure,
+     level:held.fingertipGroup?.snapshotLevel??sourceLevel??optimizationRef.current.calculationLevel,charge:structure.charge??NaN,multiplicity:structure.multiplicity??NaN,
+     confirmed:model.electronicStateConfirmed===true,frozenAtomIds:getFrozenAtomIds(model),constraints:effectiveModelCoordinates(model),selectedAtomIds:model.selection.atomIds};
+  };
+  return {
+   source:readSource,
+   adoptCreatesSnapshot:()=>true,
+   adopt(value,run,frame){return fingertipReceipt(fingertipSnapshotDocument(child,{structure:value,run,frame}));},
+   openTrajectory(value){return startFingertipTrajectory(child,value);},
+  };
+ }
+ async function readyFingertip(entry:WorkspaceDocumentEntry){
+  if(!fingertips.controllerFor(entry.id,entry.epoch))fingertips.attach(entry.id,entry.epoch,fingertipDependencies(entry));
+  const controller=await fingertips.readyController(entry.id,entry.epoch);
+  if(!controller||registry.document(entry.id).epoch!==entry.epoch)throw Error('指尖标签已关闭或更换。');
+  return controller;
+ }
+ function openFingertipDocument(owner:WorkspaceDocumentEntry,kind:WorkspaceFingertipGroup['role'],label:string,
+   geometry:Structure,state:FingertipState,request?:FingertipRequest,beforeCommit?:(store:WorkspaceDocumentEntry['store'])=>void,sourceFrame?:WorkspaceFingertipSourceFrame) {
+  const current=registry.document(owner.id);
+  if(current.epoch!==owner.epoch||current.store!==owner.store)throw Error('指尖来源标签已关闭或更换。');
+  const source=owner.store.getSnapshot();
+  const present=registry.getSnapshot().views.find(view=>view.id===registry.getSnapshot().activeViewId)?.documentId===owner.id;
+  const fragment=fingertipChildFragment(source,geometry,request?.frozenAtomIds,request?.constraints);
+  const prepared=registry.prepareFragmentDocument(fragment,label);
+  if(geometry.charge!==null&&geometry.multiplicity!==null)prepared.store.setElectronicState(geometry.charge,geometry.multiplicity,
+    !!request||source.electronicStateConfirmed===true);
+  prepared.store.markApplied();
+  beforeCommit?.(prepared.store);
+  if(kind==='trajectory'||kind==='finger'){
+   const model=prepared.store.getSnapshot();
+   prepared.store.bindAnalysisContext?.(`fingertip-observation:${prepared.id}`,model.id,model.revision);
+  }
+  const pose=currentViewPose(owner.id);
+  const group=fingertipMembership(owner);
+  const child=prepared.commit(false);
+  const {fingerSource:_,snapshotLevel:sourceLevel,sourceFrame:_parentSource,...membership}=group;
+  const retainedLevel=request?.level;
+  const snapshotLevel=retainedLevel&&netMethodAddsDispersion(retainedLevel.method)&&!retainedLevel.dispersion
+    ?{...retainedLevel,dispersion:{...DEFAULT_NET_DISPERSION,enabled:false}}
+    :retainedLevel??sourceLevel??optimizationRef.current.calculationLevel;
+  registry.setFingertipGroup(child.id,{...membership,role:kind,...(sourceFrame?{sourceFrame}:{}),...(kind==='finger'?{
+   fingerSource:{documentId:owner.id,documentEpoch:owner.epoch,revision:source.revision},
+  }:{}),...(kind==='snapshot'||kind==='finger'?{snapshotLevel}:{})},label);
+  inheritedViews.current.set(child.id,pose?{camera:pose.camera}:pose);
+  const deps=fingertipDependencies(child,kind==='snapshot'||kind==='finger'?snapshotLevel:retainedLevel??sourceLevel);
+  if(kind==='finger'){
+   const actual=deps.source();
+   state=fingertipInitialObservation(state,{schemaVersion:1,documentId:actual.documentId,modelId:actual.modelId,
+    sourceRevision:actual.sourceRevision,sourceKey:actual.sourceKey,structure:actual.structure,level:actual.level,
+    charge:actual.charge,multiplicity:actual.multiplicity,frozenAtomIds:actual.frozenAtomIds,constraints:actual.constraints,
+    finger:state.finger.settings,springs:state.finger.springs,restraints:state.finger.restraints,walls:state.finger.walls});
+  }
+  const controller=fingertips.seed(child.id,child.epoch,deps,state);
+  installAnalysisGuard(child);
+  if(present)showFingertipDocument(child);
+  return { child,controller };
+ }
+ function nextFingertipLabel(entry:WorkspaceDocumentEntry,stem:string) {
+  const group=fingertipMembership(entry);
+  const labels=new Set(registry.getSnapshot().documents.filter(row=>row.fingertipGroup?.groupId===group.groupId).map(row=>row.label));
+  if(!labels.has(stem))return stem;
+  let index=2;while(labels.has(`${stem} ${index}`))index++;
+  return `${stem} ${index}`;
+ }
+ function startFingertipTrajectory(entry:WorkspaceDocumentEntry,request:FingertipRequest) {
+  if(!request.card)return;
+  const source=fingertips.controllerFor(entry.id,entry.epoch)?.getState()??emptyFingertipState();
+  const label=nextFingertipLabel(entry,request.operation==='optimize'?'Optimization':'MD');
+  return openFingertipDocument(entry,'trajectory',label,request.structure,fingertipChildConfiguration(source,request.card),request).controller;
+ }
+ function fingertipReceipt(child:WorkspaceDocumentEntry){
+  return {modelRef:child.id,documentEpoch:child.epoch,revision:child.store.getSnapshot().revision};
+ }
+ function fingertipSnapshotDocument(entry:WorkspaceDocumentEntry,source:FingertipSnapshotSource,beforeCommit?:(store:WorkspaceDocumentEntry['store'])=>void) {
+  const owner=fingertips.controllerFor(entry.id,entry.epoch),state=owner?.captureState();
+  if(!state?.runs.some(run=>run.id===source.run.id&&run.frames[source.frame.index]===source.frame))
+   throw Error('指尖快照的轨迹帧已经变化。');
+  const request=fingertipFrameRequest(source.run,source.frame);
+  const selectedConfig=request.finger ? {...state,finger:{...state.finger,settings:request.finger,
+   springs:request.springs,restraints:request.restraints,walls:request.walls}} : state;
+  return openFingertipDocument(entry,'snapshot',nextFingertipLabel(entry,'Snapshot'),source.structure,
+    fingertipChildConfiguration(selectedConfig,fingertipSnapshotCard(source.run,source.frame)),request,beforeCommit,
+    {documentId:entry.id,...fingertipFrameRef(source.run,source.frame)}).child;
+ }
+ function fingertipDocumentActions(entry:WorkspaceDocumentEntry):FingertipDocumentActions {
+  return {role:entry.fingertipGroup?.role,level:checkedProjectCalculationLevel(entry.fingertipGroup?.snapshotLevel),
+   setLevel(level){const group=registry.document(entry.id).fingertipGroup;if(group?.role==='snapshot'||group?.role==='finger')registry.setFingertipGroup(entry.id,{...group,snapshotLevel:level});},
+   openTrajectory:request=>startFingertipTrajectory(entry,request),
+   snapshot:source=>fingertipReceipt(fingertipSnapshotDocument(entry,source)),
+   snapshotModel:state=>fingertipReceipt(openFingertipDocument(entry,'snapshot',nextFingertipLabel(entry,'Snapshot'),
+    entry.store.getSnapshot().draft.structure,fingertipChildConfiguration(state)).child),async openFinger(state){
+    const group=fingertipMembership(entry);
+    const source=entry.store.getSnapshot();
+    if(!source.draft.structure.atoms.length||!Number.isSafeInteger(source.draft.structure.charge)||!Number.isSafeInteger(source.draft.structure.multiplicity))
+     throw Error('请先准备含原子及明确电子态的结构。');
+    const existing=registry.getSnapshot().documents.find(row=>{
+     const membership=row.fingertipGroup,origin=membership?.fingerSource;
+     return membership?.groupId===group.groupId&&membership.role==='finger'&&origin?.documentId===entry.id&&
+      origin.documentEpoch===entry.epoch&&origin.revision===source.revision;
+    });
+    if(existing){
+     const stamp=registry.stamp(),controller=await readyFingertip(existing);
+     registry.assertCurrent(stamp);
+     showFingertipDocument(existing);
+     if(!controller.getState().fingerEnabled)await controller.dispatch({type:'enable-finger',enabled:true});
+     return fingertipReceipt(existing);
+    }
+    const { child,controller }=openFingertipDocument(entry,'finger',nextFingertipLabel(entry,'Fingertip'),source.draft.structure,
+     fingertipChildConfiguration(state,undefined,'finger'));
+    controller.dispatch({type:'enable-finger',enabled:true});
+    return fingertipReceipt(child);
+   }};
+ }
+ function surface(entry:WorkspaceDocumentEntry):DocumentWorkspaceSurface&{observePesCanvas:boolean} {
   let bound=callbacks.current.get(entry.id);
   if(!bound){
-   bound={entry,active:false,inputActive:false,module:'modeling',sources:[],getCurrentSources:()=>registry.getSnapshot().documents.filter(item=>!item.result&&!protectedPesDocument(item)).map(item=>registry.source(item.id)),stamp:registry.stamp,assertCurrent:registry.assertCurrent,assertIdentityCurrent:registry.assertIdentityCurrent,assertRuntimeCurrent:registry.assertRuntimeCurrent,
+   bound={entry,active:false,inputActive:false,module:'modeling',sources:[],getCurrentSources:()=>registry.getSnapshot().documents.filter(item=>!item.result&&!protectedPesDocument(item)&&!protectedFingertipDocument(item)).map(item=>registry.source(item.id)),stamp:registry.stamp,assertCurrent:registry.assertCurrent,assertIdentityCurrent:registry.assertIdentityCurrent,assertRuntimeCurrent:registry.assertRuntimeCurrent,
     inputStamp:registry.inputStamp,assertInputIdentityCurrent:registry.assertInputIdentityCurrent,
     onInputController:controller=>{if(controller)inputControllers.current.set(entry.id,controller);else inputControllers.current.delete(entry.id);},onInputHistoryChange:notifyInputHistoryChange,onNewInputTask:requestNewInputTask,
     onSubmitExternalInput:draft=>{if(registry.stamp().documentId!==entry.id)throw Error('输入所属文档已切换，请重新提交。');return taskWorkspace.submit(draft);},
@@ -2762,12 +3276,16 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
     onModelToolsChange:surface=>{
      if(!surface||registry.stamp().documentId===entry.id&&registry.getSnapshot().documents.some(current=>current.id===entry.id&&current.epoch===entry.epoch))modelToolsSurface.publish(modelToolsOwnerFor(entry),surface);
     },
+     onFingertipResultsSurfaceChange:value=>{
+      if(!value||registry.stamp().documentId===entry.id&&registry.getSnapshot().documents.some(current=>current.id===entry.id&&current.epoch===entry.epoch))
+       fingerResultSurface.publish(modelToolsOwnerFor(entry),value);
+     },
     onLeftToolSurfaceChange:()=>{},
-    onAdvancedModelingBack:()=>setAdvancedModelingRoute(route=>route?{...route,task:null}:null),
+    onAdvancedModelingBack:()=>setAdvancedModelingRoute(route=>route&&route.category!=='fingertip'?{...route,task:null}:null),
     onAdvancedModelingRouteChange:setAdvancedModelingRoute,
     onDeriveStructure:async(candidate,source,signal)=>{const stamp=registry.stamp();if(stamp.documentId!==entry.id)throw Error('当前结构已切换，未创建派生文档。');const route=pagePresentations.current.get(entry.id)?.advancedModelingRoute,frameKey=scientificFrameKey(entry.id),sourceEpoch=entry.sourceEpoch;
      if(protectedConformerSource(entry.id)){if(sourceCopyBusy.current)throw Error('请先完成当前来源选择。');sourceCopyBusy.current=true;try{if(!await confirmConformerCopy(stamp))return;registry.assertCurrent(stamp);if(registry.document(entry.id).sourceEpoch!==sourceEpoch||scientificFrameKey(entry.id)!==frameKey)throw Error('来源帧已变化，未应用过期变换。');}finally{sourceCopyBusy.current=false;}}
-     signal?.throwIfAborted();const child=registry.deriveDocument(stamp,candidate,undefined,source);if(route)derivedModelingRoutes.current.set(child.id,{category:route.category,task:null});setMainDocumentId(child.id);setError('');return child.id;},
+     signal?.throwIfAborted();const child=registry.deriveDocument(stamp,candidate,undefined,source);if(route)derivedModelingRoutes.current.set(child.id,route.category==='fingertip'?route:{category:route.category,task:null});setMainDocumentId(child.id);setError('');return child.id;},
     onWorkspaceHistory:kind=>{if(viewportControllers.current.get(entry.id)?.isBusy()&&!entry.store.isRuntimeEditingAllowed?.())throw Error('当前文档仍在计算或保存，请结束后再撤销。');if(registry.getSnapshot().module==='input'&&inputControllers.current.get(entry.id)?.history?.(kind))return true;return registry[kind](entry.id);},
     ...presentationFor(entry.id),
     onRequestSourcePick:request=>requestTaskSource(entry.id,request),onImportSources:files=>importTaskSources(entry.id,files),
@@ -2826,35 +3344,45 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    };callbacks.current.set(entry.id,bound);
   }
   const viewportActive=!fileCurrent&&!ownerHidden&&!taskWorkspace.opened&&!closingPending&&!closeConfirmIds.includes(entry.id)&&!detached[entry.id]&&(state.module==='modeling'||state.module==='input'||analysisLayout||advancedLayout||advancedModelingLayout)&&((analysisLayout||advancedLayout||advancedModelingLayout)?entry.id===displayedDocumentId:sharedLayout?deckMode!=='single'||entry.id===displayedDocumentId:entry.id===activeId);
-  const ownedPesCanvas=state.module!=='plot'&&!fileCurrent?currentPesCanvas(pesCanvases,entry):undefined;
+  const canPresentPes=Boolean(entry.pesGroup&&state.module!=='plot'&&!fileCurrent);
+  const ownedPesCanvas=canPresentPes?pesCanvases.read(entry):undefined;
+  const ownsPresentation=entry.id===activeId||Boolean(entry.pesGroup&&(state.module==='modeling'||detached[entry.id]));
+  const xtbCanvas=ownsPresentation?withObservedOptimization(entry.id,activeXtbCanvasFor(entry)):undefined;
+  const observePesCanvas=canPresentPes&&ownsPresentation&&!xtbCanvas;
   const ownedPesGroup=entry.pesGroup?pes.controller?.getSnapshot().groups.find(group=>group.id===entry.pesGroup!.groupId):undefined;
   const ownedPesNode=ownedPesGroup?.nodes.find(node=>node.id===entry.pesGroup?.nodeId);
-  const pesObservation=entry.pesGroup?protectedPesDocument(entry)||!ownedPesGroup&&entry.pesGroup.kind==='workbench'||pesNodeObserving(ownedPesGroup,ownedPesNode)||Boolean(ownedPesCanvas?.observation):undefined;
+  const pesObservation=entry.pesGroup?protectedPesDocument(entry)||!ownedPesGroup&&entry.pesGroup.kind==='workbench'||pesNodeObserving(ownedPesGroup,ownedPesNode)||!observePesCanvas&&Boolean(ownedPesCanvas?.observation):undefined;
   const publicationOwner=leftToolOwner&&leftToolOwner.documentId===entry.id?leftToolOwner:null;
-  if(entry.id===activeId||entry.pesGroup&&(state.module==='modeling'||detached[entry.id]))pagePresentations.current.set(entry.id,{
-   advancedModelingRoute:advancedModelingLayout?advancedModelingRoute:undefined,
-   analysisCanvas:withObservedOptimization(entry.id,activeXtbCanvasFor(entry))??ownedPesCanvas?.canvas??withObservedOptimization(entry.id,
+  let fallbackCanvas:AnalysisCanvas|undefined;
+  if(ownsPresentation){
+   fallbackCanvas=gridLayout&&entry.id===gridTabId?gridProjection.canvas:xtbCanvas??withObservedOptimization(entry.id,
     entry.trajectory&&registry.analysisAvailable(entry.id)?trajectoryCanvases[entry.id]??undefined:
     advancedLayout?(xtbAnalysisLayout?xtbCanvasFor(entry):advancedCanvases[entry.id]):
-    analysisLayout&&registry.analysisAvailable(entry.id)?analysisCanvases[entry.id]??undefined:undefined),
-   samplingSphereDraft:advancedLayout&&advancedSection==='conformer'&&samplingSphereDraft?.sourceDocumentId===entry.id?samplingSphereDraft:undefined,
-  });
+    analysisLayout&&registry.analysisAvailable(entry.id)?analysisCanvases[entry.id]??undefined:undefined);
+   pagePresentations.current.set(entry.id,{
+    advancedModelingRoute:advancedModelingLayout?(entry.fingertipGroup?.role==='trajectory'||entry.fingertipGroup?.role==='finger'
+     ?{category:'fingertip',task:'fingertip'}:advancedModelingRoute):undefined,
+    analysisCanvas:xtbCanvas??ownedPesCanvas?.canvas??fallbackCanvas,
+    samplingSphereDraft:advancedLayout&&advancedSection==='conformer'&&samplingSphereDraft?.sourceDocumentId===entry.id?samplingSphereDraft:undefined,
+   });
+  }
   return {...bound,entry,documentRuntime:documentRuntime(entry),onLeftToolSurfaceChange:surface=>{
     if(!publicationOwner)return;
     const key=sharedSurfaceOwnerKey(publicationOwner),current=leftToolOwnerRef.current;
     if(surface&&(!current||sharedSurfaceOwnerKey(current)!==key||registry.stamp().documentId!==entry.id||registry.getSnapshot().module!==publicationOwner.module))return;
     leftToolSurface.publish(publicationOwner,surface);
     setLeftToolPublishedOwner(previous=>surface?key:previous===key?null:previous);
-  },onReturnToModel:()=>{activateDocument(entry.id);registry.setModule('modeling');},onCipLabelsUsed:cipUsageFor(entry.id,entry.epoch),twoDActive:twoDVisible,active:!fileCurrent&&entry.id===activeId&&!closingPending&&!closeConfirmIds.includes(entry.id)&&!ownerHidden&&!taskWorkspace.opened&&(state.module==='modeling'||state.module==='input'||analysisLayout||advancedLayout||advancedModelingLayout),inputActive:entry.id===inputOwnerId&&state.module==='input'&&!closingPending&&!closeConfirmIds.includes(entry.id)&&!ownerHidden&&!taskWorkspace.opened,inputTaskId:entry.id===inputOwnerId?inputTask?.id:undefined,module:state.views.find(view=>view.documentId===entry.id)?.module??state.module,sources,sharedLayout,toolHost,toolbarHost,inputHost:inputHosts[entry.id]??null,viewportDockTarget:dockTarget,
+  },onReturnToModel:()=>{activateDocument(entry.id);registry.setModule('modeling');},onCipLabelsUsed:cipUsageFor(entry.id,entry.epoch),twoDActive:twoDVisible,active:!fileCurrent&&entry.id===activeId&&!closingPending&&!closeConfirmIds.includes(entry.id)&&!ownerHidden&&!taskWorkspace.opened&&(state.module==='modeling'||state.module==='input'||analysisLayout||advancedLayout||advancedModelingLayout),inputActive:entry.id===inputOwnerId&&state.module==='input'&&!closingPending&&!closeConfirmIds.includes(entry.id)&&!ownerHidden&&!taskWorkspace.opened,inputTaskId:entry.id===inputOwnerId?inputTask?.id:undefined,module:state.views.find(view=>view.documentId===entry.id)?.module??state.module,sources,sharedLayout,toolHost,toolbarHost,inputHost:inputHosts[entry.id]??null,inputPreviewHost,viewportDockTarget:dockTarget,
    batchInputSession:borrowedBatch?.documentId===entry.id?borrowedBatch.session:undefined,onFinishBatchInput:id=>{void finishBatchInput(id).catch(cause=>setError(cause instanceof Error?cause.message:String(cause)));},initialCameraView:inheritedViews.current.get(entry.id)?.camera,initialViewTransform:inheritedViews.current.get(entry.id)?.transform,
    workspaceCanUndo:(state.module==='input'&&Boolean(inputControllers.current.get(entry.id)?.canUndo?.()))||registry.canUndo(entry.id),workspaceCanRedo:(state.module==='input'&&Boolean(inputControllers.current.get(entry.id)?.canRedo?.()))||registry.canRedo(entry.id),
    displaySettings,onDisplaySettingsChange:changeDisplaySettings,onOpenSettings:openDisplaySettings,sharedShowAxes,onSharedShowAxesChange:setSharedShowAxes,toolIntent,onToolIntentChange:setToolIntent,viewportActive,detachedViewportActive:Boolean(detached[entry.id])&&!closingPending&&!closeConfirmIds.includes(entry.id),presentationActive:entry.id===displayedDocumentId,legendVisible:entry.id===displayedDocumentId,layoutActions,legendExpanded,onLegendExpandedChange:setLegendExpanded,
-   ...pagePresentations.current.get(entry.id),pesObservation,onRetainedOptimization:retainWorkspaceOptimization,onSamplingSphereRadiusChange:setSamplingSphereRadiusChange,freezeEditingAllowed:workspaceFreezeEditingAllowed(entry)&&!protectedConformerSource(entry.id)&&!pesObservation,
-   onAdvancedModelingRouteChange:setAdvancedModelingRoute,onAdvancedModelingBack:()=>setAdvancedModelingRoute(route=>route?{...route,task:null}:null),
+   ...pagePresentations.current.get(entry.id),...(observePesCanvas?{analysisCanvas:fallbackCanvas}:{}),observePesCanvas,pesObservation,onRetainedOptimization:retainWorkspaceOptimization,onSamplingSphereRadiusChange:setSamplingSphereRadiusChange,freezeEditingAllowed:workspaceFreezeEditingAllowed(entry)&&!protectedConformerSource(entry.id)&&entry.fingertipGroup?.role!=='trajectory'&&!pesObservation,
+   onAdvancedModelingRouteChange:setAdvancedModelingRoute,onAdvancedModelingBack:()=>setAdvancedModelingRoute(route=>route&&route.category!=='fingertip'?{...route,task:null}:null),
+   fingertipActions:fingertipDocumentActions(entry),
    structureAnalysisActive:currentStructureAnalysisActive({documentId:entry.id,activeDocumentId:activeId,displayedDocumentId,module:state.module,selected:structureAnalysisSelected[entry.id]===true,hasResult:Boolean(entry.result||entry.legacyResult),hasPostprocessDocument:Boolean(postprocess.documents[entry.id]),blocked:taskWorkspace.opened||ownerHidden||closingPending||closeConfirmIds.includes(entry.id)||Boolean(detached[entry.id])}),
    structureAnalysisRequestedPage:structureAnalysisRequestedPage?.documentId===entry.id&&structureAnalysisRequestedPage.projectEpoch===projectIdentityEpoch.current?structureAnalysisRequestedPage:undefined,
    linkedAtomActions:linkedControls.actions,linkedAtomsActive:linkedControls.linked?.documentIds.includes(entry.id),onAtomNumberPick:linkedControls.swapping&&linkedControls.linked?.documentIds.includes(entry.id)?atomId=>linkedControls.pickAtom(entry.id,atomId):undefined,
-   workspaceDocumentPickMode:sourcePick?'source':linkedControls.selecting?'link':undefined,workspaceDocumentPickSelected:linkedControls.selected.includes(entry.id),workspaceInputRoles:state.module==='input'&&inputTask?(sourceRoles[inputOwnerId??'']??[]).filter(role=>role.documentId===entry.id).map(role=>({taskId:inputTask.id,role:role.label.includes('反应物')?'reactant':role.label.includes('产物')?'product':'tsGuess',label:role.label})):[]};
+   workspaceDocumentPickMode:sourcePick?'source':linkedControls.selecting?'link':undefined,workspaceDocumentPickSelected:linkedControls.selected.includes(entry.id),workspaceInputRoles:state.module==='input'&&inputTask?(sourceRoles[inputOwnerId??'']??[]).filter(role=>role.documentId===entry.id).map(role=>({taskId:inputTask.id,role:role.label.includes('反应物')?'reactant':role.label.includes('产物')?'product':'tsGuess',label:role.label})):EMPTY_WORKSPACE_INPUT_ROLES};
  }
  function detachBlocker(id:string){
   if(borrowedBatchRef.current?.documentId===id)return '批量输入代表帧保留在当前工作区，完成或取消后自动释放。';
@@ -2958,12 +3486,14 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   const run=activePesGroup?.runs[id];return run&&(run.request.operation!=='opt'||run.retainTrajectory&&run.result);
  }));
  const advancedResultsVisible=Boolean(advancedLayout&&advancedSection&&(pesLayout?pesResultsAvailable&&!pesCanvas?.canvas.ordinaryOptimization:
-  xtbAnalysisLayout?xtbAnalysisOwnerId:advancedController?.getSnapshot().tasks.some(task=>['sampling','conformer-search','docking'].includes(task.spec.kind))));
+  gridLayout?true:xtbAnalysisLayout?xtbAnalysisOwnerId:advancedController?.getSnapshot().tasks.some(task=>['sampling','conformer-search','docking'].includes(task.spec.kind))));
  const analysisToolsVisible=Boolean(analysisLayout&&(fileCurrent||analysisCurrent||currentStructureEntry||active?.legacyResult));
- const rightPaneVisible=modelToolsDocked||advancedResultsVisible||analysisToolsVisible;
+ const fingerResultsVisible=advancedModelingLayout && advancedModelingRoute?.category==='fingertip' && Boolean(active);
+ const inputPreviewDocked=dockedInputPreviewCount>0&&Boolean(sharedLayout&&state.module==='input'&&!modelToolsDocked&&!active?.result&&!fileCurrent&&!ownerHidden&&!taskWorkspace.opened&&!closingPending);
+ const effectiveRightWidth=inputPreviewDocked&&workbench.layout.paneSizes.rightWidth===DEFAULT_WORKBENCH_PANE_SIZES.rightWidth?Math.max(rightWidth,348):rightWidth;
+ const rightPaneVisible=modelToolsDocked||advancedResultsVisible||analysisToolsVisible||fingerResultsVisible||inputPreviewDocked;
  const extractCurrentAnalysis=()=>{const structure=sidebarStructure;return structure&&sidebarFrameReady?structuredClone(structure):null;};
  const uiVersion=useSyncExternalStore(projectUi.subscribe,projectUi.getVersion,projectUi.getVersion);
- const analysisVersion=useSyncExternalStore(subscribeAnalysisProjectState,getAnalysisProjectRevision,getAnalysisProjectRevision);
  const pendingAdvancedProject=useRef<(()=>Promise<AdvancedProjectSnapshot|undefined>)|null>(null);
  const pendingAdvancedRestore=useRef<{read:()=>Promise<AdvancedProjectSnapshot|undefined>;controller:AdvancedController;epoch:number;promise:Promise<void>}|null>(null);
  const [advancedRestoreRevision,setAdvancedRestoreRevision]=useState(0);
@@ -2994,18 +3524,62 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  const [projectDetachRevision,setProjectDetachRevision]=useState(0);
  const restoringProject=useRef(false);
  const [detachedProjectSaveEpoch,setDetachedProjectSaveEpoch]=useState(0);
- const projectRevision=JSON.stringify([state.documents.map(entry=>[entry.id,entry.label,entry.labelOrigin,entry.store.getSnapshot().revision,entry.drafts,entry.retiredInputDrafts,entry.inputDraftCopyIssues,entry.trajectory?.currentFrameId]),state.module,borrowedBatch?.session.id,borrowedBatch?.input.taskId,order,conformerGroups,displaySettings,workbench.layout,uiVersion,analysisVersion,advancedHydrationProjection.current.project(advancedStatusProjection),Object.keys(postprocess.documents),postprocess.wizardDrafts,Object.values(postprocess.fileDocuments).map(value=>[value.id,postprocessFileDocumentVersion(value)]),postprocess.fileOwnerId,fileSidebarCollapsed,sourceDiagnostics.map(item=>item.id),citationState,plots.map(plot=>[plot.id,plot.kind]),taskSnapshotPages,detachedProjectSaveEpoch,xtbElectronicDrafts,xtbTaskSelections,xtbMethodDrafts,pes.revision,collapsedPesGroups,tabGroups,optimization.calculationLevel]);
+ const projectRevision=JSON.stringify([state.documents.map(entry=>[entry.id,entry.label,entry.labelOrigin,entry.store.getSnapshot().revision,entry.drafts,entry.retiredInputDrafts,entry.inputDraftCopyIssues,entry.trajectory?.currentFrameId]),state.module,borrowedBatch?.session.id,borrowedBatch?.input.taskId,order,conformerGroups,displaySettings,workbench.layout,uiVersion,advancedHydrationProjection.current.project(advancedStatusProjection),Object.keys(postprocess.documents),postprocess.wizardDrafts,Object.values(postprocess.fileDocuments).map(value=>[value.id,postprocessFileDocumentVersion(value)]),postprocess.fileOwnerId,fileSidebarCollapsed,sourceDiagnostics.map(item=>item.id),citationState,plots.map(plot=>[plot.id,plot.kind]),taskSnapshotPages,detachedProjectSaveEpoch,xtbElectronicDrafts,xtbTaskSelections,xtbMethodDrafts,pes.revision,collapsedPesGroups,tabGroups,optimization.calculationLevel]);
  const capturedProjectRevisions=useRef(new Map<string,number>());
  const capturedProjectModels=useRef(new Map<string,WorkspaceModelSnapshot>());
  const projectMDSnapshotSources=useRef<unknown>(undefined),capturedProjectMDSnapshotSources=useRef<unknown>(undefined);
  const retainedProjectShell=useRef<Record<string,unknown>>({});
+ const capturedFingertipStates=useRef<ReadonlyMap<string,FingertipState>>(new Map());
+ const capturedFingertipGraphs=useRef<Record<string,unknown>|undefined>(undefined);
+ function startFingertipProjectCapture(){
+  const workspace=registry.getSnapshot(),id=registry.stamp().documentId;
+  if(workspace.module!=='advanced-modeling'||pagePresentations.current.get(id)?.advancedModelingRoute?.category!=='fingertip')return;
+  const entry=workspace.documents.find(row=>row.id===id),port=viewportControllers.current.get(id)?.model;
+  const displayed=port?.readDisplayedFingertipFrame?.();
+  if(!entry||!displayed||displayed.frame.pendingObservation)return;
+  if(displayed.bondGraph==='unavailable'&&!fingertips.hasUncapturedChanges(id))return;
+  const snapshot=fingertips.captureStates({markCaptured:false}).get(id);
+  const run=snapshot?.runs.find(row=>row.id===displayed.run.id);
+  const {frame,identity}=displayed;
+  if(!snapshot||run?.frames[frame.index]!==frame||identity.sourceId!==run.id||identity.frameIndex!==frame.index||
+     identity.sourceRevision!==fingertipFrameRequest(run,frame).sourceKey)
+   throw Error('无法核对点击时显示的指尖帧。原项目未覆盖，请重新保存。');
+  const presentation=fingertips.presentationFor(id,entry.epoch);
+  if(!presentation)throw Error('当前指尖帧已失去所属画布。原项目未覆盖，请重新保存。');
+  const generation=projectIdentityEpoch.current;
+  const guard=()=>{
+   const live=registry.getSnapshot().documents.find(row=>row.id===id);
+   if(projectIdentityEpoch.current!==generation||live?.epoch!==entry.epoch||live.store!==entry.store)
+    throw Error('项目或指尖帧所属文档已更换。原项目未覆盖，请重新保存。');
+  };
+  return {id,snapshot,run,frame,presentation,guard,exact:displayed.bondGraph==='exact'?displayed.structure:undefined};
+ }
+ function projectFingertipGraphs(value:unknown):Record<string,unknown>|undefined{
+  return value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:undefined;
+ }
  const preservedProjectFileSources=useRef<Record<string,string>>({});
- const project=useProjectWorkspace({revision:projectRevision,onError:setError,restoring:restoringProject.current||(state.module==='advanced'&&!pesLayout&&pendingAdvancedProject.current!==null)||Object.keys(pendingProjectDetaches.current).length>0,
-  onSaved:(_description,detail)=>{projectMDSnapshotSources.current=capturedProjectMDSnapshotSources.current;if(!detail.automatic){markCapturedWorkspaceModelsApplied(registry,capturedProjectRevisions.current,capturedProjectModels.current);if(capturedProjectModels.current.size)setDetachedProjectSaveEpoch(value=>value+1);}},
+ const project=useProjectWorkspace({revision:`${projectRevision}:${fingertipVersion}`,externalRevision:analysisProjectRevisionSource,onError:setError,restoring:restoringProject.current||(state.module==='advanced'&&!pesLayout&&pendingAdvancedProject.current!==null)||Object.keys(pendingProjectDetaches.current).length>0,
+  startManualCapture:startFingertipProjectCapture,
+  onSaved:(_description,detail)=>{fingertipProjectDocuments.current=capturedFingertipDocuments.current;projectMDSnapshotSources.current=capturedProjectMDSnapshotSources.current;
+   fingertips.markCapturedStates(capturedFingertipStates.current);
+   if(capturedFingertipGraphs.current)retainedProjectShell.current={...retainedProjectShell.current,fingertipFrameGraphs:capturedFingertipGraphs.current};
+   if(!detail.automatic){markCapturedWorkspaceModelsApplied(registry,capturedProjectRevisions.current,capturedProjectModels.current);if(capturedProjectModels.current.size)setDetachedProjectSaveEpoch(value=>value+1);}},
   capture:async(writer,_reader,options)=>{
    if(twoDCommitting.current)throw Error('二维模型正在提交，请稍后保存。');
    if(pesDeleting)throw Error('势能面标签正在收尾，请稍后保存。');
    projectActivity.current.capturing=true;try{
+   const acceptedFingertipStates=new Map([...fingertips.captureStates({markCaptured:false})].filter(([id,state])=>
+    fingertipProjectDocuments.current.has(id)||state.revision>0||state.cards.length>0||state.runs.length>0));
+   const fingertipStates=new Map(acceptedFingertipStates),anchor=options.anchor;
+   const priorGraphs=projectFingertipGraphs(retainedProjectShell.current.fingertipFrameGraphs);
+   let fingertipFrameGraphs=priorGraphs;
+   if(anchor){
+    const graph:SavedFingertipFrameGraph=await anchor.presentation.captureExactGraph(anchor.run,anchor.frame,anchor.exact,anchor.guard);
+    fingertipFrameGraphs={...priorGraphs,[anchor.id]:graph};
+    acceptedFingertipStates.set(anchor.id,anchor.snapshot);
+    fingertipStates.set(anchor.id,{...anchor.snapshot,selectedRunId:anchor.run.id,selectedFrame:anchor.frame.index});
+   }
+   const savedShell={...retainedProjectShell.current,...(fingertipFrameGraphs&&{fingertipFrameGraphs})};
    const modelSnapshots=await captureWorkspaceModelSnapshots({registry,runtimeOwner:id=>runtimeOwners.current.get(id)?.controller,generation:()=>projectIdentityEpoch.current});
    await Promise.all([...ownerAdapters.current.values()].map(adapter=>adapter.flush()));
    capturedProjectRevisions.current=new Map(registry.getSnapshot().documents.map(entry=>[entry.id,entry.store.getSnapshot().revision]));
@@ -3018,13 +3592,17 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    const borrowedBatchAsset=capturedBatch?await writeBorrowedBatchInput(capturedBatch,writer):retainedUnreadableBatchAsset.current;
    if(borrowedBatchRef.current!==capturedBatch||capturedBatch&&(registry.getSnapshot().inputTask?.id!==capturedBatch.input.taskId||registry.document(capturedBatch.documentId).epoch!==capturedBatch.documentEpoch))throw Error('保存期间批量输入会话已变化，未提交旧快照。');
    const retainedFileDocuments=postprocess.captureFileDocuments();
-   const captured=await captureWorkspaceProject({registry,documents:postprocess.documents,fileDocuments:retainedFileDocuments,preservedFileSources:preservedProjectFileSources.current,generated:postprocess.generated,advanced,...pes.capture(),ui:projectUi.capture(),writer,reader:_reader,reuse:options.reuse,modelSnapshots,
-    shell:{...retainedProjectShell.current,calculationLevel:legacyCalculationPending.current?undefined:optimizationRef.current.calculationLevel,borrowedBatchAsset,pesDocuments:pesWorkspaceBindings(registry.getSnapshot().documents),pesGroupNames:{...restoredPesNames.current,...Object.fromEntries((pes.controller?.getSnapshot().groups??[]).map(group=>[group.id,group.name]))},collapsedPesGroups,tabGroups:restoreTabGroupPresentation(tabGroups,registry.getSnapshot().documents),postprocessFileOwnerId:postprocess.fileOwnerId,postprocessWizardDrafts:postprocess.captureWizardDrafts(),postprocessFileSidebarCollapsed:Object.fromEntries(Object.entries(fileSidebarCollapsed).filter(([id])=>Boolean(postprocess.fileDocuments[id]))),deckMode,multiMode,order,mainDocumentId,displaySettings,sharedShowAxes,conformerGroups,conformerFrameOrders,plots:retainedFilePathPlots(plots,retainedFileDocuments),workbench:workbench.layout,cameras,windowPlacements,advancedObservations,advancedAnalysisBindings,xtbAnalysisSelections,...(()=>{const value=restoreWorkspaceXtbSettings({electronicDrafts:xtbElectronicDrafts,taskSelections:xtbTaskSelections,methodDrafts:xtbMethodDrafts});return {xtbElectronicDrafts:value.electronicDrafts,xtbTaskSelections:value.taskSelections,xtbMethodDrafts:value.methodDrafts};})(),structureAnalysisSelected,legendExpanded,taskSnapshotPages:Object.fromEntries(Object.entries(taskSnapshotPagesRef.current).filter(([,row])=>registry.getSnapshot().documents.some(entry=>entry.id===row.documentId)||Boolean(postprocess.fileDocuments[row.documentId]))),sourceDiagnostics:sourceDiagnosticSnapshots,citationState:retainedCitationState(citationStateRef.current,new Set(retainedCitationOwnerIds(registry.getSnapshot().documents,postprocess.captureFileDocuments()))),...(projectMDSnapshotSources.current===undefined?{}:{mdSnapshotSources:projectMDSnapshotSources.current})}});
+   const captured=await captureWorkspaceProject({registry,documents:postprocess.documents,fileDocuments:retainedFileDocuments,preservedFileSources:preservedProjectFileSources.current,generated:postprocess.generated,advanced,...pes.capture(),ui:projectUi.capture(),writer,reader:_reader,reuse:options.reuse,modelSnapshots,fingertipStates,
+    shell:{...savedShell,gridWorkspaceDocumentId:gridTabIdentity.current,gridWorkspaceReturnDocumentId:gridReturnDocument.current,calculationLevel:legacyCalculationPending.current?undefined:optimizationRef.current.calculationLevel,borrowedBatchAsset,pesDocuments:pesWorkspaceBindings(registry.getSnapshot().documents),pesGroupNames:{...restoredPesNames.current,...Object.fromEntries((pes.controller?.getSnapshot().groups??[]).map(group=>[group.id,group.name]))},collapsedPesGroups,tabGroups:restoreTabGroupPresentation(tabGroups,registry.getSnapshot().documents),postprocessFileOwnerId:postprocess.fileOwnerId,postprocessWizardDrafts:postprocess.captureWizardDrafts(),postprocessFileSidebarCollapsed:Object.fromEntries(Object.entries(fileSidebarCollapsed).filter(([id])=>Boolean(postprocess.fileDocuments[id]))),deckMode,multiMode,order,mainDocumentId,displaySettings,sharedShowAxes,conformerGroups,conformerFrameOrders,plots:retainedFilePathPlots(plots,retainedFileDocuments),workbench:workbench.layout,cameras,windowPlacements,advancedObservations,advancedAnalysisBindings,xtbAnalysisSelections,...(()=>{const value=restoreWorkspaceXtbSettings({electronicDrafts:xtbElectronicDrafts,taskSelections:xtbTaskSelections,methodDrafts:xtbMethodDrafts});return {xtbElectronicDrafts:value.electronicDrafts,xtbTaskSelections:value.taskSelections,xtbMethodDrafts:value.methodDrafts};})(),structureAnalysisSelected,legendExpanded,taskSnapshotPages:Object.fromEntries(Object.entries(taskSnapshotPagesRef.current).filter(([,row])=>registry.getSnapshot().documents.some(entry=>entry.id===row.documentId)||Boolean(postprocess.fileDocuments[row.documentId]))),sourceDiagnostics:sourceDiagnosticSnapshots,citationState:retainedCitationState(citationStateRef.current,new Set(retainedCitationOwnerIds(registry.getSnapshot().documents,postprocess.captureFileDocuments()))),...(projectMDSnapshotSources.current===undefined?{}:{mdSnapshotSources:projectMDSnapshotSources.current})}});
+   anchor?.guard();
+   capturedFingertipStates.current=acceptedFingertipStates;capturedFingertipGraphs.current=fingertipFrameGraphs;
+   capturedFingertipDocuments.current=new Set(Object.keys(captured.fingertipAssets??{}));
    capturedProjectMDSnapshotSources.current=captured.shell.mdSnapshotSources;return captured;
    }finally{projectActivity.current.capturing=false;}
   },
   restore:async(value,reader)=>{
    if(pesDeleting)throw Error('势能面标签正在收尾，请稍后载入项目。');
+   if(fingertips.hasLive())throw Error('请等待指尖建模停止或结束后再载入项目。');
    if(pes.controller?.getSnapshot().groups.some(group=>pesRunActive(group)))throw Error('请等待势能面计算结束后再载入项目。');
    if(postprocess.isBusy())throw Error('来源仍在读取或切换，请完成或取消后再载入另一项目。');
    if(pendingDiscards.current.size)throw Error('已有内容仍待释放，请先重试释放后再载入另一项目。');
@@ -3041,6 +3619,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    preparedRegistry=registry.prepareProjectRestore(restoredBatch.registry,{results:restored.results});
    const xtbSettings=restoreWorkspaceXtbSettings({electronicDrafts:shell.xtbElectronicDrafts,taskSelections:shell.xtbTaskSelections,methodDrafts:shell.xtbMethodDrafts});
    const restoredCitationState=restoreCitationState(shell.citationState);
+   if(fingertips.hasLive())throw Error('读取期间已有指尖建模启动，已保留当前项目。');
    // The unsubmitted 2D board is owned by this window, not by the project being restored.
    twoDRuntime.current?.cancelGesture();
    // Layout capture cleanup must finish against the old UI generation. Keep
@@ -3053,6 +3632,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    // requesting a synchronous unmount, which React otherwise cannot perform.
    await Promise.resolve();
    flushSync(()=>setRestoringDocumentViews(true));
+   if(fingertips.hasLive())throw Error('仍有指尖建模运行，已保留当前项目。');
    // Project files can restore the same document and source IDs with new readers.
    lastScientificCanvases.current.clear();
    trajectoryFrames.current.clear();
@@ -3065,11 +3645,35 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
     ownerAdapters.current.clear();viewportStates.current.clear();viewportControllers.current.clear();callbacks.current.clear();
     for(const id of [...Object.keys(postprocess.captureFileDocuments()),...postprocess.pendingFileCloses()]){const issues=await postprocess.closeFile(id);if(issues.length)throw Error(`旧文件来源尚未释放：${issues.join('；')}`);}
     await preparedRegistry.commit();registryInstalled=true;
+    readFingertipCitationFacts.current=undefined;
+    const restoredGridId=typeof shell.gridWorkspaceDocumentId==='string'?shell.gridWorkspaceDocumentId:undefined;
+    const restoredGrid=registry.getSnapshot().documents.find(row=>row.id===restoredGridId&&!row.result&&!row.legacyResult&&!row.analysisBinding
+     &&!row.store.getSnapshot().draft.structure.atoms.length);
+    gridTabIdentity.current=restoredGrid?.id;setGridTabId(restoredGrid?.id);
+    gridReturnDocument.current=typeof shell.gridWorkspaceReturnDocumentId==='string'?shell.gridWorkspaceReturnDocumentId:undefined;
      // Even same-window reopen installs a new owner for the newly committed graph.
      unavailableAdvancedTasks.current=restored.unavailableAdvancedTaskIds;pendingAdvancedProjectChanged.current=false;
      installAdvancedController(restored.readAdvanced);
     restoredConformerReaders.current=new WeakSet(registry.getSnapshot().documents.flatMap(entry=>entry.trajectory&&entry.legacyResult?[entry.legacyResult]:[]));
     for(const prepared of runtimeCloses)prepared.commit();await restored.publish(registry);setCitationOpen(null);setCitationState(restoredCitationState);
+    await fingertips.reset();
+    readFingertipCitationFacts.current=restored.readFingertipCitationFacts;
+    fingertipProjectDocuments.current=new Set(Object.keys(restored.data.fingertipAssets??{}));
+    capturedFingertipDocuments.current=new Set();
+    capturedFingertipStates.current=new Map();capturedFingertipGraphs.current=undefined;
+    const restoredFingertipGraphs=projectFingertipGraphs(shell.fingertipFrameGraphs);
+    const fingertipProjectEpoch=++fingertipRestoreGeneration.current;
+     fingertips.setRestoreReader(async(id,initial,signal)=>{
+     const entry=registry.getSnapshot().documents.find(row=>row.id===id);
+     if(!entry||closingTransactions.current.has(id)||fingertipRestoreGeneration.current!==fingertipProjectEpoch)return {issues:[]};
+      const restoredModel=await restored.readFingertip(id,initial,signal);
+     const current=registry.getSnapshot().documents.find(row=>row.id===id);
+     if(current?.epoch!==entry.epoch||closingTransactions.current.has(id)||fingertipRestoreGeneration.current!==fingertipProjectEpoch)return {issues:[]};
+     const state=restoredModel.state,run=state?.runs.find(row=>row.id===state.selectedRunId);
+     const frame=state?run?.frames[state.selectedFrame]:undefined,graph=restoredFingertipGraphs?.[id];
+     if(run&&frame&&graph)fingertips.presentationFor(id,entry.epoch)?.restoreSavedGraph(run,frame,graph);
+     return restoredModel;
+    },fingertipProjectDocuments.current);
     borrowedBatchRef.current=restoredBatch.batch;setBorrowedBatch(restoredBatch.batch);setCancelBatchConfirm(false);retainedUnreadableBatchAsset.current=restoredBatch.unreadableAsset;setBatchInputRecoveryNotice(restoredBatch.notice);
     retainedProjectShell.current=structuredClone(restored.retainedShell);projectMDSnapshotSources.current=shell.mdSnapshotSources;capturedProjectMDSnapshotSources.current=undefined;capturedProjectModels.current=new Map();
     postprocess.restoreProjectDocuments(restored.sources,restored.generated,shell.postprocessWizardDrafts);
@@ -3100,7 +3704,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
      if(level)setOptimization(optimizationRef.current={...optimizationRef.current,calculationLevel:level});
     });
     setTabGroups(restoreTabGroupPresentation(shell.tabGroups,registry.getSnapshot().documents));
-    setPesCanvases(new Map());
+    pesCanvases.clear();
      setAdvancedRestoreRevision(value=>value+1);
     if(restored.issues.length)setError(`项目已载入；${restored.issues.length}项数据暂不可用，原引用保留。`);
    }catch(error){for(const prepared of runtimeCloses){if(registryInstalled)prepared.commit();else prepared.cancel();}preparedRegistry?.cancel();if(!fileSourcesInstalled)await Promise.allSettled(Object.values(decodedFileSources).map(document=>disposePostprocessFileDocument(document,async id=>{await desktop?.commandOrbitals?.(id,{operation:'close'});})));throw error;}
@@ -3117,7 +3721,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   return runtime?.runs().filter(run=>run.kind==='opt'&&standaloneOptimizationActive(run.status)).map(run=>({runtime,runId:run.runId}))??[];
  });
  const projectRunning=useRef<()=>boolean>(()=>false);
- projectRunning.current=()=>(twoDRuntime.current?.isBusy()??twoDBusy)||registry.getSnapshot().documents.some(entry=>liveDocumentPhase(entry.runtime.phase))||
+ projectRunning.current=()=>(twoDRuntime.current?.isBusy()??twoDBusy)||fingertips.hasLive()||registry.getSnapshot().documents.some(entry=>liveDocumentPhase(entry.runtime.phase))||
   !!advancedIntegration.current.controller?.getSnapshot().tasks.some(task=>task.runs.some(run=>activeAdvanced(run.status)))||
   !!pes.getController()?.getSnapshot().groups.some(group=>pesRunActive(group))||standaloneOptimizations().length>0;
  const prepareOwnedProjectStop=useRef<()=>()=>Promise<void>>(() => async()=>{});
@@ -3178,6 +3782,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
     }finally{unsubscribe?.();}
    })());
    if(board)stops.push(board.stop().then(()=>{}));
+   stops.push(fingertips.stop());
    const settled=await Promise.allSettled(stops);
    const failed=settled.find(result=>result.status==='rejected');
    if(failed?.status==='rejected')throw failed.reason;
@@ -3218,7 +3823,13 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  function mcpPlaybackCanvasFor(id:string){
   let callback=mcpPlaybackCallbacks.current.get(id);
   if(!callback){
-   callback=canvas=>{publishFrameChange(id,canvas);if(canvas)mcpPlaybackCanvases.current.set(id,canvas);else mcpPlaybackCanvases.current.delete(id);};
+   callback=canvas=>{
+    publishFrameChange(id,canvas);
+    if(!canvas){mcpPlaybackCanvases.current.delete(id);return;}
+    mcpPlaybackCanvases.current.set(id,canvas);
+    const entry=registry.getSnapshot().documents.find(row=>row.id===id);
+    if(entry)retainGridTrajectoryFrame(entry,canvas,canvas.readSubmittedScientificFrame?.());
+   };
    mcpPlaybackCallbacks.current.set(id,callback);
   }
   return callback;
@@ -3232,13 +3843,49 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  const mcpFramePorts=useRef<FrameShellPorts|null>(null);
  mcpFramePorts.current={
   registry,projectEpoch:()=>projectIdentityEpoch.current,activeTarget:readMcpActiveFrameTarget,
+  async warmFingertip(id,signal){
+   signal?.throwIfAborted();await readyFingertip(registry.document(id));signal?.throwIfAborted();
+  },
+  fingertip(id){
+   const entry=registry.getSnapshot().documents.find(item=>item.id===id);
+   const controller=entry&&fingertips.controllerFor(id,entry.epoch);
+   if(!controller||!entry)return;
+   const submitted=currentFingertipFrame(id);
+   return {state:controller.getState(),submitted:submitted&&{run:submitted.run,frame:submitted.frame,get structure(){return submitted.document.draft.structure;}},
+    async readStructure(run,frame,signal){return (await controller.prepareView(run,frame,signal)).structure;},
+    async snapshot(reference,label){
+     const receipt=await controller.dispatch({type:'adopt',sourceFrame:reference}) as {modelRef?:string}|undefined;
+     if(label&&receipt?.modelRef)registry.rename(receipt.modelRef,label);
+     return receipt;
+    },
+    async view(command,requestId,signal,waitFor='scene',runId){
+     signal?.throwIfAborted();
+     const target={requestId,targetId:id,collectionId:runId??null};
+     const port=()=>readMcpActiveFrameTarget()===id&&registry.document(id).epoch===entry.epoch
+       ?viewportControllers.current.get(id)?.model:undefined;
+     const initial=port()?.fingertipPlayback?.(command,runId);
+     if(!initial)return {...target,status:'view-unavailable'};
+     let current=initial;
+     const deadline=performance.now()+1200;
+     while(command?.action==='seek'&&performance.now()<deadline&&
+       ((current.requestedIndex??current.index)!==command.index||waitFor==='scene'&&(!current.ready||current.index!==command.index))){
+      await new Promise(resolve=>setTimeout(resolve,16));signal?.throwIfAborted();
+      const updated=port()?.fingertipPlayback?.(undefined,runId);
+      if(!updated)return {...target,status:'superseded'};
+      current=updated;
+     }
+     const selected=command?.action!=='seek'||(current.requestedIndex??current.index)===command.index;
+     return {...target,status:selected&&(waitFor==='selected'||current.ready)?waitFor==='selected'?'selected':'displayed':'preparing',
+      current:{index:current.index,requestedIndex:current.requestedIndex,frameId:current.frameId??null,scientificFrameReady:current.ready,playing:current.playing}};
+    }};
+  },
   file:id=>advancedPorts.current.postprocess.captureFileDocuments()[id],
   fileIds:()=>Object.keys(advancedPorts.current.postprocess.captureFileDocuments()),
   binding:id=>advancedPorts.current.postprocess.documents[id],
   canvas:id=>{
    if(id!==readMcpActiveFrameTarget()||ownerHidden||taskWorkspace.opened||closingPending)return undefined;
    const entry=registry.getSnapshot().documents.find(row=>row.id===id);
-   const pesView=entry?.pesGroup?currentPesCanvas(pesCanvases,entry)?.canvas:undefined;
+   const pesView=entry?.pesGroup?pesCanvases.read(entry)?.canvas:undefined;
    return pesView??mcpPlaybackCanvases.current.get(id)??trajectoryCanvases[id]
     ??analysisCanvasesRef.current[id]??xtbAnalysisCanvases[id]??undefined;
   },
@@ -3545,6 +4192,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    assertTarget(id,kind){
     if(id)mcpEntry(id);
     if(kind==='read')return;
+    if(id===gridTabIdentity.current&&id&&(kind==='edit'||kind==='data-edit'))throw Error('格点处理标签的结构来自已选材料。请在对应模型标签编辑结构。');
     if(ownerHidden||closingPending||projectWindowClosePending.current||projectActivity.current.busy||projectActivity.current.capturing||restoringProject.current)throw Error('当前工作台正在关闭、恢复或保存，请完成后再操作。');
     if(importController.current||libraryLoadController.current||sourceCopyBusy.current||editChoiceInFlight.current)throw Error('当前工作台已有正在处理的来源操作。');
     if(sourcePickLive.current||selectingMembers.current)throw Error('当前工作台正在选择任务来源或关联成员。');
@@ -3671,12 +4319,83 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   }
   return {
    resolveSource,
+   projectCalculationLevel:{
+    async read(call){
+     assertCurrent();call?.signal.throwIfAborted();
+     await prepareProjectOptimization();
+     assertCurrent();call?.signal.throwIfAborted();
+     return calculationLevel.read();
+    },
+    async setDispersion(patch,call){
+     assertCurrent();call?.signal.throwIfAborted();
+     await prepareProjectOptimization();
+     assertCurrent();call?.signal.throwIfAborted();
+     const dispersion={...(calculationLevel.read().dispersion??DEFAULT_NET_DISPERSION),...patch};
+     calculationLevel.update({dispersion});
+     pes.getController()?.syncProjectCalculationLevel();
+     return calculationLevel.read();
+    },
+    async setNetSolvation(value,call){
+     assertCurrent();call?.signal.throwIfAborted();
+     await prepareProjectOptimization();
+     assertCurrent();call?.signal.throwIfAborted();
+     if(value){
+      const target=readMcpActiveFrameTarget();
+      const current=target?readMcpScientificFrame(target):null;
+      let structure=registry.getSnapshot().documents.find(entry=>entry.id===target)?.store.getSnapshot().draft.structure;
+      if(current){
+       structure=(await frameAccess.readScientificFrame(current.frameRef,call?.signal)).structure;
+       assertCurrent();call?.signal.throwIfAborted();
+       if(readMcpActiveFrameTarget()!==target||readMcpScientificFrame(current.targetId)?.frameRef!==current.frameRef)
+        throw toolError('SCIENCE_SOURCE_CHANGED','当前科学帧已切换，请在目标模型上重新设置溶剂。',{submitted:false});
+      }
+      const level=calculationLevel.read(),method=level.method;
+      const detail={field:'solvation',method,submitted:false};
+      if(!netMethodSupportsSolvation(method,isPeriodic(structure)))
+       throw toolError('INVALID_ARGUMENT','当前模型和工程计算级别不支持 NET 隐式溶剂。',{...detail,periodic:isPeriodic(structure)});
+      try{appliedNetSolvation(value);}
+      catch(cause){throw toolError('INVALID_ARGUMENT',cause instanceof Error?cause.message:String(cause),detail);}
+     }
+     calculationLevel.update({netSolvation:value??undefined});
+     pes.getController()?.syncProjectCalculationLevel();
+     return calculationLevel.read();
+    },
+   },
+   fingertip:createFingertipMcpPort({
+    resolveModel(ref,purpose,call){
+     assertCurrent();call?.signal.throwIfAborted();
+     const entry=mcpEntry(ref);
+     const role=entry.fingertipGroup?.role;
+     if(role==='trajectory'&&(purpose==='configure'||purpose==='run-start'))
+      throw toolError('FINGERTIP_SNAPSHOT_REQUIRED','轨迹设置已封存，请从选定帧创建快照后编辑或开始新运算。',{modelRef:entry.id,submitted:false});
+     if(purpose==='drag-start'&&role!=='finger')
+      throw toolError('FINGERTIP_OWNER_REQUIRED','请在初始模型或快照开启指尖模式，再使用返回的指尖标签。',{modelRef:entry.id,submitted:false});
+     if(purpose!=='read'&&purpose!=='run-stop'&&purpose!=='drag-track'){
+      modelContext().assertTarget(entry.id,'data-edit');
+      if(entry.store.hasTransaction?.())throw toolError('SCIENCE_SOURCE_CHANGED','目标模型正在编辑，请完成后再操作。',
+       {modelRef:entry.id,submitted:false});
+     }
+     return {modelRef:entry.id,documentEpoch:entry.epoch,revision:entry.store.getSnapshot().revision};
+    },
+    async prepareRun(){await prepareProjectOptimization();},
+    async resolveRuntime(target){
+     assertCurrent();
+     const entry=mcpEntry(target.modelRef);
+     if(entry.epoch!==target.documentEpoch)throw Error('指尖标签已更换。');
+     const controller=await readyFingertip(entry);
+     assertCurrent();
+     return controller&&{getState:controller.captureState,observeState:controller.getState,subscribe:controller.subscribe,
+      dispatch:controller.dispatch,beginDrag:controller.beginDrag,
+      ...(entry.fingertipGroup?.role!=='finger'&&{openFinger:()=>fingertipDocumentActions(entry).openFinger(controller.captureState())}),
+      targetDrag:(id,point)=>controller.targetDrag(id,point),endDrag:controller.endDrag};
+    },
+   }),
    async resolveConformerDiscoverySource(target,signal){
     assertCurrent();signal?.throwIfAborted();
     const {ref,revision}=targetValue(target);
-    const source=ref&&!isFrameReference(ref)
+    const source=ref&&!isFrameReference(ref)&&!protectedFingertipDocument(mcpEntry(ref))
      ?await captureWorkspaceElectronicSourceContext(mcpModelCapture(ref,signal))
-     :await frameAccess.readScientificFrame(ref??mcpCurrentFrameRef(),signal);
+     :await frameAccess.readScientificFrame(ref&&isFrameReference(ref)?ref:mcpCurrentFrameRef(ref),signal);
     return checkSource(source,revision,signal);
    },
    async advanced(){assertCurrent();if(pendingAdvancedProject.current)await ensurePendingAdvancedProject();assertCurrent();return advancedIntegration.current.controller??undefined;},
@@ -3740,14 +4459,14 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
     assertCurrent();
     const active=registry.getSnapshot().documents.find(entry=>entry.id===readMcpActiveFrameTarget());
     if(!active||active.pesGroup?.groupId!==groupId||registry.getSnapshot().module!=='advanced'||advancedSectionRef.current!=='path')return undefined;
-    return currentPesCanvas(pesCanvasesRef.current,active)?.readScanGeometry?.();
+    return pesCanvases.read(active)?.readScanGeometry?.();
    },
    readPesWorkbenchGeometry(groupId:string,nodeId:string){
     assertCurrent();
     const activeId=readMcpActiveFrameTarget();
     const active=registry.getSnapshot().documents.find(entry=>entry.id===activeId);
     if(!active||active.pesGroup?.groupId!==groupId||active.pesGroup.nodeId!==nodeId)return undefined;
-    const view=currentPesCanvas(pesCanvasesRef.current,active);
+    const view=pesCanvases.read(active);
     if(view?.readSubmittedFrame)return view.readSubmittedFrame()??null;
     if(view?.observation||protectedPesDocument(active))return null;
     return undefined;
@@ -3787,8 +4506,16 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
 
  const settingsEntry=state.documents.find(entry=>entry.id===displayedDocumentId);
  const settingsModel=settingsEntry?(analysisCanvases[settingsEntry.id]?.document??settingsEntry.store.getSnapshot()):null;
- const citationIdentity=()=>{const pp=advancedPorts.current.postprocess,files=pp.captureFileDocuments();return JSON.stringify([projectIdentityEpoch.current,registry.getSnapshot().documents.map(entry=>[entry.id,entry.epoch,entry.sourceEpoch,entry.store.getSnapshot().revision,entry.store.getSnapshot().analysisBindingId,entry.store.getSnapshot().draft.structure.preparation?.xtb,entry.store.getSnapshot().draft.structure.preparation?.xtb?entry.store.getSnapshot().draft.structure.preparation?.after:undefined,entry.store.getSnapshot().draft.structure.preparation?.xtb?entry.store.getSnapshot().draft.structure.preparation?.unit:undefined]),pp.fileOwnerId,Object.values(files).map(value=>postprocessFileDocumentVersion(value)),scientificFileCitationIdentity(files),getAnalysisProjectRevision(),retainedCitationAnalysisInstances(projectUi.capture()),readAdvanced(),pes.readRevision(),citationStateRef.current.inputReceipts.map(f=>[f.id,f.purpose])]);};
+ const citationIdentity=()=>{
+  const pp=advancedPorts.current.postprocess,files=pp.captureFileDocuments();
+  const fingertipRuns=[...fingertips.states()].map(([id,state])=>[id,state.revision,state.runs.map(run=>[
+   run.id,run.status,run.backend,run.frames.length,run.frames.at(-1)?.id,run.frames.at(-1)?.pendingObservation,
+   run.segments?.map(segment=>[segment.id,segment.status,segment.startFrame,segment.endFrame]),
+  ])]);
+  return JSON.stringify([projectIdentityEpoch.current,registry.getSnapshot().documents.map(entry=>[entry.id,entry.epoch,entry.sourceEpoch,entry.store.getSnapshot().revision,entry.store.getSnapshot().analysisBindingId,entry.store.getSnapshot().draft.structure.preparation?.xtb,entry.store.getSnapshot().draft.structure.preparation?.xtb?entry.store.getSnapshot().draft.structure.preparation?.after:undefined,entry.store.getSnapshot().draft.structure.preparation?.xtb?entry.store.getSnapshot().draft.structure.preparation?.unit:undefined]),pp.fileOwnerId,Object.values(files).map(value=>postprocessFileDocumentVersion(value)),scientificFileCitationIdentity(files),getAnalysisProjectRevision(),retainedCitationAnalysisInstances(projectUi.capture()),readAdvanced(),pes.readRevision(),fingertipRuns,gridTabIdentity.current,getProjectCubeMaterialsRevision(),citationStateRef.current.inputReceipts.map(f=>[f.id,f.purpose])]);
+ };
  async function captureWorkspaceCitations(documentId?:string){
+  if(restoringProject.current)throw Error('项目正在恢复，请稍后重新打开文献导出。');
   const documents=registry.getSnapshot().documents,pp=advancedPorts.current.postprocess,fileDocuments=pp.captureFileDocuments(),ownerIds=retainedCitationOwnerIds(documents,fileDocuments);
   const identity=citationIdentity();
   if(documentId&&!ownerIds.includes(documentId))throw new Error('独立文档的owner已关闭，未打开文献导出。');
@@ -3803,9 +4530,25 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    const pesSnapshot=await pes.citationSnapshot().catch(cause=>{pesWarnings.push('势能面引用暂不可用：'+(cause instanceof Error?cause.message:String(cause)));return undefined;});
    facts.push(...collectPesCitationFacts(pesSnapshot));
   }else if(pes.controller?.getSnapshot().groups.length)facts.push(...collectPesCitationFacts(pes.controller.getSnapshot()));
+  const methodWarnings:string[]=[];
+  const methodOwnerIds=documentId?[documentId]:ownerIds;
+  const liveFingertips=fingertips.states();
+  facts.push(...collectFingertipCitationFacts(liveFingertips,methodOwnerIds));
+  const archivedIds=methodOwnerIds.filter(id=>!liveFingertips.has(id)&&fingertipProjectDocuments.current.has(id));
+  if(archivedIds.length&&readFingertipCitationFacts.current){
+   const archived=await readFingertipCitationFacts.current(archivedIds).catch(cause=>{
+    methodWarnings.push('指尖建模引用暂不可用：'+(cause instanceof Error?cause.message:String(cause)));return undefined;
+   });
+   if(archived){facts.push(...archived.facts);methodWarnings.push(...archived.warnings);}
+  }
+  const gridOwner=gridTabIdentity.current;
+  if(gridOwner&&methodOwnerIds.includes(gridOwner)){
+   try{facts.push(...collectCubeCitationFacts(gridOwner,await listProjectCubeMaterials()));}
+   catch(cause){methodWarnings.push('格点引用暂不可用：'+(cause instanceof Error?cause.message:String(cause)));}
+  }
   const twoDFacts=await readCommittedTwoDCitationFacts(documents.map(entry=>entry.id));facts.push(...twoDFacts.facts);
   if(identity!==citationIdentity())throw new Error('项目文档已变化，请重新打开文献导出。');
-  return {documentId:documentId??(registry.getSnapshot().module==='analysis'?pp.fileOwnerId:null)??displayedDocumentId??undefined,facts,warnings:[...analysis.flatMap(entry=>entry.warning?[entry.warning]:[]),...twoDFacts.warnings,...pesWarnings],identity,retainedDocumentIds:ownerIds,decisions:citationStateRef.current.decisions,assertCurrent:()=>{if(identity!==citationIdentity())throw Error('引用来源已变化，请重新取用。');}};
+  return {documentId:documentId??(registry.getSnapshot().module==='analysis'?pp.fileOwnerId:null)??displayedDocumentId??undefined,facts,warnings:[...analysis.flatMap(entry=>entry.warning?[entry.warning]:[]),...twoDFacts.warnings,...pesWarnings,...methodWarnings],identity,retainedDocumentIds:ownerIds,decisions:citationStateRef.current.decisions,assertCurrent:()=>{if(identity!==citationIdentity())throw Error('引用来源已变化，请重新取用。');}};
  }
  citationOpenAction.current=async documentId=>{
   setCitationOpen({...await captureWorkspaceCitations(documentId),fixed:Boolean(documentId)});
@@ -3848,12 +4591,12 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  }
  function mcpModelCapture(ref:string,signal?:AbortSignal){
   const entry=mcpEntry(ref),snapshot=entry.store.getSnapshot(),epoch=projectIdentityEpoch.current;
-  if(entry.result||entry.trajectory)throw Error('该对象是只读轨迹，请通过 frames_select 指定帧。');
+  if(entry.result||entry.trajectory||protectedFingertipDocument(entry))throw Error('该对象是只读轨迹，请通过 frames_select 指定帧。');
   const guard=()=>{const actual=mcpEntry(ref);if(epoch!==projectIdentityEpoch.current||actual.epoch!==entry.epoch||actual.store.getSnapshot().revision!==snapshot.revision||actual.store.hasTransaction?.())throw Error('目标模型在读取期间变化。');};
   guard();return {document:snapshot,documentEpoch:entry.epoch,label:entry.label,guard,signal};
  }
- function mcpCurrentFrameRef(){
-  const frame=frameAccess.current(mcpFrameContext.owner());
+ function mcpCurrentFrameRef(id?:string){
+  const frame=frameAccess.current(mcpFrameContext.owner(id));
   if(!frame)throw Error('该轨迹尚未确定当前帧，请从 frames_select 选择。');
   return frame.frameRef;
  }
@@ -3861,6 +4604,8 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   signal?.throwIfAborted();
   if(ref&&isFrameReference(ref))return frameAccess.readAdvancedFrame(ref,signal,electronic);
   if(ref){
+   const entry=mcpEntry(ref);
+   if(protectedFingertipDocument(entry)||gridPesFrameProtected(entry))return frameAccess.readAdvancedFrame(mcpCurrentFrameRef(ref),signal,electronic);
    const params=mcpModelCapture(ref,signal);
    return electronic?confirmFrameElectronicState(await captureWorkspaceElectronicSourceContext(params),electronic):captureWorkspaceAdvancedSource(params);
   }
@@ -3956,8 +4701,146 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    flushSync(()=>{if(!mcpEntry(id).result&&!mcpEntry(id).legacyResult&&!pp.getDocument(id))setStructureAnalysisSelected(previous=>({...previous,[id]:true}));registry.setModule('analysis');});
   }
  }
+ function gridTabIsActive(){
+  const current=registry.getSnapshot(), id=gridTabIdentity.current;
+  return Boolean(id&&current.activeViewId&&current.views.some(view=>view.id===current.activeViewId&&view.documentId===id));
+ }
+ function regularWorkspaceDocument(){
+  const tabs=registry.getSnapshot().views.filter(view=>view.documentId!==gridTabIdentity.current&&view.kind==='tab'&&!detachedPlacement.current[view.documentId]);
+  return (tabs.find(view=>view.documentId===gridReturnDocument.current)??tabs[0])?.documentId
+   ??registry.addDocument(null,undefined,undefined,undefined,undefined,false).id;
+ }
+ function closeGridSection(){
+  const view=registry.getSnapshot().views.find(value=>value.documentId===gridTabIdentity.current);
+  if(!view)return;
+  if(gridTabIsActive())activateDocument(regularWorkspaceDocument());
+  registry.closeView(view.id);
+ }
+ function openGridSection(){
+  const snapshot=registry.getSnapshot();
+  const existing=snapshot.documents.find(row=>row.id===gridTabIdentity.current);
+  const entry=existing??registry.addDocument(null,'格点处理',undefined,undefined,undefined,false);
+  if(!existing){gridTabIdentity.current=entry.id;setGridTabId(entry.id);}
+  if(!registry.getSnapshot().views.some(view=>view.documentId===entry.id))registry.addView(entry.id);
+  const pageKey=JSON.stringify(['workspace','workspace-page.advancedSection']);
+  projectUi.set(pageKey,{...projectUi.get<Record<string,AdvancedSection|null>>(pageKey,{}),[entry.id]:'grid'});
+  taskWorkspace.leave();activateDocument(entry.id);
+  setAdvancedCapture(undefined);setError('');
+  return entry;
+ }
+ function gridFingertipStructure(entry:WorkspaceDocumentEntry,owned:()=>void){
+  const presented=viewportControllers.current.get(entry.id)?.model?.readLastPresentedFingertipFrame?.();
+  if(!presented)return;
+  const {frame,structure}=presented;
+  const {runId,segmentId,frameId}=fingertipFrameRef(presented.run,frame);
+  const request=fingertipFrameRequest(presented.run,frame);
+  const candidate=gridProjectStructureCandidate({sourceDocumentId:entry.id,label:`${entry.label} · 指尖轨迹 · 帧 ${frame.index+1}`},{
+   sourceId:runId,sourceRevision:JSON.stringify([request.sourceKey,segmentId,frameId]),frameIndex:frame.index,structure,
+   electronicStateConfirmed:Number.isSafeInteger(request.charge)&&Number.isSafeInteger(request.multiplicity),
+   assertCurrent(){
+    owned();
+    const run=fingertips.controllerFor(entry.id,entry.epoch)?.getState().runs.find(row=>row.id===runId);
+    if(run?.frames[frame.index]!==frame)throw Error('所选指尖轨迹帧已移除，请重新选择材料。');
+   },
+  });
+  return {...candidate,resultId:runId,stageId:segmentId};
+ }
+ function gridPesFrameProtected(entry:WorkspaceDocumentEntry){
+  if(!entry.pesGroup)return false;
+  const group=pes.getController()?.getSnapshot().groups.find(row=>row.id===entry.pesGroup!.groupId);
+  const node=group?.nodes.find(row=>row.id===entry.pesGroup!.nodeId);
+  return protectedPesDocument(entry)||!group&&entry.pesGroup.kind==='workbench'||Boolean(pesCanvases.read(entry)?.observation)||pesNodeObserving(group,node);
+ }
+ function gridTrajectoryFrame(entry:WorkspaceDocumentEntry,canvas?:AnalysisCanvas){
+  const retained=gridSubmittedTrajectories.current.get(entry.store);
+  const prior=retained?.sourceEpoch===entry.sourceEpoch?retained:undefined;
+  return readGridSubmittedTrajectoryFrame(canvas,prior);
+ }
+ function gridTrajectoryStructure(entry:WorkspaceDocumentEntry, displayed:GridSubmittedTrajectoryFrame,owned:()=>void){
+  const {submitted,bondIdentity}=displayed;
+  const {result,index,structure,stageId,frameId}=submitted,frame=result.frames[index];
+  if(!frame)return;
+  const candidate=gridProjectStructureCandidate({sourceDocumentId:entry.id,label:`${entry.label} · 作业 ${result.jobIndex+1} · 帧 ${index+1}`},{
+   sourceId:result.source.id,sourceRevision:JSON.stringify([result.source.sha256??result.source.id,stageId,frameId]),
+   result,index,structure,frameIndex:frame.sourceFrameIndex??index,assertCurrent:owned,bondOwner:entry.store.getSnapshot(),frameBondIdentity:bondIdentity,
+  });
+  return {...candidate,stageId};
+ }
+ function readGridProjectMaterials():GridProjectMaterialCandidate[]{
+  const epoch=projectIdentityEpoch.current, pp=advancedPorts.current.postprocess;
+  const candidates:GridProjectMaterialCandidate[]=[];
+  const checkProject=()=>{if(projectIdentityEpoch.current!==epoch)throw Error('材料来源所属项目已切换。');};
+  for(const entry of registry.getSnapshot().documents){
+   if(entry.id===gridTabIdentity.current||closingTransactions.current.has(entry.id))continue;
+   const model=entry.store.getSnapshot(), sourceDocumentId=entry.id, sourceEpoch=entry.sourceEpoch;
+   const owned=()=>{
+    checkProject();
+    if(closingTransactions.current.has(entry.id)||!registry.getSnapshot().documents.some(row=>row.id===entry.id&&row.epoch===entry.epoch&&row.sourceEpoch===sourceEpoch))throw Error('材料来源标签已关闭或更换。');
+   };
+   const protectedPesFrame=gridPesFrameProtected(entry);
+   if(!protectedFingertipDocument(entry)&&!protectedPesFrame&&model.draft.structure.atoms.length)candidates.push(gridProjectStructureCandidate({sourceDocumentId,label:entry.label+' · 模型结构'},{
+    sourceId:entry.id,sourceRevision:JSON.stringify([entry.id,entry.epoch,model.revision]),structure:model.draft.structure,
+    electronicStateConfirmed:model.electronicStateConfirmed===true,
+    assertCurrent(){owned();if(entry.store.getSnapshot().revision!==model.revision)throw Error('模型结构已更新，请重新选择材料。');},
+   }));
+   const finger=gridFingertipStructure(entry,owned);
+   if(finger)candidates.push(finger);
+   const source=registry.analysisAvailable(entry.id)?pp.documents[entry.id]:undefined;
+   const canvas=currentSourceCanvas(entry)??mcpPlaybackCanvases.current.get(entry.id);
+   const displayed=gridTrajectoryFrame(entry,canvas),submitted=displayed?.submitted;
+   const submittedCandidate=displayed&&gridTrajectoryStructure(entry,displayed,owned);
+   if(submittedCandidate)candidates.push(submittedCandidate);
+   const result=submitted?.result??canvas?.result??entry.result??entry.legacyResult??source?.result;
+   const observed=trajectoryFrames.current.get(entry.id);
+   const index=submitted?.index??(result&&!canvas?.readSubmittedScientificFrame
+    ?(canvas?.result===result&&canvas.scientificFrameReady!==false?canvas.frameIndex:undefined)
+      ??(observed?.resultId===result.id?observed.frameIndex:0):undefined);
+   const publishedBondIdentity=(matched:TrajectoryResult,frameIndex:number)=>canvas?.result===matched&&canvas.frameIndex===frameIndex
+    ?canvas.frameBondIdentity:submitted?.result===matched&&submitted.index===frameIndex?displayed?.bondIdentity:undefined;
+   const frame=result&&index!==undefined?result.frames[index]:undefined;
+   if(!protectedPesFrame&&!submittedCandidate&&result&&frame&&index!==undefined){
+    const candidate=gridProjectStructureCandidate({sourceDocumentId,label:entry.label+' · 作业 '+(result.jobIndex+1)+' · 帧 '+(index+1)},{
+     sourceId:result.source.id,sourceRevision:result.source.sha256??result.source.id,result,index,structure:submitted?.structure,
+     frameIndex:frame.sourceFrameIndex??index,assertCurrent:owned,bondOwner:model,frameBondIdentity:publishedBondIdentity(result,index),
+    });
+    candidates.push({...candidate,stageId:frame.stageId});
+   }
+   if(source)for(const file of [source.output,source.wavefunction,...source.companions??[]]){
+    if(!file)continue;
+    const waveIndex=file===source.wavefunction?postprocessWavefunctionFrame(source):null;
+    const waveSourceIndex=waveIndex===null?undefined:source.result.frames[waveIndex]?.sourceFrameIndex??waveIndex;
+    candidates.push(gridProjectAttachmentCandidate({sourceDocumentId,label:entry.label+' · '+file.source.result.source.name},file,
+     {assertCurrent:owned,frameIndex:waveSourceIndex,result:waveIndex===null?undefined:source.result,
+      ...(waveIndex===null ? {} : {pairedFrame:{index:waveIndex,bondOwner:model,
+       identity:publishedBondIdentity(source.result,waveIndex)}})}));
+   }
+  }
+  for(const file of Object.values(pp.captureFileDocuments())){
+   const sourceDocumentId=file.id, label=file.output.source.identity.name, owned=()=>{
+    checkProject();if(advancedPorts.current.postprocess.captureFileDocuments()[file.id]!==file)throw Error('材料来源文件已关闭或更换。');
+   };
+   const observation=fileObservations.current.get(file)?.observation;
+   const observed=observation?.frame===undefined?observation?.defaultFrame:observation.frame;
+   const result=observed?.result??file.displayResult, index=observed?.index??(observed===null?undefined:0);
+   if(index!==undefined&&result?.frames[index])candidates.push(gridProjectStructureCandidate({sourceDocumentId,label:label+' · 作业 '+(result.jobIndex+1)+' · 帧 '+(index+1)},{
+    sourceId:result.source.id,sourceRevision:result.source.sha256??result.source.id,result,index,
+    frameIndex:result.frames[index].sourceFrameIndex??index,assertCurrent:owned,
+   }));
+   candidates.push(gridProjectAttachmentCandidate({sourceDocumentId,label},file.output,{assertCurrent:owned,result}));
+   for(const attachment of [file.wavefunction,...file.companions??[]])if(attachment)candidates.push(gridProjectAttachmentCandidate(
+    {sourceDocumentId,label:label+' · '+attachment.source.result.source.name},attachment,{assertCurrent:owned}));
+   for(const extra of file.extraSources??[])candidates.push(gridProjectExtraSourceCandidate({sourceDocumentId,label:label+' · '+extra.name},extra,owned));
+  }
+  return candidates;
+ }
+ async function presentGridSection(mode:Exclude<McpPresentationMode,'background'>,call?:McCall){
+  const gated=configurationPresentationGate(mode,call);if(gated)return gated;
+  const entry=openGridSection();
+  return {mode,status:'shown',module:'advanced:grid',target:entry.id,
+   nativeView:mode==='foreground'?await presentWorkspaceWindow(mode):undefined};
+ }
  function fileContext():WorkspaceFileContext{
-  return {importFiles,postprocess:()=>advancedPorts.current.postprocess,
+  return {importFiles,presentGridProcessing:presentGridSection,postprocess:()=>advancedPorts.current.postprocess,
    attachmentEpoch:()=>projectIdentityEpoch.current,
    presentationOrigin:mcpPresentationOrigin,
    modelAttachmentOwners:()=>registry.getSnapshot().documents.flatMap(entry=>{
@@ -3994,6 +4877,11 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
      return exactFrame(current.frameRef);
     }
     const entry=mcpEntry(id),model=entry.store.getSnapshot(),projection=displaySources.current.get(id)?.projection;
+    if(protectedFingertipDocument(entry)){
+     const current=frameAccess.current(frameAccess.context().owner(id));
+     if(!current)throw Error('请先显示要导出的完整指尖帧。');
+     return exactFrame(current.frameRef);
+    }
     const assertCurrent=()=>{
      assertProject();
      const current=mcpEntry(id);
@@ -4121,7 +5009,14 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
     return {target:ref,targetId:owner.targetId,frame:frameAccess.describe(owner),status:nativeView?.view==='detached'?'located':
      readMcpActiveFrameTarget()===owner.targetId?'selected':'view-unavailable',activeTarget:readMcpActiveFrameTarget(),module:registry.getSnapshot().module,nativeView};
    }
-   const matches=(await coreContext.objects(target.kind)).filter(item=>item.ref===ref&&(!target.kind||item.kind===target.kind));
+   const matchesTarget=(item:{ref:string;kind:string})=>item.ref===ref&&(!target.kind||item.kind===target.kind);
+   let matches=(await coreContext.objects(target.kind)).filter(matchesTarget);
+   if(!matches.length&&pendingAdvancedProject.current&&(!target.kind||target.kind==='task'||target.kind==='run')){
+    if(!current())return superseded();
+    await ensurePendingAdvancedProject();
+    if(!current())return superseded();
+    matches=(await coreContext.objects(target.kind)).filter(matchesTarget);
+   }
    const collectionMatches=matches.filter(item=>item.kind==='collection');
    if(target.kind==='collection'&&collectionMatches.length>1)throw toolError('ambiguous_target','此引用对应多个轨迹集合，请使用确切的集合引用。',{
     ref,kind:target.kind,collections:collectionMatches,committed:false,
@@ -4156,7 +5051,21 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    else if(row.kind==='file-job')await mcpOpenAnalysis(ref);
    else if(row.kind==='run'&&row.modelRef){activateDocument(String(row.modelRef));flushSync(()=>registry.setModule('modeling'));}
    else if(row.kind==='pes-node'||row.kind==='run'&&row.nodeId){const group=pes.getController()?.getSnapshot().groups.find(g=>g.id===row.groupId),node=group?.nodes.find(n=>n.id===(row.nodeId??ref));if(!group||!node)throw Error('势能面节点已关闭。');activatePesNode(group.id,node);}
-   else if(row.kind==='task'||row.kind==='run'){const taskId=row.taskId??ref,entry=registry.getSnapshot().documents.find(e=>e.conformerGroup?.taskId===taskId&&e.conformerGroup.role==='initial')??registry.getSnapshot().documents.find(e=>xtbTaskSelections[e.id]?.taskId===taskId);if(!entry)throw Error('此任务目前没有绑定可显示的文档。');showMcpAdvancedSection(entry.id,entry.conformerGroup?'conformer':'xtb2');}
+   else if(row.kind==='task'||row.kind==='run'){
+    const taskId=row.taskId??ref;
+    const task=advancedIntegration.current.controller?.getSnapshot().tasks.find(value=>value.id===taskId);
+    if(task?.spec.kind==='singlepoint'){
+     const owner=mcpEntry(task.spec.source.ref.documentId);
+     const run=row.kind==='run'?task.runs.find(value=>value.id===ref):task.runs.at(-1);
+     if(row.kind==='run'&&!run)throw unavailable();
+     showMcpAdvancedSection(owner.id,'xtb2',()=>setXtbTaskSelections(previous=>({...previous,[owner.id]:{taskId:task.id,runId:run?.id}})));
+    }else{
+     const entry=registry.getSnapshot().documents.find(e=>e.conformerGroup?.taskId===taskId&&e.conformerGroup.role==='initial')
+      ??registry.getSnapshot().documents.find(e=>xtbTaskSelections[e.id]?.taskId===taskId);
+     if(!entry)throw Error('此任务目前没有绑定可显示的文档。');
+     showMcpAdvancedSection(entry.id,entry.conformerGroup?'conformer':'xtb2');
+    }
+   }
    else if(row.kind!=='project')throw Error('该对象没有独立视图。');
    const nativeView=await reveal(row.kind==='model'?ref:undefined);
    return {target:ref,status:nativeView?.view==='detached'?'located':'selected',activeTarget:readMcpActiveFrameTarget(),module:registry.getSnapshot().module,activeViewId:registry.getSnapshot().activeViewId,nativeView};
@@ -4242,6 +5151,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
     complete(result){
      if(settingsNavigationRef.current!==navigation)return;
      const receipt=navigation.isCurrent()?result:{status:'superseded' as const};
+     if(receipt.status==='selected')setEnvironmentPage(target.page);
      settingsNavigationRef.current=undefined;
      signal?.removeEventListener('abort',abort);
      setSettingsNavigation(undefined);
@@ -4255,6 +5165,55 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   });
  }
  const mcpCatalog=useWorkspaceTools({ready:firstRunLicense.ready,presentationOrigin:mcpPresentationOrigin,core:coreContext,model:modelContext(),input:inputContext(),science:scienceContext(),frames:frameAccess,
+  gridPresentation:{open:presentGridSection,
+   scope:()=>{
+    const entry=registry.getSnapshot().documents.find(row=>row.id===gridTabIdentity.current);
+    return {projectRef:projectInfo.current.project?.projectId??`unsaved:${unsavedGridProject.current}:${projectIdentityEpoch.current}`,
+     tabRef:entry?.id,tabRevision:entry?.store.getSnapshot().revision,active:gridTabIsActive()};
+   },
+   materialSources:()=>readGridProjectMaterials(),
+   plotIdentity:({cardId,resultId,fieldId,sourceRevision})=>{
+    const plotId='grid-plot:'+cardId, plot=resultRegistry?.plots.get(plotId);
+    return plot && plot.ownerId===gridTabIdentity.current && plot.resultId===resultId
+     && plot.reference===fieldId && plot.analysisSourceKey===sourceRevision ? {plotId} : undefined;
+   },
+   quantitativePlots:({cardId,resultId})=>{
+    const ownerId=gridTabIdentity.current, prefix='grid-plot:'+cardId+':';
+    if(!ownerId||!resultRegistry)return [];
+    return [...resultRegistry.plots.values()].flatMap(plot=>plot.ownerId===ownerId&&plot.resultId===resultId&&
+     plot.id.startsWith(prefix)&&plot.kind?[{plotId:plot.id,kind:plot.kind}]:[]);
+   },
+   generationSource:async(kind,call)=>{
+   call?.signal.throwIfAborted();
+   const stamp=registry.stamp(),projectEpoch=projectIdentityEpoch.current;
+   const owner=registry.assertCurrent(stamp),model=owner.store.getSnapshot(),sourceEpoch=owner.sourceEpoch;
+   const assertCurrent=()=>{
+    call?.signal.throwIfAborted();
+    if(projectEpoch!==projectIdentityEpoch.current)throw Error('格点生成所属项目已切换。');
+    if(registry.assertCurrent(stamp).sourceEpoch!==sourceEpoch||closingTransactions.current.has(owner.id))
+     throw Error('格点生成来源已变化，请重新选择。');
+   };
+   if(kind==='structure'){
+    const protectedFinger=protectedFingertipDocument(owner);
+    if(protectedFinger||gridPesFrameProtected(owner)){
+     const frame=gridTrajectoryFrame(owner,currentSourceCanvas(owner));
+     const candidate=protectedFinger?gridFingertipStructure(owner,assertCurrent):frame&&gridTrajectoryStructure(owner,frame,assertCurrent);
+     if(!candidate)throw Error('请先显示所需的完整轨迹帧，再生成 CUB。');
+     return gridGenerationFromProjectStructure(candidate,model.revision,call?.signal);
+    }
+   }
+   const material=owner.id===gridTabIdentity.current?gridProjection.focusedMaterial():undefined;
+   const source=owner.id!==gridTabIdentity.current&&registry.analysisAvailable(owner.id)?advancedPorts.current.postprocess.documents[owner.id]:undefined;
+   const index=source?postprocessWavefunctionFrame(source):null;
+   const confirmed=source&&index!==null&&source.result.frames[index];
+   if(kind==='wavefunction'&&!confirmed)throw Error('当前目标没有与此帧匹配的波函数。');
+   const selected=kind==='wavefunction'?await gridWavefunctionSource(source!,{
+    sourceId:source!.result.source.id,sourceRevision:source!.wavefunction?.source.metadata?.sourceRevision??source!.result.source.id,
+    jobIndex:source!.result.jobIndex,sourceFrameIndex:confirmed?confirmed.sourceFrameIndex??index:null,generation:0,documentId:owner.id,documentRevision:model.revision,
+   },call?.signal):await gridStructureSource(material?.structure??model.draft.structure,model.id,model.revision);
+   assertCurrent();
+   return selected;
+  }},
   results:{getResult:mcpResult,resultRegistry,openPlot,openAnalysis:mcpOpenAnalysis,readFrame:frameAccess.readFrame,captureViewport:async(ref,options,signal)=>{
    const activeTarget=readMcpActiveFrameTarget(),target=ref!==undefined?mcpResult(ref):undefined;
    const id=target?.ownerId??activeTarget,targetRef=target?.navigationRef??ref??id;
@@ -4303,8 +5262,8 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   publishMetadata(id);
  }
  function renameTabGroup(id:string,name:string){
-  if(Object.hasOwn(tabGroups.groups,id)){
-   setTabGroups(previous=>({...previous,groups:{...previous.groups,[id]:{...previous.groups[id],label:name}}}));
+  if(Object.hasOwn(tabGroups.groups,id)||documents.some(entry=>entry.fingertipGroup?.groupId===id)){
+    setTabGroups(previous=>({...previous,groups:{...previous.groups,[id]:{collapsed:previous.groups[id]?.collapsed??false,label:name}}}));
   }else if(availablePesGroups.has(id)){
    void pes.ensure().then(()=>pes.getController()?.renameGroup(id,name)).catch(cause=>setError(cause instanceof Error?cause.message:String(cause)));
   }else{
@@ -4324,12 +5283,95 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   setOrder([...tabOrderItems,id,...documents.filter(entry=>!tabEntries.has(entry.id)).map(entry=>entry.id)]);
   setTabRename({kind:'group',id});
  }
+ function createDocumentInGroup(groupId:string){
+  if(!Object.hasOwn(tabGroups.groups,groupId)||documents.some(entry=>entry.fingertipGroup?.groupId===groupId))return;
+  advancedPorts.current.postprocess.selectFile(null);
+  const entry=registry.addDocument();
+  setTabGroups(previous=>{
+   const group=previous.groups[groupId];
+   if(!group)return previous;
+   return {
+    groups:{...previous.groups,[groupId]:{...group,collapsed:false}},
+    members:{...previous.members,[entry.id]:groupId},
+   };
+  });
+  const anchor=tabMembers.get(groupId)?.at(-1)?.id??groupId;
+  const orderToMove=[...tabOrderItems,...documents.filter(item=>!tabEntries.has(item.id)).map(item=>item.id),entry.id];
+  setOrder(moveWorkspaceTabItems(orderToMove,[entry.id],anchor,true));
+  setError('');
+ }
+ function removeDocumentFromGroup(documentId:string){
+  const entry=tabEntries.get(documentId);
+  if(!entry||scientificTabGroup(entry))return;
+  const previousGroup=tabGroup(entry);
+  if(!previousGroup)return;
+  setTabGroups(previous=>{
+   const members={...previous.members};
+   delete members[documentId];
+   return {...previous,members};
+  });
+  const anchor=tabMembers.get(previousGroup)?.at(-1)?.id??previousGroup;
+  const orderToMove=[...tabOrderItems,...documents.filter(item=>!tabEntries.has(item.id)).map(item=>item.id)];
+  setOrder(moveWorkspaceTabItems(orderToMove,[documentId],anchor,true));
+  setError('');
+ }
  function removeTabGroup(id:string){
   setTabGroups(previous=>({
    groups:Object.fromEntries(Object.entries(previous.groups).filter(([key])=>key!==id)),
    members:Object.fromEntries(Object.entries(previous.members).filter(([,group])=>group!==id)),
   }));
   setOrder(previous=>previous.filter(key=>key!==id));
+ }
+ function tabGroupDisplayLabel(id:string):string{
+  const generic=tabGroups.groups[id],isPes=availablePesGroups.has(id);
+  const fingertipGroup=documents.find(entry=>entry.fingertipGroup?.groupId===id)?.fingertipGroup;
+  const pesGroup=isPes?pes.getController()?.getSnapshot().groups.find(group=>group.id===id):undefined;
+  const conformer=conformerGroups[id];
+  const members=tabMembers.get(id)??[];
+  return generic?.label??fingertipGroup?.label??(isPes?pesGroup?.name??restoredPesNames.current[id]??'势能面探索':conformer?.label??`sampling-${automaticStem(members[0]?.label??'conformer')}`);
+ }
+ function evaluateTabDropPreview(ownerDoc:Document,clientX:number,clientY:number,drag:{kind:'tab'|'group';id:string}){
+  const bounds=tabs.current?.getBoundingClientRect();
+  if(!bounds||!workspaceTabTargetContains({x:bounds.left-10,y:bounds.top-10,width:bounds.width+20,height:bounds.height+20},clientX,clientY))return null;
+  const hit=ownerDoc.elementFromPoint(clientX,clientY)?.closest<HTMLElement>('[data-tab-document-id],[data-tab-group-header],[data-tab-group-cluster]');
+  const target=tabs.current?.contains(hit??null)?hit:undefined;
+  if(!target)return null;
+  const targetTab=tabEntries.get(target.dataset.tabDocumentId??'');
+  const targetGroup=target.dataset.tabGroupHeader??target.dataset.tabGroupCluster??tabGroup(targetTab);
+  const targetBox=target.getBoundingClientRect(),position:'before'|'after'=clientX>targetBox.left+targetBox.width/2?'after':'before';
+  const rowBox=tabs.current?.parentElement?.getBoundingClientRect()??bounds;
+  const clusterEl=targetGroup?tabs.current?.querySelector<HTMLElement>(`[data-tab-group-cluster="${targetGroup}"]`):null;
+  const anchorBox=clusterEl?.getBoundingClientRect()??targetBox;
+  const anchorX=Math.round(Math.max(100,Math.min(rowBox.width-100,anchorBox.left+anchorBox.width/2-rowBox.left)));
+  if(drag.kind==='group'){
+   if(targetGroup===drag.id)return null;
+   if(targetGroup)return {sourceKind:'group' as const,sourceId:drag.id,targetType:'group' as const,targetId:targetGroup,position,allowed:true,anchorX};
+   if(targetTab)return {sourceKind:'group' as const,sourceId:drag.id,targetType:'tab' as const,targetId:targetTab.id,position,allowed:true,anchorX};
+   return null;
+  }
+  const entry=tabEntries.get(drag.id);
+  if(!entry||targetTab?.id===entry.id)return null;
+  const previousGroup=tabGroup(entry),ownedGroup=scientificTabGroup(entry);
+  if(ownedGroup&&targetGroup!==ownedGroup){
+   return {sourceKind:'tab' as const,sourceId:drag.id,targetType:targetGroup?'group' as const:'tab' as const,targetId:targetGroup??targetTab?.id??drag.id,position,allowed:false,hint:'任务组自有标签与原任务关联',anchorX};
+  }
+  if(targetGroup&&targetGroup!==previousGroup){
+   if(availablePesGroups.has(targetGroup)){
+    const group=pes.getController()?.getSnapshot().groups.find(row=>row.id===targetGroup);
+    const issue=!isOrdinaryPesTabCandidate(entry)?'请将普通模型标签拖入势能面组'
+     :!group?'势能面组的初始结构尚未就绪'
+     :pesTabAdmissionIssue(group,entry.store.getSnapshot().draft.structure);
+    if(issue)return {sourceKind:'tab' as const,sourceId:drag.id,targetType:'group' as const,targetId:targetGroup,allowed:false,hint:issue,anchorX};
+   }else if(documents.some(row=>row.fingertipGroup?.groupId===targetGroup)){
+    return {sourceKind:'tab' as const,sourceId:drag.id,targetType:'group' as const,targetId:targetGroup,allowed:false,hint:'指尖建模组由原任务管理，不支持拖入',anchorX};
+   }else if(!Object.hasOwn(tabGroups.groups,targetGroup)){
+    return {sourceKind:'tab' as const,sourceId:drag.id,targetType:'group' as const,targetId:targetGroup,allowed:false,hint:'构象搜索组由原任务管理，不支持拖入',anchorX};
+   }
+   return {sourceKind:'tab' as const,sourceId:drag.id,targetType:'group' as const,targetId:targetGroup,allowed:true,hint:`松手移入「${tabGroupDisplayLabel(targetGroup)}」`,anchorX};
+  }
+  if(targetTab)return {sourceKind:'tab' as const,sourceId:drag.id,targetType:'tab' as const,targetId:targetTab.id,position,allowed:true,hint:previousGroup&&!targetGroup?'松手移出标签组':undefined,anchorX};
+  if(targetGroup)return {sourceKind:'tab' as const,sourceId:drag.id,targetType:'group' as const,targetId:targetGroup,allowed:true,anchorX};
+  return null;
  }
  function tabPointerHandlers(kind:'tab'|'group',id:string){
   return {
@@ -4341,21 +5383,29 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    },
    onPointerMove(event:ReactPointerEvent<HTMLButtonElement>){
     const drag=tabDrag.current;
-    if(drag?.pointerId===event.pointerId&&workspaceTabDragMoved(drag.x,drag.y,event.clientX,event.clientY))drag.moved=true;
+    if(!drag||drag.pointerId!==event.pointerId)return;
+    if(!drag.moved&&workspaceTabDragMoved(drag.x,drag.y,event.clientX,event.clientY))drag.moved=true;
+    if(!drag.moved)return;
+    const next=evaluateTabDropPreview(event.currentTarget.ownerDocument,event.clientX,event.clientY,drag);
+    setTabDragPreview(previous=>{
+     if(previous===next)return previous;
+     if(previous&&next&&previous.sourceKind===next.sourceKind&&previous.sourceId===next.sourceId&&previous.targetType===next.targetType&&previous.targetId===next.targetId&&previous.position===next.position&&previous.allowed===next.allowed&&previous.hint===next.hint&&previous.anchorX===next.anchorX)return previous;
+     return next;
+    });
    },
-   onPointerCancel(){tabDrag.current=null;},
-   onLostPointerCapture(){tabDrag.current=null;},
+   onPointerCancel(){tabDrag.current=null;setTabDragPreview(null);},
+   onLostPointerCapture(){tabDrag.current=null;setTabDragPreview(null);},
    onKeyDown(event:React.KeyboardEvent<HTMLButtonElement>){
     if(event.key!=='Escape'||!tabDrag.current)return;
     const {pointerId}=tabDrag.current;
-    tabDrag.current=null;suppressTabClick.current=true;
+    tabDrag.current=null;suppressTabClick.current=true;setTabDragPreview(null);
     if(event.currentTarget.hasPointerCapture(pointerId))event.currentTarget.releasePointerCapture(pointerId);
     event.preventDefault();event.stopPropagation();
    },
    onPointerUp(event:ReactPointerEvent<HTMLButtonElement>){
     const drag=tabDrag.current;
     if(!drag||drag.pointerId!==event.pointerId)return;
-    tabDrag.current=null;
+    tabDrag.current=null;setTabDragPreview(null);
     if(event.currentTarget.hasPointerCapture(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId);
     if(!drag.moved&&!workspaceTabDragMoved(drag.x,drag.y,event.clientX,event.clientY))return;
     suppressTabClick.current=true;
@@ -4368,10 +5418,10 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
      return;
     }
     if(intent!=='reorder')return;
-    const hit=event.currentTarget.ownerDocument.elementFromPoint(event.clientX,event.clientY)?.closest<HTMLElement>('[data-tab-document-id],[data-tab-group-header]');
+    const hit=event.currentTarget.ownerDocument.elementFromPoint(event.clientX,event.clientY)?.closest<HTMLElement>('[data-tab-document-id],[data-tab-group-header],[data-tab-group-cluster]');
     const target=tabs.current?.contains(hit??null)?hit:undefined;
     const targetTab=tabEntries.get(target?.dataset.tabDocumentId??'');
-    const targetGroup=target?.dataset.tabGroupHeader??tabGroup(targetTab);
+    const targetGroup=target?.dataset.tabGroupHeader??target?.dataset.tabGroupCluster??tabGroup(targetTab);
     const targetBox=target?.getBoundingClientRect(),after=!!targetBox&&event.clientX>targetBox.left+targetBox.width/2;
     const orderToMove=[...tabOrderItems,...documents.filter(entry=>!tabEntries.has(entry.id)).map(entry=>entry.id)];
     if(drag.kind==='group'){
@@ -4394,6 +5444,8 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
        :!group?'势能面组的初始结构尚未就绪。'
        :pesTabAdmissionIssue(group,entry.store.getSnapshot().draft.structure);
       if(issue){setError(issue);return;}
+     }else if(documents.some(row=>row.fingertipGroup?.groupId===targetGroup)){
+      setError('指尖建模组由原任务管理。');return;
      }else if(!Object.hasOwn(tabGroups.groups,targetGroup)){
       setError('构象搜索组由原任务管理。');return;
      }
@@ -4401,9 +5453,12 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
     if(targetGroup!==previousGroup){
      setTabGroups(previous=>{
       const members={...previous.members};
-      if(targetGroup)members[entry.id]=targetGroup;
-      else delete members[entry.id];
-      return {...previous,members};
+      const groups={...previous.groups};
+      if(targetGroup){
+       members[entry.id]=targetGroup;
+       if(groups[targetGroup]?.collapsed)groups[targetGroup]={...groups[targetGroup],collapsed:false};
+      }else delete members[entry.id];
+      return {groups,members};
      });
      setError('');
     }
@@ -4416,13 +5471,21 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   const skip=event.detail>0&&suppressTabClick.current;suppressTabClick.current=false;
   return skip;
  }
- function renderDocumentTab(entry:WorkspaceDocumentEntry,group?:{id:string;collapsed:boolean;style:CSSProperties},last=false){
+ function renderDocumentTab(entry:WorkspaceDocumentEntry,group?:{id:string;collapsed:boolean;style:CSSProperties;tone:string},last=false){
   const snapshot=entry.store.getSnapshot();
+  if(entry.id===gridTabId)return <WorkspaceTab key={entry.id} active={gridLayout} label="格点处理" dirty={false}
+    containerProps={{'data-tab-document-id':entry.id}}
+    onActivate={()=>activateDocument(entry.id)}
+    actions={<button className="workspace-tab-close" aria-label="关闭格点处理" onClick={closeGridSection}><WorkspaceTabCloseIcon/></button>}
+    buttonProps={{'aria-controls':'doc-'+entry.id,'data-testid':'grid-workspace-tab'}}/>;
   const initialIndex=entry.conformerGroup?.role==='initial'?entry.conformerGroup.initialIndex??1:1;
   const label=entry.conformerGroup?.role==='initial'&&entry.labelOrigin==='automatic'?(initialIndex===1?'initial':`initial_${String(initialIndex).padStart(3,'0')}`):entry.label;
   const active=entry.id===displayedDocumentId;
+  const isDragSource=tabDragPreview?.sourceKind==='tab'&&tabDragPreview.sourceId===entry.id;
+  const dropEdge=tabDragPreview?.targetType==='tab'&&tabDragPreview.targetId===entry.id&&tabDragPreview.allowed?tabDragPreview.position:undefined;
+  const dropReject=tabDragPreview?.targetType==='tab'&&tabDragPreview.targetId===entry.id&&!tabDragPreview.allowed?'true':undefined;
   return <WorkspaceTab key={entry.id} className={group?'workspace-tab-group-member':''} active={active} label={label} dirty={snapshot.draft.dirty}
-   containerProps={{'data-tab-document-id':entry.id,...group?{'data-task-id':group.id,'data-group-last':last}:{},style:{...group?.style,...(group?.collapsed?{display:'none'}:{})},onContextMenu:event=>openTabMenu(event,'tab',entry.id)}}
+   containerProps={{'data-tab-document-id':entry.id,'data-dragging':isDragSource?'true':undefined,'data-drop-edge':dropEdge,'data-drop-reject':dropReject,...group?{'data-task-id':group.id,'data-group-tone':group.tone,'data-group-last':last}:{},style:{...group?.style,...(group?.collapsed?{display:'none'}:{})},onContextMenu:event=>openTabMenu(event,'tab',entry.id)}}
    editor={tabRename?.kind==='tab'&&tabRename.id===entry.id?<WorkspaceTabNameEditor label="标签名称" name={label} onFinish={name=>{setTabRename(null);if(name&&name!==label)renameModelTab(entry.id,name);}}/>:undefined}
    onActivate={event=>{
     if(skipPointerActivation(event))return;
@@ -4436,74 +5499,134 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  }
  function renderTabGroup(id:string,members:readonly WorkspaceDocumentEntry[],index:number){
   const generic=tabGroups.groups[id],isPes=availablePesGroups.has(id);
+  const fingertipGroup=documents.find(entry=>entry.fingertipGroup?.groupId===id)?.fingertipGroup;
+  const isGeneric=Boolean(generic&&!fingertipGroup);
+  const groupKind:'generic'|'fingertip'|'pes'|'conformer'=fingertipGroup?'fingertip':generic?'generic':isPes?'pes':'conformer';
   const pesGroup=isPes?pes.getController()?.getSnapshot().groups.find(group=>group.id===id):undefined;
   const conformer=conformerGroups[id];
-  const label=generic?.label??(isPes?pesGroup?.name??restoredPesNames.current[id]??'势能面探索':conformer?.label??`sampling-${automaticStem(members[0]?.label??'conformer')}`);
+  const label=generic?.label??fingertipGroup?.label??(isPes?pesGroup?.name??restoredPesNames.current[id]??'势能面探索':conformer?.label??`sampling-${automaticStem(members[0]?.label??'conformer')}`);
   const collapsed=generic?.collapsed??(isPes?collapsedPesGroups[id]===true:conformer?.collapsed===true);
   const active=members.some(entry=>entry.id===displayedDocumentId);
   const status=pesGroup&&pesRunActive(pesGroup)?'running':advancedGroupStatuses.get(id);
   const groupStatus=status==='running'?'运行中':status==='queued'?'排队中':status==='stopping'?'正在停止':status==='failed'?'失败':status==='checkpoint'?'待继续':'';
+  const tone=String(index%5);
   const style={'--task-group-hue':String([158,207,40,278,338][index%5])} as CSSProperties;
+  const clusterStyle={...style,'--group-member-count':String(Math.max(1,members.length))} as CSSProperties;
   const renaming=tabRename?.kind==='group'&&tabRename.id===id;
+  const dropMatches=tabDragPreview?.targetType==='group'&&tabDragPreview.targetId===id;
+  const dropAccept=dropMatches&&tabDragPreview.allowed&&tabDragPreview.sourceKind==='tab'?'true':undefined;
+  const dropReject=dropMatches&&!tabDragPreview.allowed?'true':undefined;
+  const dropEdge=dropMatches&&tabDragPreview.allowed&&tabDragPreview.sourceKind==='group'?tabDragPreview.position:undefined;
+  const isDragSource=tabDragPreview?.sourceKind==='group'&&tabDragPreview.sourceId===id;
   function toggle(){
-   if(generic)setTabGroups(previous=>({...previous,groups:{...previous.groups,[id]:{...generic,collapsed:!collapsed}}}));
+   if(generic||fingertipGroup)setTabGroups(previous=>({...previous,groups:{...previous.groups,[id]:{label,collapsed:!collapsed}}}));
    else if(isPes)setCollapsedPesGroups(previous=>({...previous,[id]:!collapsed}));
    else setConformerGroups(previous=>({...previous,[id]:{...previous[id],label,collapsed:!collapsed}}));
   }
-  return <Fragment key={id}><span className="workspace-tab-group" data-tab-group-header={id} data-task-id={id} data-collapsed={collapsed} data-active={active} style={style}
-   onContextMenu={event=>openTabMenu(event,'group',id)}>
-   <button type="button" className="workspace-tab-group-fold" aria-expanded={!collapsed} aria-label={`${collapsed?'展开':'收起'} ${label}`} onClick={toggle}>{collapsed?'▸':'▾'}</button>
-   {renaming?<WorkspaceTabNameEditor label="标签组名称" name={label} onFinish={name=>{setTabRename(null);if(name&&name!==label)renameTabGroup(id,name);}}/>
-    :<button type="button" title={`${label} · ${members.length} 个页面${groupStatus?' · '+groupStatus:''}`} {...tabPointerHandlers('group',id)} onClick={event=>{
-     if(skipPointerActivation(event)||sourcePick||linkedControls.selecting)return;
-     if((active||!members.length)&&event.detail>0)setTabRename({kind:'group',id});
-     else if(members.length){if(collapsed)toggle();activateDocument(members[0].id);}
-    }}>{label}</button>}
-   <button type="button" className="workspace-tab-close" aria-label={(generic?'取消标签分组 ':isPes?'删除势能面组 ':'删除构象搜索组 ')+label}
-    title={generic?'取消分组并保留标签':!isPes&&groupStatus?'请先停止任务后删除组':'删除整个组'}
-    disabled={!generic&&!isPes&&['running','queued','stopping'].includes(status??'')} onClick={()=>{
-     if(generic)removeTabGroup(id);
-     else if(isPes)setPesClosing({groupId:id,label});
-     else setDeleteGroup(id);
-    }}><WorkspaceTabCloseIcon/></button>
-  </span>{members.map((entry,memberIndex)=>renderDocumentTab(entry,{id,collapsed,style},memberIndex===members.length-1))}</Fragment>;
+  return <div key={id} className="workspace-tab-group-cluster" data-tab-group-cluster={id} data-group-kind={groupKind} data-group-tone={tone}
+   data-collapsed={collapsed} data-active={active} data-empty={members.length===0?'true':undefined}
+   data-dragging={isDragSource?'true':undefined} data-drop-accept={dropAccept} data-drop-reject={dropReject} data-drop-edge={dropEdge} style={clusterStyle}>
+   <span className="workspace-tab-group" data-tab-group-header={id} data-task-id={id} data-group-kind={groupKind} data-group-tone={tone}
+    data-collapsed={collapsed} data-active={active} style={style} onContextMenu={event=>openTabMenu(event,'group',id)}>
+    <button type="button" className="workspace-tab-group-fold" aria-expanded={!collapsed} aria-label={`${collapsed?'展开':'收起'} ${label}`} title={`${label} · ${members.length} 个标签${groupStatus?' · '+groupStatus:''}（点击${collapsed?'展开':'收起'}，按住拖动排序）`} {...tabPointerHandlers('group',id)} onClick={event=>{if(skipPointerActivation(event))return;toggle();}}>{collapsed?'▸':'▾'}</button>
+    {renaming?<WorkspaceTabNameEditor label="标签组名称" name={label} onFinish={name=>{setTabRename(null);if(name&&name!==label)renameTabGroup(id,name);}}/>
+     :<button type="button" className="workspace-tab-group-title" title={`${label} · ${members.length} 个页面${groupStatus?' · '+groupStatus:''}`} {...tabPointerHandlers('group',id)} onClick={event=>{
+      if(skipPointerActivation(event)||sourcePick||linkedControls.selecting)return;
+      if((active||!members.length)&&event.detail>0)setTabRename({kind:'group',id});
+      else if(members.length){if(collapsed)toggle();activateDocument(members[0].id);}
+     }}>{label}</button>}
+    {members.length>0&&<span className="workspace-tab-group-count" aria-hidden="true">{members.length}</span>}
+    {groupStatus&&<span className="workspace-tab-group-status-dot" data-status={status} title={groupStatus} aria-hidden="true"/>}
+    {isGeneric&&<button type="button" className="workspace-tab-group-add" aria-label={`在标签组 ${label} 内新建标签页`} title="在组内新建标签页"
+     onPointerDown={event=>event.stopPropagation()} onClick={event=>{event.stopPropagation();createDocumentInGroup(id);}}><Plus size={11} aria-hidden="true"/></button>}
+    <button type="button" className="workspace-tab-close" aria-label={(fingertipGroup?'关闭指尖建模组 ':isGeneric?'取消标签分组 ':isPes?'删除势能面组 ':'删除构象搜索组 ')+label}
+     title={isGeneric?'取消分组并保留标签':!isPes&&groupStatus?'请先停止任务后删除组':'删除整个组'}
+     disabled={!isGeneric&&!fingertipGroup&&!isPes&&['running','queued','stopping'].includes(status??'')} onClick={()=>{
+      if(fingertipGroup){const any=documents.find(entry=>entry.fingertipGroup?.groupId===id);if(any)void askClose(any.id,true);}
+      else if(isGeneric)removeTabGroup(id);
+      else if(isPes)setPesClosing({groupId:id,label});
+      else setDeleteGroup(id);
+     }}><WorkspaceTabCloseIcon/></button>
+   </span>
+   <div className="workspace-tab-group-members" data-collapsed={collapsed}>
+    {members.map((entry,memberIndex)=>renderDocumentTab(entry,{id,collapsed,style,tone},memberIndex===members.length-1))}
+    {isGeneric&&!collapsed&&members.length===0&&<button type="button" className="workspace-tab-group-empty-slot"
+     aria-label={`向标签组 ${label} 添加新标签页`} title="点击在组内新建标签页，或直接将标签拖入此处"
+     onClick={()=>createDocumentInGroup(id)}><Plus size={11} aria-hidden="true"/><span>拖入或新建</span></button>}
+   </div>
+  </div>;
  }
+ const tabMenuExtraItems=useMemo(():WorkspaceTabMenuItem[]=>{
+  if(!tabMenu)return [];
+  if(tabMenu.kind==='group'){
+   const id=tabMenu.id,generic=tabGroups.groups[id],isPes=availablePesGroups.has(id);
+   const fingertipGroup=documents.find(entry=>entry.fingertipGroup?.groupId===id)?.fingertipGroup;
+   const isGeneric=Boolean(generic&&!fingertipGroup);
+   const collapsed=generic?.collapsed??(isPes?collapsedPesGroups[id]===true:conformerGroups[id]?.collapsed===true);
+   const status=advancedGroupStatuses.get(id);
+   const toggle=()=>{
+    if(generic||fingertipGroup)setTabGroups(previous=>({...previous,groups:{...previous.groups,[id]:{label:tabGroupDisplayLabel(id),collapsed:!collapsed}}}));
+    else if(isPes)setCollapsedPesGroups(previous=>({...previous,[id]:!collapsed}));
+    else setConformerGroups(previous=>({...previous,[id]:{...previous[id],label:tabGroupDisplayLabel(id),collapsed:!collapsed}}));
+    setTabMenu(null);
+   };
+   const items:WorkspaceTabMenuItem[]=[];
+   if(isGeneric)items.push({id:'create-in-group',label:'在组内新建标签页',onSelect:()=>{setTabMenu(null);createDocumentInGroup(id);}});
+   items.push({id:'toggle-collapse',label:collapsed?'展开标签组':'收起标签组',onSelect:toggle});
+   if(fingertipGroup)items.push({id:'delete-group',label:'关闭指尖建模组',dividerBefore:true,danger:true,onSelect:()=>{setTabMenu(null);const any=documents.find(entry=>entry.fingertipGroup?.groupId===id);if(any)void askClose(any.id,true);}});
+   else if(isGeneric)items.push({id:'remove-group',label:'取消标签分组',dividerBefore:true,danger:true,onSelect:()=>{setTabMenu(null);removeTabGroup(id);}});
+   else items.push({id:'delete-group',label:isPes?'删除势能面组':'删除构象搜索组',dividerBefore:true,danger:true,disabled:!isPes&&['running','queued','stopping'].includes(status??''),onSelect:()=>{setTabMenu(null);if(isPes)setPesClosing({groupId:id,label:tabGroupDisplayLabel(id)});else setDeleteGroup(id);}});
+   return items;
+  }
+  const entry=tabEntries.get(tabMenu.id);
+  if(entry&&!scientificTabGroup(entry)&&tabGroup(entry)){
+   return [{id:'ungroup-tab',label:'移出标签组',dividerBefore:true,onSelect:()=>{setTabMenu(null);removeDocumentFromGroup(entry.id);}}];
+  }
+  return [];
+ },[advancedGroupStatuses,availablePesGroups,collapsedPesGroups,conformerGroups,documents,tabEntries,tabGroups,tabMenu]);
+ const gridProjectCandidates=useMemo(()=>gridLayout?readGridProjectMaterials():[],
+  [gridLayout,gridEpoch,state.version,postprocess.documents,postprocess.fileDocuments,analysisCanvases,xtbAnalysisCanvases]);
+ const livePrototype=useEsLivePrototypeExtension();
+ const livePrototypeCtx:EsPrototypeContext|null=livePrototype?{
+  activeModule:taskWorkspace.opened?'tasks':state.module,
+  activeDocumentId:active?.id??null,
+  activeDocumentLabel:active?.label??null,
+  activeStructure:active?.store.getSnapshot().draft.structure??null,
+  documents:documents.map(entry=>({id:entry.id,label:entry.label,structure:entry.store.getSnapshot().draft.structure})),
+  navigateNativeModule:mod=>{navigateModule(mod);},
+  openGlobalSettings:()=>setEnvironmentOpen(true),
+ }:null;
+ const livePrototypeOverlay=livePrototype&&livePrototypeCtx?(livePrototype.renderActiveOverlay?.(livePrototypeCtx)??null):null;
  const modelTabs=(
    <div className="workspace-tabs-row">
-    <div ref={tabs} className="workspace-document-tabs" role="tablist" aria-label="模型文档">{tabRowIds.map((id,index)=>tabMembers.has(id)?renderTabGroup(id,tabMembers.get(id)!,index):renderDocumentTab(tabEntries.get(id)!))}
+    {livePrototype&&livePrototypeCtx&&livePrototype.renderTopbarStart?.(livePrototypeCtx)}
+    <div ref={tabs} className="workspace-document-tabs" role="tablist" aria-label="模型文档" data-dragging-tab={tabDragPreview?'true':undefined}>{tabRowIds.map((id,index)=>tabMembers.has(id)?renderTabGroup(id,tabMembers.get(id)!,index):renderDocumentTab(tabEntries.get(id)!))}
      {documents.filter(entry=>detached[entry.id]).map(entry=><div className="workspace-detached-tab" key={entry.id}><button type="button" aria-label={'停靠模型 '+entry.label} title="将独立三维视口贴回主窗口" disabled={closeConfirmIds.includes(entry.id)} onClick={()=>void dockDetachedDocument(entry.id)}>{entry.label} · 贴回</button></div>)}
      <button type="button" className="workspace-tab-new" aria-label="新建模型文档" title="新建模型" onClick={createDocument}>＋</button>
      <button type="button" className="workspace-tab-group-new" aria-label="新建标签组" title="新建标签组" onClick={newTabGroup}><FolderPlus size={15} aria-hidden="true"/></button></div>
-    {tabMenu&&<WorkspaceTabMenu anchor={tabMenu.anchor} onClose={()=>setTabMenu(null)} onRename={()=>{setTabRename({kind:tabMenu.kind,id:tabMenu.id});setTabMenu(null);}}/>}
+    {tabDragPreview?.hint&&<div className="workspace-tab-drag-hint" role="status" data-allowed={tabDragPreview.allowed?'true':'false'} style={tabDragPreview.anchorX!==undefined?{left:`${tabDragPreview.anchorX}px`}:undefined}>{tabDragPreview.hint}</div>}
+    {tabMenu&&<WorkspaceTabMenu anchor={tabMenu.anchor} onClose={()=>setTabMenu(null)} onRename={()=>{setTabRename({kind:tabMenu.kind,id:tabMenu.id});setTabMenu(null);}} extraItems={tabMenuExtraItems}/>}
     <div className="workspace-layout-actions">
-     {activeId&&activeId===displayedDocumentId&&!active?.result&&hostBridge?.detachWorkspaceDocument&&!detached[activeId]&&
-      <button type="button" aria-label="浮出三维视口" title="浮出当前模型的三维视口" onClick={event=>{const box=event.currentTarget.getBoundingClientRect(),view=event.currentTarget.ownerDocument.defaultView!;void detachDocument(activeId,view.screenX+box.left,view.screenY+box.bottom);}}>浮出视口</button>}
+     {livePrototype&&livePrototypeCtx&&livePrototype.renderTopbarActions?.(livePrototypeCtx)}
+     <WorkspaceDayNightToggle/>
      {modelToolsFloat.floating?<button type="button" onClick={()=>modelToolsFloat.dock()}>贴回建模工具</button>:modelToolsAvailable&&
       <button type="button" aria-pressed={modelToolsOpen} onClick={()=>setModelToolsOpen(!modelToolsOpen)}>建模工具</button>}
      <button type="button" className="button-primary" onClick={()=>void citationOpenAction.current().catch(cause=>setError(cause instanceof Error?cause.message:String(cause)))}>导出文献</button>{sourceDiagnostics.length>0&&<button aria-label="来源诊断" title="查看文件级来源诊断" onClick={()=>setDiagnosticsOpen(true)}>来源诊断 ({sourceDiagnostics.length})</button>}{portableToolsAvailable&&<button aria-label="运行数据" title="运行数据" onClick={()=>setRuntimeDataOpen(true)}>⋯</button>}
     </div>
    </div>
  );
- return <ProjectOptimizationContext.Provider value={{preferences:optimization,read:()=>optimizationRef.current,write:writeProjectOptimization,prepare:prepareProjectOptimization}}><Suspense fallback={twoDVisible?<div role="status" className="workspace-global-error">正在载入二维编辑器…</div>:null}>{twoDFile&&<TwoDImportWorkspace key={twoDFile.id} file={twoDFile} visible={twoDVisible} captureGuard={captureTwoDGuard} onCommit={commitTwoD} onClose={closeTwoD} onImportFiles={openTwoDFiles} onRuntime={setTwoDRuntime} onBusyChange={setTwoDBusy}/>}</Suspense>
+ return <FingertipWorkspaceContext.Provider value={fingertips}><ProjectOptimizationContext.Provider value={{preferences:optimization,read:()=>optimizationRef.current,write:writeProjectOptimization,prepare:prepareProjectOptimization}}><Suspense fallback={twoDVisible?<div role="status" className="workspace-global-error">正在载入二维编辑器…</div>:null}>{twoDFile&&<TwoDImportWorkspace key={twoDFile.id} file={twoDFile} visible={twoDVisible} captureGuard={captureTwoDGuard} onCommit={commitTwoD} onClose={closeTwoD} onImportFiles={openTwoDFiles} onRuntime={setTwoDRuntime} onBusyChange={setTwoDBusy}/>}</Suspense>
  {!restoringDocumentViews&&citationOpen&&<ProjectUiScope store={citationUiStore} scope={['citations']}><CitationDialog assertCurrent={()=>{if(citationOpen.identity!==citationIdentity())throw new Error("项目文档已变化，请关闭后重新打开文献导出。");}} facts={citationOpen.facts} retainedDocumentIds={retainedCitationOwnerIds(state.documents,postprocess.fileDocuments)} warnings={citationOpen.warnings} registry={citationRegistryData as CitationRegistry} version={applicationVersion.displayVersion} documentId={citationOpen.documentId} documentLabel={registry.getSnapshot().documents.find(entry=>entry.id===citationOpen.documentId)?.label??postprocess.fileDocuments[citationOpen.documentId??'']?.output.source.identity.name} fixedDocument={citationOpen.fixed} decisions={citationState.decisions} onDecisions={decisions=>setCitationState(previous=>({...previous,decisions}))} ownerDocument={tabs.current?.ownerDocument} onClose={()=>setCitationOpen(null)}/></ProjectUiScope>}
  <WorkspaceRenderBoundary onSave={asNew=>project.save(asNew)} status={project.status} projectName={project.project?.indexPath} resetKey={(project.project?.indexPath??'')+':'+projectIdentityEpoch.current} onReturn={()=>returnToAvailableModel(displayedDocumentId??undefined)} recoveryControls={<>{registry.getSnapshot().documents.map(entry=>runtimeRecovery(entry.id))}</>}><div ref={rootElement} className="sciyue-workspace-v18" data-testid="workspace-v18" data-project-path={project.project?.indexPath??''} data-project-busy={project.busy} data-module={taskWorkspace.opened?'tasks':state.module} data-model-left-panel={state.module==='modeling'&&leftToolOpen} data-shared-models={sharedLayout} data-source-picking={Boolean(sourcePick)} data-link-selecting={linkedControls.selecting}
   onScrollCapture={event=>{const node=event.target as HTMLElement;if(node.dataset.pageScroll)pageScroll.current.set(scrollPageKey+':'+node.dataset.pageScroll,{top:node.scrollTop,left:node.scrollLeft});}}
   onDragOverCapture={event=>{if(event.dataTransfer.types.includes('Files')){event.preventDefault();event.dataTransfer.dropEffect='copy';}}}
   onDropCapture={event=>{if(event.target instanceof Element&&event.target.closest('[data-agent-compose],[data-es-assistant-composer],[data-testid="model-2d-window"],[data-postprocess-file-drop]'))return;if(taskWorkspace.opened||restoringDocumentViews){event.preventDefault();return;}if(event.dataTransfer.files.length){event.preventDefault();event.stopPropagation();void importFiles(Array.from(event.dataTransfer.files),'ask',undefined,'drop');}}}>
-  <nav className="workspace-module-rail" aria-label="功能模块" inert={restoringDocumentViews}><button type="button" className="workspace-symbol workspace-global-settings" aria-label="全局设置" title="全局设置 · Lactone Studio（非官方修改版）" onClick={()=>setEnvironmentOpen(true)}>LS</button>{modules.map(([id,label,Icon])=><button key={id} title={label} aria-label={label} aria-pressed={!taskWorkspace.opened&&state.module===id} onClick={()=>navigateModule(id)}><Icon size={20}/><span>{label}</span></button>)}<button type="button" title="任务中心" aria-label="任务中心" aria-pressed={taskWorkspace.opened} onClick={()=>{closeTwoD();taskWorkspace.open();}}><ListChecks size={20}/><span>任务中心</span></button><small>{applicationVersion.label}</small></nav>
+  <nav className="workspace-module-rail" aria-label="功能模块" inert={restoringDocumentViews}><button type="button" className="workspace-symbol workspace-global-settings" aria-label="全局设置" title="全局设置 · Lactone Studio（非官方修改版）" onClick={()=>setEnvironmentOpen(true)}>LS</button>{modules.map(([id,label,Icon])=><button key={id} title={label} aria-label={label} aria-pressed={!livePrototypeOverlay&&!taskWorkspace.opened&&state.module===id} onClick={()=>{livePrototype?.onNativeModuleSelect?.(id);navigateModule(id);}}><Icon size={20}/><span>{label}</span></button>)}{livePrototype&&livePrototypeCtx&&livePrototype.railItems?.map(item=><button key={item.id} type="button" title={item.title??item.label} aria-label={item.label} aria-pressed={livePrototype.activeRailId?.(livePrototypeCtx)===item.id} onClick={()=>item.onSelect(livePrototypeCtx)}>{item.icon}<span>{item.label}</span></button>)}{!livePrototype?.hideLegacyTaskCenter&&<button type="button" title="任务中心" aria-label="任务中心" aria-pressed={!livePrototypeOverlay&&taskWorkspace.opened} onClick={()=>{closeTwoD();taskWorkspace.open();}}><ListChecks size={20}/><span>任务中心</span></button>}<small>{applicationVersion.label}</small></nav>
   {/* Assistant and terminal belong to the window; a project restore replaces their workspace content. */}
   <AgentPanel onOpenImage={openAssistantImage}><div className="es-agent-workspace-content">
-  <ProjectUiRestoreBoundary restoring={restoringDocumentViews}>{()=> <>{taskWorkspace.opened&&<div className="workspace-document-area" data-testid="external-task-workspace"><div className="workspace-tabs-row"><div className="workspace-layout-actions" style={{marginLeft:'auto'}}><button type="button" className="button-primary" onClick={()=>void citationOpenAction.current().catch(cause=>setError(cause instanceof Error?cause.message:String(cause)))}>导出文献</button></div></div>{taskWorkspace.center}</div>}
-  <div className="workspace-document-area" style={{'--shared-input-width':workbench.layout.paneSizes.leftWidth+'%',...(taskWorkspace.opened?{display:'none'}:{})} as CSSProperties}>
+  <ProjectUiRestoreBoundary restoring={restoringDocumentViews}>{()=> <>{livePrototypeOverlay&&<div className="workspace-document-area" data-testid="es-live-prototype-overlay">{livePrototypeOverlay}</div>}{!livePrototypeOverlay&&taskWorkspace.opened&&<div className="workspace-document-area" data-testid="external-task-workspace"><div className="workspace-tabs-row"><div className="workspace-layout-actions" style={{marginLeft:'auto'}}><WorkspaceDayNightToggle/><button type="button" className="button-primary" onClick={()=>void citationOpenAction.current().catch(cause=>setError(cause instanceof Error?cause.message:String(cause)))}>导出文献</button></div></div>{taskWorkspace.center}</div>}
+  <div className="workspace-document-area" style={{'--shared-input-width':workbench.layout.paneSizes.leftWidth+'%',...(taskWorkspace.opened||Boolean(livePrototypeOverlay)?{display:'none'}:{})} as CSSProperties}>
    {!analysisLayout&&modelTabs}
-   {recoveryBridge&&<ConformerRecoveryPanel bridge={recoveryBridge} disabled={project.busy||reading||postprocess.busy||closingPending}
-    pes={desktop?.listPesRecovery?{list:desktop.listPesRecovery,open:openSavedPesRun,opened:item=>{
-     const run=pes.getController()?.getSnapshot().groups.find(group=>group.id===item.runIdentity.groupId)?.runs[item.runIdentity.runId];
-     return run?.status==='completed';
-    }}:undefined}
-    opened={(item:ConformerRecoveryItem)=>state.documents.some(entry=>(entry.analysisBinding?.result??entry.legacyResult??entry.result)?.id===`recovered-${item.kind}-${item.id}`)}
-    captureGuard={()=>{const origin=mcpPresentationOrigin();return ()=>{if(!sameMcpPresentation(origin,mcpPresentationOrigin()))throw Error('工作区已切换，请在目标工作区打开恢复结果。');};}}
-    publish={result=>{installAnalysisGuard(registry.addEditableResultDocument(result,scientificFrameForModel(result.initialStructure)));registry.setModule('analysis');}}/>}
    {active?.result&&!analysisLayout&&<div className="workspace-result-actions"><button onClick={createDocument}>新建</button><button disabled={reading} onClick={()=>fileInput.current?.click()}>导入</button></div>}
    {(reading||importCloseFailed||postprocess.readState!=='idle')&&<div role="status" className="workspace-reading" data-testid="workspace-source-reading" data-read-state={importCloseFailed?'cancelling':postprocess.readState==='idle'?'reading':postprocess.readState}>
     {importCloseFailed?'读取资源仍待关闭':postprocess.readState==='cancelling'?'正在取消读取':postprocess.readState==='reading'?'读取后处理来源中':'读取中'}
@@ -4515,10 +5638,21 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    {error&&<div className="workspace-global-error" role="alert">{error}<button aria-label="关闭工作空间提示" onClick={()=>setError('')}><X size={13}/></button></div>}
    {!taskWorkspace.opened&&!fileCurrent&&state.documents.filter(entry=>entry.id===displayedDocumentId).map(entry=>{const adapter=ownerAdapters.current.get(entry.id);return adapter?<WorkspacePublicationNotice key={entry.epoch} adapter={adapter} documentId={entry.id} documentEpoch={entry.epoch} label={entry.label}/>:null;})}
    {Boolean(pendingDiscards.current.size)&&!closingPending&&<div className="workspace-global-error" role="status" data-revision={discardCleanupRevision}><span>{[...pendingDiscards.current.values()].some(row=>row.execution.status().phase==='commit-failed')?'丢弃提交未全部完成，已保留实际资源归属。':'内容已撤下，部分资源仍待收尾。'} {[...pendingDiscards.current.values()].map(row=>row.label).join('、')}</span><button disabled={retryingDiscard} onClick={()=>void retryDiscardCleanup()}>{retryingDiscard?'正在重试释放…':'重试释放'}</button></div>}
-   <WorkspaceColumns ref={mcpWorkspaceColumns} sizes={analysisLayout?analysisColumns.sizes:undefined} rightVisible={rightPaneVisible} className={analysisLayout?'workspace-main-content workspace-analysis-columns':'workspace-main-content'} style={{'--shared-tool-width':rightWidth+'px','--shared-input-width':workbench.layout.paneSizes.leftWidth+'%'} as CSSProperties}>
+   <WorkspaceColumns ref={mcpWorkspaceColumns} sizes={analysisLayout?analysisColumns.sizes:undefined} rightVisible={rightPaneVisible} data-opus-input-dock={inputPreviewDocked?'adjacent':undefined} className={analysisLayout?'workspace-main-content workspace-analysis-columns':'workspace-main-content'} style={{'--shared-tool-width':effectiveRightWidth+'px','--shared-input-width':workbench.layout.paneSizes.leftWidth+'%'} as CSSProperties}>
     {modelToolsFloat.dragPoint&&<div className="workspace-model-tools-drop-target" aria-hidden="true"/>}
     {analysisLayout&&modelTabs}
-    <aside data-page-scroll={advancedSection==='conformer'||xtbAnalysisLayout?undefined:'advanced-configuration'} className="workspace-advanced-panel workspace-workflow-panel desktop-mode" data-pes={pesLayout||undefined} hidden={!advancedLayout} aria-label="高级任务配置"><AdvancedWorkflowNavigation activeSection={advancedSection} samplingOperation={conformerSamplingChoice} onSamplingOperation={setConformerSamplingChoice} onSectionChange={section=>void changeAdvancedSection(section)}/>{activeAdvancedTaskUnavailable&&<DismissibleNotice identity={activeConformerGroup!.taskId}>当前构象任务的结构资产无法读取，原任务引用已保留。</DismissibleNotice>}<div data-page-scroll={xtbAnalysisLayout?'advanced-configuration':undefined} className={xtbAnalysisLayout?'workflow-panel-content postprocess-source-panel-host':'workflow-panel-content'} hidden={!advancedSection} ref={setAdvancedConfigurationHost}/>{pesLayout&&leftToolOpen&&<OwnedSharedSurface channel={leftToolSurface} owner={leftToolOwner}/>}</aside>
+    <aside data-page-scroll={advancedSection==='conformer'||xtbAnalysisLayout||gridLayout?undefined:'advanced-configuration'}
+      className="workspace-advanced-panel workspace-workflow-panel desktop-mode" data-pes={pesLayout||undefined}
+      data-grid={gridLayout||undefined} hidden={!advancedLayout} aria-label="高级任务配置">
+      <AdvancedWorkflowNavigation activeSection={advancedSection} samplingOperation={conformerSamplingChoice}
+        onSamplingOperation={setConformerSamplingChoice} onSectionChange={section=>void changeAdvancedSection(section)}/>
+      {activeAdvancedTaskUnavailable&&<DismissibleNotice identity={activeConformerGroup!.taskId}>当前构象任务的结构资产无法读取，原任务引用已保留。</DismissibleNotice>}
+      <div data-page-scroll={xtbAnalysisLayout||gridLayout?'advanced-configuration':undefined}
+        className={xtbAnalysisLayout?'workflow-panel-content postprocess-source-panel-host':'workflow-panel-content'}
+        role={gridLayout?'region':undefined} aria-label={gridLayout?'格点处理参数':undefined}
+        tabIndex={gridLayout?0:undefined} hidden={!advancedSection} ref={setAdvancedConfigurationHost}/>
+      {pesLayout&&leftToolOpen&&<OwnedSharedSurface channel={leftToolSurface} owner={leftToolOwner}/>}
+    </aside>
     <aside className="workspace-model-left-panel" hidden={state.module!=='modeling'||!leftToolOpen} aria-label="建模参数">{state.module==='modeling'&&<OwnedSharedSurface channel={leftToolSurface} owner={leftToolOwner}/>}</aside>
     <aside className="workspace-advanced-modeling-panel workspace-workflow-panel desktop-mode" hidden={!advancedModelingLayout} aria-label="高级建模设置">
      {active?.result?<p className="postprocess-note">请先从结果中取帧建模，再进行结构变换。</p>:<OwnedSharedSurface channel={leftToolSurface} owner={leftToolOwner}/>}
@@ -4533,7 +5667,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
       onExtract={sidebarFrameReady?()=>{const structure=extractCurrentAnalysis();if(structure)extractFrame(structure);}:undefined}
       onPrepareInput={sidebarFrameReady?()=>{const structure=extractCurrentAnalysis();if(structure){extractFrame(structure);requestNewInputTask();}}:undefined}
        onOpenLegacy={()=>fileInput.current?.click()}/></div>{sidebarDocument&&postprocess.ownerId&&managedTaskControls(postprocess.ownerId,sidebarDocument)}</div>}
-    <aside className="workspace-input-panel workspace-workflow-panel desktop-mode" hidden={!sharedLayout||state.module!=='input'} aria-label="输入文件任务与设置"><WorkflowSessionBar label="输入文件生成器" actions={borrowedBatch?<button type="button" onClick={()=>setCancelBatchConfirm(true)}>取消批量输入</button>:<button type="button" onClick={requestNewInputTask}>新建输入任务</button>}/>{batchInputRecoveryNotice&&<DismissibleNotice identity={batchInputRecoveryNotice}>{batchInputRecoveryNotice}</DismissibleNotice>}{documents.filter(entry=>!entry.result).map(entry=><div key={entry.id} ref={inputHostRef(entry.id)} className="workflow-panel-content" hidden={entry.id!==inputOwnerId} data-testid="workspace-input-host" data-document-id={entry.id} data-input-task-id={entry.id===inputOwnerId?inputTask?.id:undefined}/>)}</aside>
+    <aside ref={inputPanelRef} className="workspace-input-panel workspace-workflow-panel desktop-mode" hidden={!sharedLayout||state.module!=='input'} aria-label="输入文件任务与设置"><WorkflowSessionBar label="输入文件生成器" actions={borrowedBatch?<button type="button" onClick={()=>setCancelBatchConfirm(true)}>取消批量输入</button>:<button type="button" className="opus-workflow-cta" onClick={requestNewInputTask}>新建输入任务</button>}/>{batchInputRecoveryNotice&&<DismissibleNotice identity={batchInputRecoveryNotice}>{batchInputRecoveryNotice}</DismissibleNotice>}{documents.filter(entry=>!entry.result).map(entry=><div key={entry.id} ref={inputHostRef(entry.id)} className="workflow-panel-content" hidden={entry.id!==inputOwnerId} data-testid="workspace-input-host" data-document-id={entry.id} data-input-task-id={entry.id===inputOwnerId?inputTask?.id:undefined}/>)}</aside>
     {analysisLayout&&<WorkspaceColumnDivider side="left" sizes={analysisColumns.sizes} gridRow="1 / 4" onChange={analysisColumns.update}/>}
     <div className="workspace-input-divider" hidden={analysisLayout||!sharedLayout||(state.module!=='input'&&!analysisLayout&&!advancedLayout&&!advancedModelingLayout&&!(state.module==='modeling'&&leftToolOpen))} role="separator" aria-label="调整参数区宽度" aria-orientation="vertical" tabIndex={0}
       onPointerDown={event=>{event.preventDefault();beginWorkspaceDividerDrag(event.currentTarget,event.pointerId,event.clientX);event.currentTarget.setPointerCapture(event.pointerId);}}
@@ -4547,11 +5681,11 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
      {!displayedDocumentId&&!fileCurrent&&Object.keys(detached).length>0&&<p className="workspace-detached-placeholder" role="status">模型正在独立视口中显示</p>}
      <div style={{display:fileCurrent?'none':'contents'}}>
      <ModelDocumentDeck activeId={displayedDocumentId??''} isDocumentInteractionOwner={id=>Boolean(sourcePickLive.current||selectingMembers.current)||id===displayedDocumentId} mode={analysisLayout||advancedLayout||advancedModelingLayout?'single':sharedLayout?deckMode:'single'} onActivate={activateDocument} onReorder={setOrder} arrangeRequest={arrangeRequest} onLegendHostChange={setLegendHostId}
-      documents={documents.map(entry=>({id:entry.id,label:entry.label,docked:!retiredConformerReader(entry)&&!detached[entry.id]&&(sharedLayout?(!entry.result||analysisLayout&&Boolean(postprocess.documents[entry.id])||advancedLayout&&entry.id===activeId):entry.id===activeId),content:<ProjectUiScope store={projectUi} scope={['document',entry.id]}><ProjectNativeDetailsBoundary><WorkspaceRenderBoundary scope="document" label={entry.label} resetKey={entry.id+':'+entry.epoch+':'+state.module} onReturn={()=>returnToAvailableModel(entry.id)} onSave={asNew=>project.save(asNew)} recoveryControls={runtimeRecovery(entry.id)}><div id={'doc-'+entry.id} className="workspace-document-surface" data-document-id={entry.id} data-linked-atoms={linkedControls.linked?.documentIds.includes(entry.id)??false} data-link-status={linkedControls.linked?.documentIds.includes(entry.id)?linkedControls.linked.status:undefined} data-link-selected={linkedControls.selected.includes(entry.id)}
+      documents={documents.map(entry=>({id:entry.id,label:entry.label,docked:(entry.id!==gridTabId||gridLayout)&&!retiredConformerReader(entry)&&!detached[entry.id]&&(sharedLayout?(!entry.result||analysisLayout&&Boolean(postprocess.documents[entry.id])||advancedLayout&&entry.id===activeId):entry.id===activeId),content:<ProjectUiScope store={projectUi} scope={['document',entry.id]}><ProjectNativeDetailsBoundary><WorkspaceRenderBoundary scope="document" label={entry.label} resetKey={entry.id+':'+entry.epoch+':'+state.module} onReturn={()=>returnToAvailableModel(entry.id)} onSave={asNew=>project.save(asNew)} recoveryControls={runtimeRecovery(entry.id)}><div id={'doc-'+entry.id} className="workspace-document-surface" data-document-id={entry.id} data-linked-atoms={linkedControls.linked?.documentIds.includes(entry.id)??false} data-link-status={linkedControls.linked?.documentIds.includes(entry.id)?linkedControls.linked.status:undefined} data-link-selected={linkedControls.selected.includes(entry.id)}
        onPointerDownCapture={event=>{if(!(event.target instanceof Node)||!event.currentTarget.contains(event.target))return;if(sourcePick||linkedControls.selecting){event.preventDefault();event.stopPropagation();if(sourcePick)selectTaskSource(entry.id);else linkedControls.toggleMember(entry.id);}}}>
        {borrowedBatch?.documentId===entry.id&&<span className="workspace-batch-input-notice" data-testid="workspace-batch-input-notice" style={{position:'absolute',left:'50%',top:56,transform:'translateX(-50%)',zIndex:3,pointerEvents:'none',color:'#617168',fontSize:13,whiteSpace:'nowrap'}}>正在批量产生输入文件</span>}
        {state.module==='input'&&(sourceRoles[inputOwnerId??'']??[]).filter(role=>role.documentId===entry.id).map(role=><span key={role.label} className="workspace-task-role" data-testid="workspace-task-role" data-input-task-id={inputTask?.id} data-source-document-id={entry.id} data-source-role={role.label.includes('反应物')?'reactant':role.label.includes('产物')?'product':'tsGuess'}>{role.label}</span>)}
-       {entry.result?<><div className="workspace-legacy-trajectory" hidden={advancedLayout}><TrajectoryWorkspace onPlaybackCanvas={mcpPlaybackCanvasFor(entry.id)} onCipLabelsUsed={cipUsageFor(entry.id,entry.epoch)} result={entry.result} onScientificFrame={value=>trajectoryFrames.current.set(entry.id,value)} active={!fileCurrent&&entry.id===activeId&&!ownerHidden&&!taskWorkspace.opened&&!closingPending&&state.module!=='input'&&!advancedLayout} displaySettings={displaySettings} onDisplaySettingsChange={changeDisplaySettings} onExtract={extractFrame} onPrepareIrc={entry.result.engine==='gaussian'||entry.result.engine==='orca'?structure=>prepareIrc(structure,entry.result!.engine as 'gaussian'|'orca'):undefined} onExport={exportWorkspaceResult} onError={setError}/></div>{advancedLayout&&renderDocument(surface(entry))}</>:<>{renderDocument(surface(entry))}{postprocess.documents[entry.id]&&<div hidden><PostprocessResultView onCipLabelsUsed={cipUsageFor(entry.id,entry.epoch)} onActiveResult={activeResultFor(entry.id,postprocess.documents[entry.id])} requestedTrajectoryCursor={requestedTaskCursors[entry.id]} document={postprocess.documents[entry.id]} modelDocument={entry.store.getSnapshot()} available={registry.analysisAvailable(entry.id)} onCanvas={canvasFor(entry.id)} active={!fileCurrent&&!ownerHidden&&!taskWorkspace.opened&&!closingPending&&(analysisLayout&&(entry.id===displayedDocumentId||Boolean(detached[entry.id])&&entry.id===activeId)||entry.id===xtbAnalysisOwnerId)} selected={!fileCurrent&&analysisLayout&&(entry.id===displayedDocumentId||Boolean(detached[entry.id])&&entry.id===activeId)||entry.id===xtbAnalysisOwnerId}
+       {entry.result?<><div className="workspace-legacy-trajectory" hidden={advancedLayout}><MemoizedTrajectoryWorkspace onPlaybackCanvas={mcpPlaybackCanvasFor(entry.id)} onCipLabelsUsed={cipUsageFor(entry.id,entry.epoch)} result={entry.result} onScientificFrame={value=>trajectoryFrames.current.set(entry.id,value)} active={!fileCurrent&&entry.id===activeId&&!ownerHidden&&!taskWorkspace.opened&&!closingPending&&state.module!=='input'&&!advancedLayout} displaySettings={displaySettings} onDisplaySettingsChange={changeDisplaySettings} onExtract={extractFrame} onPrepareIrc={entry.result.engine==='gaussian'||entry.result.engine==='orca'?structure=>prepareIrc(structure,entry.result!.engine as 'gaussian'|'orca'):undefined} onExport={exportWorkspaceResult} onError={setError}/></div>{advancedLayout&&renderSurface(entry)}</>:<>{renderSurface(entry)}{postprocess.documents[entry.id]&&<div hidden><MemoizedPostprocessResultView onCipLabelsUsed={cipUsageFor(entry.id,entry.epoch)} onActiveResult={activeResultFor(entry.id,postprocess.documents[entry.id])} requestedTrajectoryCursor={requestedTaskCursors[entry.id]} document={postprocess.documents[entry.id]} modelDocument={entry.store.getSnapshot()} available={registry.analysisAvailable(entry.id)} onCanvas={canvasFor(entry.id)} active={!fileCurrent&&!ownerHidden&&!taskWorkspace.opened&&!closingPending&&(analysisLayout&&(entry.id===displayedDocumentId||Boolean(detached[entry.id])&&entry.id===activeId)||entry.id===xtbAnalysisOwnerId)} selected={!fileCurrent&&analysisLayout&&(entry.id===displayedDocumentId||Boolean(detached[entry.id])&&entry.id===activeId)||entry.id===xtbAnalysisOwnerId}
         toolHost={analysisToolHosts[entry.id]??null} onNewDocument={createDocument} onImportFiles={importFiles} display={displaySettings} onDisplay={changeDisplaySettings} onOpenPlot={openPlot} onExtract={extractFrame} onError={setError} onActivate={()=>{if(entry.id!==xtbAnalysisOwnerId){activateDocument(entry.id);registry.setModule('analysis');}}}/></div>}{entry.legacyResult&&ownedTrajectory(entry)}</>}
       </div></WorkspaceRenderBoundary></ProjectNativeDetailsBoundary></ProjectUiScope>}))}/></div>
      {Object.values(postprocess.fileDocuments).map(value=><div key={value.id} className="workspace-document-surface" hidden={!analysisLayout||fileCurrent?.id!==value.id} data-testid="scientific-file-workspace" data-file-document-id={value.id}><ProjectUiScope store={projectUi} scope={['scientific-file',value.id]}><ProjectNativeDetailsBoundary><WorkspaceRenderBoundary scope="document" resetKey={value.id} onReturn={()=>returnToAvailableModel()} onSave={asNew=>project.save(asNew)}><ScientificFileResultView onActiveResult={fileFrameOwner(value).publishResult} requestedTrajectoryCursor={requestedTaskCursors[value.id]} onPlaybackCanvas={mcpPlaybackCanvasFor(value.id)} onStructureExportPort={fileStructureExportPort} onCipLabelsUsed={cipUsageFor(value.id)} document={value} active={!ownerHidden&&!taskWorkspace.opened&&!closingPending&&analysisLayout&&fileCurrent?.id===value.id} selected={analysisLayout&&fileCurrent?.id===value.id} toolHost={analysisToolHosts[value.id]??null} toolbarHost={toolbarHost} display={displaySettings} onDisplay={changeDisplaySettings} onObservedFrame={fileFrameOwner(value).publishStructure} onScientificCursor={fileFrameOwner(value).publishCursor} onFileJob={jobId=>{registry.invalidateActivation();void postprocess.selectFileJob(value.id,jobId);}} onNewDocument={createDocument} onImportFiles={importFiles} onOpenPlot={openPlot} onExtract={extractFrame} onError={setError} sharedShowAxes={sharedShowAxes} onSharedShowAxesChange={setSharedShowAxes} legendVisible legendExpanded={legendExpanded} onLegendExpandedChange={setLegendExpanded}/></WorkspaceRenderBoundary></ProjectNativeDetailsBoundary></ProjectUiScope></div>)}
@@ -4561,14 +5695,14 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
     {analysisLayout&&rightPaneVisible&&<WorkspaceColumnDivider side="right" sizes={analysisColumns.sizes} gridRow="2 / 4" onChange={analysisColumns.update}/>}
     <div className="workspace-common-tool-divider" hidden={analysisLayout||!rightPaneVisible} role="separator" aria-label="调整公共工具区宽度" aria-orientation="vertical" tabIndex={0}
      onPointerDown={event=>{event.preventDefault();beginWorkspaceDividerDrag(event.currentTarget,event.pointerId,event.clientX);event.currentTarget.setPointerCapture(event.pointerId);}}
-     onPointerMove={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId)){moveWorkspaceDividerDrag(event.currentTarget,event.pointerId,event.clientX);resizeTools(event.currentTarget.parentElement!.getBoundingClientRect().right-event.clientX);}}}
+     onPointerMove={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId)){moveWorkspaceDividerDrag(event.currentTarget,event.pointerId,event.clientX);const previewEl=inputPreviewDocked?event.currentTarget.nextElementSibling:null;resizeTools(previewEl?event.clientX-previewEl.getBoundingClientRect().left:event.currentTarget.parentElement!.getBoundingClientRect().right-event.clientX);}}}
      onPointerUp={event=>{endWorkspaceDividerDrag(event.currentTarget,event.pointerId);if(event.currentTarget.hasPointerCapture(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId);}}
      onPointerCancel={event=>{endWorkspaceDividerDrag(event.currentTarget,event.pointerId);if(event.currentTarget.hasPointerCapture(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId);}}
      onLostPointerCapture={event=>endWorkspaceDividerDrag(event.currentTarget,event.pointerId)}
      onDoubleClick={()=>resizeTools(DEFAULT_WORKBENCH_PANE_SIZES.rightWidth)}
-     onKeyDown={event=>{if(['ArrowLeft','ArrowRight','Home'].includes(event.key)){event.preventDefault();resizeTools(event.key==='Home'?DEFAULT_WORKBENCH_PANE_SIZES.rightWidth:rightWidth+(event.key==='ArrowLeft'?10:-10));}}}/>
-    <aside data-page-scroll="results" className="workspace-common-tools" data-pes={pesLayout||undefined} hidden={!rightPaneVisible} aria-label={advancedResultsVisible?(xtbAnalysisLayout?'XTB2后处理分析':'高级任务进度与结果'):analysisToolsVisible?'后处理显示工具区':'公共建模工具区'}>
-     <div className="workspace-model-tools" hidden={!modelToolsDocked}>
+     onKeyDown={event=>{if(['ArrowLeft','ArrowRight','Home'].includes(event.key)){event.preventDefault();const delta=inputPreviewDocked?(event.key==='ArrowRight'?10:-10):(event.key==='ArrowLeft'?10:-10);resizeTools(event.key==='Home'?DEFAULT_WORKBENCH_PANE_SIZES.rightWidth:rightWidth+delta);}}}/>
+    <aside data-page-scroll="results" className="workspace-common-tools" data-pes={pesLayout||undefined} hidden={!rightPaneVisible} aria-label={inputPreviewDocked?'动态输入预览区':fingerResultsVisible?'指尖建模轨迹与能量':advancedResultsVisible?(gridLayout?'格点绘图结果':xtbAnalysisLayout?'XTB2后处理分析':'高级任务进度与结果'):analysisToolsVisible?'后处理显示工具区':'公共建模工具区'}>
+     <div className="workspace-model-tools" hidden={!modelToolsDocked||fingerResultsVisible}>
       {modelToolsFloat.available&&<div className="workspace-model-tools-heading" data-workspace-tool-grip
        onPointerDown={event=>{if(event.button!==0||event.target!==event.currentTarget)return;toolsDrag.current={pointerId:event.pointerId,x:event.clientX,y:event.clientY};event.currentTarget.setPointerCapture(event.pointerId);}}
        onPointerCancel={()=>{toolsDrag.current=null;}} onLostPointerCapture={()=>{toolsDrag.current=null;}}
@@ -4578,6 +5712,8 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
       {modelToolsFloat.error&&<DismissibleNotice identity={modelToolsFloat.error}>{modelToolsFloat.error}</DismissibleNotice>}
       <div ref={modelToolsFloat.slotRef}/>
      </div>
+     {fingerResultsVisible&&active&&<div className="workspace-fill-host" data-testid="fingertip-result-host"><DetachablePlotSurface key={active.epoch} title="轨迹与能量" onError={setError}><OwnedSharedSurface channel={fingerResultSurface} owner={modelToolsOwnerFor(active)}/></DetachablePlotSurface></div>}
+     <div ref={setInputPreviewHost} className="workspace-input-preview-host" data-testid="workspace-input-preview-host" hidden={!inputPreviewDocked}/>
      <div ref={setAdvancedResultHost} className="workspace-fill-host" data-testid="workspace-advanced-result-host" hidden={!advancedResultsVisible}/>
      {currentStructureEntry&&<CurrentStructureAnalysisEntry document={currentStructureEntry.store.getSnapshot()} selected={currentStructureSelected}
       onOpen={(id,page)=>{
@@ -4599,7 +5735,14 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
 
   {legendTarget&&sharedLayout&&createPortal(<SharedSurface channel={legendSurface}/>,legendTarget)}
   {linkedControls.dialog}
-  {advancedController&&!pendingAdvancedProject.current&&!activeAdvancedTaskUnavailable&&<AdvancedWorkspace controller={advancedController} contextKey={activeConformerGroup?.taskId??activeId} contextTaskId={activeConformerGroup?.taskId} onTaskCreated={bindConformerTask} onPrepareNewTaskSource={writableConformerSource} onElectronicStateChange={changeSourceElectronicState} onConformerElectronicStateChange={changeConformerElectronicState} sourceElectronicState={active?{documentId:active.id,charge:active.store.getSnapshot().draft.structure.charge??0,multiplicity:active.store.getSnapshot().draft.structure.multiplicity??1}:undefined} onProtectionChange={changeSourceProtection} onCommitConformerCoreChange={commitConformerCoreChange} onConformerFreezeChange={changeConformerInitialFreeze} onConformerCoordinateFreezeChange={changeConformerInitialCoordinateFreeze} conformerFreezeEditable={Boolean(active&&activeConformerGroup?.role==='initial'&&!active.trajectory&&!closingTransactions.current.has(active.id)&&!ownerHidden&&!taskWorkspace.opened&&!closingPending)} onReadConformerInitialSource={captureConformerInitial} currentSourceFreezeAtomIds={workspaceCurrentSharedFrozenAtomIds(activeConformerGroup?conformerInitialDocument(advancedController.getSnapshot().tasks.find(task=>task.id===activeConformerGroup.taskId),state.documents)?.store.getSnapshot():active?.store.getSnapshot())} sourceProtectionAtomIds={activeConformerGroup?advancedController.getSnapshot().tasks.find(task=>task.id===activeConformerGroup.taskId)?.mixedSampling?.draft.protectedAtomIds:active?.store.getSnapshot().sharedConstraints?.frozenAtomIds??[]} active={advancedLayout&&!pesLayout&&!!advancedSection&&advancedSection!=='xtb2'&&!ownerHidden&&!taskWorkspace.opened&&!closingPending} activeSection={advancedSection} onSectionChange={setAdvancedSection} navigationInShell samplingOperation={conformerSamplingChoice} onSamplingOperationChange={setConformerSamplingChoice} onOpenConformerCollection={openConformerCollection} onConformerFrameOrder={conformerFrameOrder} onConformerViewControls={publishConformerViewControls} activeConformerFrame={active?.trajectory?{taskId:active.trajectory.identity.taskId,collectionId:active.trajectory.identity.collectionId,frameId:active.trajectory.currentFrameId}:undefined} onSphereDraft={setSamplingSphereDraft} sphereRadiusChange={samplingSphereRadiusChange} computeResources={computeResources} displayTargetId={activeId} displayedSource={advancedDisplayedSource} onTaskHighlights={publishTaskHighlights} onCaptureProjection={setAdvancedCapture} onDisplayLayers={publishAdvancedLayers} sourceCollectionInfo={source=>{const current=advancedSourceResult(source);return current?{id:current.result.id,count:current.result.frames.length,label:current.result.label}:undefined;}} onReadSourceCollection={readAdvancedSourceCollection} onCaptureInputTemplate={()=>{const task=registry.getSnapshot().inputTask;return task?inputControllers.current.get(task.documentId)?.getAdvancedInputTemplate?.():undefined;}} outputBridge={advancedOutputBridge} configurationHost={advancedLayout&&!pesLayout&&advancedSection&&advancedSection!=='xtb2'?advancedConfigurationHost:null} resultHost={advancedLayout&&!pesLayout&&advancedSection&&advancedSection!=='xtb2'?advancedResultHost:null} onCaptureSource={captureCurrentAdvancedSource} onCaptureInitialSource={()=>captureCurrentAdvancedSource(false)}
+  {(gridLayout||visitedGridEpoch===gridEpoch)&&<GridWorkbench key={gridEpoch}
+    active={gridLayout&&!ownerHidden&&!taskWorkspace.opened&&!closingPending} documentId={gridEntry?.id} contextKey={gridProjection.owner}
+    geometryRevision={gridProjection.document?.revision} structure={gridProjection.document?.draft.structure}
+    configurationHost={advancedConfigurationHost} resultHost={advancedResultHost}
+    desktop={desktop??undefined} document={gridProjection.source} sourceContext={gridProjection.sourceContext}
+    projectMaterialCandidates={gridProjectCandidates}
+    incomingFiles={gridFileQueue.files} onIncomingFilesTaken={gridFileQueue.take} onSceneChange={gridProjection.publish} displayMaterial={gridProjection.displayMaterial}/>}
+  {advancedController&&!gridLayout&&!pendingAdvancedProject.current&&!activeAdvancedTaskUnavailable&&<AdvancedWorkspace controller={advancedController} contextKey={activeConformerGroup?.taskId??activeId} contextTaskId={activeConformerGroup?.taskId} onTaskCreated={bindConformerTask} onPrepareNewTaskSource={writableConformerSource} onElectronicStateChange={changeSourceElectronicState} onConformerElectronicStateChange={changeConformerElectronicState} sourceElectronicState={active?{documentId:active.id,charge:active.store.getSnapshot().draft.structure.charge??0,multiplicity:active.store.getSnapshot().draft.structure.multiplicity??1}:undefined} onProtectionChange={changeSourceProtection} onCommitConformerCoreChange={commitConformerCoreChange} onConformerFreezeChange={changeConformerInitialFreeze} onConformerCoordinateFreezeChange={changeConformerInitialCoordinateFreeze} conformerFreezeEditable={Boolean(active&&activeConformerGroup?.role==='initial'&&!active.trajectory&&!closingTransactions.current.has(active.id)&&!ownerHidden&&!taskWorkspace.opened&&!closingPending)} onReadConformerInitialSource={captureConformerInitial} currentSourceFreezeAtomIds={workspaceCurrentSharedFrozenAtomIds(activeConformerGroup?conformerInitialDocument(advancedController.getSnapshot().tasks.find(task=>task.id===activeConformerGroup.taskId),state.documents)?.store.getSnapshot():active?.store.getSnapshot())} sourceProtectionAtomIds={activeConformerGroup?advancedController.getSnapshot().tasks.find(task=>task.id===activeConformerGroup.taskId)?.mixedSampling?.draft.protectedAtomIds:active?.store.getSnapshot().sharedConstraints?.frozenAtomIds??[]} active={advancedLayout&&!pesLayout&&!!advancedSection&&advancedSection!=='xtb2'&&!ownerHidden&&!taskWorkspace.opened&&!closingPending} activeSection={advancedSection} onSectionChange={setAdvancedSection} navigationInShell samplingOperation={conformerSamplingChoice} onSamplingOperationChange={setConformerSamplingChoice} onOpenConformerCollection={openConformerCollection} onConformerFrameOrder={conformerFrameOrder} onConformerViewControls={publishConformerViewControls} activeConformerFrame={active?.trajectory?{taskId:active.trajectory.identity.taskId,collectionId:active.trajectory.identity.collectionId,frameId:active.trajectory.currentFrameId}:undefined} onSphereDraft={setSamplingSphereDraft} sphereRadiusChange={samplingSphereRadiusChange} computeResources={computeResources} displayTargetId={activeId} displayedSource={advancedDisplayedSource} onTaskHighlights={publishTaskHighlights} onCaptureProjection={setAdvancedCapture} onDisplayLayers={publishAdvancedLayers} sourceCollectionInfo={source=>{const current=advancedSourceResult(source);return current?{id:current.result.id,count:current.result.frames.length,label:current.result.label}:undefined;}} onReadSourceCollection={readAdvancedSourceCollection} onCaptureInputTemplate={()=>{const task=registry.getSnapshot().inputTask;return task?inputControllers.current.get(task.documentId)?.getAdvancedInputTemplate?.():undefined;}} outputBridge={advancedOutputBridge} configurationHost={advancedLayout&&!pesLayout&&advancedSection&&advancedSection!=='xtb2'?advancedConfigurationHost:null} resultHost={advancedLayout&&!pesLayout&&advancedSection&&advancedSection!=='xtb2'?advancedResultHost:null} onCaptureSource={captureCurrentAdvancedSource} onCaptureInitialSource={()=>captureCurrentAdvancedSource(false)}
    onConformerInitialFrame={openConformerInitialFrame} activeConformerInitial={activeConformerGroup?.role==='initial'&&activeConformerGroup.initialId?{taskId:activeConformerGroup.taskId,initialId:activeConformerGroup.initialId}:undefined}
    onObserve={source=>observeAdvancedSource(registry.stamp().documentId,source)}
    onExtract={extractAdvancedFrame} onPrepareInput={prepareAdvancedInput} onPrepareBatchInput={prepareBatchInput}
@@ -4616,21 +5759,21 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
         onConstraintsChange={changePesConstraints} onOpenPlot={openPlot} additionalSources={panelActive?additionalPesSources:undefined} onError={setError}/>
     </ProjectUiScope>;
   })}
-  {advancedController&&<XtbAnalysisWorkspace controller={advancedController} active={xtbAnalysisLayout&&!ownerHidden&&!taskWorkspace.opened&&!closingPending} displayTargetId={activeId} configurationHost={xtbAnalysisLayout?advancedConfigurationHost:null} resultHost={xtbAnalysisLayout?advancedResultHost:null} computeResources={computeResources} resourceError={computeResourceState.error} analysisBindings={advancedAnalysisBindings} documents={Object.fromEntries(Object.entries(postprocess.generated).map(([key,row])=>[key,row.document]))} modelDocumentFor={id=>registry.getSnapshot().documents.find(entry=>entry.id===id)?.store.getSnapshot()} isAnalysisAvailable={xtbAnalysisSourceAvailable} display={displaySettings} onDisplay={changeDisplaySettings} onCaptureSource={()=>captureCurrentAdvancedSource(true)} onCaptureElectronicSource={captureCurrentElectronicSource} electronicSourceContext={xtbLiveElectronicContext} scientificFrameReady={xtbVisibleScientificFrameReady} scientificFrameIdentity={xtbVisibleScientificIdentity} currentScientificFrameIdentity={currentXtbScientificFrameIdentity} assertConfirmedSourceCurrent={assertConfirmedXtbSourceCurrent} electronicDrafts={xtbElectronicDrafts} onElectronicDraftChange={changeXtbElectronicDraft} prepareElectronicSource={prepareXtbElectronicSource} taskSelections={xtbTaskSelections} onTaskSelectionChange={changeXtbTaskSelection} methodDrafts={xtbMethodDrafts} onMethodDraftChange={changeXtbMethodDraft} assertTargetCurrent={assertXtbTargetCurrent} onObserve={source=>{if(!activeId)return;assertXtbTargetCurrent(activeId);observeAdvancedSource(activeId,source);}} onCanvas={publishXtbCanvas} onAnalysisSelection={publishXtbAnalysisSelection} renderManagedTaskControls={({documentId,document,running})=>managedTaskControls(documentId,document,running)} onOpenPlot={openPlot} onExtract={extractFrame} onPrepareInput={structure=>{extractFrame(structure);requestNewInputTask();}} onError={setAdvancedControllerError}/>}
+  {advancedController&&<XtbAnalysisWorkspace controller={advancedController} outputBridge={advancedOutputBridge} netAvailable={Boolean(desktop?.startNetSinglepoint&&desktop?.readNetModels)} active={xtbAnalysisLayout&&!ownerHidden&&!taskWorkspace.opened&&!closingPending} displayTargetId={activeId} configurationHost={xtbAnalysisLayout?advancedConfigurationHost:null} resultHost={xtbAnalysisLayout?advancedResultHost:null} computeResources={computeResources} resourceError={computeResourceState.error} analysisBindings={advancedAnalysisBindings} documents={Object.fromEntries(Object.entries(postprocess.generated).map(([key,row])=>[key,row.document]))} modelDocumentFor={id=>registry.getSnapshot().documents.find(entry=>entry.id===id)?.store.getSnapshot()} isAnalysisAvailable={xtbAnalysisSourceAvailable} display={displaySettings} onDisplay={changeDisplaySettings} onCaptureSource={()=>captureCurrentAdvancedSource(true)} onCaptureElectronicSource={captureCurrentElectronicSource} electronicSourceContext={xtbLiveElectronicContext} scientificFrameReady={xtbVisibleScientificFrameReady} scientificFrameIdentity={xtbVisibleScientificIdentity} currentScientificFrameIdentity={currentXtbScientificFrameIdentity} assertConfirmedSourceCurrent={assertConfirmedXtbSourceCurrent} electronicDrafts={xtbElectronicDrafts} onElectronicDraftChange={changeXtbElectronicDraft} prepareElectronicSource={prepareXtbElectronicSource} taskSelections={xtbTaskSelections} onTaskSelectionChange={changeXtbTaskSelection} methodDrafts={xtbMethodDrafts} onMethodDraftChange={changeXtbMethodDraft} assertTargetCurrent={assertXtbTargetCurrent} onObserve={source=>{if(!activeId)return;assertXtbTargetCurrent(activeId);observeAdvancedSource(activeId,source);}} onCanvas={publishXtbCanvas} onAnalysisSelection={publishXtbAnalysisSelection} renderManagedTaskControls={({documentId,document,running})=>managedTaskControls(documentId,document,running)} onOpenPlot={openPlot} onExtract={extractFrame} onPrepareInput={structure=>{extractFrame(structure);requestNewInputTask();}} onError={setAdvancedControllerError}/>}
   {pesClosing&&<DialogShell aria-label="关闭势能面内容" className="modal" backdropClassName="modal-backdrop" ownerDocument={tabs.current?.ownerDocument} onCancel={cancelPesClose}><h2>{pesClosing.nodeId?'关闭势能面标签':'删除势能面任务组'}</h2><p>{pesClosing.label}的相关计算结束后，将关闭对应页面和其中的结果记录。</p><div className="modal-buttons"><button disabled={pesDeleting} onClick={cancelPesClose}>取消</button><button className="button-primary" disabled={pesDeleting} onClick={()=>void confirmPesClose()}>{pesDeleting?'正在收尾':'确认'}</button></div></DialogShell>}
   {postprocess.dialog}
   {diagnosticsOpen&&sourceDiagnostics.length>0&&<SourceDiagnostics items={sourceDiagnostics} onClose={()=>setDiagnosticsOpen(false)} onRemove={removeSourceDiagnostic}/>}
-  {pendingSourceCopy&&<DialogShell aria-label="在新标签页继续" className="modal workspace-scientific-edit-choice" backdropClassName="modal-backdrop" onCancel={()=>pendingSourceCopy.resolve(false)}><h2>在新标签页继续</h2><p>{pendingSourceCopy.purpose==='file-import'?'在新标签页载入文件，原构象帧保留。':pendingSourceCopy.purpose==='xtb-electronic-state'?'当前计算来源和旧波函数将保留原始电子态。复制当前完整帧，在新标签页设置本次单点。':<>当前帧属于构象搜索，原始帧将保留。<br/>将复制当前帧，在新标签页继续本次操作。</>}</p><div className="modal-buttons"><button onClick={()=>pendingSourceCopy.resolve(false)}>取消</button><button className="button-primary" onClick={()=>pendingSourceCopy.resolve(true)}>{pendingSourceCopy.purpose==='file-import'?'在新标签页载入文件':'在新标签页继续'}</button></div></DialogShell>}
-  {pendingEdit&&pendingEdit.request.documentId===activeId&&!detachedPlacement.current[pendingEdit.request.documentId]&&<DialogShell aria-label={protectedConformerSource(pendingEdit.request.documentId)?'在新标签页继续':pendingConformerInitialEdit?'修改构象初始结构':'修改来源结构'} className="modal workspace-scientific-edit-choice" backdropClassName="modal-backdrop" ownerDocument={tabs.current?.ownerDocument} initialFocus={()=>tabs.current?.ownerDocument.querySelector<HTMLElement>('[data-scientific-edit-copy]')??null} onCancel={()=>{if(!editChoiceBusy)void resolveScientificEdit('cancel');}}><h2>{protectedConformerSource(pendingEdit.request.documentId)?'在新标签页继续':pendingConformerInitialEdit?'修改构象初始结构':'修改来源结构'}</h2><p>{protectedConformerSource(pendingEdit.request.documentId)?'当前帧属于构象搜索，原始帧将保留。将复制当前帧，在新标签页继续本次操作。':pendingConformerInitialEdit?'已有采样或优化设置及结果将保留原来源；修改后须重新确认电荷与自旋多重度，确认时采用当前帧。增删原子或改变元素后须建立新搜索。确认后继续本次修改？':'此修改会使当前结构的后处理结果暂不可用。撤销相关修改后可恢复。'}</p>{pendingEditError&&<DismissibleNotice identity={pendingEdit}>{pendingEditError}</DismissibleNotice>}<div className="modal-buttons"><button data-scientific-edit-copy className="button-primary" disabled={editChoiceBusy} onClick={()=>void resolveScientificEdit('copy')}>{protectedConformerSource(pendingEdit.request.documentId)?'在新标签页继续':'在新标签页建模'}</button>{!protectedConformerSource(pendingEdit.request.documentId)&&<button disabled={editChoiceBusy} onClick={()=>void resolveScientificEdit('current')}>{pendingConformerInitialEdit?'确认修改':'在当前标签页建模'}</button>}<button disabled={editChoiceBusy} onClick={()=>void resolveScientificEdit('cancel')}>取消</button></div></DialogShell>}
+  {pendingSourceCopy&&<DialogShell aria-label="在新标签页继续" className="modal workspace-scientific-edit-choice" backdropClassName="modal-backdrop" onCancel={()=>pendingSourceCopy.resolve(false)}><h2>在新标签页继续</h2><p>{pendingSourceCopy.purpose==='fingertip-frame'?'从当前指尖轨迹帧创建快照，并在新标签页继续建模。':pendingSourceCopy.purpose==='file-import'?'在新标签页载入文件，原构象帧保留。':pendingSourceCopy.purpose==='xtb-electronic-state'?'当前计算来源和旧波函数将保留原始电子态。复制当前完整帧，在新标签页设置本次单点。':<>当前帧属于构象搜索，原始帧将保留。<br/>将复制当前帧，在新标签页继续本次操作。</>}</p><div className="modal-buttons"><button onClick={()=>pendingSourceCopy.resolve(false)}>取消</button><button className="button-primary" onClick={()=>pendingSourceCopy.resolve(true)}>{pendingSourceCopy.purpose==='file-import'?'在新标签页载入文件':'在新标签页继续'}</button></div></DialogShell>}
+  {pendingEdit&&pendingEdit.request.documentId===activeId&&!detachedPlacement.current[pendingEdit.request.documentId]&&<DialogShell aria-label={(pendingFingertipCopy||protectedConformerSource(pendingEdit.request.documentId))?'在新标签页继续':pendingConformerInitialEdit?'修改构象初始结构':'修改来源结构'} className="modal workspace-scientific-edit-choice" backdropClassName="modal-backdrop" ownerDocument={tabs.current?.ownerDocument} initialFocus={()=>tabs.current?.ownerDocument.querySelector<HTMLElement>('[data-scientific-edit-copy]')??null} onCancel={()=>{if(!editChoiceBusy)void resolveScientificEdit('cancel');}}><h2>{(pendingFingertipCopy||protectedConformerSource(pendingEdit.request.documentId))?'在新标签页继续':pendingConformerInitialEdit?'修改构象初始结构':'修改来源结构'}</h2><p>{pendingFingertipCopy?'从当前帧创建快照，并在新标签页继续本次编辑。':protectedConformerSource(pendingEdit.request.documentId)?'当前帧属于构象搜索，原始帧将保留。将复制当前帧，在新标签页继续本次操作。':pendingConformerInitialEdit?'已有采样或优化设置及结果将保留原来源；修改后须重新确认电荷与自旋多重度，确认时采用当前帧。增删原子或改变元素后须建立新搜索。确认后继续本次修改？':'此修改会使当前结构的后处理结果暂不可用。撤销相关修改后可恢复。'}</p>{pendingEditError&&<DismissibleNotice identity={pendingEdit}>{pendingEditError}</DismissibleNotice>}<div className="modal-buttons"><button data-scientific-edit-copy className="button-primary" disabled={editChoiceBusy} onClick={()=>void resolveScientificEdit('copy')}>{(pendingFingertipCopy||protectedConformerSource(pendingEdit.request.documentId))?'在新标签页继续':'在新标签页建模'}</button>{!pendingFingertipCopy&&!protectedConformerSource(pendingEdit.request.documentId)&&<button disabled={editChoiceBusy} onClick={()=>void resolveScientificEdit('current')}>{pendingConformerInitialEdit?'确认修改':'在当前标签页建模'}</button>}<button disabled={editChoiceBusy} onClick={()=>void resolveScientificEdit('cancel')}>取消</button></div></DialogShell>}
   {structureLibraryOpen&&<StructureLibrary display={displaySettings} onClose={()=>{libraryLoadController.current?.abort();setStructureLibraryOpen(false);}} onLoad={loadLibraryStructure}/>}
   {resultImportRequest&&<DialogShell aria-label="识别到计算结果" className="modal workspace-import-choice" backdropClassName="modal-backdrop" ownerDocument={tabs.current?.ownerDocument} onCancel={()=>resolveResultImport('cancel')}><h2>{resultImportDescriptions.map(value=>`识别为 ${value}`).join('；')}</h2><p>查看计算结果与波函数，或载入完整结构继续建模。</p><div className="modal-buttons"><button onClick={()=>resolveResultImport('analysis')}>进入后处理</button><button onClick={()=>resolveResultImport('structure')}>只载入结构</button><button onClick={()=>resolveResultImport('cancel')}>取消导入</button></div></DialogShell>}
   {importGeometryChoice&&<ImportGeometryDialog {...importGeometryChoice} ownerDocument={tabs.current?.ownerDocument}/>}
-  {(newInputTarget||preparedInputTarget||advancedInputTarget)&&<DialogShell aria-label="新建输入任务确认" className="modal" backdropClassName="modal-backdrop" ownerDocument={tabs.current?.ownerDocument} onCancel={()=>{setNewInputTarget(null);setPreparedInputTarget(null);setAdvancedInputTarget(null);}}><h2>新建输入任务？</h2><p>当前输入草稿将被替换，请先导出需要保留的输入。模型结构与冻结不会删除。</p><div className="modal-buttons"><button onClick={()=>{setNewInputTarget(null);setPreparedInputTarget(null);setAdvancedInputTarget(null);}}>取消</button><button onClick={()=>{if(advancedInputTarget)prepareAdvancedInput(advancedInputTarget.source,true);else if(preparedInputTarget)prepareIrc(preparedInputTarget.structure,preparedInputTarget.engine,true);else if(newInputTarget)startNewInputTask(newInputTarget);}}>放弃当前草稿并新建</button></div></DialogShell>}
+  {(newInputTarget||preparedInputTarget||advancedInputTarget)&&<DialogShell aria-label="新建输入任务确认" className="modal" backdropClassName="modal-backdrop" ownerDocument={tabs.current?.ownerDocument} onCancel={()=>{setNewInputTarget(null);setPreparedInputTarget(null);setAdvancedInputTarget(null);}}><h2>新建输入任务？</h2><p>当前输入草稿将被替换，请先导出需要保留的输入。模型结构与冻结不会删除。</p><div className="modal-buttons"><button onClick={()=>{setNewInputTarget(null);setPreparedInputTarget(null);setAdvancedInputTarget(null);}}>取消</button><button onClick={()=>{if(advancedInputTarget)prepareAdvancedInput(advancedInputTarget.source,true,advancedInputTarget.create);else if(preparedInputTarget)prepareIrc(preparedInputTarget.structure,preparedInputTarget.engine,true);else if(newInputTarget)startNewInputTask(newInputTarget);}}>放弃当前草稿并新建</button></div></DialogShell>}
   {cancelBatchConfirm&&borrowedBatch&&<DialogShell aria-label="取消批量输入" className="modal" backdropClassName="modal-backdrop" ownerDocument={tabs.current?.ownerDocument} onCancel={()=>setCancelBatchConfirm(false)}><h2>取消批量输入？</h2><p>关闭临时代表帧并恢复原文档；原轨迹与已保存文件保留。</p><div className="modal-buttons"><button onClick={()=>setCancelBatchConfirm(false)}>继续配置</button><button onClick={()=>void finishBatchInput(borrowedBatch.session.id)}>取消批量输入</button></div></DialogShell>}
   <output hidden data-testid="workspace-input-session-state">{JSON.stringify({taskId:inputTask?.id??null,ownerDocumentId:inputOwnerId??null,activationEpoch:inputTask?.activationEpoch??null,activeDocumentId:activeId,module:state.module})}</output>
   {runtimeDataOpen&&portableToolsAvailable&&<RuntimeDataPanel request={requestPortableTools} onClose={()=>setRuntimeDataOpen(false)} disabled={maintenanceDisabled} capabilities={{runtimeCheck:true,diagnosticsExport:true}}/>}
   {!project.dialog&&!firstRunLicense.ready&&<FirstRunLicense snapshot={firstRunLicense.snapshot} loading={firstRunLicense.loading} saving={firstRunLicense.saving} error={firstRunLicense.error} onContinue={()=>void firstRunLicense.acknowledge()} onRetry={firstRunLicense.retry}/>}
-  {!project.dialog&&firstRunLicense.ready&&environmentOpen&&<EnvironmentSettings onClose={closeEnvironmentSettings} initialPage={environmentPage} navigation={settingsNavigation} display={settingsModel?displaySettings:undefined} onDisplayChange={settingsModel?changeDisplaySettings:undefined} atoms={settingsModel?.draft.structure.atoms} hasCell={!!settingsModel?.draft.structure.cell} targetLabel={settingsEntry?.label} showAxes={sharedShowAxes} onShowAxesChange={setSharedShowAxes}/>}
+  {!project.dialog&&firstRunLicense.ready&&environmentOpen&&<EnvironmentSettings onClose={closeEnvironmentSettings} initialPage={environmentPage} onPageChange={setEnvironmentPage} navigation={settingsNavigation} display={settingsModel?displaySettings:undefined} onDisplayChange={settingsModel?changeDisplaySettings:undefined} atoms={settingsModel?.draft.structure.atoms} hasCell={!!settingsModel?.draft.structure.cell} targetLabel={settingsEntry?.label} showAxes={sharedShowAxes} onShowAxesChange={setSharedShowAxes}/>}
   {project.busy&&<span className="workspace-project-status" role="status">{project.status}</span>}
   {deleteGroup&&<DialogShell aria-label="删除整个构象搜索组" className="modal" backdropClassName="modal-backdrop" onCancel={()=>{if(!deletingGroup)setDeleteGroup(null);}}><h2>删除整个构象搜索组？</h2><p>将移除“{conformerGroups[deleteGroup]?.label??'构象搜索'}”的初猜、采样/优化页面和本次任务结果。</p><p>项目目录外的原始文件和导出文件保留。</p><div className="modal-buttons"><button disabled={deletingGroup} onClick={()=>setDeleteGroup(null)}>取消</button><button disabled={deletingGroup} className="button button-primary" onClick={()=>void confirmDeleteGroup()}>{deletingGroup?'正在删除…':'删除整个组'}</button></div></DialogShell>}
   {closingPending?<DialogShell aria-label="正在丢弃内容" className="modal" backdropClassName="modal-backdrop" ownerDocument={tabs.current?.ownerDocument} onCancel={()=>{}}><span role="status">正在丢弃内容并释放关联资源…</span></DialogShell>:closing&&discardImpact&&<DialogShell aria-label="丢弃内容确认" className="modal" backdropClassName="modal-backdrop" ownerDocument={tabs.current?.ownerDocument} onCancel={()=>void cancelClose(closing)}><h2>丢弃这些内容？</h2><p>将从当前工作区永久移除以下内容及列出的下游结果，不能撤销。</p><ul>{discardImpact.impactLabels.map(label=><li key={label}>{label}</li>)}</ul><p>外部原始文件、已导出文件和此前手动保存的项目保留。</p><div className="modal-buttons"><button onClick={()=>void cancelClose(closing)}>取消</button><button className="button button-primary" onClick={()=>void executeDiscard(discardImpact)}>丢弃</button></div></DialogShell>}
@@ -4638,5 +5781,5 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    </>}
  </div></WorkspaceRenderBoundary>
  {!restoringDocumentViews&&<>{taskWorkspace.dialog}{project.dialog}</>}
- </ProjectOptimizationContext.Provider>;
+ </ProjectOptimizationContext.Provider></FingertipWorkspaceContext.Provider>;
 }

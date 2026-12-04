@@ -8,6 +8,7 @@ import type {AnalysisSelectionPort} from '../analysis-selection-intent';
 import InteractiveSelectionField,{SelectionGroupHeader,SelectionAddButton,SelectionRemoveButton} from '../InteractiveSelectionField';
 import {InputSettingsField,InputSettingsNumericControl,InputSettingsRow,InputSettingsStack} from '../InputSettingsFields';
 import {InputSettingsAction,InputSettingsCheckbox} from '../InputSettingsLayout';
+import OpusInfoBadge from '../OpusInfoBadge';
 import '../geometry-controls.css';
 import './conformer-torsion-controls.css';
 
@@ -27,8 +28,7 @@ export default function ConformerTorsionControls(p:{
   const atomLabel=(id:string)=>{const index=p.source?.structure.atoms.findIndex(atom=>atom.id===id)??-1;return index<0?'未定义':`${p.source!.structure.atoms[index].element}${index+1}`;};
   const angle=(row:ConformerTorsionDraft)=>{try{return p.source&&row.atomIds.length===4?`${builderCoordinateValue(p.source.structure,'D',[...row.atomIds]).toFixed(1)}°`:'';}catch{return ''}};
   return <div className="geometry-controls conformer-torsion-controls" data-testid="conformer-torsion-controls"><InputSettingsStack>
-    <SelectionGroupHeader title={`柔性键（${p.rows.length}）`} actions={<SelectionAddButton label="添加柔性键" disabled={!p.source||!!pending} onClick={()=>setPending({id:crypto.randomUUID(),atomIds:[],pointCount:3,enabled:true,origin:'manual',pointCountMode:'automatic'})}/>}/>
-    <p className="muted-note">本卡最多启用{DEFAULT_CONFORMER_SAMPLING_LIMITS.maxTorsions}条柔性键</p>
+    <SelectionGroupHeader title={<span className="opus-inline-label-group">柔性键（{p.rows.length}）<OpusInfoBadge label="柔性键数量限制说明" items={[`本卡最多启用${DEFAULT_CONFORMER_SAMPLING_LIMITS.maxTorsions}条柔性键`]} align="left" /></span>} actions={<SelectionAddButton label="添加柔性键" disabled={!p.source||!!pending} onClick={()=>setPending({id:crypto.randomUUID(),atomIds:[],pointCount:3,enabled:true,origin:'manual',pointCountMode:'automatic'})}/>}/>
     <InputSettingsRow>{p.onAutomatic&&<InputSettingsAction disabled={!p.source} onClick={p.onAutomatic}>自动判定柔性键</InputSettingsAction>}<InputSettingsAction disabled={!p.rows.length} onClick={()=>{p.onPreview?.(null);p.onHover?.(null);p.onChange([]);}}>清空柔性键</InputSettingsAction></InputSettingsRow>
     <div className="coordinate-list coordinate-draft-list">{[...p.rows,...(pending?[pending]:[])].map((row,index)=><article key={row.id} className={`coordinate-draft${row.enabled?'':' inactive-coordinate'}${row.id===p.activeId?' conformer-torsion-current':''}`} data-coordinate-id={row.id} onPointerEnter={()=>p.onHover?.(row.atomIds.length===4?row.id:null)} onPointerLeave={()=>p.onHover?.(null)} onPointerDown={()=>{if(row.id!==pending?.id)p.onActive(row.id);}}>
       <header className="shared-coordinate-row-header"><InputSettingsCheckbox label={`柔性键 ${index+1}${row.atomIds.length===4?` · ${atomLabel(row.atomIds[1])}—${atomLabel(row.atomIds[2])}`:''}`} ariaLabel={`启用柔性键${index+1}`} checked={row.enabled} onChange={enabled=>update(row.id,{enabled})}/><span className="conformer-torsion-angle">{angle(row)}</span><InputSettingsAction disabled={!p.source||row.atomIds.length!==4||!p.onPreview} onClick={()=>{p.onActive(row.id);p.onHover?.(null);p.onPreview?.(p.previewId===row.id?null:row.id);}}>{p.previewId===row.id?'停止预览':'预览动画'}</InputSettingsAction><SelectionRemoveButton label={`删除柔性键${index+1}`} onClick={()=>{p.onHover?.(null);if(row.id===pending?.id)setPending(null);else{if(p.previewId===row.id)p.onPreview?.(null);p.onChange(p.rows.filter(value=>value.id!==row.id));}}}/></header>

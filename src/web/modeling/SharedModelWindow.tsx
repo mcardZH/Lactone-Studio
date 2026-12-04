@@ -111,6 +111,19 @@ function detachedFrameTarget(document:ModelDocument,documentEpoch:string,viewpor
   return {documentId:document.id,revision:document.revision,documentEpoch,projectionSerial:projection?.projectionSerial??null,
     exportSourceIdentity:projection?.exportSourceIdentity,renderIdentity:projection?.renderIdentity};
 }
+function detachedStructureSource(model:ModelDocument,viewport:WorkspaceViewportState|null,mirror:ProjectedDisplayProperties|null|undefined,
+  submitted:DetachedFrameTarget|undefined):{document:ModelDocument;identity?:string}|undefined {
+  const expected=viewport?.displayProjection,requiresFrame=viewport?.requiresScientificStructureExport===true;
+  if(!expected)return requiresFrame?undefined:{document:model};
+  const document=mirror?.exportDocument,identity=mirror?.exportSourceIdentity;
+  if(!document||!identity||document.id!==model.id||document.revision!==model.revision||
+    expected.exportSourceIdentity&&expected.exportSourceIdentity!==identity)return;
+  if(requiresFrame&&(!expected.exportSourceIdentity||!expected.renderIdentity||
+    mirror?.projectionSerial!==expected.projectionSerial||submitted?.projectionSerial!==expected.projectionSerial||
+    !sameViewportRenderIdentity(expected.renderIdentity,mirror.renderIdentity)||
+    !sameViewportRenderIdentity(expected.renderIdentity,submitted.renderIdentity)))return;
+  return {document,identity};
+}
 /** Retained for existing callers; the detached UI has no clipboard/tool owner. */
 export function sharedWindowClipboardPayload(snapshot: WorkspaceDocumentSnapshot): ClipboardPayload {
   const document = snapshot.document;
@@ -286,6 +299,11 @@ export default function SharedModelWindow({ membership, bridge }: SharedModelWin
   const displayDescription=viewport?.displayProjection;
   const candidateDisplay=!displayHidden&&mirrorDisplayInput?.sourceKey===displayDescription?.sourceKey?mirrorDisplayInput?.projection:null;
   const mirrorDisplay=candidateDisplay?.displayDocument&&(candidateDisplay.displayDocument.document.id!==model.id||candidateDisplay.displayDocument.document.revision!==model.revision)?null:candidateDisplay;
+  const retainedFingertip = useRef<ProjectedDisplayProperties | null>(null);
+  if (mirrorDisplay) retainedFingertip.current = mirrorDisplay.stateMarkers !== undefined ? mirrorDisplay : null;
+  if (!displayDescription || retainedFingertip.current?.displayDocument?.document.id !== model.id ||
+    retainedFingertip.current?.displayDocument?.document.revision !== model.revision) retainedFingertip.current = null;
+  const drawingProjection = mirrorDisplay ?? retainedFingertip.current;
   const observationContainer=JSON.stringify([model.id,membership.membershipNonce]);
   // A missing payload is a transport gap, not evidence that the owner left its
   // readonly observation. Only an explicit descriptor removal or an accepted
@@ -295,11 +313,14 @@ export default function SharedModelWindow({ membership, bridge }: SharedModelWin
   const readonlyProjection=Boolean(mirrorDisplay?.displayDocument||readonlyObservationContainer.current===observationContainer);
   const displayWaiting=Boolean(displayDescription&&!mirrorDisplay);
   const displayMirrorState=!displayDescription?'inactive':displayHidden?'paused':mirrorDisplay?'accepted':'waiting';
-  const observedModel=detachedDisplayDocument(model,mirrorDisplay?.displayDocument);
+  const observedModel=detachedDisplayDocument(model,drawingProjection?.displayDocument);
   const drawingTarget=sharedWindowFrameBondTarget(viewport,mirrorDisplay);
   const drawingAllowed=Boolean(drawingTarget&&viewport?.frameBondEditing&&!viewport.frameBondEditing.blocked&&!readOnly&&!displayWaiting);
   const drawingDocument=drawingAllowed&&viewport?.editingDocument?{...observedModel,selection:viewport.editingDocument.selection}:observedModel;
-  const cipStructure=useMemo(()=>projectedCipStructure(observedModel,mirrorDisplay?.cipGraph),[observedModel,mirrorDisplay?.cipGraph]);
+  const cipStructure=useMemo(()=>projectedCipStructure(observedModel,drawingProjection?.cipGraph),[observedModel,drawingProjection?.cipGraph]);
+  const fingertipObjects=drawingProjection?.fingertipProjection;
+  const fingertipCanvas=useMemo(()=>fingertipObjects ? { ...fingertipObjects, dragEnabled:false, objectsEditable:false,
+    observedAtoms:observedModel.draft.structure.atoms } : undefined,[fingertipObjects,observedModel.draft.structure.atoms]);
   const mcpImageBusy=useRef(false);
   const submittedImageScene=useRef<ViewportRenderIdentity|undefined>(undefined);
   const [submittedActionScene,setSubmittedActionScene]=useState<ViewportRenderIdentity>();
@@ -355,18 +376,18 @@ export default function SharedModelWindow({ membership, bridge }: SharedModelWin
   const captureStructure=useCallback(()=>{
     const own=latest.current;
     if(!exportAlive.current||own.readOnly||own.displayWaiting||own.displayHidden)throw Error('当前独立视图尚未准备完整，请稍后导出。');
-    const hasProjection=Boolean(own.viewport?.displayProjection),projected=own.mirrorDisplay?.exportDocument;
-    const declaredIdentity=own.viewport?.displayProjection?.exportSourceIdentity;
-    if(hasProjection&&(!projected||!own.mirrorDisplay?.exportSourceIdentity||declaredIdentity&&declaredIdentity!==own.mirrorDisplay.exportSourceIdentity))throw Error('当前独立视图尚没有对应的科学结构快照。');
-    const snapshot=captureDisplayedStructureDocument(projected??own.model),ownerId=own.model.id,ownerEpoch=own.replica?.getWorkspaceSnapshot().documentEpoch;
-    const sourceIdentity=own.mirrorDisplay?.exportSourceIdentity;
+    const source=detachedStructureSource(own.model,own.viewport,own.mirrorDisplay,own.visibleFrameTarget);
+    if(!source)throw Error('当前独立视图尚没有已显示的科学结构快照。');
+    const snapshot=captureDisplayedStructureDocument(source.document),ownerId=own.model.id,ownerEpoch=own.replica?.getWorkspaceSnapshot().documentEpoch;
     return{document:snapshot,name:snapshot.draft.structure.name,assertCurrent:()=>{
       const current=latest.current,state=current.replica?.getState(),workspace=current.replica?.getWorkspaceSnapshot();
       const identities=[current.viewport?.displayProjection?.exportSourceIdentity,current.mirrorDisplay?.exportSourceIdentity];
-      if(!exportAlive.current||!state||state.closing||['unavailable','disposed'].includes(state.status)||state.membership?.membershipNonce!==membership.membershipNonce||workspace?.document.id!==ownerId||workspace.documentEpoch!==ownerEpoch||identities.some(identity=>identity!==undefined&&identity!==sourceIdentity))throw Error('结构导出所属文档或来源已变化。');
+      if(!exportAlive.current||!state||state.closing||['unavailable','disposed'].includes(state.status)||state.membership?.membershipNonce!==membership.membershipNonce||workspace?.document.id!==ownerId||workspace.documentEpoch!==ownerEpoch||identities.some(identity=>identity!==undefined&&identity!==source.identity))throw Error('结构导出所属文档或来源已变化。');
     }};
   },[membership.documentId,membership.membershipNonce]);
-  const structureSource=useMemo<StructureExportSource>(()=>({available:!readOnly&&!displayWaiting&&!displayHidden&&observedModel.draft.structure.atoms.length>0&&(!displayDescription||Boolean(mirrorDisplay?.exportDocument&&mirrorDisplay.exportSourceIdentity&&(!displayDescription.exportSourceIdentity||displayDescription.exportSourceIdentity===mirrorDisplay.exportSourceIdentity))),capture:captureStructure}),[readOnly,displayWaiting,displayHidden,observedModel.draft.structure.atoms.length,displayDescription,mirrorDisplay?.exportDocument,mirrorDisplay?.exportSourceIdentity,captureStructure]);
+  const structureAvailable=!readOnly&&!displayWaiting&&!displayHidden&&
+    Boolean(detachedStructureSource(model,viewport,mirrorDisplay,visibleFrameTarget)?.document.draft.structure.atoms.length);
+  const structureSource=useMemo<StructureExportSource>(()=>({available:structureAvailable,capture:captureStructure}),[structureAvailable,captureStructure]);
   const structureExport=useStructureExport(structureSource,setError);structureSaveRequest.current=structureExport.save;
   useEffect(()=>{void window.sciyueDesktop?.updateWorkbenchFileState?.({canImport:!readOnly,canExportStructure:structureSource.available&&!structureExport.busy,canExportImage:!readOnly&&!displayWaiting&&viewReady&&!imageExporting&&observedModel.draft.structure.atoms.length>0}).catch(()=>{});},[readOnly,displayWaiting,viewReady,imageExporting,observedModel.draft.structure.atoms.length,structureSource.available,structureExport.busy]);
   function interactionOwner(): ViewportInteractionOwner {
@@ -597,7 +618,7 @@ export default function SharedModelWindow({ membership, bridge }: SharedModelWin
     {viewport?.trajectoryPlayback&&viewport.trajectoryPlayback.count>0&&<div className="trajectory-player-row" data-testid="trajectory-top-playback"><TrajectoryControls {...viewport.trajectoryPlayback} disabled={readOnly||viewport.trajectoryPlayback.disabled} seekDisabled={readOnly||(viewport.trajectoryPlayback.seekDisabled??viewport.trajectoryPlayback.disabled)} {...trajectoryControlCallbacks(dispatchPlayback)} detailsContent={viewport.trajectoryPlayback.overlay&&<PlaybackOverlayControls {...viewport.trajectoryPlayback.overlay} {...trajectoryOverlayControlCallbacks(dispatchPlayback)}/>}/></div>}
     <div ref={stage} className="shared-model-stage" onPointerDownCapture={event => { if (held.current && event.target instanceof Element && event.target.closest('[data-testid="model-interaction-surface"]')) held.current.used = true; }}>
       {!!viewport?.workspaceInputRoles?.length&&<div className="workspace-task-roles">{viewport.workspaceInputRoles.map(role=><span key={role.role} className="workspace-task-role" data-testid="workspace-task-role" data-input-task-id={role.taskId} data-source-document-id={model.id} data-source-role={role.role}>{role.label}</span>)}</div>}
-      <ModelViewport {...viewport} {...mirrorDisplay} cipStructure={cipStructure}
+       <ModelViewport {...viewport} {...drawingProjection} cipStructure={cipStructure} fingertip={fingertipCanvas}
         renderIdentity={actionScene??reportedScene}
         onSceneSubmitted={(actionScene||reportedScene)&&!displayHidden&&!displayWaiting?identity=>{
           if(actionScene){
@@ -606,8 +627,8 @@ export default function SharedModelWindow({ membership, bridge }: SharedModelWin
           }
           if(reportedScene){submittedImageScene.current=reportedScene;displayConsumer.current?.sceneSubmitted(reportedScene);}
         }:undefined}
-        onCipLabelsUsed={emitCipUsage} sceneOwnerEpoch={!readonlyProjection?snapshot.documentEpoch:undefined} document={drawingDocument} active={!unavailable && !closing} legendVisible={viewport?.legendVisible} display={viewport?.display ?? DEFAULT_DISPLAY} interaction={viewport?.interaction ?? { element: null, box: false, alt: false, gesture: 'none' }}
-        cellEditorDraft={!readOnly&&!displayWaiting&&viewport?.cellEditor?{...viewport.cellEditor,onAxisHover:axis=>emit({type:'cell-editor',documentId:viewport.cellEditor!.documentId,expectedRevision:viewport.cellEditor!.expectedRevision,action:'hover',axis}),onLengthChange:(axis,length)=>emit({type:'cell-editor',documentId:viewport.cellEditor!.documentId,expectedRevision:viewport.cellEditor!.expectedRevision,action:'length',axis,length}),onLengthCommit:(axis,length)=>emit({type:'cell-editor',documentId:viewport.cellEditor!.documentId,expectedRevision:viewport.cellEditor!.expectedRevision,action:'commit',axis,length}),onDragStart:()=>emit({type:'cell-editor',documentId:viewport.cellEditor!.documentId,expectedRevision:viewport.cellEditor!.expectedRevision,action:'start'}),onDragEnd:cancel=>emit({type:'cell-editor',documentId:viewport.cellEditor!.documentId,expectedRevision:viewport.cellEditor!.expectedRevision,action:'end',cancel:cancel===true})}:null}
+         onCipLabelsUsed={emitCipUsage} sceneOwnerEpoch={!readonlyProjection?snapshot.documentEpoch:undefined} document={drawingDocument} active={!unavailable && !closing && !displayHidden} legendVisible={viewport?.legendVisible} display={viewport?.display ?? DEFAULT_DISPLAY} interaction={viewport?.interaction ?? { element: null, box: false, alt: false, gesture: 'none' }}
+         cellEditorDraft={!readOnly&&!displayWaiting&&viewport?.cellEditor?{...viewport.cellEditor,onAxisHover:axis=>emit({type:'cell-editor',documentId:viewport.cellEditor!.documentId,expectedRevision:viewport.cellEditor!.expectedRevision,action:'hover',axis}),onLengthChange:(axis,length)=>emit({type:'cell-editor',documentId:viewport.cellEditor!.documentId,expectedRevision:viewport.cellEditor!.expectedRevision,action:'length',axis,length}),onLengthCommit:(axis,length)=>emit({type:'cell-editor',documentId:viewport.cellEditor!.documentId,expectedRevision:viewport.cellEditor!.expectedRevision,action:'commit',axis,length}),onDragStart:()=>emit({type:'cell-editor',documentId:viewport.cellEditor!.documentId,expectedRevision:viewport.cellEditor!.expectedRevision,action:'start'}),onDragEnd:(cancel,finalLength)=>emit({type:'cell-editor',documentId:viewport.cellEditor!.documentId,expectedRevision:viewport.cellEditor!.expectedRevision,action:'end',cancel:cancel===true,...finalLength})}:null}
         samplingSphereDraft={!readOnly&&!displayWaiting?viewport?.samplingSphereEditor:null} onSamplingSphereRadiusChange={change=>emit({type:'sampling-sphere',...change})}
         onViewReady={onViewReady}
         onSurfaceMeshState={(mesh,document)=>displayConsumer.current?.mesh(mesh,document)}

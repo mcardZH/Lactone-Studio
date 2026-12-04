@@ -62,6 +62,8 @@ const fontSizes = ['standard', 'large', 'larger'] as const;
 const settingsPages = ['display', 'plots', 'labels', 'interface', 'resources', 'tools'] as const;
 export interface WorkspaceSettingsTarget {
   page: typeof settingsPages[number];
+  section?: 'net';
+  assetId?: string;
 }
 const settingsAreas = ['interface', 'layout', 'shortcuts'] as const;
 const settingsActions = ['read', 'write', 'restore'] as const;
@@ -209,15 +211,19 @@ export function createAuxiliaryTools(context: AuxiliaryToolContext): McTool[] {
     },
     {
       name: 'settings_show',
-      description: 'Open a native global settings page in the attached ES window, preserving the current workspace tab. This only opens the settings UI.',
-      inputSchema: objectSchema({ page: enumSchema(settingsPages) }, ['page']),
+      description: 'Open a native global settings page in the attached ES window, preserving the current workspace tab. Use {page:"tools",section:"net"} for neural potential weight management. An assetId returned by net_models opens that weight’s details, including the official link and import controls. This only opens the settings UI.',
+      inputSchema: objectSchema({
+        page: enumSchema(settingsPages), section: enumSchema(['net']), assetId: stringSchema,
+      }, ['page']),
       call(args, call) {
         const page = selected(args.page, settingsPages, 'page');
-        if (Object.keys(args).some(key => key !== 'page'))
-          throw toolError('INVALID_ARGUMENT', '打开设置只接受 page 参数。');
+        const section = args.section === undefined ? undefined : selected(args.section, ['net'] as const, 'section');
+        const assetId = optionalText(args.assetId, 'assetId');
+        if (page !== 'tools' && (section || assetId))
+          throw toolError('INVALID_ARGUMENT', '定位神经网络势权重时请选择工具与文件页（page: tools）。');
         call?.signal.throwIfAborted();
         if (!context.showSettings) throw toolError('CAPABILITY_UNAVAILABLE', '当前窗口无法打开全局设置。');
-        return context.showSettings({ page }, call);
+        return context.showSettings({ page, section: assetId ? 'net' : section, assetId }, call);
       },
     },
     {

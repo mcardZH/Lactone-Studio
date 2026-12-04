@@ -12,7 +12,7 @@ export interface SamplingSphereEditorProps {
   onRefit?(): void;
   onInvalidChange?(invalid:boolean):void;
 }
-const text = (value: number) => String(value);
+const text = (value: number) => Number.isFinite(value) ? String(Number(value.toFixed(3))) : '';
 
 /** Controlled parameter editor. All geometry and preview ownership stays with
  * the sampling task; incomplete typed numbers are presentation-only drafts. */

@@ -180,7 +180,10 @@ export default function HirshfeldContactContribution({ rows, merged, decimals, n
       if(action==='select'){assertIdle();onContact?.(slice.focus);}
       return slice.row;
     },
-    export(format,signal){if(format==='raw')throw new Error('当前图形没有该格式的导出。');return captureChart(format,signal);},
+    export(format,signal){
+      if(format!=='svg'&&format!=='png'&&format!=='txt')throw new Error('当前图形没有该格式的导出。');
+      return captureChart(format,signal);
+    },
     isVisible:()=>!!svg.current?.getClientRects().length,
   }}/>:null;
   const closeQuick=()=>setQuick(undefined);
@@ -231,14 +234,20 @@ export default function HirshfeldContactContribution({ rows, merged, decimals, n
       </PlotQuickPopover>:<PlotQuickControls target={quick.target} context={textContext} anchor={quick.anchor}
         onClose={closeQuick} remove={quickTarget?.kind==='text'&&canRemovePlotTarget(quickTarget)?()=>textContext.removeText(quickTarget.id):undefined}/>)}
     </div>
-    <div className="optimization-plot-options scientific-plot-tools scientific-plot-actions" aria-label="图像操作">
-      <button type="button" onClick={()=>edit({position:undefined,frame:undefined,text:Object.fromEntries(Object.entries(figure.text??{}).map(([id,note])=>[id,{...note,position:undefined}]))})}>恢复布局</button>
-      <button type="button" onClick={context.insertText}>插入文字</button>
-      <label><input type="checkbox" checked={showLegend} onChange={event=>edit({showLegend:event.currentTarget.checked})}/>显示图例</label>
-      <button type="button" disabled={!record.canUndo} onClick={record.undo}>撤销</button>
-      <button type="button" disabled={!record.canRedo} onClick={record.redo}>重做</button>
-      <ScientificImageCopyButton resetKey={appearanceKey} disabled={!positive.length} capture={capturePng}/>
-      <ScientificPlotExportMenu options={(['svg','png','txt'] as const).map(kind=>({key:kind,label:kind.toUpperCase(),run:()=>{void exportChart(kind);}}))}/>
+    <div className="optimization-plot-options scientific-plot-tools scientific-plot-actions opus-segmented-plot-bar" aria-label="图像操作">
+      <span className="opus-plot-btn-group">
+        <button type="button" aria-label="恢复布局" title="恢复画布与标注默认布局" onClick={()=>edit({position:undefined,frame:undefined,text:Object.fromEntries(Object.entries(figure.text??{}).map(([id,note])=>[id,{...note,position:undefined}]))})}><span aria-hidden="true">布局</span><span className="opus-sr-only">恢复布局</span></button>
+        <button type="button" aria-label="插入文字" title="在图上插入文字标注" onClick={context.insertText}><span aria-hidden="true">＋字</span><span className="opus-sr-only">插入文字</span></button>
+        <label className="plot-edit-check"><input type="checkbox" checked={showLegend} onChange={event=>edit({showLegend:event.currentTarget.checked})}/><span aria-hidden="true">图例</span><span className="opus-sr-only">显示图例</span></label>
+      </span>
+      <span className="opus-plot-btn-group">
+        <button type="button" disabled={!record.canUndo} onClick={record.undo} aria-label="撤销" title="撤销">↶</button>
+        <button type="button" disabled={!record.canRedo} onClick={record.redo} aria-label="重做" title="重做">↷</button>
+      </span>
+      <span className="opus-plot-btn-group opus-plot-btn-group-end">
+        <ScientificImageCopyButton resetKey={appearanceKey} disabled={!positive.length} capture={capturePng}/>
+        <ScientificPlotExportMenu options={(['svg','png','txt'] as const).map(kind=>({key:kind,label:kind.toUpperCase(),run:()=>{void exportChart(kind);}}))}/>
+      </span>
     </div>
   </div>;
   const sidebar=<>
@@ -254,9 +263,9 @@ export default function HirshfeldContactContribution({ rows, merged, decimals, n
   if (embeddedPresetEditor) return <div className="plot-preset-dialog-body" onKeyDown={keyboard}>
     <div className="plot-preset-art">{art}</div><aside className="plot-preset-fields">{sidebar}</aside>
   </div>;
-  return <>
+  return <div className="scientific-plot interactive-scientific-plot">
     {mcpPort}<PlotEditorToolbar library={library} active={figure.presetId} style={snapshot} onChoose={choose} onAdvanced={()=>{closeQuick();setAdvanced(true);}}/>
     {advanced?<PlotSettingsWindow category="contact" ownerDocument={svg.current?.ownerDocument} onClose={()=>{setAdvanced(false);closeQuick();}} onKeyDown={keyboard}
       figure={art} sidebar={sidebar}/>:art}
-  </>;
+  </div>;
 }

@@ -4,8 +4,14 @@ import { builderCoordinateValue } from '../../core/builder-geometry';
 import { isPeriodic, minimumImage } from '../../core/periodic';
 import type { ModelCoordinate } from '../contracts';
 import type { MDHydrogenSettings, MDIntegrator, MDMethod } from './contracts';
+import { isPesNetMethod } from '../pes/contracts';
+import { NET_PERIODIC_SAMPLING_METHODS, NET_SAMPLING_METHODS } from '../pes/net-model-settings';
 
 export function supportsMDIntegrator(method: string, periodic: boolean, integrator?: MDIntegrator): boolean {
+  if (isPesNetMethod(method)) {
+    const available: readonly string[] = periodic ? NET_PERIODIC_SAMPLING_METHODS : NET_SAMPLING_METHODS;
+    return integrator === 'ase' && available.includes(method);
+  }
   if (integrator === 'ase') return isXtbMethod(method) && method !== 'gxtb';
   if (integrator === 'xtb' && periodic) return false;
   return supportsXtbOperation(method, 'md', periodic);

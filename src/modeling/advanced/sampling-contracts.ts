@@ -1,3 +1,5 @@
+import type { NetDispersionSettings } from '../pes/dispersion';
+import type { NetSolvation } from '../pes/net-solvation';
 import type { Structure, Atom, Vector3 } from '../../core/types';
 import type { DocumentStamp } from '../../core/modeling/contracts';
 import {minimumEnclosingSphere} from './sampling-sphere';
@@ -99,6 +101,7 @@ interface ConformerSamplingRequestBase {
   uhf?: number;
   integrator?: ConformerSamplingIntegrator;
   device?: 'cpu'|'gpu';
+  dispersion?: NetDispersionSettings;
   /** A fresh integration segment from the explicitly supplied source geometry. */
   segment?:ConformerSamplingSegment;
   frozenAtomIds?: string[];
@@ -115,7 +118,7 @@ interface ConformerSamplingRequestBase {
   /** Derived capability route, validated again by the host and worker. */
   driver?: ConformerSamplingDriver; driverReason?: ConformerSamplingDriverReason;
   calculator?: ConformerSamplingCalculatorSettings;
-  solvation?: { model: 'alpb' | 'gbsa'; solvent: string };
+  solvation?: { model: 'alpb' | 'gbsa'; solvent: string } | NetSolvation;
   coreProtection?: ConformerCoreProtection;
   sphere?: ConformerSamplingSphere;
   nativeProtection?: ConformerNativeProtection;

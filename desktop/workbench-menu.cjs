@@ -51,10 +51,19 @@ function installWorkbenchMenu({ Menu, MenuItem, BrowserWindow, windows, developm
       try { focusedWindow.webContents.send(SETTINGS_OPEN_CHANNEL); return true; } catch { return false; }
     },
   });
-  // Preserve the existing Edit object, submenu, callbacks and accelerators.
+  // Forward model clipboard actions to the focused, owned renderer; retain other editing commands.
   const edit = existing?.items.find(item => String(item.role ?? '').toLowerCase() === 'editmenu' || ['edit', '编辑'].includes(String(item.label ?? '').replace(/&/g, '').trim().toLowerCase()));
   const citations = new MenuItem({id:CITATIONS_OPEN_ID,label:'导出文献',enabled:false,click:targetAction(requestCitations)});
-  const template = [{ id: 'sciyue.file', label: 'File', submenu: Menu.buildFromTemplate(fileItems) }, edit ?? { label: 'Edit', role: 'editMenu' }, settings,citations];
+  const editItems = edit?.submenu?.items ?? ['undo','redo','cut','copy','paste','selectAll'].map(role=>({role}));
+  const clipboardItems = editItems.map(item => {
+    const role = String(item.role ?? '').toLowerCase();
+    if (role !== 'copy' && role !== 'paste') return item;
+    return { id:'sciyue.edit.'+role, label:item.label || (role==='copy'?'复制':'粘贴'),
+      accelerator:role==='copy'?'CmdOrCtrl+C':'CmdOrCtrl+V',
+      click:targetAction(window=>window.webContents.send('sciyue:model-edit-action',role)) };
+  });
+  const template = [{ id: 'sciyue.file', label: 'File', submenu: Menu.buildFromTemplate(fileItems) },
+    {label:edit?.label || 'Edit', submenu:Menu.buildFromTemplate(clipboardItems)}, settings,citations];
   const menu = Menu.buildFromTemplate(template);
   Menu.setApplicationMenu(menu);
   refreshers.set(menu, window => {

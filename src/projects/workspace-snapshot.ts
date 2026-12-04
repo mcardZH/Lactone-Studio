@@ -3,7 +3,9 @@ import {isScientificFileDocument,type PostprocessDocument,type PostprocessScient
 import type {TrajectoryResult} from '../results/contracts';
 import {encodeResult,decodeResult,encodePostprocessDocument,decodePostprocessDocument,encodePostprocessFileDocument,decodePostprocessFileDocument,nativeMDRequiresFormat8,structureRequiresXtbFormat8,trajectorySnapshotRequiresFormat8,postprocessSnapshotRequiresFormat8,type PostprocessFileDocumentSnapshot,type TrajectoryResultSnapshot,type PostprocessDocumentSnapshot,type ProjectAssetWriter,type ProjectAssetReader} from './result-snapshot';
 import {postprocessSnapshotRequiresFormat19,prepareProjectPostprocessNumerics,prepareProjectResultNumerics,trajectorySnapshotRequiresFormat19} from './result-snapshot';
-import {captureAnalysisProjectState,prepareAnalysisProjectRestore,type AnalysisProjectState} from './analysis-state';
+import {captureAnalysisProjectState,prepareAnalysisArchiveAdoption,prepareAnalysisProjectRestore,type AnalysisProjectSaveProjection,type AnalysisProjectState} from './analysis-state';
+import {isProjectCubeFieldArchiveKey,projectCubeSaveProjection,trimRecycledProjectCubeFields} from './cube-field-registry';
+import {isProjectCubeMaterialArchiveKey,projectCubeMaterialSaveProjection,trimRecycledProjectCubeMaterials} from './cube-material-registry';
 import {ProjectUiStore,type ProjectUiSnapshot} from './ui-state';
 import type {AdvancedProjectSnapshot} from './advanced-snapshot';
 import {conformerTaskRequiresExtendedSemantics,conformerTaskRequiresElementGeometrySemantics,conformerTaskRequiresNativeDefaultSemantics,conformerTaskRequiresSharedOptimizer,conformerTaskRequiresMdIntegrator} from '../modeling/advanced/conformer-cluster-collection';
@@ -29,6 +31,9 @@ import type {PesProjectSnapshot} from '../modeling/pes/contracts';
 import {preparePesIndex,WorkspacePesAsset,capturePesAsset} from './pes-asset-codec';
 import {requiresProjectFormat15} from './format15';
 import {requiresProjectFormat16} from './format16';
+import {advancedAssetRequiresFormat24,assertProjectFormat23,requiresProjectFormat23,requiresProjectFormat24} from './format23';
+import type {FingertipState} from '../modeling/fingertip/contracts';
+import {snapshotFingertipStates,validateFingertipAssets,WorkspaceFingertipAssets,type FingertipAssetIndex} from './fingertip-asset-codec';
 export type {WorkspacePesAsset} from './pes-asset-codec';
 
 /** Capture-only overrides. Runtime identity/validators never enter the project DTO. */
@@ -90,6 +95,8 @@ export interface SyWorkspaceSnapshot {
  /** File/job sources without a model registry entry retain their own raw assets. */
  fileSources?:Record<string,string>;
  advancedAsset?:string;pesAsset?:string;pesAssetReferences?:string[];ui:ProjectUiSnapshot;shell:Record<string,unknown>;analysis:AnalysisProjectState;
+ fingertipAssets?:FingertipAssetIndex;
+ usesNetScientificState?:true;
  historyArchives?:WorkspaceHistoryArchiveReference[];
  /** Includes nested immutable DTO dependencies, including lazy/unvisited ones. */
  assetReferences:string[];
@@ -123,7 +130,7 @@ let lastAdvancedRequiresFormat18=false;
 let unreadableRequiresFormat15=false;
 let unreadableRequiresFormat19=false;
 interface AdvancedAssetReference {assetId?:string;formatVersion?:number}
-interface AdvancedReaderState {current:AdvancedAssetReference;reader:ProjectAssetReader;retained?:RetainedAdvancedTasks}
+interface AdvancedReaderState {current:AdvancedAssetReference;reader:ProjectAssetReader;retained?:RetainedAdvancedTasks;netProtection?:{assetId:string;required:boolean}}
 let restoredAdvancedReader:AdvancedReaderState|undefined;
 const advancedRecoveryByRegistry=new WeakMap<WorkspaceRegistry,AdvancedReaderState>();
 const text=new TextDecoder('utf-8',{fatal:true});
@@ -153,6 +160,8 @@ class WorkspaceHistoryArchives {
  commit(rows:WorkspaceHistoryArchiveReference[]){this.rows=rows;}
 }
 const workspaceHistoryArchives=new WeakMap<WorkspaceRegistry,WorkspaceHistoryArchives>();
+const workspaceFingertipAssets=new WeakMap<WorkspaceRegistry,WorkspaceFingertipAssets>();
+const workspaceNetScienceFloor=new WeakMap<WorkspaceRegistry,23|24>();
 /** Publish cache identities only after the project host commits this DTO. */
 export function commitWorkspaceProjectCapture(value:unknown):void {
  if(!value||typeof value!=='object')return;
@@ -272,12 +281,33 @@ function workspaceRequiresXtbFormat8(registry:WorkspaceProjectState,shell:unknow
    model?.past?.some(historyRequiresXtbFormat8)||model?.future?.some(historyRequiresXtbFormat8);
  });
 }
-export async function captureWorkspaceProject(input:{registry:WorkspaceRegistry;documents:Record<string,PostprocessDocument>;fileDocuments?:Record<string,PostprocessScientificFileDocument>;preservedFileSources?:Readonly<Record<string,string>>;generated:Generated;advanced?:AdvancedProjectSnapshot;pes?:PesProjectSnapshot;retainedPes?:WorkspacePesAsset;ui:ProjectUiSnapshot;shell:Record<string,unknown>;writer:ProjectAssetWriter;reader?:ProjectAssetReader;reuse:boolean;modelSnapshots?:ReadonlyMap<string,WorkspaceModelSnapshot>}):Promise<SyWorkspaceSnapshot>{
+function workspaceNetScienceMetadata(registry:WorkspaceProjectState,shell:unknown):unknown[] {
+ const fields=shell as Record<string,unknown>|null|undefined;
+ return [fields?.calculationLevel,fields?.advancedObservations,fields?.mdSnapshotSources,
+  ...workspaceModelRows(registry).map(row=>row.fingertipGroup?.snapshotLevel)];
+}
+
+async function retainedAdvancedRequiresFormat24(assetId:string|undefined, owner:AdvancedReaderState|undefined){
+ if(!assetId||!owner)return false;
+ if(owner.netProtection?.assetId===assetId)return owner.netProtection.required;
+ try{
+  const bytes=await owner.reader.read(assetId);
+  const required=advancedAssetRequiresFormat24(JSON.parse(text.decode(bytes)));
+  owner.netProtection={assetId,required};
+  return required;
+ }catch{
+  // The lazy asset keeps its original reference even if its index cannot be read.
+  return false;
+ }
+}
+export async function captureWorkspaceProject(input:{registry:WorkspaceRegistry;documents:Record<string,PostprocessDocument>;fileDocuments?:Record<string,PostprocessScientificFileDocument>;preservedFileSources?:Readonly<Record<string,string>>;generated:Generated;advanced?:AdvancedProjectSnapshot;pes?:PesProjectSnapshot;retainedPes?:WorkspacePesAsset;ui:ProjectUiSnapshot;shell:Record<string,unknown>;writer:ProjectAssetWriter;reader?:ProjectAssetReader;reuse:boolean;modelSnapshots?:ReadonlyMap<string,WorkspaceModelSnapshot>;fingertipStates?:ReadonlyMap<string,FingertipState>}):Promise<SyWorkspaceSnapshot>{
  if(!input.reuse&&Object.keys(input.preservedFileSources??{}).some(id=>!input.fileDocuments?.[id]))throw Error('项目有缺损的文件级来源索引，无法生成完整自包含的另存项目。');
  const snapshots=new Map([...input.modelSnapshots??[]].map(([id,value])=>[id,{...value,document:structuredClone(value.document),...(value.observation?{observation:structuredClone(value.observation)}:{})}]));
  const assertSnapshotsCurrent=()=>{for(const value of snapshots.values())value.assertCurrent();};assertSnapshotsCurrent();
  const mdSnapshotSources=checkpointSources(input.shell.mdSnapshotSources,snapshots),shell={...input.shell,...(mdSnapshotSources===undefined?{}:{mdSnapshotSources})};
  const {writer}=input,registry=input.registry.exportProjectState({saved:true}),dependencies=new Set<string>();
+ const fingertipSnapshots=snapshotFingertipStates(input.fingertipStates);
+ const fingertipOwner=workspaceFingertipAssets.get(input.registry)??new WorkspaceFingertipAssets({});
  const afterCommit:(()=>void)[]=[];
  const advancedReader=restoredAdvancedReader;
  const preparedPes=input.pes===undefined?undefined:preparePesIndex(input.pes,{numeric:Boolean(writer.writeRange)});
@@ -294,10 +324,25 @@ export async function captureWorkspaceProject(input:{registry:WorkspaceRegistry;
  const encodedResults=new Map<TrajectoryResult,Promise<TrajectoryResultSnapshot>>();
  const projectWriter=writer as ProjectAssetWriter&{retainAsset?(assetId:string):void;hasAsset?(assetId:string):boolean};
  const retain=(id:string)=>{dependencies.add(id);projectWriter.retainAsset?.(id);};
- let payloadRequiresFormat15=false;
+ let payloadRequiresFormat15=false,resultRequiresFormat24=false;
  const asset=async(name:string,value:unknown,category='results')=>{assertSnapshotsCurrent();if(requiresProjectFormat15(value))payloadRequiresFormat15=true;const id=(await writer.write(category,name,JSON.stringify(value))).assetId;assertSnapshotsCurrent();retain(id);return id;};
  let requiresFormat5=false,resultRequiresFormat6=false,resultRequiresFormat8=false,resultRequiresFormat19=false;
- const saveResult=async(value:TrajectoryResult)=>{if(conformerDisplayRestorationRequiresFormat5(value))requiresFormat5=true;if(conformerDisplayRestorationRequiresFormat6((value as TrajectoryResult&{displayRestoration?:ConformerDisplayRestoration}).displayRestoration))resultRequiresFormat6=true;let pending=encodedResults.get(value);if(!pending){const cached=input.reuse?resultCache.get(value):undefined;pending=cached?Promise.resolve(cached):encodeResult(value,writer);encodedResults.set(value,pending);}const dto=await pending;if(trajectorySnapshotRequiresFormat8(dto))resultRequiresFormat8=true;if(trajectorySnapshotRequiresFormat19(dto))resultRequiresFormat19=true;afterCommit.push(()=>{resultCache.set(value,dto);});refs(dto,dependencies);return asset('trajectory-index.json',dto);};
+ const saveResult=async(value:TrajectoryResult)=>{
+  if(conformerDisplayRestorationRequiresFormat5(value))requiresFormat5=true;
+  if(conformerDisplayRestorationRequiresFormat6((value as TrajectoryResult&{displayRestoration?:ConformerDisplayRestoration}).displayRestoration))resultRequiresFormat6=true;
+  let pending=encodedResults.get(value);
+  if(!pending){
+   const cached=input.reuse?resultCache.get(value):undefined;
+   pending=cached?Promise.resolve(cached):encodeResult(value,writer);encodedResults.set(value,pending);
+   if(!resultRequiresFormat24)resultRequiresFormat24=requiresProjectFormat24([
+    value.source,value.recoveredComputation,value.initialStructure.preparation?.md,
+   ]);
+  }
+  const dto=await pending;
+  if(trajectorySnapshotRequiresFormat8(dto))resultRequiresFormat8=true;
+  if(trajectorySnapshotRequiresFormat19(dto))resultRequiresFormat19=true;
+  afterCommit.push(()=>{resultCache.set(value,dto);});refs(dto,dependencies);return asset('trajectory-index.json',dto);
+ };
  let requiresFormat3=false;
  const saveSource=async(value:PostprocessDocument)=>{
   const version=projectCompanionVersion(value.output),associationVersion=getPostprocessTaskAssociationVersion(value),fileVersion=postprocessFileDocumentVersion(value);
@@ -332,7 +377,14 @@ export async function captureWorkspaceProject(input:{registry:WorkspaceRegistry;
  if(preservingUnreadable&&unreadableRequiresFormat3)requiresFormat3=true;
  if(preservingUnreadable&&unreadableRequiresFormat5)requiresFormat5=true;
  if(preservingUnreadable)for(const id of unreadableDependencies)retain(id);
- const analysis=await captureAnalysisProjectState(writer,{reuse:input.reuse});refs(analysis,dependencies);
+ const projection = () => {
+  const projections=[projectCubeSaveProjection(),projectCubeMaterialSaveProjection()].filter((value):value is AnalysisProjectSaveProjection=>!!value);
+  return projections.length?{include:(key:string)=>projections.every(item=>item.include(key)),
+   overrides:new Map(projections.flatMap(item=>[...item.overrides]))}:undefined;
+ };
+ const adopt=input.reader?prepareAnalysisArchiveAdoption(input.reader,key=>isProjectCubeFieldArchiveKey(key)||isProjectCubeMaterialArchiveKey(key)):undefined;
+ const analysis=await captureAnalysisProjectState(writer,{reuse:input.reuse,projection});refs(analysis,dependencies);
+ if(adopt)afterCommit.push(()=>{adopt(analysis);trimRecycledProjectCubeFields();trimRecycledProjectCubeMaterials();});
  // File-level diagnostics have no model attachment. Their original source
  // chunks still belong to this project generation and must survive asset GC.
  refs(input.shell.sourceDiagnostics,dependencies);
@@ -384,7 +436,9 @@ export async function captureWorkspaceProject(input:{registry:WorkspaceRegistry;
  const requiresFormat8=resultRequiresFormat8||preservingUnreadable&&unreadableRequiresFormat8||
   Boolean(advancedAsset&&advancedFormat8)||workspaceRequiresXtbFormat8(registry,shell,input.ui);
  const historyOwner=workspaceHistoryArchives.get(input.registry);
- const historyArchives=await historyOwner?.capture(new Set(workspaceModelRows(registry).map(row=>row.id)),writer,input.reuse,retain);
+ const documentIds=new Set(workspaceModelRows(registry).map(row=>row.id));
+ const historyArchives=await historyOwner?.capture(documentIds,writer,input.reuse,retain);
+ const fingertipAssets=await fingertipOwner.capture(documentIds,fingertipSnapshots,writer,input.reuse,retain,input.reader);
  const requiresFormat10=Boolean(historyArchives?.length||hasEmbeddedHistoryArchive(registry)||advancedAsset&&advancedFormat10);
  const requiresFormat11=Boolean(pesCapture?.requiresFormat11||input.pes===undefined&&input.retainedPes?.requiresFormat11);
  const requiresFormat12=Boolean(pesCapture?.requiresFormat12||input.pes===undefined&&input.retainedPes?.requiresFormat12);
@@ -395,20 +449,44 @@ export async function captureWorkspaceProject(input:{registry:WorkspaceRegistry;
  const requiresFormat16=Boolean(pesCapture?.requiresFormat16||input.pes===undefined&&input.retainedPes?.requiresFormat16||requiresProjectFormat16([registry,shell,input.ui]));
  const pesRequiresFormat19=Boolean(pesCapture?.requiresFormat19||input.pes===undefined&&input.retainedPes?.requiresFormat19);
  const requiresFormat19=pesRequiresFormat19||resultRequiresFormat19||preservingUnreadable&&unreadableRequiresFormat19;
- const computedFormat=requiresFormat19?19:advancedAsset&&advancedFormat18?18:advancedAsset&&advancedFormat17?17:requiresFormat16?16:requiresFormat15?15:requiresFormat14?14:requiresFormat13?13:requiresFormat12?12:requiresFormat11?11:requiresFormat10?10:pesAsset?9:requiresFormat8?8:requiresRecoveryFormat7(registry,shell)?7:requiresFormat6?6:
+ const requiresFormat20=Object.keys(fingertipAssets).length>0;
+ const requiresFormat21=Object.values(fingertipAssets).some(row=>row.hasNextRunDrafts)||workspaceModelRows(registry).some(row=>row.fingertipGroup?.sourceFrame!==undefined);
+ const requiresFormat22=Object.values(fingertipAssets).some(row=>row.hasStagedLoading||row.runs.some(run=>run.hasStagedLoading));
+ const netMetadata=workspaceNetScienceMetadata(registry,shell);
+ const netScienceFloor=workspaceNetScienceFloor.get(input.registry);
+ const usesNetScientificState=Boolean(netScienceFloor)||
+   Boolean(pesCapture?.requiresFormat23||input.pes===undefined&&input.retainedPes?.requiresFormat23)||
+   requiresProjectFormat23(input.advanced)||requiresProjectFormat23(netMetadata)||
+   [...fingertipSnapshots].some(([id,snapshot])=>documentIds.has(id)&&snapshot.runs.some(run=>requiresProjectFormat23(run.header)));
+ const requiresFormat24=netScienceFloor===24||resultRequiresFormat24||requiresProjectFormat24([
+  netMetadata,input.shell.preservedInvalidShellFields,
+  ...workspaceModelRows(registry).map(row=>row.model?.document?.draft?.structure?.preparation?.md),
+ ])||
+   Boolean(pesCapture?.requiresFormat24)||requiresProjectFormat24(input.advanced)||
+   Boolean(retained&&advancedAssetRequiresFormat24(retained.graph))||
+   Boolean(input.pes===undefined&&await input.retainedPes?.requiresFormat24())||
+   Boolean(advancedData===undefined&&await retainedAdvancedRequiresFormat24(advancedAsset,recovery))||
+   await fingertipOwner.requiresFormat24(fingertipAssets);
+ const computedFormat=requiresFormat24?24:usesNetScientificState?23:requiresFormat22?22:requiresFormat21?21:requiresFormat20?20:requiresFormat19?19:advancedAsset&&advancedFormat18?18:advancedAsset&&advancedFormat17?17:requiresFormat16?16:requiresFormat15?15:requiresFormat14?14:requiresFormat13?13:requiresFormat12?12:requiresFormat11?11:requiresFormat10?10:pesAsset?9:requiresFormat8?8:requiresRecoveryFormat7(registry,shell)?7:requiresFormat6?6:
    requiresFormat5||advancedAsset&&advancedFormat5?5:advancedAsset&&advancedFormat4?4:requiresFormat3?3:advancedAsset&&advancedFormat2?2:undefined;
  const retainedFormat=retained&&recovery?.current.formatVersion;
  const requiredProjectFormatVersion=retainedFormat&&retainedFormat>(computedFormat??1)
   ?retainedFormat as Exclude<ProjectFormatVersion,1>:computedFormat;
  const data:SyWorkspaceSnapshot={schema:'sciyue-workspace-project/v1',...(requiredProjectFormatVersion?{requiredProjectFormatVersion}:{}),registryAsset:await asset('workspace-models.json',registry,'models'),results,sources,...(Object.keys(fileSources).length?{fileSources}:{}),generated,...(advancedAsset?{advancedAsset}:{}),...(pesAsset?{pesAsset}:{}),...(pesAssetReferences.length?{pesAssetReferences}:{}),...(historyArchives?.length?{historyArchives}:{}),ui:input.ui,shell,analysis,importedSources,assetReferences:[],...(preservingUnreadable&&!unreadableDependencies.length?{preserveUnlistedAssets:true as const}:{})};
+ if(requiresFormat20)data.fingertipAssets=fingertipAssets;
+ if(usesNetScientificState)data.usesNetScientificState=true;
  // DTO cache reuse can skip every writer call; register its nested dependencies
  // independently of whether a frame/source/grid has ever been read.
  for(const id of dependencies)retain(id);data.assetReferences=[...dependencies];assertSnapshotsCurrent();
  pendingCaptures.set(data,()=>{
   for(const publish of afterCommit)publish();
   pesCapture?.commit?.();
-  if(input.retainedPes&&(!input.reuse||input.retainedPes.assetId!==pesAsset))input.retainedPes.rebind(pesAsset,pesAssetReferences,requiresFormat11,requiresFormat12,requiresFormat13,requiresFormat15,requiresFormat16,pesRequiresFormat19);
+  if(input.retainedPes&&(!input.reuse||input.retainedPes.assetId!==pesAsset))input.retainedPes.rebind(pesAsset,pesAssetReferences,requiresFormat11,requiresFormat12,requiresFormat13,requiresFormat15,requiresFormat16,pesRequiresFormat19,(requiredProjectFormatVersion??0)>=23);
   if(historyArchives)historyOwner?.commit(historyArchives);
+  fingertipOwner.commit(fingertipAssets);
+  if(requiresFormat20)workspaceFingertipAssets.set(input.registry,fingertipOwner);
+  if(requiredProjectFormatVersion===23||requiredProjectFormatVersion===24)
+   workspaceNetScienceFloor.set(input.registry,requiredProjectFormatVersion);
   lastImportedSources=importedSources;lastAdvancedAsset=advancedAsset;lastAdvancedReferences=advancedReferences;
   lastAdvancedRequiresFormat2=advancedFormat2;lastAdvancedRequiresFormat4=advancedFormat4;
   lastAdvancedRequiresFormat5=advancedFormat5;lastAdvancedRequiresFormat6=advancedFormat6;lastAdvancedRequiresFormat8=advancedFormat8;
@@ -429,23 +507,33 @@ export async function decodeWorkspaceProject(value:unknown,reader:ProjectAssetRe
    !record(data.results)||!record(data.sources)||!record(data.generated)||data.fileSources!==undefined&&!record(data.fileSources))
   throw new Error('项目工作区格式不受支持。');
  if(data.requiredProjectFormatVersion!==undefined&&projectFormatFloor(data.requiredProjectFormatVersion)<2)throw new Error('项目工作区保存格式无效，原项目未改变。');
+ if(data.usesNetScientificState!==undefined&&(data.usesNetScientificState!==true||(data.requiredProjectFormatVersion??0)<23))
+  throw Error('NET 单点或 D3 科学设置缺少项目格式 23 写入保护声明，原项目未改变。');
  if(data.fileSources&&Object.keys(data.fileSources).length&&(data.requiredProjectFormatVersion??0)<3)throw Error('文件级科学来源缺少项目写入保护声明，原项目未改变。');
  if(data.pesAsset!==undefined&&(data.requiredProjectFormatVersion??0)<9)throw Error('势能面资产缺少格式 9 写入保护声明，原项目未改变。');
  if(data.pesAssetReferences!==undefined&&(data.requiredProjectFormatVersion??0)<11)throw Error('路径轮结构资产缺少格式 11 写入保护声明，原项目未改变。');
+ if(data.fingertipAssets!==undefined&&(data.requiredProjectFormatVersion??0)<20)throw Error('指尖建模资产缺少格式 20 写入保护声明，原项目未改变。');
  const read=<T,>(id:string)=>reader.read(id).then(bytes=>JSON.parse(text.decode(bytes)) as T);
  const registryBytes=await reader.read(data.registryAsset);
  const originalRegistry=JSON.parse(text.decode(registryBytes)) as WorkspaceProjectState;
  if(originalRegistry?.schema!=='sciyue-workspace-project'||originalRegistry.version!==1||!Array.isArray(originalRegistry.documents)||!originalRegistry.documents.every(record))
   throw new Error('项目文档索引无效。');
+ assertProjectFormat23(workspaceNetScienceMetadata(originalRegistry,data.shell),data.requiredProjectFormatVersion);
  if(!Object.values(data.results).every(record)||!Object.values(data.generated).every(record)||
    data.assetReferences!==undefined&&(!Array.isArray(data.assetReferences)||data.assetReferences.some(id=>typeof id!=='string'||!id)))
   throw new Error('项目结果或资产依赖索引无效。');
+ if(data.fingertipAssets!==undefined)validateFingertipAssets(data.fingertipAssets,data.assetReferences);
+ if(Object.values(data.fingertipAssets??{}).some(row=>row.hasStagedLoading||row.runs.some(run=>run.hasStagedLoading))&&
+   (data.requiredProjectFormatVersion??0)<22)throw Error('指尖建模分阶段加载缺少格式 22 写入保护声明，原项目未改变。');
+ const fingertipOwner=new WorkspaceFingertipAssets(data.fingertipAssets??{},reader);
  if(data.pesAsset!==undefined&&(!isProjectAssetId(data.pesAsset)||!data.assetReferences?.includes(data.pesAsset)))
   throw Error('项目势能面资产引用无效，原项目未改变。');
  if(data.pesAssetReferences!==undefined&&(!data.pesAsset||!Array.isArray(data.pesAssetReferences)||new Set(data.pesAssetReferences).size!==data.pesAssetReferences.length||data.pesAssetReferences.some(id=>!isProjectAssetId(id)||!data.assetReferences?.includes(id))))
   throw Error('项目路径轮结构资产引用无效，原项目未改变。');
  const historyArchives=readHistoryArchiveReferences(data);
  const modelRows=workspaceModelRows(originalRegistry);
+ if((Object.values(data.fingertipAssets??{}).some(row=>row.hasNextRunDrafts)||modelRows.some(row=>row.fingertipGroup?.sourceFrame!==undefined))&&
+   (data.requiredProjectFormatVersion??0)<21)throw Error('指尖建模下次草稿或快照来源缺少格式 21 写入保护声明，原项目未改变。');
  const preparedHistory=prepareRestoredModelStoreHistories(modelRows.map(row=>row?.model));
  let registry=originalRegistry;
  if(preparedHistory.limited){
@@ -467,7 +555,7 @@ export async function decodeWorkspaceProject(value:unknown,reader:ProjectAssetRe
   throw Error('项目恢复状态缺少格式 7 写入保护声明，原项目未改变。');
  if((data.requiredProjectFormatVersion??0)<8&&workspaceRequiresXtbFormat8(registry,data.shell,data.ui))
   throw Error('xTB配置或模型来源缺少格式 8 写入保护声明，原项目未改变。');
- const pesAsset=data.pesAsset?new WorkspacePesAsset(data.pesAsset,reader,data.pesAssetReferences,(data.requiredProjectFormatVersion??0)>=11,(data.requiredProjectFormatVersion??0)>=12,(data.requiredProjectFormatVersion??0)>=13,(data.requiredProjectFormatVersion??0)>=15,(data.requiredProjectFormatVersion??0)>=16,(data.requiredProjectFormatVersion??0)>=19):undefined;
+ const pesAsset=data.pesAsset?new WorkspacePesAsset(data.pesAsset,reader,data.pesAssetReferences,(data.requiredProjectFormatVersion??0)>=11,(data.requiredProjectFormatVersion??0)>=12,(data.requiredProjectFormatVersion??0)>=13,(data.requiredProjectFormatVersion??0)>=15,(data.requiredProjectFormatVersion??0)>=16,(data.requiredProjectFormatVersion??0)>=19,(data.requiredProjectFormatVersion??0)>=23):undefined;
  // These validations must finish before the Shell releases or replaces its
  // current graph. The prepared owner functions only publish validated data.
  if(!record(data.ui?.values))throw Error('项目界面状态版本或数据无效。');
@@ -541,13 +629,24 @@ export async function decodeWorkspaceProject(value:unknown,reader:ProjectAssetRe
  })());
  if(owner&&!boundArchives.has(owner)){
   advancedRecoveryByRegistry.set(owner,advancedReader);
+  workspaceFingertipAssets.set(owner,fingertipOwner);
+  if(data.requiredProjectFormatVersion===23||data.requiredProjectFormatVersion===24)
+   workspaceNetScienceFloor.set(owner,data.requiredProjectFormatVersion);
+  else workspaceNetScienceFloor.delete(owner);
   boundArchives.add(owner);
   if(historyArchives.length)workspaceHistoryArchives.set(owner,new WorkspaceHistoryArchives(structuredClone(historyArchives),reader));
   else workspaceHistoryArchives.delete(owner);
  }
  };
  if(!options.deferPublication)await publish();
- return{data,shell,retainedShell,diagnostics,registry,results,sources,fileSources,fileSourceIssues:Object.fromEntries(missingFileSources),generated,issues,publish,pesAsset,readPes:async()=>pesAsset?.read(),unavailableAdvancedTaskIds:()=>advancedReader.retained?.unavailable??[],readAdvanced:async()=>{
+ return{data,shell,retainedShell,diagnostics,registry,results,sources,fileSources,fileSourceIssues:Object.fromEntries(missingFileSources),generated,issues,publish,pesAsset,readPes:async()=>pesAsset?.read(),
+  readFingertip:async(documentId:string,initial?:FingertipState,signal?:AbortSignal)=>{
+   const result=await fingertipOwner.read(documentId,initial,signal);
+   assertProjectFormat23(result.state,data.requiredProjectFormatVersion);
+   return result;
+  },
+  readFingertipCitationFacts:(documentIds:readonly string[],signal?:AbortSignal)=>fingertipOwner.readCitationFacts(documentIds,signal),
+  unavailableAdvancedTaskIds:()=>advancedReader.retained?.unavailable??[],readAdvanced:async()=>{
    for(;;){
     const reference=advancedReader.current;
     if(!reference.assetId)return;
@@ -559,6 +658,7 @@ export async function decodeWorkspaceProject(value:unknown,reader:ProjectAssetRe
     // rebind. Retry only when this exact restored owner's reference changed.
     if(advancedReader.current!==reference)continue;
     const format=reference.formatVersion??0;
+    assertProjectFormat23(advanced,format);
     if(format<18&&advanced.tasks.some(conformerTaskRequiresMdIntegrator)){
      if(restoredAdvancedReader===advancedReader)lastAdvancedRequiresFormat18=true;
      throw Error('此采样配置需要项目格式 18。原始采样资产已保留。');

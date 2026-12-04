@@ -1,3 +1,5 @@
+import { matchesNetDispersionDevice, observedNetDispersion, sameNetDispersion, type NetDispersionSettings } from '../pes/dispersion';
+import { appliedNetSolvation, matchesNetSolvationEvidence, netMethodSupportsSolvation, type NetSolvation } from '../pes/net-solvation';
 import type { Structure, Vector3 } from '../../core/types';
 import { XTB_METHOD_LABELS, type XtbRequest } from '../xtb/contracts';
 import { isPesNetMethod, PES_CALC_PROFILE, PES_SCHEMA, type PesFfModel, type PesNetMethod, type PesFrame, type PesGeometryLimits, type PesRequest, type PesResult } from '../pes/contracts';
@@ -5,14 +7,19 @@ import { createPesFfModel } from '../pes/ff-model';
 import {isNetGpuBatchLimit,validXtbResourceOverride,type ComputeResourceEvidence,type NetGpuBatchLimit,type XtbResourceOverrides} from '../resource-preferences';
 import { builderCoordinateValue } from '../../core/builder-geometry';
 import { isPeriodic, validatePeriodicEndpointImages } from '../../core/periodic';
-import { NET_METHOD_SCOPE } from '../pes/net-model-settings';
+import { netMethodMatchesScope } from '../pes/net-model-settings';
 import { periodicPesOperationAvailable } from '../pes/periodic-capabilities';
 import { supportsXtbOperation } from '../../core/xtb-capabilities';
 import type { AdvancedOptimizationMethod, ConformerOptimizerSettings } from './contracts';
+import netCatalog from '../../../desktop/net-catalog.json';
 
 export type ConformerOptimizationRequest = Omit<XtbRequest, 'method'> & {
   method: XtbRequest['method'] | PesNetMethod;
   device?: 'cpu' | 'gpu';
+  dispersion?: NetDispersionSettings;
+  netSolvation?: NetSolvation;
+  /** Older saved batches retain their original comparison identity. */
+  netRecipeVersion?: 1;
   netGpuBatchLimit?: NetGpuBatchLimit;
   resourceOverrides?: XtbResourceOverrides;
   ffModel?: PesFfModel;
@@ -24,11 +31,14 @@ const historicalLimitKeys = ['maxForceHartreePerBohr', 'rmsForceHartreePerBohr',
 const limitValues = (values?: PesGeometryLimits) => values as Record<string, number> | undefined;
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 const equalityTolerance = 1e-7;
+const energyMatches = (left: number, right: number) => Number.isFinite(left) && Number.isFinite(right)
+  && Math.abs(left - right) <= 1e-10 + 16 * Number.EPSILON * Math.max(Math.abs(left), Math.abs(right));
 
 export const DEFAULT_CONFORMER_CONVERGENCE = 'medium' as const;
 export const LEGACY_CONFORMER_CONVERGENCE = 'loose' as const;
 
 export function defaultConformerOptimizer(method:string,periodic:boolean,convergencePreset?:ConformerOptimizerSettings['convergencePreset']):ConformerOptimizerSettings['algorithm']{
+  if (!periodic && isPesNetMethod(method)) return 'tric';
   return convergencePreset!=='custom'&&!periodic&&supportsXtbOperation(method,'optimize')?'native-rf':'lbfgs';
 }
 
@@ -66,6 +76,16 @@ export interface ConformerSharedOptimizationEvidence {
   provenance: PesResult['provenance'];
 }
 
+export function matchesCurrentConformerNetModel(method: PesNetMethod, multiplicity: number,
+  provenance: PesResult['provenance'] | undefined): boolean {
+  const entry = netCatalog.methods[method];
+  if (!entry) return false;
+  const assetId = method === 'aimnet2-auto' && multiplicity > 1 ? 'aimnet2-nse' : entry.assetId;
+  const model = entry.scope === 'molecule' ? assetId : method;
+  return provenance?.engine === model && provenance.weightSha256 === netCatalog.assets[assetId as keyof typeof netCatalog.assets].sha256
+    && (provenance.head ?? null) === ('head' in entry ? entry.head : null);
+}
+
 export function normalizeConformerOptimizationMethod(method: AdvancedOptimizationMethod,
   fallback?: ConformerOptimizerSettings, periodic=false): AdvancedOptimizationMethod {
   if (method.backend === 'forcefield') return method;
@@ -85,7 +105,7 @@ export function validConformerOptimizer(settings: ConformerOptimizerSettings, hi
   if(settings.algorithm==='native-rf')
     return ['loose','medium','tight'].includes(settings.convergencePreset)&&settings.convergenceLimits===undefined;
   const limits = limitValues(settings.convergenceLimits);
-  return ['lbfgs', 'precon-exp', 'fire2', 'sella-xyz', 'sella-ric'].includes(settings.algorithm)
+  return ['lbfgs', 'precon-exp', 'fire2', 'sella-xyz', 'sella-ric', 'tric'].includes(settings.algorithm)
     && ['loose', 'medium', 'tight', 'custom'].includes(settings.convergencePreset)
     && (settings.convergencePreset !== 'custom' || (historical ? historicalLimitKeys : limitKeys).every(key =>
       Number.isFinite(limits?.[key]) && limits![key] > 0));
@@ -95,7 +115,7 @@ export function validConformerOptimizer(settings: ConformerOptimizerSettings, hi
  * only the trusted desktop host chooses the actual executable and resource grant. */
 export function conformerOptimizerAvailable(method: string, periodic: boolean, algorithm: ConformerOptimizerSettings['algorithm']): boolean {
   if(algorithm==='native-rf')return !periodic&&supportsXtbOperation(method,'optimize');
-  if (isPesNetMethod(method)) return false;
+  if (isPesNetMethod(method) && !netMethodMatchesScope(method, periodic)) return false;
   return periodic ? periodicPesOperationAvailable(method, 'opt', algorithm) : algorithm !== 'precon-exp';
 }
 
@@ -103,21 +123,19 @@ export function conformerCoordinateImages(structure: Structure, row: Pick<Confor
   return row.images ?? (isPeriodic(structure) ? row.atomIds.map(() => [0, 0, 0]) : undefined);
 }
 
-export function conformerPesRequest(input: ConformerOptimizationRequest, settings: ConformerOptimizerSettings, sessionId: string, historical = false, restoring = historical): BatchOptRequest {
-  const method = input.method, periodic = isPeriodic(input.structure), net = isPesNetMethod(method);
-  // Retained NET results use the optimizers supported when the request was recorded.
-  const compatibleNetResult = restoring && net && (NET_METHOD_SCOPE[method] === 'periodic') === periodic
-    && (periodic ? ['lbfgs','fire2'].includes(settings.algorithm) : settings.algorithm !== 'precon-exp');
-  if (settings.algorithm==='native-rf' || !validConformerOptimizer(settings, historical)
-    || (!compatibleNetResult && !conformerOptimizerAvailable(input.method, periodic, settings.algorithm))
+export function conformerPesRequest(input: ConformerOptimizationRequest, settings: ConformerOptimizerSettings, sessionId: string, historical = false): BatchOptRequest {
+  const periodic = isPeriodic(input.structure), net = isPesNetMethod(input.method);
+  if (settings.algorithm==='native-rf' || !validConformerOptimizer(settings, historical) || !conformerOptimizerAvailable(input.method, periodic, settings.algorithm)
     || (net ? input.device !== 'cpu' && input.device !== 'gpu' : input.device !== undefined)
     || input.netGpuBatchLimit!==undefined&&(!net||input.device!=='gpu'||!isNetGpuBatchLimit(input.netGpuBatchLimit))
     || input.resourceOverrides!==undefined&&(net||!validXtbResourceOverride(input.resourceOverrides.xtbBatchParallelism))
-    || (periodic || net) && input.solvation || input.calculation !== 'optimize' || !input.maxSteps
+    || (periodic || net) && input.solvation || input.netSolvation && !netMethodSupportsSolvation(input.method, periodic)
+    || input.calculation !== 'optimize' || !input.maxSteps
     || input.solvation && input.solvation.model !== 'alpb' || input.constraints.length && !input.internalConstraintsConfirmed)
     throw Error('构象共用优化的方法、步数、ALPB 或 B/A/D 确认无效。');
   const multiplicity = input.structure.multiplicity ?? (input.uhf ?? 0) + 1;
-  const solvation = input.solvation ? { model: 'alpb' as const, solvent: input.solvation.solvent } : undefined;
+  const xtbSolvation = input.solvation ? { model: 'alpb' as const, solvent: input.solvation.solvent } : undefined;
+  const solvation = net ? appliedNetSolvation(input.netSolvation) : xtbSolvation;
   const constraints = input.constraints.map((row, index) => {
     const images = conformerCoordinateImages(input.structure, row);
     validatePeriodicEndpointImages(input.structure, row.atomIds, images);
@@ -127,8 +145,9 @@ export function conformerPesRequest(input: ConformerOptimizationRequest, setting
     schema: PES_SCHEMA, id: sessionId, runIdentity: { groupId: sessionId, taskId: sessionId, runId: sessionId },
     operation: 'opt', method: input.method, algorithm: settings.algorithm,
     sourceDocumentId: input.stamp.documentId, structure: input.structure, charge: input.charge, uhf: multiplicity - 1,
+    ...(input.dispersion ? { dispersion: input.dispersion } : {}),
     ...(solvation ? { solvation } : {}), ...(input.method === 'gfnff'
-      ? { ffModel: input.ffModel ?? createPesFfModel(sessionId, input.structure, input.charge, multiplicity, solvation) } : {}),
+      ? { ffModel: input.ffModel ?? createPesFfModel(sessionId, input.structure, input.charge, multiplicity, xtbSolvation) } : {}),
     constraints: { frozenAtomIds: input.frozenAtomIds, coordinates: constraints },
     ...(input.resourceOverrides?.xtbBatchParallelism===undefined?{}:{resourceOverrides:{xtbBatchParallelism:input.resourceOverrides.xtbBatchParallelism}}),
     coordinates: [], threads: 1, ...(input.memoryBudgetBytes === undefined ? {} : { memoryBudgetBytes: input.memoryBudgetBytes }),
@@ -147,7 +166,7 @@ export function acceptConformerPesResult(input: ConformerOptimizationRequest, se
   const limits = limitValues(optimizerLimits);
   const historical = restoring && !limitKeys.every(key => Number.isFinite(limits?.[key]));
   const activeKeys = historical ? historicalLimitKeys : limitKeys;
-  const request = conformerPesRequest(input, settings, sessionId, historical, restoring);
+  const request = conformerPesRequest(input, settings, sessionId, historical);
   const custom = limitValues(settings.convergenceLimits);
   const optimizer = provenance?.optimizer as Record<string, unknown> | undefined;
   const metrics = provenance?.convergence as (PesGeometryLimits & {constraintsSatisfied?: boolean; constraintResiduals?: Record<string, number>}) | undefined;
@@ -160,12 +179,34 @@ export function acceptConformerPesResult(input: ConformerOptimizationRequest, se
   const solvent = provenance?.solvationEvidence as Record<string, unknown> | null | undefined;
   const version = provenance?.version;
   const net = isPesNetMethod(input.method), periodic = isPeriodic(input.structure);
-  const actualNetMethod = input.method === 'aimnet2-auto' ? (request.uhf > 0 ? 'aimnet2-nse' : 'aimnet2') : input.method;
+  const recipeTracked = net && input.netRecipeVersion === 1;
+  const dispersion = observedNetDispersion(provenance?.netDispersion);
+  const medium = provenance?.netSolvation;
+  if (recipeTracked) {
+    const mediumEnergies = medium as {baseEnergyHartree:number;correctionEnergyHartree:number;
+      gasEnergyHartree?:number;alpbEnergyHartree?:number}|undefined;
+    const dispersionEnergies = provenance?.netDispersion as {modelEnergyHartree:number;dispersionEnergyHartree:number;device?:string}|undefined;
+    if (!sameNetDispersion(dispersion, input.dispersion) || !matchesNetSolvationEvidence(input.netSolvation, medium, input.device)
+      || (mediumEnergies || dispersionEnergies) && provenance?.netEnergyFrameId !== frame.id
+      || mediumEnergies && (!energyMatches(mediumEnergies.baseEnergyHartree + mediumEnergies.correctionEnergyHartree, frame.energyHartree!)
+        || input.netSolvation?.model === 'delta-alpb'
+          && !energyMatches(mediumEnergies.alpbEnergyHartree! - mediumEnergies.gasEnergyHartree!, mediumEnergies.correctionEnergyHartree))
+      || dispersionEnergies && (!input.dispersion || !input.device ||
+        !matchesNetDispersionDevice(input.dispersion, input.device, dispersionEnergies.device)
+        || !energyMatches(dispersionEnergies.modelEnergyHartree + dispersionEnergies.dispersionEnergyHartree,
+          mediumEnergies?.baseEnergyHartree ?? frame.energyHartree!)))
+      throw Error('构象优化的 NET 色散、溶剂或终态能量分项与接受帧不符。');
+  }
+  const actualNetMethod = input.method === 'aimnet2-auto' ? (request.uhf > 0 ? 'aimnet2-nse' : 'aimnet2')
+    : input.method === 'aimnet2-wb97m-d3' ? 'aimnet2' : input.method;
   const runtime = net ? { engine: provenance?.engine, version, weightSha256: provenance?.weightSha256,
     head: provenance?.head, assetId: provenance?.assetId, device: provenance?.device,
     runtime: provenance?.netRuntime && (provenance.netRuntime as Record<string, unknown>).backend } : provenance?.engineIdentity;
   const ffRuntime = provenance?.ffModelRuntime as Record<string, unknown> | undefined;
-  assertConformerBatchGrant(grant, !net || input.device !== 'cpu', input.memoryBudgetBytes);
+  const mayUseCpuCorrection = input.netSolvation?.model === 'delta-alpb' ||
+    Boolean(input.dispersion && input.dispersion.enabled !== false);
+  assertConformerBatchGrant(grant, !net || input.device === 'gpu' && !mayUseCpuCorrection, input.memoryBudgetBytes);
+  const coordinateSystem = settings.algorithm === 'tric' ? 'tric' : settings.algorithm === 'sella-ric' ? 'ric' : 'xyz';
   if (!grant || provenance?.sourceDocumentId !== request.sourceDocumentId || provenance.method !== request.method
     || provenance.algorithm !== request.algorithm || provenance.charge !== request.charge || provenance.uhf !== request.uhf
     || provenance.coordinateUnit !== 'angstrom' || provenance.energyUnit !== 'hartree' || provenance.threads !== grant.threads
@@ -176,8 +217,9 @@ export function acceptConformerPesResult(input: ConformerOptimizationRequest, se
     || periodic && request.ffModel && (!ffRuntime || ffRuntime.modelId !== request.ffModel.modelId || !ffRuntime.parameterIdentity
       || typeof ffRuntime.referenceSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(ffRuntime.referenceSha256))
     || request.ffModel && !same(provenance.ffModel,request.ffModel)
-    || (request.solvation ? solvent?.model !== request.solvation.model || solvent?.solvent !== request.solvation.solvent : !!solvent)
-    || optimizer?.name !== request.algorithm || optimizer?.coordinateSystem !== (settings.algorithm === 'sella-ric' ? 'ric' : 'xyz')
+    || (net ? !!solvent
+      : request.solvation ? solvent?.model !== request.solvation.model || solvent?.solvent !== request.solvation.solvent : !!solvent)
+    || optimizer?.name !== request.algorithm || optimizer?.coordinateSystem !== coordinateSystem
     || optimizer?.maximumSteps !== input.maxSteps || optimizer?.maxStepAngstrom !== request.parameters.maxStepAngstrom
     || !Number.isSafeInteger(frame.step) || frame.step < 0 || frame.step > input.maxSteps!
     || frame.id !== `${sessionId}:opt:${frame.step}` || frame.phase !== 'opt' || frame.seriesId !== 'opt'
@@ -218,11 +260,12 @@ export function acceptConformerPesResult(input: ConformerOptimizationRequest, se
     ...(maxFrozenDisplacementAngstrom > 0 ? { maxFrozenDisplacementAngstrom } : {}) };
   return { structure, evidence, identity: {
     method: `${isPesNetMethod(input.method) ? input.method : XTB_METHOD_LABELS[input.method]}:${version}`,
-    solvent: request.solvation ? `alpb:${request.solvation.solvent}` : 'none',
+    solvent: request.solvation ? `${request.solvation.model}:${request.solvation.solvent}` : 'none',
     energyKind: input.method === 'gfnff' ? 'forcefield-potential' as const : 'electronic' as const,
     charge: request.charge, multiplicity: request.uhf + 1,
     settingsKey: JSON.stringify({ constraints: input.constraints, frozenAtomIds: input.frozenAtomIds,
-      runtime, ...(periodic ? { fixedCell: { vectors: input.structure.cell!.vectors, pbc: input.structure.cell!.pbc,
+      runtime, ...(recipeTracked ? { dispersion: dispersion ?? null, netSolvation: input.netSolvation ?? null } : {}),
+      ...(periodic ? { fixedCell: { vectors: input.structure.cell!.vectors, pbc: input.structure.cell!.pbc,
         origin: input.structure.cell!.origin ?? [0, 0, 0] },
         ...(request.ffModel ? { ffReferenceSha256: ffRuntime?.referenceSha256, parameterIdentity: ffRuntime?.parameterIdentity } : {}) } : {}),
       optimizer: settings, maxSteps: input.maxSteps, maxSccIterations: request.parameters.maxSccIterations }),

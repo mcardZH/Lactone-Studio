@@ -8,6 +8,7 @@ import sys
 import threading
 
 from surface_analysis import SurfaceAnalysisSession, SurfaceError
+from grid_generation import GridGenerationSession
 from hirshfeld_session import HirshfeldAnalysisSession
 from multiwfn_resources import resolve_resources
 
@@ -44,8 +45,10 @@ class SurfaceWorker:
                 with self.lock:
                     if self.closed or session_id in self.sessions:
                         raise SurfaceError('surface-session', 'Surface worker is closed or session id is duplicate/over limit.')
-                    session = (HirshfeldAnalysisSession(request) if request.get('source', {}).get('kind') == 'hirshfeld-cluster'
-                               else SurfaceAnalysisSession(request))
+                    kind = request.get('source', {}).get('kind')
+                    session_type = {'hirshfeld-cluster': HirshfeldAnalysisSession, 'grid-wavefunction': GridGenerationSession,
+                                    'grid-structure': GridGenerationSession, 'grid-basin-cube': GridGenerationSession}.get(kind, SurfaceAnalysisSession)
+                    session = session_type(request)
                     self.sessions[session_id] = session
                 self.reply(request, session.capabilities()); return
             with self.lock:
@@ -67,6 +70,9 @@ class SurfaceWorker:
                 self.reply(request, session.evidence()); return
             if getattr(session, 'family', None) == 'hirshfeld':
                 methods = {'hirshfeld-analyze': session.analyze, 'hirshfeld-restore': session.restore, 'hirshfeld-export': session.export_cube}
+            elif getattr(session, 'family', None) == 'grid':
+                methods = {'grid-generate': session.generate, 'grid-basins': session.analyze_basins,
+                           'grid-topology': session.analyze_topology}
             else:
                 methods = {'analyze': session.analyze, 'region': session.region, 'distribution': session.distribution,
                            'generate': session.generate, 'restore-fields': session.restore_fields, 'export-cube': session.export_cube}

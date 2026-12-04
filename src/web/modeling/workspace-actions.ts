@@ -48,7 +48,8 @@ export function viewportCommand(command: ModelCommand): ModelCommand {
     : command;
 }
 export function editableTarget(target: EventTarget | null): boolean {
-  return target instanceof Element && !!target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]');
+  const element=target as Element|null;
+  return typeof element?.closest==='function' && !!element.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]');
 }
 export interface WorkspaceSpaceKey {
   key: string; code?: string; repeat?: boolean; isComposing?: boolean;

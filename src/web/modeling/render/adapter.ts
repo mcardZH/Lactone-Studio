@@ -13,13 +13,16 @@ import {physicalViewportSize,samePhysicalViewportSize,createViewportResizeSettle
 import { rotateObjectView, principalInertiaFrame, cellViewFrame, orientObjectView, rotateObjectViewStep, projectPhysicalAxes, type ViewFrame } from './camera';
 import { colorRegions, modelHighlights } from './display';
 import { elementColor } from './element-colors';
-import { DEFAULT_BACKGROUND_COLOR, cellEdgeStrokesWork } from './display-settings';
+import { DEFAULT_BACKGROUND_COLOR, cellEdgeStrokesWork, effectiveCellStyle } from './display-settings';
 import { viewportDefaultBackgroundColor, observeCanvasBackground } from './viewport-background';
 import {finishRenderWork,runRenderWork,type RenderWork} from './render-work';
 import {carbonCipSource,cipStructureForDisplay,createCarbonCipRequests,emptyCarbonCip,prepareCarbonCipLabels,preparedCarbonCipUsage,type CipDisplayUsage,type CipLabelWarning} from './stereochemistry';
 import type {CarbonCipLabel} from '../../../core/stereochemistry-cip';
 import {createSamplingSphereLayer} from './sampling-sphere-layer';
+import {createFingertipGeometryLayer,type FingertipRenderScene} from './fingertip-geometry-layer';
 import { attachLocalMeshFinish, attachStructureModelFinish, attachStructureShapeFinish } from './mesh-finish';
+import { gridSceneCurrent, gridViewportMaterialCell, type GridViewportScene } from '../../grid-processing/grid-view';
+import { createGridViewportLayer, type GridViewportRenderState } from './grid-layer';
 import { applyResolvedAtomStyles } from './atom-style-batch';
 import { createSceneSequence, type SceneShapeMethod } from './scene-sequence';
 import { translateNativeArrow } from './translated-arrow';
@@ -96,6 +99,7 @@ export interface RenderFeedbackOptions extends CalculationRangeFeedback {
   fixedCellView?: boolean;
   initialFixedCellCamera?: readonly number[];
   samplingSphere?: SamplingSphereDisplay;
+  fingertipScene?: FingertipRenderScene;
   /** Explicit preview purpose only; never persisted or inferred from PBC. */
   cellPresentation?: import('./geometry').CellFramePresentation;
   renderIdentity?: ViewportRenderIdentity;
@@ -237,6 +241,9 @@ export interface RenderAdapter extends CameraZoomControls {
   surfaceMeshState?(): Readonly<SurfaceMeshState>;
   surfaceMeshStates?(): readonly SurfaceLayerMeshState[];
   setSurfaceExtrema(layer: ViewportSurfaceExtrema | null): void;
+  /** Returns whether the view was explicitly fitted for the first field. */
+  setGridScene?(scene: GridViewportScene | undefined): boolean;
+  gridViewportState?(): GridViewportRenderState;
   /** Spatial result target, deliberately outside the model's PickResult. */
   surfaceExtremumAt(screen: ScreenPoint): string | null;
   project(position: Vector3): ScreenPoint;
@@ -247,6 +254,7 @@ export interface RenderAdapter extends CameraZoomControls {
   retryCip?(): void;
   /** Current-source overlay only, without rebuilding molecular or CIP content. */
   updateSamplingSphere?(sphere:SamplingSphereDisplay|undefined,owner?:Pick<ModelDocument,'id'|'revision'>):boolean;
+  updateFingertipScene?(scene:FingertipRenderScene|undefined,owner?:Pick<ModelDocument,'id'|'revision'>):boolean;
   /** Exact display envelope from this renderer's radius table and style. */
   atomRadius(element: string, display: DisplaySettings): number;
   plane(origin: Vector3): DragPlane;
@@ -254,7 +262,7 @@ export interface RenderAdapter extends CameraZoomControls {
    * from blank canvas. Other observers retain the existing selectable objects. */
   hitTest(screen: ScreenPoint, includeReadOnlyImages?:boolean): PickResult;
   /** Resolve a real blank placement only when an edit actually requires it. */
-  worldPoint(screen: ScreenPoint): Vector3;
+  worldPoint(screen: ScreenPoint, anchor?: Vector3): Vector3;
   /** Synchronize a positive viewport and inspect finite projected view axes. */
   projectionReady(): boolean;
   pick(screen: ScreenPoint): PickResult;
@@ -263,7 +271,7 @@ export interface RenderAdapter extends CameraZoomControls {
   setView(view: number[]): void;
   camera(view: number[], dx: number, dy: number, kind: 'rotate' | 'pan', commitWithFrame?: boolean): void;
   zoom(delta: number): void;
-  resetView(): void;
+  resetView(fitAllGridRanges?: boolean): void;
   /** Only a successful empty-document pointer placement may retain its exact camera. */
   preserveEmptyPlacementView(documentId: string, baseRevision: number, nextRevision: number): void;
   orient(kind: 'standard' | 'cell', preset?: 'a' | 'a*' | 'b' | 'b*' | 'c' | 'c*'): void;
@@ -303,7 +311,7 @@ export interface FragmentRenderPreviewContext {
 /** A window owns one persistent adapter. Model/style switches update that
  * instance. Electron windows must load their own renderer realm, not Portal a
  * canvas into a foreign document: locked 3Dmol uses ambient document/window. */
-interface RenderAdapterOptions {orthographic?:boolean;backgroundAlpha?:0|1;asyncMeshes?:boolean;onAsyncMeshState?():void;onAsyncMeshError?(error:unknown):void;onContextLost?():void}
+interface RenderAdapterOptions {orthographic?:boolean;backgroundAlpha?:0|1;asyncMeshes?:boolean;onAsyncMeshState?():void;onAsyncMeshError?(error:unknown):void;onAsyncGridFit?():void;onContextLost?():void}
 
 export async function createRenderAdapter(container: HTMLDivElement, options: RenderAdapterOptions = {}): Promise<RenderAdapter> {
   if (container.ownerDocument !== globalThis.document) throw new Error('建模视口需要独立窗口自身的渲染环境。');
@@ -331,6 +339,7 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
   const periodicBondGlyphs=createPeriodicBondGlyphExporter(mol);
   const trajectoryLayer = createTrajectoryLayer(viewer, shapeResources, periodicBondGlyphs, atomRadius);
   const samplingSphereShapes = createSamplingSphereLayer(viewer);
+  const fingertipShapes = createFingertipGeometryLayer(viewer);
   const calculationRangeShapes = createShapeLayer(viewer);
   const readRenderContext = () => viewer.getRenderer?.()?.getContext?.();
   const renderCompletion=createRenderCompletionObserver(()=>viewer.getCanvas?.(),realm,readRenderContext);
@@ -378,7 +387,13 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
     if(centroidSource!==positions){centroidSource=positions;positionCentroid=centroid(positions);}
     return positionCentroid;
   };
-  const viewPivot = (): Vector3 => fixedViewCell ? fixedViewCell.vectors.reduce((center,v)=>add(center,scale(v,.5)),fixedViewCell.origin??[0,0,0]) : displayedCentroid();
+  const viewPivot = (): Vector3 => {
+    if (gridRotationPivot && gridScene && gridSceneCurrent(gridScene, currentDocument)
+      && sceneOwnerForGrid(gridScene) === fittedGridOwner) return gridRotationPivot;
+    if (fixedViewCell) return fixedViewCell.vectors.reduce((center,v)=>add(center,scale(v,.5)),fixedViewCell.origin??[0,0,0]);
+    const bounds = !positions.length && gridSceneCurrent(gridScene, currentDocument) ? gridLayer.rangeBounds() : null;
+    return bounds ? scale(add(bounds.min, bounds.max), .5) : displayedCentroid();
+  };
   let baseAtomStyles: any[] = [], hoverKey = '';
   const hoverShapes = createShapeLayer(viewer);
   const displayHoverKeys=new Set<string>();
@@ -415,6 +430,7 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
   let displayTransform = identityTransform();
   const meshNotify=options.asyncMeshes?scheduleAsyncMeshes:undefined;
   const sceneShapes = createShapeLayer(viewer), orbitals = createOrbitalLayer(viewer, mol, meshNotify), surfaces = createSurfaceLayers(viewer, mol, meshNotify);
+  const gridLayer = createGridViewportLayer(viewer, mol, scheduleAsyncMeshes);
   const nativeBatches = nativePrimitiveBatchesAvailable(viewer, mol);
   const createPrimitiveLayers = () => ({
     rods: createNativePrimitiveBatch(viewer, mol, nativeCoordinateUpload),
@@ -427,11 +443,21 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
   let ntoLayer: ViewportNtoLayer | null = null;
   let surfaceLayer: ViewportSurfaceLayer | null = null, surfaceExtrema: ViewportSurfaceExtrema | null = null;
   let surfaceLayers: readonly ViewportSurfaceLayer[] | undefined;
+  let gridScene: GridViewportScene | undefined;
+  let fitNewGrid = false;
+  let fittedGridOwner: string | undefined;
+  let fittedGridFocus: string | undefined;
+  let gridRotationPivot: Vector3 | undefined;
+  const sceneOwnerForGrid = (scene: GridViewportScene) => scene.viewCache?.scopeId ?? scene.documentId;
+  const focusForGrid = (scene: GridViewportScene) => {
+    const focus = scene.cameraFocus;
+    return focus && JSON.stringify([focus.kind, focus.materialId, focus.request, focus.position]);
+  };
   let meshRefreshQueued=false;
   const meshWaiters=new Set<()=>void>();
   function wakeMeshes(){for(const wake of meshWaiters)wake();}
   async function awaitMeshes(signal?:AbortSignal):Promise<void>{
-    while(!disposed&&(meshRefreshQueued||orbitals.pending()||surfaces.pending())){
+    while(!disposed&&(meshRefreshQueued||orbitals.pending()||surfaces.pending()||gridLayer.pending())){
       if(signal?.aborted)throw new DOMException('表面显示已取消。','AbortError');
       await new Promise<void>(resolve=>{
         const wake=()=>{meshWaiters.delete(wake);signal?.removeEventListener('abort',wake);resolve();};
@@ -448,16 +474,23 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
       if(disposed)return;
       if(drawController){void drawTail.then(refresh);return;}
       meshRefreshQueued=false;
+      let gridFitted = false;
       try {
         renderSubmissions.run('surface-layer',()=>{
+          const gridChanged = gridLayer.sync(gridScene, currentDocument, displayTransform);
           let orbitalChanged=false;
           try{orbitalChanged=orbitals.sync(ntoLayer??orbitalLayer,currentDocument,displayTransform);}
           catch(error){if(orbitalLayer&&!ntoLayer)options.onAsyncMeshError?.(error);else orbitals.failSubmission(error);}
           const surfaceChanged=surfaceLayers===undefined?surfaces.sync(surfaceLayer,currentDocument,displayTransform):surfaces.syncLayers(surfaceLayers,currentDocument,displayTransform);
-          if(orbitalChanged||surfaceChanged)viewer.render();
-          surfaces.markSubmitted();orbitals.markSubmitted();
+          gridFitted = fitNewGrid && fitGridView(true);
+          if(orbitalChanged||surfaceChanged||gridFitted)viewer.render();
+          else if (gridChanged) {
+            if (gridLayer.movedGuideOnly()) viewer.setView(viewer.getView());
+            else viewer.render();
+          }
+          surfaces.markSubmitted();orbitals.markSubmitted();gridLayer.markSubmitted();
         });
-      }catch(error){surfaces.failSubmission(error);orbitals.failSubmission(error);}
+      }catch(error){surfaces.failSubmission(error);orbitals.failSubmission(error);gridLayer.failSubmission(error);}
       try{options.onAsyncMeshState?.();}finally{wakeMeshes();}
     });
   }
@@ -486,7 +519,7 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
   let fragmentPreview:{documentId:string;revision:number;gestureId?:number;sampleGeneration:number;indices:number[];ids:Set<string>;raw:Atom[];tasks:ShapeTask[];staticProxyCount:number;model:any;cpu:any;baseModelSynced:boolean;periodic:Map<unknown,ReturnType<typeof periodicBondGlyphContext>>;instances:PeriodicDisplayInstance[];connections?:PeriodicDisplayConnectionContext;rotation?:FragmentRenderPreviewContext['rotation'];meshReference?:{coordinates:Vector3[];orientation:any;root:any}}|null=null;
   let atomBounds:RenderBounds|null=null;
   const primitiveLayers = [...Object.values(mainPrimitives), ...Object.values(movingPrimitives)];
-  const depthEnvelope=retainViewerDepthEnvelope(viewer,() => unionRenderBounds(atomBounds,sceneShapes.bounds(),hoverShapes.bounds(),orbitals.bounds(),surfaces.bounds(),trajectoryLayer.bounds(),samplingSphereShapes.bounds(),calculationRangeShapes.bounds(),...primitiveLayers.map(layer => layer.bounds())));
+  const depthEnvelope=retainViewerDepthEnvelope(viewer,() => unionRenderBounds(atomBounds,sceneShapes.bounds(),hoverShapes.bounds(),orbitals.bounds(),surfaces.bounds(),gridLayer.bounds(),trajectoryLayer.bounds(),samplingSphereShapes.bounds(),fingertipShapes.bounds(),calculationRangeShapes.bounds(),...primitiveLayers.map(layer => layer.bounds())));
   const keepScene=(shape:any)=>{if(!sceneShapes.has(shape))sceneShapes.keep(shape);if(shape)activeShapeTask?.handles.add(shape);return shape;};
   const sceneSequence=createSceneSequence({create:(method,spec)=>viewer[method](spec),translateArrow:translateNativeArrow,poseCylinder:poseNativeFlatCylinder,clear:()=>sceneShapes.clear(),remove:handles=>sceneShapes.remove(handles),handles:()=>sceneShapes.handles(),size:()=>sceneShapes.size,inventory:()=>Array.isArray(viewer.shapes)?viewer.shapes:undefined,refreshBounds:()=>sceneShapes.refreshBounds(),
     separateOpaqueBatch: shape => primitiveLayers.some(layer => layer.owns(shape)) });
@@ -605,11 +638,11 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
     const hit = hits.find((entry: any) => Number.isFinite(entry.distance) && entry.distance >= 0 && entry.clickable?.ref);
     return hit ? hit.clickable.ref : { kind: 'none' };
   };
-  const worldPoint = (screen: ScreenPoint): Vector3 => {
+  const worldPoint = (screen: ScreenPoint, anchor?: Vector3): Vector3 => {
     resizeSettler.flush();
     if(layoutResizing)synchronizeSize(true);
     if (!inside(screen)) throw new ViewportProjectionError('viewport-unavailable', '落点必须位于当前可见视口内。');
-    const result = planePoint(plane(inversePoint(displayTransform, origin())), screen);
+    const result = planePoint(plane(anchor ?? inversePoint(displayTransform, origin())), screen);
     if (!result.every(Number.isFinite)) throw new ViewportProjectionError('invalid-projection', '当前视角无法建立有效的放置坐标。');
     return result;
   };
@@ -665,9 +698,55 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
     // No model/proxy rebuild, framing, selection or document transaction.
     viewer.render();
   }
-  function resetViewContent() {
+  function fitGridView(automatic = false, allRanges = false) {
+    const scene = gridSceneCurrent(gridScene, currentDocument) ? gridScene : undefined;
+    if (!scene) return false;
+    const focused = automatic && scene.cameraFocus?.position;
+    if (focused && fittedGridOwner === sceneOwnerForGrid(scene)) {
+      const center = transformPoint(displayTransform,focused);
+      const current = viewer.getView();
+      viewer.setView([...scale(center,-1),...current.slice(3)]);
+      fittedGridFocus = focusForGrid(scene);
+      gridRotationPivot = center;
+      fitNewGrid = false;
+      if (currentId) cachedViews.set(currentId,[...viewer.getView()]);
+      rememberCamera();
+      return true;
+    }
+    const bounds = allRanges ? unionRenderBounds(gridLayer.bounds(), atomBounds) : gridLayer.focusedBounds(scene, displayTransform);
+    if (!bounds) return false;
+    const center = scale(add(bounds.min, bounds.max), .5);
+    const pixels = container.getBoundingClientRect(), aspect = pixels.height > 0 ? pixels.width / pixels.height : 1;
+    const radius = Math.max(.45, Math.hypot(...subtract(bounds.max, center)));
+    const halfWidth = 1.15 * radius * Math.max(1, aspect);
+    const fov = (viewer.camera?.fov ?? 20) * Math.PI / 180;
+    const z = (viewer.camera?.position?.z ?? 150) - Math.max(1, halfWidth / Math.tan(fov));
+    const owner = sceneOwnerForGrid(scene);
+    const view = [...scale(center, -1), z, ...(owner === fittedGridOwner ? viewer.getView() : emptyView).slice(4, 8)];
+    const oriented = owner === fittedGridOwner ? view : rotateObjectView(view, -15, 12, center);
+    viewer.setView([...oriented, 0, 0]);
+    fittedGridOwner = owner;
+    fittedGridFocus = focusForGrid(scene);
+    gridRotationPivot = center;
+    fitNewGrid = false;
+    if (currentId) {
+      framedDocuments.add(currentId);
+      cachedViews.set(currentId, [...viewer.getView()]);
+    }
+    rememberCamera();
+    if(automatic&&options.onAsyncGridFit)queueMicrotask(()=>{
+      if(disposed||!gridSceneCurrent(gridScene,currentDocument)||gridScene!.contextKey!==scene.contextKey)return;
+      options.onAsyncGridFit?.();
+    });
+    return true;
+  }
+  function resetViewContent(allGridRanges = false) {
     assertLive();
     emptyPlacement = null;
+    if (gridSceneCurrent(gridScene, currentDocument)) {
+      if (fitGridView(false, allGridRanges)) viewer.render();
+      return;
+    }
     if (fixedViewCell) {
       const center=viewPivot(), bounds=container.getBoundingClientRect();
       const radius=Math.max(...cellSegments(fixedViewCell).flatMap(edge=>edge.map(corner=>Math.hypot(...subtract(corner,center)))));
@@ -687,7 +766,7 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
     if (currentId && positions.length) { framedDocuments.add(currentId); cachedViews.set(currentId, [...viewer.getView()]); }
     viewer.render();
   }
-  const resetView=()=>renderSubmissions.run('reset-view',resetViewContent);
+  const resetView=(allGridRanges = false)=>renderSubmissions.run('reset-view',()=>resetViewContent(allGridRanges));
   function* drawContent(document: ModelDocument, settings: DisplaySettings, incoming: ViewerHighlights = {}, preview?: Atom[], transform = identityTransform(), measurement?: MeasurementState, feedback: RenderFeedbackOptions = {},cooperative=false):RenderWork<void> {
     assertLive();
     const cipSource=settings.stereochemistry?cipStructureForDisplay(document.draft.structure,feedback.cipStructure):undefined;
@@ -902,11 +981,12 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
       if (settings.representation === 'vdw'||settings.showBonds===false||bond.image?.some(Boolean)&&!periodicDisplaySettings(settings).showCrossBoxBonds) return;
       const a = positions[bond.a], b = positions[bond.b]; if (!a || !b) return;
       const ref = { kind: 'bond' as const, atomIds: [a.id!, b.id!] as [string, string], ...(bond.image ? { image: bond.image } : {}) };
+      const materialCell=!structure.cell&&bond.image?.some(Boolean)?gridViewportMaterialCell(structure,a.id):undefined;
       const visuals:BondVisual[] = [];
       const atomColor = (index: number) => baseAtomStyles[index]?.stick?.color ?? elementColor(positions[index].element, settings.elementColors);
       const nativeGlyph=periodicGlyphRequired(structure,bond);
       const finiteGlyph=preview&&!nativeGlyph&&!bond.image?.some(Boolean)&&!bondConnectionOnly(bond)&&bond.order!==.5&&(bond.order>1||bond.aromatic);
-      yield* paintSpecialBondWork({ structure, bond, rawPositions, transform: displayTransform, settings, atomStyles, atomColor,cooperative:cooperative&&!preview,
+      if(!materialCell)yield* paintSpecialBondWork({ structure, bond, rawPositions, transform: displayTransform, settings, atomStyles, atomColor,cooperative:cooperative&&!preview,
         preview, finiteGlyph, prepared: preview ? fragmentPreview?.periodic.get(bond) : undefined, instances: preview ? fragmentPreview?.instances : periodicInstances, connectionContext: preview ? fragmentPreview?.connections : periodicConnections,
         onGeometry:geometry=>{const {base,...visual}=geometry;visuals.push(visual);if(base)proxies.push(proxy(ref,{cylinder:[cylinder(visual.start,visual.end,visual.radius)]}));} });
       if(structure.cell?.pbc.some(Boolean)&&(bond.image?.some(Boolean)||periodicDisplaySettings(settings).images)){
@@ -914,9 +994,10 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
         bondVisuals.set(bondRefKey(ref),visuals);return;
       }
       if(finiteGlyph){const result=fragmentPreview!.cpu.exportBondPrimitives(bond.a,bond.b,'stick');for(const primitive of result.primitives){if(primitive.kind==='line')sceneShape('addLine',{start:primitive.start,end:primitive.end,color:primitive.color,linewidth:2});else drawCappedRod([primitive.start.x,primitive.start.y,primitive.start.z],[primitive.end.x,primitive.end.y,primitive.end.z],primitive.radius,primitive.color,primitive.fromCap,primitive.toCap);}}
-      const physicalSections=yield* bondPathSectionsWork(rawPositions,bond,structure.cell);
+      const bondCell=materialCell??structure.cell;
+      const physicalSections=yield* bondPathSectionsWork(rawPositions,bond,bondCell);
       const physicalLength=physicalSections.reduce((sum,section)=>sum+Math.hypot(...section.end.map((v,i)=>v-section.start[i])),0);
-      const clipCell=structure.cell&&bond.image?.some(Boolean)?displayCell({...structure.cell,pbc:structure.cell.pbc.map((enabled,axis)=>enabled&&!!bond.image?.[axis]) as [boolean,boolean,boolean]}):undefined;
+      const clipCell=bondCell&&bond.image?.some(Boolean)?displayCell({...bondCell,pbc:bondCell.pbc.map((enabled,axis)=>enabled&&!!bond.image?.[axis]) as [boolean,boolean,boolean]}):undefined;
       for (const section of physicalSections) {
         yield;
         const first=transformPoint(displayTransform,section.start),last=transformPoint(displayTransform,section.end);
@@ -940,6 +1021,7 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
         const at=(t:number)=>start.map((value,axis)=>value+(end[axis]-value)*(t-section.t0)/(section.t1-section.t0)) as Vector3;
         visuals.push({ start, end, colors, radius: selectedBonds.has(bondRefKey(ref)) ? selectedRadius : radius,...(clipCell?{cellClip:{start:at(section.sourceT0??0),end:at(section.sourceT1??1),cell:clipCell}}:{}) });
         if (selectedBonds.has(bondRefKey(ref)))drawColoredRod(start,end,section.t0,section.t1,['#d29c38','#d29c38'],selectedRadius,1,clipCell,section.sourceT0,section.sourceT1,.72);
+        else if(materialCell)drawColoredRod(start,end,section.t0,section.t1,colors,radius,1,clipCell,section.sourceT0,section.sourceT1,1);
       }
       bondVisuals.set(bondRefKey(ref), visuals);
     },rawPositions);
@@ -1012,9 +1094,10 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
       }
     };
     if (feedback.cellGuides) {
+      const guideBaseColor = effectiveCellStyle(settings).color;
       for (const edge of cellPresentationEdges(feedback.cellGuides)) if(edge.role==='current')yield* paintCurrentCellEdge(edge.start,edge.end);else sceneShape('addLine', {
         start: point(transformPoint(displayTransform,edge.start)), end: point(transformPoint(displayTransform,edge.end)),
-        color: edge.role==='checkpoint'?'#87a89a':'#57a879',
+        color: edge.role==='checkpoint'?'#7d90a6':guideBaseColor,
         linewidth:1.6, dashed: edge.dashed, dashLength:.22, gapLength:.12, clickable:false, hoverable:false
       });
     } else if (settings.cell && referenceCell) for (const [start, end] of cellSegments(referenceCell,feedback.cellPresentation)) yield* paintCurrentCellEdge(start,end);
@@ -1091,7 +1174,10 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
       }));
     }
     samplingSphereShapes.sync(feedback.samplingSphere,displayTransform,JSON.stringify([document.id,feedback.sceneOwnerEpoch??null]));
+    fingertipShapes.sync(feedback.fingertipScene,displayTransform);
     const publishPrimitives = yield* preparePrimitiveRows(primitiveRows, settings);
+    gridLayer.sync(gridScene, currentDocument, displayTransform);
+    if (fitNewGrid) fitGridView(true);
     initialized = true;
     // No asynchronous yield remains after this boundary. Published geometry,
     // labels and native models transfer together before the first submission.
@@ -1112,7 +1198,8 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
       });
       surfaces.markSubmitted();
       orbitals.markSubmitted();
-    } catch (error) { surfaces.failSubmission(error); orbitals.failSubmission(error); throw error; }
+      gridLayer.markSubmitted();
+    } catch (error) { surfaces.failSubmission(error); orbitals.failSubmission(error); gridLayer.failSubmission(error); throw error; }
     // One material build/present supplies exact native bounds after every
     // coordinate update. Snapshot them so hover never changes pick geometry.
     for (let i = 0; i < positions.length; i++) {
@@ -1187,7 +1274,7 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
   }
   // Reuse native imposters when all other presentation layers either stay
   // static or are absent. Specialized layers use the full existing draw.
-  function residentSignature(document:ModelDocument,settings:DisplaySettings,incoming:ViewerHighlights,transform:RigidTransform,measurement:MeasurementState|undefined,feedback:RenderFeedbackOptions):string|undefined{
+  function residentSignature(document:ModelDocument,settings:DisplaySettings,incoming:ViewerHighlights,measurement:MeasurementState|undefined,feedback:RenderFeedbackOptions):string|undefined{
     const {structure,assignments}=document.draft;
     if(!feedback.sceneOwnerEpoch||!structure.atoms.length||settings.atomNumbers||settings.elementNames||settings.stereochemistry||settings.regionLabels||settings.vdwShell||
       (structure.cell&&settings.cell)||periodicDisplaySettings(settings).images||
@@ -1195,12 +1282,12 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
       settings.showBonds!==false&&structure.bondPerceptionIssues?.length||assignments.layers.length||assignments.basis.length||assignments.fragments.length||
       document.sharedConstraints?.coordinates.length||document.internalCoordinates?.length||document.coordinateObjects?.length||document.gaussianBoundCoordinates?.length||
       measurement?.atomIds.length||measurement?.records?.length||
-      orbitalLayer||ntoLayer||surfaceLayer||surfaceLayers?.length||surfaceExtrema||
+      orbitalLayer||ntoLayer||surfaceLayer||surfaceLayers?.length||surfaceExtrema||gridScene||
       feedback.previewGuides||feedback.previewCell||feedback.cellGuides||feedback.displayCaptureAtomIds||feedback.hiddenAtomIds?.length||
-      feedback.multiframeDisplay||feedback.samplingSphere||feedback.cellPresentation||feedback.calculationRanges?.length||feedback.displaySelectionAtomIds?.length||
+      feedback.multiframeDisplay||feedback.samplingSphere||feedback.fingertipScene||feedback.cellPresentation||feedback.calculationRanges?.length||feedback.displaySelectionAtomIds?.length||
       feedback.displayHighlightAtomIds?.length||feedback.displayMeasurementRecords?.length||feedback.linkedAtomsActive||feedback.capturePurpose||
       feedback.vibrationVectors?.length||feedback.atomScalarValues?.length||feedback.dipoleVector||Object.values(incoming).some(value=>value?.length))return undefined;
-    return JSON.stringify([document.id,feedback.sceneOwnerEpoch,structure.cell??null,settings,transform,
+    return JSON.stringify([document.id,feedback.sceneOwnerEpoch,structure.cell??null,settings,
       feedback.fixedCellView,assignments.frozenAtomIds,document.sharedConstraints,feedback.displayFrozenAtomIds]);
   }
 
@@ -1222,7 +1309,7 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
       xyz:positions.map(coordinates),pickSpheres:positions.map((_,index)=>atomPickProxies.get(index).intersectionShape.sphere)};
   }
 
-  function advanceResidentScene(signature:string|undefined,document:ModelDocument,preview:Atom[]|undefined,feedback:RenderFeedbackOptions):boolean{
+  function advanceResidentScene(signature:string|undefined,document:ModelDocument,preview:Atom[]|undefined,transform:RigidTransform,feedback:RenderFeedbackOptions):boolean{
     const scene=residentScene,layout=modelMaterial?.layout,structure=document.draft.structure;
     if(!scene||scene.signature!==signature||scene.model!==renderedModel||scene.root!==renderedModel.renderedMolObj||!layout||
       viewer.getRenderer?.()?.supportedExtensions?.()?.regen||
@@ -1233,7 +1320,8 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
     if(!nativeBufferBindings.has(scene.root))nativeBufferBindings.set(scene.root,bindNativeCoordinateBuffers(renderedModel,nativeCoordinateUpload));
     const update=nativeBufferBindings.get(scene.root);
     if(!update)return false;
-    const coords=scene.xyz,{rotation:[r0,r1,r2],translation}=displayTransform;
+    const frameTransform=feedback.fixedCellView&&structure.cell?.pbc.some(Boolean)?identityTransform():transform;
+    const coords=scene.xyz,{rotation:[r0,r1,r2],translation}=frameTransform;
     const transformComponent=(row:Vector3,x:number,y:number,z:number)=>((0+row[0]*x)+row[1]*y)+row[2]*z;
     for(let i=0;i<raw.length;i++){
       const atom=raw[i];
@@ -1246,7 +1334,7 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
     if(!update(coords)){clearNativeCoordinates();return false;}
 
     clearHover();basePicking.invalidate();centroidSource=undefined;
-    currentDocument=document;nativeCoordinates=coords;nativeCoordinateEpoch=feedback.sceneOwnerEpoch;
+    currentDocument=document;displayTransform=frameTransform;nativeCoordinates=coords;nativeCoordinateEpoch=feedback.sceneOwnerEpoch;
     let minX=Infinity,minY=Infinity,minZ=Infinity,maxX=-Infinity,maxY=-Infinity,maxZ=-Infinity;
     const native=renderedModel.atoms;
     for(let i=0;i<raw.length;i++){
@@ -1283,9 +1371,9 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
     if(fragmentPreview)clearFragmentPreview(false);
     renderSubmissions.configure(feedback.renderIdentity&&feedback.onRenderComplete?{identity:feedback.renderIdentity,documentId:document.id,geometryRevision:document.revision,observer:feedback.onRenderComplete}:null);
     try{
-      const signature=residentSignature(document,settings,incoming,transform,measurement,feedback);
+      const signature=residentSignature(document,settings,incoming,measurement,feedback);
       renderSubmissions.run('draw',()=>{
-        if(advanceResidentScene(signature,document,preview,feedback)){
+        if(advanceResidentScene(signature,document,preview,transform,feedback)){
           assertPresentationContext();
           return;
         }
@@ -1544,6 +1632,14 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
       if(changed)renderSubmissions.run('set-view',()=>{if(samplingSphereShapes.prepare()&&typeof viewer.setView==='function')viewer.setView(viewer.getView());else viewer.render();});
       return true;
     },
+    updateFingertipScene(scene,owner){
+      assertLive();if(!lastDraw||!currentDocument||drawController||atomicDraw||owner&&(owner.id!==currentDocument.id||owner.revision!==currentDocument.revision))return false;
+      const feedback={...lastDraw.feedback,fingertipScene:scene};
+      const changed=fingertipShapes.sync(scene,displayTransform);
+      lastDraw={...lastDraw,feedback};
+      if(changed)renderSubmissions.run('set-view',()=>{viewer.render();});
+      return true;
+    },
     setOrbitalLayer(layer) { assertLive(); return renderSubmissions.run('orbital-layer',()=>{orbitalLayer = layer; ntoLayer = null; try { if (orbitals.sync(layer, currentDocument, displayTransform)) viewer.render(); orbitals.markSubmitted(); } catch(error) { orbitals.failSubmission(error); throw error; }}); },
     setNtoLayer(layer) { assertLive(); return renderSubmissions.run('nto-layer',()=>{ntoLayer = layer; orbitalLayer = null; try {
       let changed = false;
@@ -1560,6 +1656,29 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
     surfaceMeshState: () => surfaces.meshState(),
     surfaceMeshStates: () => surfaces.meshStates(),
     setSurfaceExtrema(layer) { assertLive(); return renderSubmissions.run('surface-extrema',()=>{surfaceExtrema = layer; if (surfaces.syncExtrema(layer, currentDocument, displayTransform)) viewer.render();}); },
+    setGridScene(scene) {
+      assertLive();
+      const previous = gridScene;
+      gridScene = scene;
+      // Coverage updates independently from camera intent, including on tab
+      // return when the old material lease is reopened.
+      const focus = scene && focusForGrid(scene);
+      fitNewGrid = Boolean(scene && (fittedGridOwner !== sceneOwnerForGrid(scene) || focus && fittedGridFocus !== focus));
+      if (!previous && !scene) return false;
+      if (drawController || atomicDraw) { scheduleAsyncMeshes(); return false; }
+      try {
+        return renderSubmissions.run('surface-layers', () => {
+          const changed = gridLayer.sync(scene, currentDocument, displayTransform);
+          const fitted = fitNewGrid && fitGridView(true);
+          if (changed && !fitted && gridLayer.movedGuideOnly()) viewer.setView(viewer.getView());
+          else if (changed || fitted) viewer.render();
+          gridLayer.markSubmitted();
+          return fitted;
+        });
+      } catch (error) { gridLayer.failSubmission(error); throw error; }
+      finally { wakeMeshes(); }
+    },
+    gridViewportState: gridLayer.state,
     surfaceExtremumAt(screen) {
       assertLive();
       if (!surfaces.points().length || !inside(screen) || !synchronizeSize()) return null;
@@ -1643,8 +1762,10 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
     },
     orient(kind, preset) {
       assertLive(); if (!currentDocument) throw new Error('请先建立结构。');
-      const frame:ViewFrame|null = kind === 'standard' ? (fixedViewCell?{right:[1,0,0],up:[0,1,0],toward:[0,0,1]}:principalInertiaFrame(currentDocument.draft.structure.atoms)) : currentDocument.draft.structure.cell && preset ? cellViewFrame(currentDocument.draft.structure.cell, preset) : null;
-      if (!frame) throw new Error('当前结构没有有效晶胞。');
+      const vectors = currentDocument.draft.structure.cell?.vectors
+        ?? (gridSceneCurrent(gridScene, currentDocument) ? gridScene?.referenceRange?.vectors : undefined);
+      const frame:ViewFrame|null = kind === 'standard' ? (fixedViewCell?{right:[1,0,0],up:[0,1,0],toward:[0,0,1]}:principalInertiaFrame(currentDocument.draft.structure.atoms)) : vectors && preset ? cellViewFrame({vectors}, preset) : null;
+      if (!frame) throw new Error('当前视口没有有效的晶胞或 CUB 盒方向。');
       const displayed = { right: rotate(displayTransform.rotation, frame.right), up: rotate(displayTransform.rotation, frame.up), toward: rotate(displayTransform.rotation, frame.toward) };
       renderSubmissions.run('orient',()=>viewer.setView(orientObjectView([...viewer.getView()], displayed, viewPivot())));
     },
@@ -1660,7 +1781,7 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
       else {if(!resizeSettler.flush())synchronizeSize();onComplete?.();}
     },
     setLayoutResizing,
-    clearObservationLayers() { assertLive(); clearNativeCoordinates(); trajectoryLayer.clear(); samplingSphereShapes.clear(); calculationRangeShapes.clear(); },
+    clearObservationLayers() { assertLive(); clearNativeCoordinates(); trajectoryLayer.clear(); samplingSphereShapes.clear(); fingertipShapes.clear(); calculationRangeShapes.clear(); gridLayer.clear(); wakeMeshes(); },
     multiframeState: () => trajectoryLayer.state(),
     diagnostics() {
       const sequence=sceneSequence.state(),owned=shapeResources.stats(),memory=disposed?undefined:viewer.getRenderer?.()?.info?.memory;
@@ -1680,11 +1801,11 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
       const release = (action: () => unknown) => { try { action(); } catch (error) { failure ??= error; } };
       release(()=>atomicDraw?.rollback());
       release(()=>clearFragmentPreview(false));
-      release(() => trajectoryLayer.dispose()); release(() => samplingSphereShapes.clear()); release(() => calculationRangeShapes.clear());
+      release(() => trajectoryLayer.dispose()); release(() => samplingSphereShapes.clear()); release(() => fingertipShapes.clear()); release(() => calculationRangeShapes.clear());
       release(() => renderContext.dispose()); release(() => renderCompletion.dispose()); release(() => renderSubmissions.dispose()); release(() => resizeSettler.dispose());
       release(()=>depthEnvelope.dispose());
       for(const owner of resizeOwners)release(() => owner.removeEventListener(VIEWPORT_LAYOUT_RESIZE_EVENT,acceptLayoutResize));
-      release(() => captured.release()); release(() => orbitals.dispose()); release(() => surfaces.dispose());
+      release(() => captured.release()); release(() => orbitals.dispose()); release(() => surfaces.dispose()); release(() => gridLayer.clear());
       release(() => sceneSequence.dispose()); release(() => hoverShapes.clear());
       for (const layer of primitiveLayers) release(() => layer.clear());
       release(()=>periodicBondGlyphs.dispose()); release(removeOwnedModel); release(() => viewer.removeAllShapes()); release(() => labels.clear());

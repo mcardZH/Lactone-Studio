@@ -18,7 +18,7 @@ on:
           - windows-x64
           - linux-x64
       release_tag:
-        description: '可选：发布到指定 GitHub Release 标签（例如 v2.0.3-lactone.1，留空则仅生成 Actions 构建产物）'
+        description: '可选：发布到指定 GitHub Release 标签（例如 v2.2.1-lactone.1，留空则仅生成 Actions 构建产物）'
         required: false
         default: ''
         type: string

@@ -28,23 +28,23 @@
     },
     {
       "path": "desktop/chemistry/ase_md.py",
-      "bytes": 29471,
-      "sha256": "07abcba5b71d3dab27c5b7ad5b9276ecab10ab7997efd12b4fca4e01bd6705fb"
+      "bytes": 31362,
+      "sha256": "e306cf26e0481930cacbcef49e148478f174f32b689114b49525644fd60b9434"
     },
     {
       "path": "desktop/chemistry/ase_md_provider.py",
-      "bytes": 5570,
-      "sha256": "5325d9756a0efa94802474ee2656ff6d951273570b7713c929e94fee1e650e4e"
+      "bytes": 6675,
+      "sha256": "6ce1b059361f354688e5782156353e16baa5d950c833a80640e80320d19c06a5"
     },
     {
       "path": "desktop/chemistry/pes_core.py",
-      "bytes": 43956,
-      "sha256": "fecdf5d005a7c77635ce6472f1db42e607ed5ef3ec4a916d3126ef9220a49b26"
+      "bytes": 49805,
+      "sha256": "bd4fc844d70c12c081cbaaa16c6c09d841b419097910f4104bcbe02b4d119569"
     },
     {
       "path": "desktop/chemistry/pes_coordinates.py",
-      "bytes": 23754,
-      "sha256": "302fc9860c41f49c9d42b39e3beeb87ebc986dd0be49abb35393b3bf62e0c74e"
+      "bytes": 25187,
+      "sha256": "b43ff44dc3f26cd6f71e7b061887e56fae39e17b63feba3120c1878aae4f28b8"
     },
     {
       "path": "desktop/chemistry/pes_periodic.py",
@@ -58,8 +58,38 @@
     },
     {
       "path": "desktop/chemistry/pes_libxtb.py",
-      "bytes": 37888,
-      "sha256": "77bf92d873b0f9c17e80b0c8730123eb7f8ed5d6e3789928e5f0f9cffaf6dedf"
+      "bytes": 48714,
+      "sha256": "a6208516085a87612106291a4a60bc1cc7a27443f7752f45891de27903b31422"
+    },
+    {
+      "path": "desktop/chemistry/pes_net.py",
+      "bytes": 22869,
+      "sha256": "9037a3993f74550c9e3ce9746671df42a31e59ab37504db5302691c6d865e200"
+    },
+    {
+      "path": "desktop/chemistry/pes_net_workload.py",
+      "bytes": 6355,
+      "sha256": "88eaab4a3aa01e7d92f505fddd846efbf496318f4a0956232fe8712f62b8a099"
+    },
+    {
+      "path": "desktop/chemistry/pes_net_identity.py",
+      "bytes": 2232,
+      "sha256": "d4c790ccaf6fbcf0534d9a83bcc3f9e2b405c9aa9db66bc935db15d1c14d33d4"
+    },
+    {
+      "path": "desktop/chemistry/pes_net_delta_alpb.py",
+      "bytes": 19118,
+      "sha256": "7d98130a12a922407e4f1a9a27b24ad8d8d137e3392f421bfb184b50dd7282a8"
+    },
+    {
+      "path": "desktop/chemistry/pes_delta_alpb_process.py",
+      "bytes": 8515,
+      "sha256": "6005d37e957fc2589bb9767d58c0f6115b51f1a2c62d1e5e544aa1c89371704c"
+    },
+    {
+      "path": "desktop/chemistry/pes_net_protocol.py",
+      "bytes": 1187,
+      "sha256": "1f61dce7f6437023a928a4230a861eb36211fd42910b8458ddb02b25fcc93873"
     },
     {
       "path": "desktop/chemistry/runtime_launcher.py",
@@ -123,13 +153,23 @@
     },
     {
       "path": "desktop/chemistry/surface_worker.py",
-      "bytes": 8387,
-      "sha256": "cd8e1444d63be0d1df3f2863ea6f723b6474643939f04f8db85d697b13e28fdd"
+      "bytes": 8868,
+      "sha256": "951d485a0e41bac5d28b19f06f9b78c3129a7ad3ccb5a1be0577100023a65f4c"
     },
     {
       "path": "desktop/chemistry/surface_analysis.py",
-      "bytes": 90663,
-      "sha256": "6a515a62e27a2c4218f1670ac05d7515d978a2edfdb30580772f7cc9b0c15be8"
+      "bytes": 93371,
+      "sha256": "bb3bd1f2d48ba3548861584714f3f84fdfbd0a891613e7f223165310abd91558"
+    },
+    {
+      "path": "desktop/chemistry/grid_generation.py",
+      "bytes": 37153,
+      "sha256": "83c5e8ab5b8dde27d9b9d8f3bec06743273936f8585934fc82cfabb2b825a191"
+    },
+    {
+      "path": "desktop/chemistry/grid_native_analysis.py",
+      "bytes": 19168,
+      "sha256": "c96bf9411ef8210241d208fea27268cb633b92361b27eaafa1c2d914a424bc0b"
     },
     {
       "path": "desktop/chemistry/interaction_analysis.py",
@@ -198,8 +238,8 @@
     },
     {
       "path": "desktop/chemistry/conformer_sampling.py",
-      "bytes": 32034,
-      "sha256": "0bbd44cfe338d4f8d92144a29c62e5cdfaf3eaca0c896044db5ae0c56c77cd0b"
+      "bytes": 33649,
+      "sha256": "8466b5c4f89268441b03da0846b3963b0def14bfa09d882e762620c412f37b28"
     },
     {
       "path": "desktop/chemistry/conformer_gfnff.py",
@@ -290,8 +330,8 @@
     },
     {
       "path": "scripts/native/finite_empirical_extension.py",
-      "bytes": 3645,
-      "sha256": "dacf81b6622d50ec5d593588e3b63a782d4fab4af25e321417a81ee8f56b4046"
+      "bytes": 2972,
+      "sha256": "247b81eefbd706a886d895d207135b6c31c24dec0fcf21a8fae8a6c61e844eaf"
     },
     {
       "path": "desktop/chemistry/finite_empirical_accel.c",

@@ -96,7 +96,7 @@ export function principalInertiaFrame(atoms: readonly Pick<Atom, 'element' | 'x'
 /** Direct axes use actual a,b,c; star axes are their positive reciprocal
  * directions (b×c, c×a, a×b divided by signed volume). The frame is a rigid
  * rotation only: it never orthogonalizes, scales or changes the cell itself. */
-export function cellViewFrame(cell: PeriodicCell, preset: CellViewPreset): ViewFrame {
+export function cellViewFrame(cell: Pick<PeriodicCell,'vectors'> | PeriodicCell, preset: CellViewPreset): ViewFrame {
   if (!['a', 'a*', 'b', 'b*', 'c', 'c*'].includes(preset)) throw new Error('晶胞观察预设无效。');
   if (cell.vectors.length !== 3 || cell.vectors.some(v => v.length !== 3 || !v.every(Number.isFinite) || !Math.hypot(...v))) throw new Error('晶胞向量无效，无法设置观察方向。');
   const [a, b, c] = cell.vectors.map(unit), volume = dot(a, cross(b, c));

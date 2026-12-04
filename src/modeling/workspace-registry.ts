@@ -1,3 +1,4 @@
+import {withWorkspaceDataGetter} from '../core/modeling/workspace-lazy-data';
 import { createModelStore,getModelStoreProjectLinkGroups,isSelectionOnlyModelChange,restoreModelStoreProjectLinks } from '../core/modeling/model-store';
 import {createLinkedModels,type LinkedModels} from './application/linked-models';
 import { newModelId } from '../core/modeling/hydrogen-policy';
@@ -15,7 +16,9 @@ import type { TrajectoryResult } from '../results/contracts';
 import {trajectoryFrameBondIdentity} from '../results/frame-bond-identity';
 import type {FrameBondIdentity} from '../core/modeling/frame-bond-overrides';
 import type { ResultInputIntent } from '../results/continuation';
-import type { PesNode } from './pes/contracts';
+import type { PesMethodDraft, PesNode } from './pes/contracts';
+import { checkedNetDispersion } from './pes/dispersion';
+import { checkedNetSolvation } from './pes/net-solvation';
 import type { JsonValue, WorkspaceActivationStamp, WorkspaceDocumentSnapshot, WorkspaceInputTask, WorkspaceInputTaskStamp, WorkspaceModule, WorkspaceTaskSource, WorkspaceViewKind, WorkspaceTrajectoryIdentity, WorkspaceTrajectoryBinding, WorkspaceConformerGroup, WorkspaceDiscardPlan, WorkspaceDiscardTransaction } from './workspace-contracts';
 import {copyWorkspaceSnapshotJSON} from '../../desktop/workspace-snapshot-codec.mjs';
 
@@ -27,7 +30,35 @@ const freezeJSON=<T>(value:T):T=>{if(value!==null&&typeof value==='object'){for(
 export const workspaceDocumentLabel=automaticStem;
 export type WorkspaceLabelOrigin='automatic'|'manual';
 export interface WorkspacePesGroup { groupId:string; nodeId:string; kind:PesNode['kind'] }
+export type WorkspaceFingertipSourceFrame = import('./fingertip/contracts').FingertipFrameRef & {documentId:string};
+export interface WorkspaceFingertipGroup { groupId:string; label:string; role:'initial'|'snapshot'|'trajectory'|'finger';
+  fingerSource?:{ documentId:string; documentEpoch:string; revision:number }; snapshotLevel?:PesMethodDraft;
+  sourceFrame?:WorkspaceFingertipSourceFrame }
 export const protectedPesDocument=(entry:Pick<WorkspaceDocumentEntry,'pesGroup'>)=>entry.pesGroup?.kind==='snapshot'||entry.pesGroup?.kind==='result';
+export const protectedFingertipDocument=(entry:Pick<WorkspaceDocumentEntry,'fingertipGroup'>)=>
+ entry.fingertipGroup?.role==='trajectory'||entry.fingertipGroup?.role==='finger';
+function checkedFingertipGroup(value:WorkspaceFingertipGroup|undefined){
+  if(!value||typeof value.groupId!=='string'||!value.groupId.startsWith('fingertip-')||typeof value.label!=='string'||!value.label.trim()||
+    !['initial','snapshot','trajectory','finger'].includes(value.role))return;
+  const source=value.fingerSource;
+  const fingerSource=source&&typeof source.documentId==='string'&&typeof source.documentEpoch==='string'&&
+    Number.isSafeInteger(source.revision)&&source.revision>=0?{documentId:source.documentId,documentEpoch:source.documentEpoch,revision:source.revision}:undefined;
+  const level=value.snapshotLevel;
+  const dispersion=checkedNetDispersion(level?.dispersion);
+  const netSolvation=checkedNetSolvation(level?.netSolvation);
+  const snapshotLevel=(value.role==='snapshot'||value.role==='finger')&&level&&typeof level.method==='string'&&['none','alpb','gbsa'].includes(level.solvationModel)&&
+   typeof level.solvent==='string'&&(level.device===undefined||level.device==='cpu'||level.device==='gpu')&&
+   (level.dispersion===undefined||dispersion)&&(level.netSolvation===undefined||netSolvation)?
+   {method:level.method,solvationModel:level.solvationModel,solvent:level.solvent,...(level.device?{device:level.device}:{}),
+    ...(dispersion?{dispersion}:{}),...(netSolvation?{netSolvation}:{})}:undefined;
+  const frame=value.sourceFrame;
+  const sourceFrame=value.role==='snapshot'&&frame&&typeof frame.documentId==='string'&&frame.documentId.trim()&&
+   typeof frame.runId==='string'&&frame.runId.trim()&&typeof frame.frameId==='string'&&frame.frameId.trim()&&
+   (frame.segmentId===undefined||typeof frame.segmentId==='string'&&frame.segmentId.trim())?
+   {documentId:frame.documentId,runId:frame.runId,frameId:frame.frameId,...(frame.segmentId?{segmentId:frame.segmentId}:{})}:undefined;
+  return freezeJSON({groupId:value.groupId,label:value.label,role:value.role,...(fingerSource?{fingerSource}:{}),...(snapshotLevel?{snapshotLevel}:{}),
+   ...(sourceFrame?{sourceFrame}:{})});
+}
 export const workspaceTrajectoryKey=(identity:WorkspaceTrajectoryIdentity)=>JSON.stringify([identity.taskId,identity.collectionId]);
 function resultDocumentLabel(result:TrajectoryResult):string {
   const prefix=`${result.source.name} · `;
@@ -53,6 +84,8 @@ export interface WorkspaceDocumentEntry {
   conformerGroup?:Readonly<WorkspaceConformerGroup>;
   /** Project Shell persists the node-to-document link with the PES asset lease. */
   pesGroup?:Readonly<WorkspacePesGroup>;
+  /** The tab and its own fingertip assets share this persisted membership. */
+  fingertipGroup?:Readonly<WorkspaceFingertipGroup>;
   /** Original single-point result stays outside Store/Undo; the matching Store
    * token controls availability while this attachment remains recoverable. */
   analysisBinding?:{id:string;result:TrajectoryResult};
@@ -78,6 +111,7 @@ export interface WorkspaceProjectDocument {
   retiredInputDrafts?:WorkspaceDocumentEntry['retiredInputDrafts'];inputDraftCopyIssues?:WorkspaceDocumentEntry['inputDraftCopyIssues'];
   publicationSerial:number;sourceEpoch:number;initialInput?:ResultInputIntent;
   derivation?:WorkspaceDocumentEntry['derivation'];trajectory?:WorkspaceTrajectoryBinding;conformerGroup?:Readonly<WorkspaceConformerGroup>;
+  fingertipGroup?:Readonly<WorkspaceFingertipGroup>;
   trajectoryBaseline?:{revision:number;content:string};
   attachments:WorkspaceProjectAttachments;savedRuntimePhase:RuntimePhase;
 }
@@ -154,7 +188,7 @@ export function createWorkspaceRegistry() {
     return workspaceDocumentLabel(source,{occupied,sequence});
   }
   function legacyReadOnlyResult(entry:WorkspaceDocumentEntry){return Boolean(entry.result||projectAttachmentRefs.get(entry.id)?.result);}
-  function readOnlyResult(entry:WorkspaceDocumentEntry){return legacyReadOnlyResult(entry)||protectedPesDocument(entry);}
+  function readOnlyResult(entry:WorkspaceDocumentEntry){return legacyReadOnlyResult(entry)||protectedPesDocument(entry)||protectedFingertipDocument(entry);}
   function editableDocument(id:string){const entry=document(id);if(readOnlyResult(entry))throw new Error(readOnlyModelMessage);return entry;}
   function assertInputTaskIdle(entry:WorkspaceDocumentEntry){if(busyPhases.has(entry.runtime.phase)||entry.store.isRuntimeSessionActive?.()||entry.store.hasTransaction?.())throw new Error('原输入任务或新来源仍在运行、暂停或编辑，请先结束后再新建输入任务。');}
   function assertCurrentInputTaskIdle(){if(inputTask)assertInputTaskIdle(editableDocument(inputTask.documentId));}
@@ -179,6 +213,7 @@ export function createWorkspaceRegistry() {
     retainInputTask();if(publish)emit();return inputTask;
   }
   function beginInputTask(documentId:string){return beginInputTaskInternal(documentId);}
+  function priorInputTask(){return inputTask??previousInputTask;}
   /** Borrow a fresh input owner without replacing or resetting the ordinary draft. */
   function borrowInputTask(documentId:string){
     const target=editableDocument(documentId);assertInputTaskIdle(target);assertCurrentInputTaskIdle();
@@ -234,10 +269,10 @@ export function createWorkspaceRegistry() {
   }
   function assertInputCurrent(stamp:WorkspaceInputTaskStamp){const current=assertInputIdentityCurrent(stamp);if(current.store.getSnapshot().revision!==stamp.revision)throw new Error('输入来源模型修订已变化，请重新操作。');return current;}
   function view(id:string){const found=views.get(id);if(!found)throw new Error('结构视图已关闭或不存在。');return found;}
-  function activate(id:string){const target=view(id);if(activeViewId!==id){
+  function activate(id:string,requestedModule?:WorkspaceModule){const target=view(id);if(activeViewId!==id||requestedModule&&requestedModule!==module){
     // Switching a model keeps the user's main function. Its page/parameters
     // remain owned by the target document's existing presentation and draft.
-    activeViewId=id;target.module=module;selectDocumentInputTask(target.documentId);
+    activeViewId=id;module=requestedModule??module;target.module=module;selectDocumentInputTask(target.documentId);
     if(module==='input')ensureInputTaskInternal(false);activationEpoch++;emit();
   }}
   function addView(documentId:string,kind:WorkspaceViewKind='tab',windowId='local'){
@@ -253,6 +288,7 @@ export function createWorkspaceRegistry() {
     if(documents.has(id))throw new Error('模型文档身份已存在，未重复发布。');
     if(!structure){store.setElectronicState(0,1);store.markApplied();}
     const entry:WorkspaceDocumentEntry={id,epoch:newModelId(),store,label,labelOrigin:'automatic',initialElectronicState:Object.freeze(initialBaseElectronicState(initialStructure)),get electronicStateConfirmed(){return store.getSnapshot().electronicStateConfirmed===true;},drafts:{},inputDirty:{gaussian:false,orca:false},runtime:{ownerId:null,phase:'idle'},publicationSerial:0,sourceEpoch:0,...(result?{result}:{}),...(analysisBinding?{analysisBinding}:{}),...(initialInput?{initialInput:clone(initialInput)}:{})};
+    withWorkspaceDataGetter(entry,"electronicStateConfirmed");
     documents.set(id,entry);subscribeDocument(entry);const first=addView(id);if(activateNew)activate(first.id);return entry;
   }
   /** Allocate a private store identity for source/asset preparation. No tab,
@@ -270,6 +306,14 @@ export function createWorkspaceRegistry() {
       cancel(){if(phase==='committed')throw new Error('已发布模型不能按临时草稿取消。');phase='cancelled';},
       state:()=>phase,
     };
+  }
+  function setFingertipGroup(id:string,group:WorkspaceFingertipGroup,label?:string){
+    const entry=document(id),membership=checkedFingertipGroup(group);
+    if(!membership)throw new Error('指尖建模标签组身份无效。');
+    if(entry.fingertipGroup&&entry.fingertipGroup.groupId!==membership.groupId)throw new Error('指尖建模标签已属于另一组。');
+    entry.fingertipGroup=membership;
+    if(label){entry.label=label;entry.labelOrigin='automatic';}
+    emit();
   }
   const contextKey=(entry:WorkspaceDocumentEntry)=>JSON.stringify([entry.store.getContext('gaussian'),entry.store.getContext('orca')]);
   /** Independent working copy for a pending edit. Source attachments and native
@@ -620,7 +664,7 @@ export function createWorkspaceRegistry() {
       model:entry.store.exportProjectState!(options),drafts:clone(entry.drafts),inputDirty:options?.saved?{gaussian:false,orca:false}:clone(entry.inputDirty),
       retiredInputDrafts:entry.retiredInputDrafts,inputDraftCopyIssues:entry.inputDraftCopyIssues,
       publicationSerial:entry.publicationSerial,sourceEpoch:entry.sourceEpoch,initialInput:entry.initialInput,
-      derivation:entry.derivation,trajectory:entry.trajectory,conformerGroup:entry.conformerGroup,trajectoryBaseline:trajectoryBaselines.get(entry),savedRuntimePhase:entry.runtime.phase,
+      derivation:entry.derivation,trajectory:entry.trajectory,conformerGroup:entry.conformerGroup,fingertipGroup:entry.fingertipGroup,trajectoryBaseline:trajectoryBaselines.get(entry),savedRuntimePhase:entry.runtime.phase,
       attachments:{...projectAttachmentRefs.get(entry.id),...(entry.result?{result:entry.result.id}:{}),...(entry.legacyResult?{legacyResult:entry.legacyResult.id}:{}),...(entry.analysisBinding?{analysisBinding:{id:entry.analysisBinding.id,resultId:entry.analysisBinding.result.id}}:{})},
     });
     const encodeCreation=({entry,...rest}:Creation):WorkspaceProjectCreation=>({documentId:entry.id,...rest});
@@ -657,12 +701,14 @@ export function createWorkspaceRegistry() {
       if(value.trajectory&&actual?.analysisBinding&&store.getSnapshot().analysisBindingId===actual.analysisBinding.id&&!store.getSnapshot().analysisFrameBondOrigin&&actual.analysisBinding.result.frames.length)store.bindAnalysisFrameBondOrigin?.(actual.analysisBinding.id,trajectoryFrameBondIdentity(actual.analysisBinding.result,0));
       if(actual?.result&&actual.result.id!==attachments.result||actual?.legacyResult&&actual.legacyResult.id!==attachments.legacyResult||actual?.analysisBinding&&(actual.analysisBinding.id!==attachments.analysisBinding?.id||actual.analysisBinding.result.id!==attachments.analysisBinding.resultId))throw new Error('项目结果附件与文档身份不一致。');
       if(value.labelOrigin!==undefined&&value.labelOrigin!=='automatic'&&value.labelOrigin!=='manual')throw new Error('项目文档名称来源无效。');
+      const fingertipGroup=checkedFingertipGroup(value.fingertipGroup);
       const entry:WorkspaceDocumentEntry={id:value.id,epoch:value.epoch,store,label:value.label,labelOrigin:value.labelOrigin,initialElectronicState:Object.freeze(clone(value.initialElectronicState)),
         get electronicStateConfirmed(){return store.getSnapshot().electronicStateConfirmed===true;},drafts:freezeJSON(clone(value.drafts)),inputDirty:clone(value.inputDirty),runtime:{ownerId:null,phase:'idle'},publicationSerial:value.publicationSerial,sourceEpoch:value.sourceEpoch,
         ...(value.retiredInputDrafts?{retiredInputDrafts:freezeJSON(clone(value.retiredInputDrafts))}:{}),...(value.inputDraftCopyIssues?{inputDraftCopyIssues:freezeJSON(clone(value.inputDraftCopyIssues))}:{}),
-        ...(value.initialInput?{initialInput:freezeJSON(clone(value.initialInput))}:{}),...(value.derivation?{derivation:freezeJSON(clone(value.derivation))}:{}),...(value.trajectory?{trajectory:freezeJSON(clone(value.trajectory))}:{}),...(value.conformerGroup?{conformerGroup:freezeJSON(clone(value.conformerGroup))}:{}),...actual};
+        ...(value.initialInput?{initialInput:freezeJSON(clone(value.initialInput))}:{}),...(value.derivation?{derivation:freezeJSON(clone(value.derivation))}:{}),...(value.trajectory?{trajectory:freezeJSON(clone(value.trajectory))}:{}),...(value.conformerGroup?{conformerGroup:freezeJSON(clone(value.conformerGroup))}:{}),...(fingertipGroup?{fingertipGroup}:{}),...actual};
       if(entry.trajectory&&(!entry.trajectory.frameIds.length||new Set(entry.trajectory.frameIds).size!==entry.trajectory.frameIds.length||!entry.trajectory.frameIds.includes(entry.trajectory.currentFrameId)))throw new Error('项目轨迹帧身份无效。');
       if(value.trajectoryBaseline){if(!integer(value.trajectoryBaseline.revision)||typeof value.trajectoryBaseline.content!=='string')throw new Error('项目轨迹编辑基线无效。');trajectoryBaselines.set(entry,{...value.trajectoryBaseline,content:normalizePeriodicModelContentKey(value.trajectoryBaseline.content)});}
+      withWorkspaceDataGetter(entry,"electronicStateConfirmed");
       const issues=inspectProjectInputDraftIssues(entry.drafts,entry.id);
       const quarantined=PROJECT_INPUT_ENGINES.filter(engine=>!!issues[engine]);
       if(quarantined.length)quarantinedDrafts.set(entry,new Set(quarantined));
@@ -729,7 +775,7 @@ export function createWorkspaceRegistry() {
   }
   return {
     getSnapshot:()=>state,subscribe(listener:()=>void){listeners.add(listener);return()=>{listeners.delete(listener);};},
-    exportProjectState,prepareProjectRestore,restoreProjectState,
+    exportProjectState,prepareProjectRestore,restoreProjectState,setFingertipGroup,priorInputTask,
     adoptRestoredLinkedModels(){const group=restoredLinkedModels;restoredLinkedModels=null;return group;},
     addDocument,addBorrowedInputDocument,closeBorrowedInputDocument,copyForModeling,deriveDocument,undo,redo,canUndo,canRedo,derivedCreationBlockReason,registerConsumer,planDiscardDocuments,assertDiscardDocumentsCurrent,prepareDiscardDocuments,
     addPesDocument(structure:Structure,label:string,binding:WorkspacePesGroup){return batch(()=>{const entry=addDocument(structure,label,undefined,undefined,undefined,false);entry.pesGroup=Object.freeze({...binding});return entry;});},

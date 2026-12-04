@@ -38,7 +38,7 @@ export default function SettingsStructureAppearance({
   const [overwrite, setOverwrite] = useState(false);
   const [tab, setTab] = useState<'built-in'|'personal'>('built-in');
   const [selectedPersonal, setSelectedPersonal] = useState<string>();
-  const [galleryOpen, setGalleryOpen] = useState(true);
+  const [galleryOpen, setGalleryOpen] = useState(!customOpen);
   const [sample, setSample] = useState(CAFFEINE_APPEARANCE_SAMPLE);
   const [thumbnails, setThumbnails] = useState<ReadonlyMap<string,string>>(new Map());
   const alive = useRef(true);
@@ -145,13 +145,21 @@ export default function SettingsStructureAppearance({
   return <div className="settings-display-pages" ref={layout}>
     <div className="settings-display-controls">
       <div className="sy-settings-card" data-appearance-family="结构" data-selected-preset={selected?.id ?? 'custom'}>
-        <div className="sy-settings-fields">
-          <button type="button" aria-label="结构选择预设" aria-expanded={galleryOpen} onClick={()=>setGalleryOpen(!galleryOpen)}>选择预设</button>
-          <button type="button" aria-label="结构自定义" aria-expanded={customOpen} onClick={onToggleCustom}>自定义</button>
-          <span aria-label="结构当前预设">{activeName ?? selected?.label ?? '自定义'}</span>
+        <div className="sy-settings-fields settings-appearance-toolbar">
+          <div className="settings-appearance-mode-bar opus-segmented-group" role="group" aria-label="结构编辑模式">
+            <button type="button" aria-label="结构选择预设" aria-expanded={galleryOpen && !customOpen} data-active={galleryOpen && !customOpen ? 'true' : undefined} onClick={()=>{
+              if (customOpen) onToggleCustom();
+              setGalleryOpen(true);
+            }}>选择预设</button>
+            <button type="button" aria-label="结构自定义" aria-expanded={customOpen} aria-pressed={customOpen} onClick={()=>{
+              setGalleryOpen(customOpen);
+              onToggleCustom();
+            }}>自定义</button>
+          </div>
+          {(activeName ?? selected?.label) && <span className="settings-active-preset-pill" aria-label="结构当前预设">{(activeName ?? selected!.label).replace(/^图库·/, '')}</span>}
         </div>
-        {galleryOpen && <>
-          <div className="settings-appearance-tabs" role="group" aria-label="预设来源">
+        {galleryOpen && !customOpen && <>
+          <div className="settings-appearance-tabs opus-segmented-group" role="group" aria-label="预设来源">
             <button type="button" aria-pressed={tab==='built-in'} onClick={()=>setTab('built-in')}>内置</button>
             <button type="button" aria-pressed={tab==='personal'} onClick={()=>setTab('personal')}>我的预设</button>
           </div>
@@ -184,8 +192,8 @@ export default function SettingsStructureAppearance({
       {managePresets && <div className="sy-settings-card model-display-default-controls" data-testid="model-display-default-controls"
         data-loaded={!!local} data-writable={!!local?.writable} aria-busy={pending}>
         <div className="sy-settings-fields">
-          <button type="button" disabled={!local?.writable||pending} onClick={()=>{setNaming(!naming);setOverwrite(false);}}>保存为预设…</button>
-          <button type="button" data-testid="model-save-display-default" disabled={!local?.writable||pending} onClick={()=>void persist('default')}>设为启动默认</button>
+          <button type="button" className="opus-settings-light-tonal-btn" disabled={!local?.writable||pending} onClick={()=>{setNaming(!naming);setOverwrite(false);}}>保存为预设…</button>
+          <button type="button" className="opus-settings-tonal-btn" data-testid="model-save-display-default" disabled={!local?.writable||pending} onClick={()=>void persist('default')}>设为启动默认</button>
           <button type="button" data-testid="model-restore-display-default" disabled={!local?.writable||pending} onClick={()=>void persist('restore')}>恢复内置启动默认</button>
         </div>
         {naming && <form className="settings-preset-name" onSubmit={event=>{event.preventDefault();void persist('named');}}>
@@ -201,11 +209,13 @@ export default function SettingsStructureAppearance({
       {!managePresets && error && <DismissibleNotice role="alert">{error}</DismissibleNotice>}
     </div>
     <aside className="sy-settings-card settings-appearance-preview" aria-label="实时外观预览">
-      <div className="settings-appearance-tabs" role="group" aria-label="预览结构">
-        <button type="button" aria-pressed={sample===CAFFEINE_APPEARANCE_SAMPLE} onClick={()=>setSample(CAFFEINE_APPEARANCE_SAMPLE)}>分子体系</button>
-        <button type="button" aria-pressed={sample===COPPER_APPEARANCE_SAMPLE} onClick={()=>setSample(COPPER_APPEARANCE_SAMPLE)}>周期性体系</button>
+      <div className="settings-appearance-preview-head">
+        <div className="settings-appearance-tabs opus-segmented-group" role="group" aria-label="预览结构">
+          <button type="button" aria-pressed={sample===CAFFEINE_APPEARANCE_SAMPLE} onClick={()=>setSample(CAFFEINE_APPEARANCE_SAMPLE)}>分子体系</button>
+          <button type="button" aria-pressed={sample===COPPER_APPEARANCE_SAMPLE} onClick={()=>setSample(COPPER_APPEARANCE_SAMPLE)}>周期性体系</button>
+        </div>
+        <span className="settings-preview-name">{sample.name}</span>
       </div>
-      <span className="settings-preview-name">{sample.name}</span>
       {active&&<Fragment3DPreview snapshot={sample} sourceKey={sample.id} kind="appearance" display={previewDisplay} showAxes={showAxes} preserveCamera />}
     </aside>
   </div>;

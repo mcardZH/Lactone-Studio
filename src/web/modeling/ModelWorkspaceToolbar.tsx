@@ -12,6 +12,8 @@ export interface ModelWorkspaceToolbarProps {
   view:ModelViewToolbarProps;
   onNew?():void;
   onImport?():void;
+  onModelCopy?():void;
+  onModelPaste?():void;
   onOpenStructureLibrary?():void;
   /** One shared image export menu immediately after Import. Its owner supplies capture. */
   imageExport?:ReactNode;
@@ -50,6 +52,8 @@ export default function ModelWorkspaceToolbar(p:ModelWorkspaceToolbarProps){
       {!p.observationOnly&&<>{p.onNew&&<button type="button" disabled={disabled('new',p.onNew)} onClick={p.onNew}>新建</button>}
       <button type="button" disabled={disabled('import',p.onImport)} data-testid="model-import" onClick={p.onImport}>导入</button>
       {p.onOpenStructureLibrary&&<button type="button" data-testid="model-structure-library" onClick={p.onOpenStructureLibrary}>结构库</button>}</>}
+      {p.onModelCopy&&<button type="button" onClick={p.onModelCopy}>复制模型</button>}
+      {p.onModelPaste&&!p.observationOnly&&<button type="button" disabled={p.readOnly} onClick={p.onModelPaste}>粘贴模型</button>}
       {p.imageExport}
       {!p.observationOnly&&<><span className="model-project-save"><button ref={saveTrigger} type="button" disabled={projectMode?false:disabled('save',p.onSave)} data-testid="model-save" aria-expanded={saveMenu} onClick={()=>projectMode?setSaveMenu(value=>!value):p.onSave?.()}>保存…</button>{saveMenu&&<div ref={savePopup} className="model-project-save-menu" role="menu" aria-label="保存方式"><button role="menuitem" onClick={()=>projectAction('save')}>保存项目…</button><button role="menuitem" onClick={()=>projectAction('save-as')}>项目另存为…</button><button role="menuitem" disabled={disabled('save',p.onSave)} onClick={()=>{setSaveMenu(false);p.onSave?.();}}>导出结构文件…</button></div>}</span>
       <button type="button" disabled={disabled('open2D',p.onOpen2D)} data-testid="model-open-2d" onClick={p.onOpen2D}>二维绘图</button>

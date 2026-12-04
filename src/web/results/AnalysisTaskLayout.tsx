@@ -116,9 +116,18 @@ export function SpatialGridSummary({ preview, actual, unit = 'Bohr' }: {
     {current?'实际网格':grid.estimated?'预计网格':'网格'} {grid.dimensions.join(' × ')} · 总点数 {grid.pointCount.toLocaleString()}
     {' · '}{current?'实际格距':grid.estimated?'预计格距':'格距'} X/Y/Z：{grid.axisSpacingBohr.map(value=>Number((value*(unit==='Å'?BOHR_TO_ANGSTROM:1)).toPrecision(4))).join(' / ')} {unit}
   </>;
-  return <output className="analysis-grid-summary" aria-label="空间网格信息">
-    {preview&&<span data-grid-kind="planned">{describe(preview)}</span>}
-    {actual&&<span data-grid-kind="actual">{describe(actual,true)}</span>}
+  const primaryGrid = actual ?? preview;
+  const compactPts = primaryGrid
+    ? primaryGrid.pointCount >= 10000
+      ? `${actual ? '' : '≈ '}${(primaryGrid.pointCount / 10000).toFixed(1)}万点`
+      : `${actual ? '' : '≈ '}${primaryGrid.pointCount.toLocaleString()} 点`
+    : null;
+  return <output className="analysis-grid-summary" aria-label="空间网格信息" tabIndex={0}>
+    {compactPts && <span className="opus-grid-compact-pill" aria-hidden="true">{compactPts} <i>ⓘ</i></span>}
+    <span className="opus-grid-detail-tooltip">
+      {preview&&<span data-grid-kind="planned">{describe(preview)}</span>}
+      {actual&&<span data-grid-kind="actual">{describe(actual,true)}</span>}
+    </span>
   </output>;
 }
 export type CalculationQualityTier = keyof typeof CALCULATION_QUALITY_LABELS;

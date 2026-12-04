@@ -72,6 +72,8 @@ export function projectWorkspaceShell(value: unknown, reader: ProjectAssetReader
   field('deckMode', value => value === 'single' || value === 'tiled' || value === 'free');
   field('multiMode', value => value === 'tiled' || value === 'free');
   field('mainDocumentId', value => value === null || text(value));
+  field('gridWorkspaceDocumentId', text);
+  field('gridWorkspaceReturnDocumentId', text);
   field('borrowedBatchAsset', isProjectAssetId);
   field('displaySettings', record);
   field('workbench', record);

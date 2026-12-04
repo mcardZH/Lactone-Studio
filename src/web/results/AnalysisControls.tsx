@@ -143,7 +143,7 @@ export function AnalysisStyleControls({result,display,onChange,hidePrecisionCont
    {scalar&&<InputSettingsField label="色板"><select aria-label="分析色板" value={display.palette??'blue-red'} onChange={event=>patch({palette:event.target.value as AnalysisPalette})}><option value="blue-red">蓝–白–红</option><option value="purple-green">紫–白–绿</option><option value="viridis">Viridis</option></select></InputSettingsField>}
    {scalar&&display.range&&<div className="analysis-range"><label>下限<NumericInput aria-label="色阶下限"  step="any" value={display.range.min} onChange={event=>{const min=Number(event.target.value);if(Number.isFinite(min))patch({range:{min,max:display.range!.max}});}}/></label><label>上限<NumericInput aria-label="色阶上限"  step="any" value={display.range.max} onChange={event=>{const max=Number(event.target.value);if(Number.isFinite(max))patch({range:{min:display.range!.min,max}});}}/></label></div>}
   </div>
-  {scalar&&<AnalysisColorbarLayoutControls layout={display.colorbarLayout} onChange={colorbarLayout=>patch({colorbarLayout})}/>}
+  {scalar&&display.color&&<AnalysisColorbarLayoutControls layout={display.colorbarLayout} onChange={colorbarLayout=>patch({colorbarLayout})}/>}
  </AnalysisPlotSettings>;
 }
 function SingleAnalysisControls(p: AnalysisControlsProps) {

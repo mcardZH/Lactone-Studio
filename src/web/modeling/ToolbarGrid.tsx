@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { WORKBENCH_ACTIONS, type WorkbenchToolPlacement } from '../../modeling/workbench-layout';
 import { conciseToolTooltip, createToolbarPointerIntent, packToolbarCells, placeToolbarTile, compactModelActionColumns, fitCompactModelActions, TOOLBAR_LONG_PRESS_MS, type ToolbarPlacementShape } from './toolbar-layout-ui';
+import SimulationDockCard from './SimulationDockCard';
 import './workbench-tools.css';
 
 export interface WorkbenchToolAction {
@@ -11,9 +12,10 @@ export interface WorkbenchToolAction {
 export interface ToolbarGridProps<T extends ToolbarPlacementShape = WorkbenchToolPlacement> {
   items: T[]; actions: WorkbenchToolAction[]; editMode: boolean; onChange(items: T[]): void;
   onExitEdit?(): void; onRequestEdit?(): void; columns?: 3 | 4;
+  simulationRunning?: { opt?: boolean; md?: boolean };
 }
 /** Surface placements are supplied by the shell; command availability stays with its owner. */
-export default function ToolbarGrid<T extends ToolbarPlacementShape = WorkbenchToolPlacement>({ items, actions, editMode:_editMode, onChange, onExitEdit, onRequestEdit:_onRequestEdit, columns = 4 }: ToolbarGridProps<T>) {
+export default function ToolbarGrid<T extends ToolbarPlacementShape = WorkbenchToolPlacement>({ items, actions, editMode:_editMode, onChange, onExitEdit, onRequestEdit:_onRequestEdit, columns = 4, simulationRunning }: ToolbarGridProps<T>) {
   // Old callers may still pass edit callbacks; no gesture may enter that mode.
   const editMode=false, onRequestEdit=undefined as ToolbarGridProps<T>['onRequestEdit'];
   const [message, setMessage] = useState(''), [dragging, setDragging] = useState<string | null>(null);
@@ -167,6 +169,9 @@ export default function ToolbarGrid<T extends ToolbarPlacementShape = WorkbenchT
       const optimizationPosition = positions[optimizationIndex];
       const followsOptimization = optimizationPosition && position.column === optimizationPosition.column
         && position.span === optimizationPosition.span && position.row === optimizationPosition.row + (optimizationPosition.rowSpan ?? 1);
+      const canMergeSimDock = !editMode && placements.some(entry => entry.actionId === 'preopt') && placements.some(entry => entry.actionId === 'dynamics');
+      if (canMergeSimDock && item.actionId === 'dynamics') return null;
+      const dynamicsAction = canMergeSimDock && item.actionId === 'preopt' ? actions.find(entry => entry.id === 'dynamics') : undefined;
       const update = (patch: Partial<ToolbarPlacementShape>) => onChange('span' in patch || 'rowSpan' in patch ? placeToolbarTile(items, item.actionId, patch, columns) : items.map(entry => entry.actionId === item.actionId ? { ...entry, ...patch } : entry));
       return <section key={item.actionId} className={`workbench-tool-cell workbench-tool-${kind}${dragging === item.actionId ? ' is-dragging' : ''}`}
         style={{ gridColumn: `${position.column} / span ${position.span}`, gridRow: `${position.row + (editMode ? 1 : 0)} / span ${position.rowSpan ?? 1}`, minHeight: (position.rowSpan ?? 1) * (editMode ? 48 : 30) }}
@@ -194,7 +199,9 @@ export default function ToolbarGrid<T extends ToolbarPlacementShape = WorkbenchT
           <label className="workbench-tool-break"><input type="checkbox" aria-label={`${action.label} 后换行`} checked={Boolean(item.breakAfter)} onChange={event => update({ breakAfter: event.target.checked })} />后换行</label>
           {action.criticalContent && <div className="workbench-critical-controls" data-no-reorder>{action.criticalContent}</div>}
           {['n', 'e', 's', 'w', 'nw', 'ne', 'sw', 'se'].map(edge => <button key={edge} type="button" className={`workbench-tile-resize workbench-tile-resize-${edge}`} aria-label={`${action.label} 调整${edge}边缘`} onPointerDown={event => beginResize(event, item.actionId, edge)} onKeyDown={event => { if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return; event.preventDefault(); event.stopPropagation(); update({ span: position.span + (event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0), rowSpan: (position.rowSpan ?? 1) + (event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0) }); }} />)}
-        </> : action.content ?? <button type="button" disabled={action.disabled} onClick={action.onActivate}>{action.label}</button>}
+        </> : dynamicsAction ? (
+          <SimulationDockCard optContent={action.content} mdContent={dynamicsAction.content} optRunning={simulationRunning?.opt} mdRunning={simulationRunning?.md} />
+        ) : action.content ?? <button type="button" disabled={action.disabled} onClick={action.onActivate}>{action.label}</button>}
       </section>;
     })}
     <span className="workbench-sr-only" aria-live="polite">{message}</span>

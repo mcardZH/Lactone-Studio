@@ -278,11 +278,15 @@ function adaptPesSeries(run:PesRun,group:FrameSeries,pathRecord=false):PesTrajec
   const scientific = emptyScientificData();
   scientific.route = [run.request.method, algorithm, run.request.solvation?.solvent].filter(Boolean).join(' / ');
   scientific.tasks = operation === 'scan' ? ['scan'] : operation === 'path' ? ['neb'] : operation === 'hessian' ? ['freq'] : operation === 'ts' ? ['ts'] : operation==='opt'?['opt']:operation==='irc'?['irc']:['unknown'];
-  const net = isPesNetMethod(run.request.method);
+  const net = isPesNetMethod(run.request.method) || typeof run.result?.provenance.weightSha256 === 'string';
   const vibration = vibrationModes(run, group);
   if (vibration?.modes.length) {
+    const hessian = run.result?.hessian as { derivativeMethod?: string } | undefined;
+    const numeric = hessian?.derivativeMethod === 'central-unprojected-physical-gradient-difference';
+    const convention = net ? (numeric ? 'NET 数值 Hessian · Cartesian' : 'NET 自动微分 Hessian · Cartesian')
+      : 'xTB 数值 Hessian · Cartesian';
     scientific.vibrations = { sourceId: id, sourceName: group.label, frameIndex: vibration.index, modes: vibration.modes,
-      atomBinding: 'geometry-bound', convention: net ? 'NET 自动微分 Hessian · Cartesian' : 'xTB 数值 Hessian · Cartesian' };
+      atomBinding: 'geometry-bound', convention };
     if (operation === 'ts') scientific.tasks.push('freq');
   }
   // A path round is owned by its active read lease. Never retain its frames

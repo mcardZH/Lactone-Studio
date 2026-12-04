@@ -4,6 +4,7 @@ import {createAuxiliaryTools} from './auxiliary-tools';
 import {useMcpBridge} from './bridge';
 import {recommendCalculationMethod} from './calculation-config';
 import {frameTools,type FrameAccess} from './frame-tools';
+import {gridProcessingTools,type GridToolPresentation} from './grid-processing-tools';
 import {inputTools,type InputToolsContext} from './input-tools';
 import {modelTools,type ModelToolContext} from './model-tools';
 import {resultTools,type ResultToolsContext} from './result-tools';
@@ -89,6 +90,7 @@ interface Ports {
   results:ResultToolsContext;
   science:ScienceToolsContext;
   auxiliary:Parameters<typeof createAuxiliaryTools>[0];
+  gridPresentation:GridToolPresentation;
 }
 
 export function dispatchMcpFrontendRequest(
@@ -119,7 +121,8 @@ export function useWorkspaceTools(ports:Ports){
     list.push(...workspaceTools(core),...frameTools(ports.frames),...modelTools(current('model')),
       ...inputs,...scienceTools(current('science')),...resultTools(current('results'),(ref,call)=>core.show({
         target:{kind:'collection',ref},waitFor:'selected',
-      },call)),...vibrationTools(current('results')),...createAuxiliaryTools(current('auxiliary')),createRecommendMethodTool(()=>live.current.core));
+      },call)),...vibrationTools(current('results')),...createAuxiliaryTools(current('auxiliary')),
+      ...gridProcessingTools(current('gridPresentation')),createRecommendMethodTool(()=>live.current.core));
     for(let i=0;i<list.length;i++){
       const tool=list[i];
       list[i]={...tool,call:(args,call)=>{checkToolArguments(tool.argumentValidationSchema??tool.inputSchema,args);return tool.call(args,call);}};

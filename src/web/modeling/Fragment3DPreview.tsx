@@ -8,7 +8,11 @@ import { createRenderAdapter,requiresCooperativeDisplay, type RenderAdapter } fr
 import { bondDisplayRadius } from './structure-display';
 import PhysicalAxesOverlay from './PhysicalAxesOverlay';
 import type { PhysicalAxisProjection } from './render/camera';
+import { observeCanvasBackground, workspaceDefaultBackgroundColor } from './render/viewport-background';
+import { createLatestMoveScheduler } from './viewport-move-scheduler';
 import './fragment-preview.css';
+
+const PREVIEW_HIDDEN_GRACE_MS = 500;
 
 /** Exact read snapshot adapter: no builder initialization, bond perception,
  * hydrogen policy, forcefield, generation, seed edit or application store. */
@@ -31,9 +35,9 @@ export function fragmentPreviewDocument(snapshot: Structure, sourceKey = snapsho
 export interface FragmentPreviewControls { center(): void; resetView(): void }
 export interface Fragment3DPreviewProps { snapshot: Structure; attachmentPorts?: readonly AttachmentPort[]; sourceKey?: string; activeAtomIndex?: number; onActiveAtomChange?(index: number): void; disabled?: boolean; compact?: boolean; display?: DisplaySettings; height?: number; kind?: FragmentPreviewKind; summary?: string; cellPresentation?: CellFramePresentation; preserveCamera?: boolean; active?: boolean; showAxes?: boolean; onControlsReady?(controls: FragmentPreviewControls | null): void }
 /** Preview observes appearance defaults, but keeps its own port/anchor semantics. */
-export function fragmentPreviewDisplay(display: DisplaySettings = DEFAULT_DISPLAY, kind: FragmentPreviewKind = 'fragment'): DisplaySettings {
+export function fragmentPreviewDisplay(display: DisplaySettings = DEFAULT_DISPLAY, kind: FragmentPreviewKind = 'fragment', canvasBackground?: string): DisplaySettings {
   if(kind==='appearance')return {...display,alignment:'off',legend:false,colorMode:'elements',atomNumbers:false,elementNames:false,stereochemistry:false};
-  return { ...DEFAULT_DISPLAY, periodicDisplay:display.periodicDisplay, structurePreset:display.structurePreset,structureFinish:display.structureFinish,structureLighting:display.structureLighting,structureSizing:display.structureSizing,vdwShell:display.vdwShell, representation: display.representation, elementColors: display.elementColors, atomScale: display.atomScale, bondScale: display.bondScale, elementScales: display.elementScales, depthFade: display.depthFade, atomNumbers: kind === 'fragment' || (kind === 'copy' && display.atomNumbers), legend: false, cell: kind === 'crystal', alignment: 'off' };
+  return { ...DEFAULT_DISPLAY, ...(canvasBackground ? { backgroundColor: display.backgroundColor ?? canvasBackground } : {}), periodicDisplay:display.periodicDisplay, structurePreset:display.structurePreset,structureFinish:display.structureFinish,structureLighting:display.structureLighting,structureSizing:display.structureSizing,vdwShell:display.vdwShell, representation: display.representation, elementColors: display.elementColors, atomScale: display.atomScale, bondScale: display.bondScale, elementScales: display.elementScales, depthFade: display.depthFade, atomNumbers: kind === 'fragment' || (kind === 'copy' && display.atomNumbers), legend: false, cell: kind === 'crystal', alignment: 'off' };
 }
 export const FRAGMENT_PREVIEW_CAMERA = { orthographic: true } as const;
 /** Project atom centres with the renderer's exact current atom envelope.
@@ -86,25 +90,79 @@ export default function Fragment3DPreview(props: Fragment3DPreviewProps) {
   const [ready, setReady] = useState(false), [failure, setFailure] = useState('');
   const [axes,setAxes]=useState<PhysicalAxisProjection[]>([]);
   const [activated,setActivated]=useState(props.active!==false);
-  useEffect(()=>{if(props.active!==false)setActivated(true);},[props.active]);
+  const savedCamera=useRef<{sourceKey?:string;snapshot:Structure;view:number[]}|null>(null);
+  const [darkCanvasBg, setDarkCanvasBg] = useState<string | undefined>(undefined);
+  const darkCanvasBgRef = useRef<string | undefined>(undefined);
+  darkCanvasBgRef.current = darkCanvasBg;
+  const [moveScheduler] = useState(() => createLatestMoveScheduler<
+    | { kind: 'drag'; view: number[]; dx: number; dy: number; mode: 'rotate' | 'pan' }
+    | { kind: 'hover'; x: number; y: number }
+  >(
+    cb => (canvas.current?.ownerDocument.defaultView ?? window).requestAnimationFrame(cb),
+    id => (canvas.current?.ownerDocument.defaultView ?? window).cancelAnimationFrame(id),
+    sample => {
+      const instance = adapter.current;
+      if (!instance) return;
+      if (sample.kind === 'drag') {
+        instance.camera(sample.view, sample.dx, sample.dy, sample.mode);
+        updateAxes();
+      } else if (!drag.current) {
+        instance.hover(instance.pick({ x: sample.x, y: sample.y }));
+      }
+    },
+  ));
+  useEffect(()=>{
+    if(props.active!==false){setActivated(true);return;}
+    // Retain the live 2D-drawing preview renderer across brief hides; release
+    // idle settings/library WebGL contexts after the standard 500ms grace period.
+    if(!activated||props.kind==='drawing')return;
+    const win=canvas.current?.ownerDocument.defaultView??window;
+    const timer=win.setTimeout(()=>{
+      if(adapter.current&&framed.current){
+        try{savedCamera.current={sourceKey:framed.current.sourceKey,snapshot:framed.current.snapshot,view:adapter.current.getView()};}
+        catch{/* ignore disposed view */}
+      }
+      setActivated(false);
+    },PREVIEW_HIDDEN_GRACE_MS);
+    return()=>win.clearTimeout(timer);
+  },[props.active,activated,props.kind]);
+  useEffect(() => {
+    const owner = canvas.current?.ownerDocument;
+    if (!owner) return;
+    const syncBg = () => {
+      const ds = owner.documentElement?.dataset;
+      const dark = ds?.interfaceParadigm === 'dark-studio' || ds?.viewportBackdrop === 'dark';
+      setDarkCanvasBg(dark ? workspaceDefaultBackgroundColor(owner) : undefined);
+    };
+    syncBg();
+    return observeCanvasBackground(owner, syncBg);
+  }, []);
   const drawing=useRef<AbortController|null>(null);
-  function clearDrag() { const own = drag.current; drag.current = null; if (own && surface.current?.hasPointerCapture(own.pointerId)) surface.current.releasePointerCapture(own.pointerId); }
+  function clearDrag() { moveScheduler.cancel(); const own = drag.current; drag.current = null; if (own && surface.current?.hasPointerCapture(own.pointerId)) surface.current.releasePointerCapture(own.pointerId); }
   function updateAxes() {
     if(latest.current.showAxes&&adapter.current)setAxes(adapter.current.axes());
   }
   function draw() {
     const document = current.current.document, p = latest.current; if (!document || !adapter.current || p.active===false) return;
     const atom = !p.kind || p.kind==='fragment' || p.kind==='copy' ? document.draft.structure.atoms[p.activeAtomIndex ?? 0] : undefined;
-    const settings = fragmentPreviewDisplay(p.display, p.kind);
+    const settings = fragmentPreviewDisplay(p.display, p.kind, darkCanvasBgRef.current);
     const instance=adapter.current,renderDocument={ ...document, selection: { ...document.selection, atomIds: atom?.id ? [atom.id] : [] } };
     const fit=()=>{
     const sizeKey=JSON.stringify([p.kind,p.cellPresentation,p.display?.representation,p.display?.atomScale,p.display?.bondScale,p.display?.elementScales]);
     const sourceChanged=framed.current?.snapshot!==p.snapshot||framed.current.sourceKey!==p.sourceKey;
     const retained=p.preserveCamera && framed.current && framed.current.sourceKey===p.sourceKey;
     if((sourceChanged||framed.current?.sizeKey!==sizeKey)&&!retained){
-      if(sourceChanged){instance.resetView();if(p.kind==='drawing'){const view=instance.getView();view.splice(4,4,0,0,0,1);instance.setView(view);}}
-      const bounds=canvas.current!.getBoundingClientRect();lastSize.current={width:bounds.width,height:bounds.height};
-      fitFragmentPreview(instance,p.snapshot,bounds.width,bounds.height,settings,p.cellPresentation);framed.current={snapshot:p.snapshot,sourceKey:p.sourceKey,sizeKey};
+      const restored = savedCamera.current && savedCamera.current.snapshot === p.snapshot && savedCamera.current.sourceKey === p.sourceKey ? savedCamera.current.view : null;
+      if (restored) {
+        savedCamera.current = null;
+        instance.setView(restored);
+        const bounds=canvas.current!.getBoundingClientRect();lastSize.current={width:bounds.width,height:bounds.height};
+        framed.current={snapshot:p.snapshot,sourceKey:p.sourceKey,sizeKey};
+      } else {
+        if(sourceChanged){instance.resetView();if(p.kind==='drawing'){const view=instance.getView();view.splice(4,4,0,0,0,1);instance.setView(view);}}
+        const bounds=canvas.current!.getBoundingClientRect();lastSize.current={width:bounds.width,height:bounds.height};
+        fitFragmentPreview(instance,p.snapshot,bounds.width,bounds.height,settings,p.cellPresentation);framed.current={snapshot:p.snapshot,sourceKey:p.sourceKey,sizeKey};
+      }
     }
     framed.current={snapshot:p.snapshot,sourceKey:p.sourceKey,sizeKey};
     updateAxes();
@@ -153,7 +211,7 @@ export default function Fragment3DPreview(props: Fragment3DPreviewProps) {
     const target = surface.current!;
     return () => { cancelled = true;drawing.current?.abort();drawing.current=null; clearDrag(); win.removeEventListener('blur', cancel); target.removeEventListener('wheel', wheel); resize?.disconnect(); adapter.current?.dispose(); adapter.current = null;framed.current=null; };
   }, [Boolean(preview.document),activated]);
-  useEffect(() => { clearDrag(); if (ready) draw(); }, [ready, preview, props.sourceKey, props.activeAtomIndex, props.display, props.cellPresentation,props.active,props.showAxes]);
+  useEffect(() => { clearDrag(); if (ready) draw(); }, [ready, preview, props.sourceKey, props.activeAtomIndex, props.display, props.cellPresentation, props.active, props.showAxes, darkCanvasBg]);
   useEffect(()=>{
     if(!ready)return;
     const reset=(retainRotation:boolean)=>{const instance=adapter.current,p=latest.current;if(!instance||!current.current.document||p.active===false)return;clearDrag();const previous=instance.getView();instance.resetView();const view=instance.getView();view.splice(4,4,...(retainRotation?previous.slice(4,8):p.kind==='drawing'?[0,0,0,1]:view.slice(4,8)));instance.setView(view);const bounds=canvas.current!.getBoundingClientRect();fitFragmentPreview(instance,p.snapshot,bounds.width,bounds.height,fragmentPreviewDisplay(p.display,p.kind),p.cellPresentation);updateAxes();};
@@ -168,14 +226,19 @@ export default function Fragment3DPreview(props: Fragment3DPreviewProps) {
   function move(event: ReactPointerEvent<HTMLDivElement>) {
     event.stopPropagation(); const instance = adapter.current; if (!instance) return;
     const own = drag.current;
-    if (!own) { instance.hover(instance.pick({ x: event.clientX, y: event.clientY })); return; }
+    if (!own) {
+      const p = latest.current;
+      if (!p.onActiveAtomChange || p.disabled || p.kind==='crystal' || p.kind==='drawing' || p.kind==='appearance') return;
+      moveScheduler.schedule({ kind: 'hover', x: event.clientX, y: event.clientY });
+      return;
+    }
     if (own.pointerId !== event.pointerId) return;
     const dx = event.clientX - own.x, dy = event.clientY - own.y; own.moved ||= Math.hypot(dx, dy) >= 4;
-    if (own.moved) {instance.camera(own.view, dx, dy, own.mode);updateAxes();}
+    if (own.moved) moveScheduler.schedule({ kind: 'drag', view: own.view, dx, dy, mode: own.mode });
   }
   function up(event: ReactPointerEvent<HTMLDivElement>) {
     event.stopPropagation(); const own = drag.current; if (!own || own.pointerId !== event.pointerId) return;
-    move(event); clearDrag(); const p = latest.current;
+    move(event); moveScheduler.flush(); clearDrag(); const p = latest.current;
     if (own.moved || p.disabled || p.kind==='crystal' || p.kind==='drawing' || p.kind==='appearance') return;
     const pick = adapter.current?.pick({ x: event.clientX, y: event.clientY });
     if (pick?.kind === 'atom') { const index = fragmentPreviewChoiceIndex(p.snapshot, p.sourceKey, own, pick.atomId); if (index !== null) p.onActiveAtomChange?.(index); }

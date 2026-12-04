@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Check, RotateCcw } from 'lucide-react';
 import { InputSettingsCard, InputSettingsRow, InputSettingsStack, inputSettingsCardClass, type InputSettingsCardProps } from './InputSettingsFields';
+import { InputSectionIcon } from './InputSectionIcons';
 
 /** Shared presentation only. Callers keep engine-specific state and writer rules. */
 export function InputSettingsLayout({ children, className='', variant='standard' }: { children:ReactNode; className?:string; variant?:'standard'|'legacy' }) {
@@ -9,17 +10,28 @@ export function InputSettingsLayout({ children, className='', variant='standard'
 export function InputSettingsSection({ collapsible=false, defaultOpen=false, ...props }: InputSettingsCardProps & { collapsible?:boolean; defaultOpen?:boolean }) {
   if(!collapsible)return <InputSettingsCard {...props}/>;
   return <details className={inputSettingsCardClass(props.level,'shared-input-section '+(props.className??''))} data-input-section={props.sectionKey} aria-label={props.ariaLabel} data-state={props.status} data-testid={props.testId} data-field={props.field} tabIndex={props.tabIndex} open={defaultOpen||undefined}>
-    <summary className={props.stack?'shared-input-section-toggle':'shared-input-card-title'} data-input-section-actions={props.actions?true:undefined}><span className="shared-input-section-label">{props.title}</span>{props.actions&&<span className="shared-input-card-actions">{props.actions}</span>}</summary>
+    <summary className={props.stack?'shared-input-section-toggle':'shared-input-card-title'} data-input-section-actions={props.actions?true:undefined}><span className="shared-input-section-label"><InputSectionIcon sectionKey={props.sectionKey}/>{props.title}</span>{props.actions&&<span className="shared-input-card-actions" onClick={event=>{event.preventDefault();event.stopPropagation();}} onKeyDown={event=>event.stopPropagation()}>{props.actions}</span>}</summary>
     {props.stack?<InputSettingsStack>{props.children}</InputSettingsStack>:props.children}
   </details>;
 }
-export function InputSettingsAction({ children, onClick, disabled=false, ariaLabel, reset=false, variant }: { children:ReactNode; onClick():void; disabled?:boolean; ariaLabel?:string; reset?:boolean; variant?:'primary'|'surface' }) {
-  return <button type="button" className={'shared-input-action'+(variant==='primary'?' button button-primary':'')} data-input-action="true" data-input-reset={reset||undefined} data-input-variant={variant} title={reset?ariaLabel??'恢复默认':undefined} aria-label={ariaLabel} disabled={disabled} onClick={event=>{if(reset){event.preventDefault();event.stopPropagation();}onClick();}}>{reset&&<RotateCcw size={14}/>}<span>{children}</span></button>;
+export function InputSettingsAction({ children, onClick, disabled=false, ariaLabel, reset=false, variant, className='', danger=false }: { children:ReactNode; onClick():void; disabled?:boolean; ariaLabel?:string; reset?:boolean; variant?:'primary'|'surface'; className?:string; danger?:boolean }) {
+  return <button type="button" className={['shared-input-action', variant==='primary'?'button button-primary':'', danger?'opus-danger-action':'', className].filter(Boolean).join(' ')} data-input-action="true" data-input-reset={reset||undefined} data-input-variant={variant} data-danger={danger||undefined} title={reset?ariaLabel??'恢复默认':undefined} aria-label={ariaLabel} disabled={disabled} onClick={event=>{if(reset){event.preventDefault();event.stopPropagation();}onClick();}}>{reset&&<RotateCcw size={14}/>}<span>{children}</span></button>;
 }
 /** Controlled enablement: callers own effective settings and retained drafts. */
-export function InputSettingsEnableCard({ enabled, onEnabledChange, disabled=false, switchLabel, children, title, className='', actions, ...props }: InputSettingsCardProps & { enabled:boolean; onEnabledChange(enabled:boolean):void; disabled?:boolean; switchLabel?:string }) {
+export function InputSettingsEnableCard({ enabled, onEnabledChange, disabled=false, switchLabel, children, title, className='', actions, summary, ...props }: InputSettingsCardProps & { enabled:boolean; onEnabledChange(enabled:boolean):void; disabled?:boolean; switchLabel?:string }) {
+  const isFreeze = props.sectionKey === 'freeze' || className.includes('freeze');
+  const isSolvent = props.sectionKey === 'solvent' || className.includes('solvent');
+  const effectiveKey = props.sectionKey ?? (isSolvent ? 'solvent' : isFreeze ? 'freeze' : undefined);
+  const showAutoPill = Boolean(summary || effectiveKey);
+  const autoPill = showAutoPill
+    ? (summary ?? (
+        <span className={'opus-card-pill' + (enabled ? (isFreeze ? ' is-freeze' : '') : ' is-muted')} aria-hidden="true">
+          {enabled ? '已启用' : isSolvent ? '气相' : '未启用'}
+        </span>
+      ))
+    : null;
   return <section className={inputSettingsCardClass(props.level,'shared-input-enable-card '+className)} data-input-section={props.sectionKey} aria-label={props.ariaLabel} data-testid={props.testId} data-field={props.field} tabIndex={props.tabIndex} data-enabled={enabled}>
-    <header className="shared-input-card-header"><button type="button" className="shared-input-enable-toggle" role="switch" aria-label={switchLabel} aria-checked={enabled} disabled={disabled} onClick={()=>onEnabledChange(!enabled)}><span className="shared-input-switch-track" aria-hidden="true"><span/></span><span className="shared-input-card-title">{title}</span></button>{actions&&<div className="shared-input-card-actions">{actions}</div>}</header>
+    <header className="shared-input-card-header"><button type="button" className="shared-input-enable-toggle" role="switch" aria-label={switchLabel} aria-checked={enabled} disabled={disabled} onClick={()=>onEnabledChange(!enabled)}><span className="shared-input-switch-track" aria-hidden="true"><span/></span><span className="shared-input-card-title">{!isFreeze&&<InputSectionIcon sectionKey={effectiveKey}/>}{title}</span></button>{autoPill}{actions&&<div className="shared-input-card-actions">{actions}</div>}</header>
     {enabled&&<div className="shared-input-enable-content">{props.stack?<InputSettingsStack>{children}</InputSettingsStack>:children}</div>}
   </section>;
 }

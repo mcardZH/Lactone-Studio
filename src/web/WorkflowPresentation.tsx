@@ -13,7 +13,7 @@ export function WorkflowHeader({ engine, disabled = false, onEngine, children, t
   engine: 'gaussian' | 'orca' | null; disabled?: boolean; title?: ReactNode; showTitle?: boolean;
   onEngine: (engine: 'gaussian' | 'orca') => void; children?: ReactNode;
 }) {
-  return <header className="topbar input-workflow-header workflow-header"><div className="breadcrumb">{showTitle&&<><span>工具中心</span><ChevronRight size={13} /><strong>{title}</strong></>}<div className="engine-switch" aria-label="计算引擎">{(['gaussian', 'orca'] as const).map(value => <button type="button" key={value} aria-pressed={engine === value} disabled={disabled} onClick={() => onEngine(value)}>{value === 'gaussian' ? 'Gaussian' : 'ORCA'}</button>)}</div></div><div className="topbar-actions">{children}</div></header>;
+  return <header className="topbar input-workflow-header workflow-header"><div className="breadcrumb">{showTitle&&<><span>工具中心</span><ChevronRight size={13} /><strong>{title}</strong></>}<div className="engine-switch" aria-label="计算引擎">{(['gaussian', 'orca'] as const).map(value => <button type="button" key={value} aria-pressed={engine === value} disabled={disabled} onClick={() => onEngine(value)}><span className={`opus-engine-mini-badge is-${value}`} aria-hidden="true">{value==='gaussian'?'G':'O'}</span>{value === 'gaussian' ? 'Gaussian' : 'ORCA'}</button>)}</div></div><div className="topbar-actions">{children}</div></header>;
 }
 
 export function WorkflowSteps({ step, onStep, label = '生成步骤', steps = WORKFLOW_STEPS, disabled = false }: { step: number; onStep: (step: number) => void; label?: string; steps?: readonly string[]; disabled?: boolean }) {

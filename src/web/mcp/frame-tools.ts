@@ -5,6 +5,7 @@ import { graphFingerprint } from '../../core/modeling/graph';
 import { captureAdvancedFrame, type AdvancedFrameRef, type AdvancedFrameSource } from '../../modeling/advanced/frame-source';
 import type { ElectronicStateSourceContext } from '../../modeling/application/electronic-state-draft';
 import { confirmCoordinateSelection } from '../../modeling/application/coordinate-selection';
+import type { FingertipFrameRef } from '../../modeling/fingertip/contracts';
 import type { ResultFrameSummary, TrajectoryRange, TrajectoryResult } from '../../results/contracts';
 import { convertEnergy, type EnergyUnit } from '../../results/energy';
 import type { PlaybackCollectionIdentity } from '../../results/playback-collection';
@@ -27,11 +28,19 @@ export interface FrameOwner {
   label: string;
   result?: TrajectoryResult;
   collection?: PlaybackCollectionIdentity;
+  collectionRef?: string;
   currentIndex?: number;
   outputJob?: AdvancedFrameRef['outputJob'];
   selectOutputJob?: boolean;
   retainedPesSeries?: boolean;
+  fingertip?: {
+    sourceRevision: number;
+    taskId: string;
+    sourceFrame(index: number): FingertipFrameRef | undefined;
+    snapshot?(reference: FingertipFrameRef, label?: string): unknown;
+  };
   advancedFrame?(index: number): AdvancedFrameSource | undefined;
+  readAdvancedFrame?(index: number, signal?: AbortSignal): Promise<AdvancedFrameSource | undefined>;
 }
 
 export interface FrameToolContext {
@@ -102,10 +111,11 @@ function identity(owner: FrameOwner, index?: number): FrameIdentity {
   const frame = index === undefined ? undefined : result?.frames[index];
   if (result && !frame) throw Error('当前集合没有所选帧。');
   return ['es-frame-v1', owner.targetId, collection?.collectionId ?? result?.id ?? null, index ?? null,
-    owner.document.id, owner.documentEpoch, owner.document.revision, owner.sourceEpoch,
+    owner.document.id, owner.documentEpoch, owner.fingertip?.sourceRevision ?? owner.document.revision, owner.sourceEpoch,
     result?.id ?? null, result?.source.id ?? null, result?.source.sha256 ?? null, result?.jobIndex ?? null,
     outputJob?.id ?? null, outputJob?.sourceId ?? null, outputJob?.sourceRevision ?? null, outputJob?.index ?? null, collection?.revision ?? null,
-    frame ? JSON.stringify([frame.index, frame.sourceFrameIndex, frame.stageId, frame.sourceLine, frame.geometrySource ?? null, frame.pesOrigin ?? null]) : null];
+    frame ? JSON.stringify([frame.index, frame.sourceFrameIndex, frame.stageId, frame.sourceLine, frame.geometrySource ?? null,
+      frame.pesOrigin ?? null, ...(owner.fingertip ? [owner.fingertip.sourceFrame(index!)] : [])]) : null];
 }
 
 const nonempty = (value: unknown, name: string) => {
@@ -131,7 +141,8 @@ function rangeOf(value: unknown): TrajectoryRange {
 
 function descriptor(owner: FrameOwner, index?: number, references?: FrameReferences) {
   const result = owner.result, frame = index === undefined ? undefined : result?.frames[index];
-  const advanced = index === undefined ? undefined : owner.advancedFrame?.(index)?.ref;
+  const sourceFrame = index === undefined ? undefined : owner.fingertip?.sourceFrame(index);
+  const advanced = sourceFrame || index === undefined ? undefined : owner.advancedFrame?.(index)?.ref;
   const pes = frame?.pesOrigin;
   const frameIdentity = identity(owner, index);
   return {
@@ -140,8 +151,10 @@ function descriptor(owner: FrameOwner, index?: number, references?: FrameReferen
     collectionId: owner.collection?.collectionId ?? result?.id ?? null, collectionRevision: owner.collection?.revision ?? null,
     index: index ?? null, frameNumber: index === undefined ? null : index + 1,
     sourceFrameIndex: frame?.sourceFrameIndex ?? index ?? null,
-    frameId: pes?.frameId ?? advanced?.frameId ?? (result && index !== undefined ? `${result.id}:${frame?.sourceFrameIndex??index}` : null),
-    taskId: pes?.taskId ?? advanced?.taskId ?? null, runId: pes?.runId ?? advanced?.runId ?? null,
+    frameId: sourceFrame?.frameId ?? pes?.frameId ?? advanced?.frameId ?? (result && index !== undefined ? `${result.id}:${frame?.sourceFrameIndex??index}` : null),
+    taskId: owner.fingertip?.taskId ?? pes?.taskId ?? advanced?.taskId ?? null,
+    runId: sourceFrame?.runId ?? pes?.runId ?? advanced?.runId ?? null,
+    ...(sourceFrame && { sourceFrame, segmentId: sourceFrame.segmentId ?? null }),
     groupId: pes?.groupId ?? null, nodeId: pes?.nodeId ?? null, recordId: pes?.recordId ?? null, seriesId: pes?.seriesId ?? null,
     pesOrigin: pes ?? null,
     stageId: frame?.stageId ?? owner.collection?.stageId ?? null, sourceStep: frame?.sourceStep ?? null,
@@ -158,7 +171,8 @@ function indicesForFrameIds(owner: FrameOwner, frameIds: readonly string[], seri
   const byId = new Map<string, number | null>();
   result.frames.forEach((frame, index) => {
     if (seriesId && frame.pesOrigin?.seriesId !== seriesId) return;
-    const id = frame.pesOrigin?.frameId ?? owner.advancedFrame?.(index)?.ref.frameId ?? `${result.id}:${frame.sourceFrameIndex ?? index}`;
+    const id = owner.fingertip?.sourceFrame(index)?.frameId ?? frame.pesOrigin?.frameId ??
+      owner.advancedFrame?.(index)?.ref.frameId ?? `${result.id}:${frame.sourceFrameIndex ?? index}`;
     byId.set(id, byId.has(id) ? null : index);
   });
   return frameIds.map(id => {
@@ -431,7 +445,8 @@ async function readScientificFrame(context: FrameToolContext, ref: string, signa
   signal?.throwIfAborted();
   await prepareFrameReference(context, ref, signal);
   const { owner, index, guard } = rawFrame(context, ref);
-  const owned = index === undefined ? undefined : owner.advancedFrame?.(index);
+  const owned = index === undefined ? undefined : owner.readAdvancedFrame
+    ? await owner.readAdvancedFrame(index, signal) : owner.advancedFrame?.(index);
   const source = owned ?? await captureWorkspaceElectronicSourceContext(captureParameters(owner, index, guard, signal));
   guard();
   signal?.throwIfAborted();
@@ -483,9 +498,20 @@ export interface FrameAccess {
   readAdvancedFrame(frameRef?: string, signal?: AbortSignal, electronic?: { charge: number; multiplicity: number }): Promise<AdvancedFrameSource>;
   readScientificFrame(frameRef: string, signal?: AbortSignal): Promise<ElectronicStateSourceContext>;
   captureFrame(frameRef: string, signal?: AbortSignal): ReturnType<typeof readScientificFrame>;
+  assertCapturedAdvancedFrameCurrent(source: AdvancedFrameSource): boolean;
   readFrame(frameRef: string, signal?: AbortSignal): ReturnType<typeof readFrame>;
 }
 export function createFrameAccess(getContext: () => FrameToolContext): FrameAccess {
+  const retainedFrameGuards = new WeakMap<AdvancedFrameSource, () => void>();
+  function retainFrameGuard(source: AdvancedFrameSource, owner: FrameOwner, index: number | null | undefined, guard: () => void) {
+    // The trajectory snapshot may have the run's source revision, independently
+    // of the current model's revision. Recheck exactly the reference we read.
+    if (index == null || !owner.result || source.ref.documentId !== owner.document.id
+      || source.ref.documentEpoch !== owner.documentEpoch) return source;
+    const captured = Object.freeze({ ...source });
+    retainedFrameGuards.set(captured, guard);
+    return captured;
+  }
   const references = createFrameReferences(() => getContext().referenceEpoch?.());
   const context = (): FrameToolContext => ({ ...getContext(), frameReferences: references, owner: (...args) => getContext().owner(...args) });
   const access: FrameAccess = {
@@ -502,6 +528,12 @@ export function createFrameAccess(getContext: () => FrameToolContext): FrameAcce
       ? owner.currentIndex === undefined ? null : descriptor(owner, owner.currentIndex, references)
       : owner.document.draft.structure.atoms.length ? descriptor(owner, undefined, references) : null,
     captureFrame: (frameRef, signal) => readScientificFrame(context(), frameRef, signal),
+    assertCapturedAdvancedFrameCurrent(source) {
+      const guard = retainedFrameGuards.get(source);
+      if (!guard) return false;
+      guard();
+      return true;
+    },
     async readScientificFrame(frameRef, signal) {
       return (await readScientificFrame(context(), frameRef, signal)).source;
     },
@@ -514,15 +546,20 @@ export function createFrameAccess(getContext: () => FrameToolContext): FrameAcce
         const frame = await readScientificFrame(ctx, ref, signal);
         frame.guard();
         signal?.throwIfAborted();
-        return confirmFrameElectronicState(frame.source, electronic);
+        return retainFrameGuard(confirmFrameElectronicState(frame.source, electronic), frame.owner, frame.descriptor.index, frame.guard);
       }
       if (frameRef === undefined) return ctx.captureCurrent();
       await prepareFrameReference(ctx, frameRef, signal);
       const { owner, index, guard } = rawFrame(ctx, frameRef);
-      const owned = index === undefined ? undefined : owner.advancedFrame?.(index);
-      if (owned) return owned;
+      const owned = index === undefined ? undefined : owner.readAdvancedFrame
+        ? await owner.readAdvancedFrame(index, signal) : owner.advancedFrame?.(index);
+      if (owned) {
+        guard();
+        signal?.throwIfAborted();
+        return retainFrameGuard(owned, owner, index, guard);
+      }
       const source = await captureWorkspaceAdvancedSource(captureParameters(owner, index, guard, signal));
-      return sourced(source, owner, index);
+      return retainFrameGuard(sourced(source, owner, index), owner, index, guard);
     },
   };
   return access;
@@ -592,9 +629,19 @@ async function selectedTrajectory(ctx: FrameToolContext, args: Record<string, un
   const indices = selected?.map(item => item.index!) ?? selection(owner, args).frames.map(frame => frame.index!);
   if (!indices.length || new Set(indices).size !== indices.length) throw Error('请选择至少一个不同的有效来源帧。');
   const collectionId = owner.collection?.collectionId ?? result.id;
+  const chosen = owner.fingertip && indices.map(index => identity(owner, index).at(-1));
+  let checkedResult = result;
   const assertCurrent = () => {
     signal?.throwIfAborted();
-    if (version(ctx.owner(owner.targetId, collectionId)) !== baseline) throw Error('读取期间轨迹来源或集合版本已变化。');
+    const current = ctx.owner(owner.targetId, collectionId);
+    if (version(current) !== baseline) throw Error('读取期间轨迹来源或集合版本已变化。');
+    if (chosen && current.result !== checkedResult) {
+      if (indices.some((index, position) => !current.result?.frames[index] || identity(current, index).at(-1) !== chosen[position]))
+        throw toolError('frame_ref_conflict', '读取期间指定的指尖轨迹帧已变化。', {
+          targetId: owner.targetId, collectionId, committed: false, recovery: frameSelection(owner.targetId, collectionId),
+        });
+      checkedResult = current.result!;
+    }
   };
   return { owner, result, indices, collectionId, assertCurrent };
 }
@@ -674,11 +721,12 @@ function geometryOrigin(result: TrajectoryResult, source: number) {
 /** Borrow the exact scientific reader during export. Raw coordinates are read one frame at a time. */
 function exportSelection(picked: Awaited<ReturnType<typeof selectedTrajectory>>, format: ScientificTrajectoryFormat) {
   const { owner, result, indices, assertCurrent } = picked;
-  const origins: TrajectoryExportOrigin[] = indices.map(index => ({
+  const origins = indices.map(index => ({
     resultFrameIndex: index, sourceFrameIndex: result.frames[index].sourceFrameIndex ?? index,
     stageId: result.frames[index].stageId ?? owner.collection?.stageId, geometrySource: geometryOrigin(result, index),
     outputJob: owner.outputJob, pesOrigin: result.frames[index].pesOrigin,
-  }));
+    ...(owner.fingertip && { sourceFrame: owner.fingertip.sourceFrame(index) }),
+  } satisfies TrajectoryExportOrigin & { sourceFrame?: FingertipFrameRef }));
   const projection: TrajectoryResult = {
     ...result,
     frames: indices.map((source, index) => ({
@@ -807,13 +855,14 @@ export function frameTools(access: FrameAccess): McTool[] {
           const owner = argsOwner(ctx,args,target);
           const selected = selection(owner, args, ctx.frameReferences);
           const frames = args.detail === 'summary' ? selected.frames.map(
-            ({ frameRef, frameId, index, frameNumber, sourceFrameIndex, stageId, label, energy, energyQuantity, time }) =>
-              ({ frameRef, frameId, index, frameNumber, sourceFrameIndex, stageId, label, energy, energyQuantity, time }),
+            ({ frameRef, frameId, index, frameNumber, sourceFrameIndex, stageId, label, energy, energyQuantity, time, sourceFrame }) =>
+              ({ frameRef, frameId, index, frameNumber, sourceFrameIndex, stageId, label, energy, energyQuantity, time, ...(sourceFrame && { sourceFrame }) }),
           ) : selected.frames;
           const first = frames.length === 1 ? frames[0] : undefined;
           const collectionId = owner.collection?.collectionId ?? owner.result?.id ?? null;
           return { targetId: owner.targetId, collectionId,
-          ...(collectionId && isStageCollectionId(collectionId) ? { collectionRef: collectionId } : {}),
+          ...(owner.collectionRef ? { collectionRef: owner.collectionRef }
+            : collectionId && isStageCollectionId(collectionId) ? { collectionRef: collectionId } : {}),
           current: access.current(owner), ...selected, frames,
           ...(first ? { next: { tool: 'frame_read', arguments: { frameRef: first.frameRef } } } : {}) };
         };
@@ -832,7 +881,10 @@ export function frameTools(access: FrameAccess): McTool[] {
         const frame = await readScientificFrame(ctx, ref, call?.signal);
         frame.guard();
         call?.signal.throwIfAborted();
-        return { source: frame.descriptor, extracted: await access.context().extract(frame.source, label) };
+        const sourceFrame = frame.descriptor.sourceFrame;
+        const snapshot = frame.owner.fingertip?.snapshot;
+        return { source: frame.descriptor, extracted: await (sourceFrame && snapshot
+          ? snapshot(sourceFrame, label) : access.context().extract(frame.source, label)) };
       },
     },
     {

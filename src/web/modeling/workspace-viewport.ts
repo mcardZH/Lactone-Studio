@@ -11,7 +11,7 @@ import {normalizeWorkspaceJSON,normalizeWorkspaceViewportJSON} from '../../model
 import type {ViewportDisplayDescriptor} from './viewport-display-channel';
 import type {CellEditorViewportDraft} from './CellEditorPanel';
 import type {SamplingSphereViewportDraft} from '../../modeling/advanced/sampling-sphere';
-import type {TrajectoryPlaybackCommand,TrajectoryPlaybackState} from '../results/trajectory-playback-bridge';
+import type {PublicTrajectoryPlaybackCommand,TrajectoryPlaybackCommand,TrajectoryPlaybackState} from '../results/trajectory-playback-bridge';
 import type {PlaybackCollectionIdentity} from '../../results/playback-collection';
 import type {CipViewportUsage} from './use-cip-usage';
 import {sameViewportRenderIdentity,type ViewportRenderIdentity} from './render/render-completion';
@@ -28,6 +28,7 @@ export type WorkspaceViewportState = Partial<Pick<ModelViewportProps,Exclude<Dat
   workspaceDocumentPickMode?:'source'|'link';workspaceDocumentPickSelected?:boolean;
   interactionOwnerActive?:boolean;interactionActivationEpoch?:number;
   displayProjection?:ViewportDisplayDescriptor;
+  requiresScientificStructureExport?:true;
   cellEditor?:Pick<CellEditorViewportDraft,'documentId'|'expectedRevision'|'cell'|'lengths'|'activeAxis'>;
   samplingSphereEditor?:SamplingSphereViewportDraft;
   trajectoryPlayback?:TrajectoryPlaybackState;
@@ -121,14 +122,32 @@ export interface ModelBondPerceptionRequest {
   solvent?:string;
   maxSccIterations?:number;
 }
+export type FingertipViewportPlaybackState = TrajectoryPlaybackState & {ready:boolean};
+type FingertipSubmission = {
+  key:string;run:import('../../modeling/fingertip/contracts').FingertipRun;
+  frame:import('../../modeling/fingertip/contracts').FingertipFrame;
+};
 export interface WorkspaceModelCommandPort {
   frameKey():string|undefined;
+  fingertipSubmission?():FingertipSubmission|undefined;
+  captureFingertipFrame?():FingertipSubmission & {document:ModelDocument};
+  readLastPresentedFingertipFrame?():Omit<FingertipSubmission,'key'> & {
+    identity: import('./render/render-completion').ViewportRenderIdentity;
+    structure: import('../../core/types').Structure;
+  } | undefined;
+  /** Observation only. A preview graph is not a scientific export source. */
+  readDisplayedFingertipFrame?():Omit<FingertipSubmission,'key'> & {
+    identity: import('./render/render-completion').ViewportRenderIdentity;
+    structure: import('../../core/types').Structure;
+    bondGraph?: 'preview' | 'exact' | 'unavailable';
+  } | undefined;
+  fingertipPlayback?(command?:PublicTrajectoryPlaybackCommand,expectedRunId?:string):FingertipViewportPlaybackState|undefined;
   selection():ModelSelection;
   subscribeObservedSelection(listener:(change:{revision:number;frameKey:string|undefined})=>void):()=>void;
   edit(expectedRevision:number,commands:ModelCommand[],background?:boolean):ModelDocument;
   select(expectedRevision:number,selection:ModelSelection):ModelSelection;
   history(expectedRevision:number,direction:'undo'|'redo'):boolean;
-  source(expectedRevision:number):ModelDocument;
+  source(expectedRevision:number,expectedFrameKey?:string):ModelDocument;
   camera(expectedRevision:number,command:ModelCameraCommand):CameraZoomReceipt|void;
   cameraGesture?(expectedRevision:number,command:ModelCameraGesture):ModelCameraGestureReceipt;
   inspectCrystal(expectedRevision:number,request:PeriodicInspectRequest):Promise<unknown>;

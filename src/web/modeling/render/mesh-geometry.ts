@@ -4,6 +4,7 @@ import { point } from './geometry';
 import type { SurfaceMesh } from './surface-mesh';
 import type { PackedChunk } from './surface-mesh-transfer';
 import type { RenderWork } from './render-work';
+import type { GridSurfaceCoverage } from './grid-surface-statistics';
 
 export interface MeshVertexColor { r: number; g: number; b: number }
 export interface MeshGeometryChunk {
@@ -51,7 +52,7 @@ export function meshGeometryChunks(mesh: Pick<SurfaceMesh, 'vertices' | 'faces'>
  * All inter-stage data are typed. Reboxing for the locked public GLShape API
  * is deferred to the individual chunk that is being attached. */
 export function* packedMeshGeometry(mesh:SurfaceMesh,pose:RigidTransform,factor:number,sign:number,positions:boolean,
-  normalAt?:(point:Vector3)=>Vector3|null):RenderWork<PackedChunk[]> {
+  normalAt?:(point:Vector3)=>Vector3|null,covered?:GridSurfaceCoverage):RenderWork<PackedChunk[]> {
   if(!mesh.faces.length)return [];
   const world=new Float64Array(mesh.vertices.length*3), normals=new Float64Array(world.length);
   for(let i=0;i<mesh.vertices.length;i++){
@@ -80,6 +81,7 @@ export function* packedMeshGeometry(mesh:SurfaceMesh,pose:RigidTransform,factor:
 
   const capacity=Math.min(63003,mesh.vertices.length),vertexBuffer=new Float64Array(capacity*3),normalBuffer=new Float64Array(capacity*3);
   const samples=mesh.values?new Float64Array(capacity):undefined;
+  const sampleCoverage=samples&&covered?new Uint8Array(capacity):undefined;
   const sourcePositions=mesh.values&&positions?new Float64Array(capacity*3):undefined;
   let faceBuffer=new Uint16Array(Math.min(mesh.faces.length,capacity*6)), faces=0;
   const chunks:PackedChunk[]=[],mapping=new Map<number,number>();
@@ -87,7 +89,8 @@ export function* packedMeshGeometry(mesh:SurfaceMesh,pose:RigidTransform,factor:
     const length=mapping.size;
     if(!length)return;
     chunks.push({sign,vertices:vertexBuffer.slice(0,length*3),normals:normalBuffer.slice(0,length*3),faces:faceBuffer.slice(0,faces),
-      ...(samples?{samples:samples.slice(0,length)}:{}),...(sourcePositions?{sourcePositions:sourcePositions.slice(0,length*3)}:{})});
+      ...(samples?{samples:samples.slice(0,length)}:{}),...(sampleCoverage?{sampleCoverage:sampleCoverage.slice(0,length)}:{}),
+      ...(sourcePositions?{sourcePositions:sourcePositions.slice(0,length*3)}:{})});
     faces=0;mapping.clear();
   }
   for(let i=0;i<mesh.faces.length;i+=3){
@@ -102,6 +105,7 @@ export function* packedMeshGeometry(mesh:SurfaceMesh,pose:RigidTransform,factor:
         vertexBuffer[to]=world[from];vertexBuffer[to+1]=world[from+1];vertexBuffer[to+2]=world[from+2];
         normalBuffer[to]=normals[from];normalBuffer[to+1]=normals[from+1];normalBuffer[to+2]=normals[from+2];
         if(samples)samples[local]=mesh.values![index];
+        if(sampleCoverage)sampleCoverage[local]=Number(covered!(mesh.values![index],mesh.vertices[index]));
         if(sourcePositions){
           const v=mesh.vertices[index];sourcePositions[to]=v[0]*factor;sourcePositions[to+1]=v[1]*factor;sourcePositions[to+2]=v[2]*factor;
         }

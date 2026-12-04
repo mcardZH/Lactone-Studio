@@ -1,9 +1,18 @@
-/* Direct fields have no spinner. Stepped fields share the two-button appearance. */
+/* Direct fields have no spinner. Stepped fields share a unified inner SVG chevron rail. */
 input.numeric-input-direct[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 input.numeric-input-direct[type="number"]::-webkit-inner-spin-button,
 input.numeric-input-direct[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-.numeric-adaptive{position:relative;display:inline-flex;min-width:0;max-width:100%;vertical-align:middle}
-.numeric-adaptive>input{padding-inline-end:calc(22px * var(--ui-font-scale,1))!important;min-width:0}
-.numeric-adaptive-arrows{position:absolute;inset-inline-end:2px;top:2px;bottom:2px;width:calc(18px * var(--ui-font-scale,1));display:flex;flex-direction:column}
-.numeric-adaptive .numeric-adaptive-arrows>button{display:flex;align-items:center;justify-content:center;flex:1;min-width:0;width:calc(18px * var(--ui-font-scale,1));min-height:0!important;height:50%;padding:0!important;border:0!important;border-radius:2px;background:transparent;color:inherit;font:calc(10px * var(--ui-font-scale,1))/1 system-ui;cursor:pointer}
-.numeric-adaptive .numeric-adaptive-arrows>button:hover:not(:disabled){background:var(--ui-control-hover-bg,#edf7f1)}
+.numeric-adaptive { position: relative; display: inline-flex; align-items: stretch; min-width: 0; max-width: 100%; vertical-align: middle; box-sizing: border-box; }
+.numeric-adaptive > input.numeric-input-direct { width: 100% !important; min-width: 0 !important; flex: 1 1 auto !important; box-sizing: border-box; padding-inline-end: calc(22px * var(--ui-font-scale,1)) !important; }
+.numeric-adaptive-arrows { position: absolute; inset-inline-end: 1px; top: 1px; bottom: 1px; width: calc(19px * var(--ui-font-scale,1)); display: flex; flex-direction: column; overflow: hidden; border-radius: 0 calc(var(--ui-control-radius, 6px) - 1px) calc(var(--ui-control-radius, 6px) - 1px) 0; opacity: 0.62; transition: opacity 120ms ease; }
+.numeric-adaptive:is(:hover, :focus-within) .numeric-adaptive-arrows { opacity: 1; }
+.numeric-adaptive:has(input:disabled) .numeric-adaptive-arrows,
+.numeric-adaptive:has(input[readonly]) .numeric-adaptive-arrows { opacity: 0.32; }
+.numeric-adaptive .numeric-adaptive-arrows > button { display: flex !important; align-items: center !important; justify-content: center !important; flex: 1 1 50% !important; min-width: 0 !important; width: 100% !important; min-height: 0 !important; height: 50% !important; padding: 0 !important; margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; color: var(--ui-control-muted, currentColor) !important; line-height: 1 !important; cursor: pointer; transform: none !important; transition: background-color 110ms ease, color 110ms ease; }
+.numeric-adaptive .numeric-adaptive-arrows > button:hover:not(:disabled) { background: var(--ui-control-hover-bg,#edf7f1) !important; color: var(--ui-action-primary-bg, currentColor) !important; }
+.numeric-adaptive .numeric-adaptive-arrows > button:active:not(:disabled) { transform: none !important; background: var(--ui-control-selected-bg,#e1f5ea) !important; }
+.numeric-adaptive .numeric-adaptive-arrows > button:disabled { background: transparent !important; opacity: 0.35 !important; cursor: default; }
+.numeric-stepper-chevron { width: 8px; height: 8px; display: block; flex: none; }
+.numeric-stepper-chevron:is(.is-up, .is-down) { background-color: currentColor; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-position: center; mask-position: center; -webkit-mask-size: contain; mask-size: contain; }
+.numeric-stepper-chevron.is-up { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M1.5 5.3L4 2.6L6.5 5.3' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M1.5 5.3L4 2.6L6.5 5.3' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.numeric-stepper-chevron.is-down { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M1.5 2.7L4 5.4L6.5 2.7' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M1.5 2.7L4 5.4L6.5 2.7' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }

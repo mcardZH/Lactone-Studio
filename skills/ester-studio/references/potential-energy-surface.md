@@ -1,5 +1,9 @@
 # 势能面探索
 
+用户选用 NET 时，按[神经网络势](neural-potentials.md)核对实际权重、头、电子态与体系边界。端点、路径、TS、频率和 IRC 使用同一次提交所对应的计算级别，并从运行回执核对实际身份。跨级别接续应标明初猜来源和本步方法。
+
+固定晶胞 PET 支持 SCAN、CI-NEB、FSM、DE-GSM、RS-P-RFO、Improved Dimer、数值 Hessian/Freq 和 IRC。接续 TS 与 IRC 时，对齐实际权重、晶胞、色散配方及频率所属帧。分子溶液路径还要对齐实际溶剂模板及描述符。
+
 ## 有两端时从路径开始
 
 分别优化反应物和产物，核对组成、电子态、级别和逐原子对应。已核实原子次序可用 useAtomOrder:true，需要显式映射时用 atomMapping。ES 内置新建 CI-NEB 默认 24 珠（含两端）、FSM 初猜、L-BFGS（`nebOptimizer:"lbfgs"`）与 Loose。已有草稿按实际参数。可用 `es_pes_parameters({algorithm:"ci-neb"})` 查当前值。需要逐个调整，先用 `es_pes_configure` 建路径卡，再用 `es_pes_run`。有多对已匹配端点时可用 `es_ci_neb_batch`。
@@ -8,7 +12,7 @@
 
 ## 仅有一端时沿几何坐标做松弛扫描
 
-可选一或二轴。一个轴可由键长、键角、二面角或组合表达式定义。新建 SCAN 逐点松弛默认 L-BFGS／XYZ（`lbfgs-scan`），也可用 FIRE2／XYZ（`fire2-scan`）。适用分子体系也可用 Sella 并选 XYZ 或 RIC。轴上的内坐标定义扫描量，逐点优化使用的坐标系由算法参数设置。需要界面 Normal 档时，扫描卡传 `parameters:{convergencePreset:"medium"}`。
+可选一或二轴。一个轴可由键长、键角、二面角或组合表达式定义。非周期新建 SCAN 逐点松弛默认 TRIC（`tric-scan`），周期默认 L-BFGS／XYZ（`lbfgs-scan`），也可用 FIRE2／XYZ（`fire2-scan`）。适用分子体系也可用 Sella 并选 XYZ 或 RIC。轴上的内坐标定义扫描量，逐点优化使用的坐标系由算法参数设置。需要界面 Normal 档时，扫描卡传 `parameters:{convergencePreset:"medium"}`。
 
 键角按「端点、顶点、端点」传稳定原子 ID。二面角的第二、第三原子构成中间键。提交扫描前，可从 `es_pes_configure` 回执的 `axisCoordinates` 核对实际原子顺序和键角顶点。
 
@@ -37,11 +41,17 @@
 
 内置 IRC 通过 `es_pes_parameters({algorithm:"sella-irc"})` 查步数和单位。新建任务每向默认 50 步，`stepMassAngstrom` 用 Å·√amu。ORCA 双向 IRC 的外部输入有自己的每侧上限，见 [输入文件](input-files.md)。
 
+看 Hessian 时，`space.activeDofs` 表示实际参与差分的原坐标分量。冻结原子对应的分量可以不做位移，全体系仍参与力的计算。单个振动模态仍按原子顺序给完整 3N 个位移分量。用 `derivativeEvaluations` 查该 Hessian 实际用了多少次位移。若回执分别给出中心预热次数、执行路线和初猜策略，按原字段说明。并行池的 `actual.hessianParallelism` 及 `actual` 中的预热与位移计数属于整次运行。
+
+从旧版 AnySolv 结果新发起 IRC 时，程序核对当前配方和历史 Hessian 的实际来源。包含 26 至 2000 个原子的旧结果，CPU 和 CUDA 上的旧距离算法都可能影响邻接。若缺少与当前配方相容的直接距离证据，本次 IRC 会在起始几何重新求曲率。用 `es_run_read.hessian` 的 `derivativeMethod`、`derivativeEvaluations` 与 `source` 核对实际来源。重算后如需确认反应方向，沿本次 Hessian 所属帧重新核对虚频。既有 IRC、Hessian 和频率仍可按原运行读取。
+
+比较同一路径的各珠时，用 `es_run_frame_read` 锁定原路径记录和各自的 `frameId`，读取同帧总能量、外加 D3 和溶剂分项。旧记录或只有几何的珠可缺少分项。Δ-ALPB 的湿相、干相和底座能量要用同一珠的回执。分析频率时，用 `hessian.space` 确认矩阵轴范围，用 `hessian.derivativeMethod` 和 `derivativeEvaluations` 核对实际求法。若实际为 `net-autograd-active`，可用 `hessian.vjp.widthCounts` 核对已执行的自动微分块。模态仍用 `es_pes_mode_read` 按 Hessian 实际所属帧读取全体系位移。
+
 运行后用同一 `runId` 读取 `irc.branches`。按方向分别报告实际终态和末帧，将每个 `endpoint.frameSelection` 原样交 `frames_select`。达到步数上限时也可保留实际末帧作优化初猜，按该方向的终态报告结果。
 
 ### 端点后优化
 
-按用户需要的参考态选择路线，两条路线使用对应端点的原始几何和原子身份。用 `frameRef` 定位同一帧，并保留原末帧作来源记录。额外构象比较时，再按目标另取结构。
+按用户需要的参考态选择路线，两条路线使用对应端点的原始几何和原子身份。非周期普通端点优化默认 TRIC，周期默认 L-BFGS／XYZ。非周期任务可用 `es_opt_start` 的 `optimizer:"tric"` 选择平移、转动内坐标。用 `frameRef` 定位同一帧，并保留原末帧作来源记录。额外构象比较时，再按目标另取结构。
 
 - **反应物或产物复合物**。把整个末帧作为 `es_opt_start({target:{frameRef}})` 的初始结构，沿用各物种在该帧上的相对位置和取向，再整体弛豫。
 - **反应物或产物无穷远**。从同一末帧用 `frame_extract` 取得模型，再用 `model_fragment` 的 `extract` 按原子 ID 提取各物种。提取时沿用原笛卡尔坐标与构象。各物种随后按各自电荷和多重度独立优化一次。需要无穷远参考能量时，按同一计算级别汇总各物种的能量。

@@ -472,15 +472,15 @@ export function modelTools(ctx:ModelToolContext):McTool[] {
       modelRef,committed:false,recovery:{tool:'model_read',arguments:modelRef?{modelRef}:{}},
     });
   }
-  function assertFrame(args:Args,row:ReturnType<typeof target>){
+  function assertFrame(args:Args,row:ReturnType<typeof target>,readCurrent=false){
     const expected=optionalText(args.frameKey,'frameKey'),actual=row.port?.frameKey();
-    if((expected!==undefined||resultBound(row.entry))&&(!expected||expected!==actual)){
+    if((readCurrent&&!actual)||(expected!==undefined&&expected!==actual)||(resultBound(row.entry)&&(!actual||!readCurrent&&!expected))){
       const scientificFrame=ctx.currentFrame?.(row.entry.id);
       const modelRef=row.entry.id;
       throw toolError('frame-conflict',!actual?'当前模型没有已准备的原生编辑帧。':!expected?'请传入当前科学帧身份 frameKey。':'科学帧身份已变化，请重新读取当前原生编辑帧。',{
         ...stamp(row.entry),frameKey:actual,scientificFrame,committed:false,
         reason:!actual?'edit-frame-unavailable':!expected?'frame-key-required':'frame-key-changed',
-        recovery:actual?{tool:'model_read',arguments:{modelRef}}:scientificFrame?{tool:'frame_extract',arguments:{frameRef:scientificFrame.frameRef}}:
+        recovery:actual?{tool:'model_read',arguments:{modelRef,source:'frame'}}:scientificFrame?{tool:'frame_extract',arguments:{frameRef:scientificFrame.frameRef}}:
           {tool:'frames_select',arguments:{targetId:modelRef}},
       });
     }
@@ -499,8 +499,11 @@ export function modelTools(ctx:ModelToolContext):McTool[] {
       });
     }
   }
-  function selectionVersion(row:ReturnType<typeof target>,selection:ModelSelection){
-    return JSON.stringify([row.entry.epoch,row.port?.frameKey()??null,selection]);
+  function readModelFrame(row:ReturnType<typeof target>,frameKey:string|undefined){
+    return editSource(row,()=>requirePort(row).source(row.document.revision,frameKey));
+  }
+  function selectionVersion(row:ReturnType<typeof target>,selection:ModelSelection,frameKey:string|null|undefined=row.port?.frameKey()){
+    return JSON.stringify([row.entry.epoch,frameKey??null,selection]);
   }
   function assertSelection(args:Args,row:ReturnType<typeof target>,required=false){
     const selection=row.port?.selection()??row.document.selection,version=selectionVersion(row,selection);
@@ -522,7 +525,7 @@ export function modelTools(ctx:ModelToolContext):McTool[] {
       return {...stamp(row.entry),status:after.revision===row.document.revision?'unchanged':'committed',frameKey,selection:after.selection,...placementReceipt(row.document,after,commands)};
     }
     ctx.assertTarget(row.entry.id,'view');
-    const source=editSource(row,()=>port.source(row.document.revision));
+    const source=readModelFrame(row,frameKey);
     const fragment=modelFragmentSnapshot(source);
     const pending=ctx.registry.prepareFragmentDocument({...fragment,structure:{...fragment.structure,id:newModelId()}},`${row.entry.label}-model`);
     try{
@@ -585,7 +588,7 @@ export function modelTools(ctx:ModelToolContext):McTool[] {
   function captureFragment(args:Args,row:ReturnType<typeof target>){
     const explicit=args.atomIds===undefined?undefined:ids(args.atomIds,'atomIds');
     const frameKey=assertFrame(args,row),scope=args.scope===undefined?(explicit?'selection':'all'):choice(args.scope,'scope','all','selection');
-    const source=resultBound(row.entry)?requirePort(row).source(row.document.revision):row.document;
+    const source=resultBound(row.entry)?readModelFrame(row,frameKey):row.document;
     const selected=scope==='selection'&&!explicit?assertSelection(args,row,true):{...emptySelection,atomIds:explicit??[]};
     if(scope==='all'&&explicit)throw toolError('invalid_arguments','scope=all 与明确的 atomIds 冲突。',{path:'arguments.scope',expected:{values:['selection']}});
     if(source===row.document&&scope==='all')return {frameKey,fragment:row.entry.store.copy('all')};
@@ -608,14 +611,20 @@ export function modelTools(ctx:ModelToolContext):McTool[] {
       try{return {...stamp(entry),status:'committed',view:await ctx.presentModel?.(entry.id,presentation)};}
       catch(error){return {...stamp(entry),status:'committed',presentationWarning:error instanceof Error?error.message:String(error)};}
     }),
-    def('model_read','Read the working model or prepared scientific frame, including stable atom IDs, bonds, electronic state, freezes and history.',{...targetSchema,source:enumeration('working','frame')},[],args=>{
-      const row=target(args), model=args.source==='frame'?requirePort(row).source(row.document.revision):row.document;
-      const selected=row.port?.selection()??model.selection;
-      return {...stamp(row.entry),frameKey:row.port?.frameKey(),scientificFrame:resultBound(row.entry)?ctx.currentFrame?.(row.entry.id):undefined,label:row.entry.label,geometryUnits:'angstrom',structure:model.draft.structure,selection:selected,selectionVersion:selectionVersion(row,selected),auxiliaryRelations:model.auxiliaryRelations,attachmentPorts:model.attachmentPorts??[],coordinates:displayedCoordinateObjects(model),sharedConstraints:model.sharedConstraints,effectiveFrozenAtomIds:getFrozenAtomIds(model),electronicStateConfirmed:model.electronicStateConfirmed===true,canUndo:ctx.registry.canUndo(row.entry.id),canRedo:ctx.registry.canRedo(row.entry.id)};
+    def('model_read','Read stable atom IDs, geometry, electronic state, freezes and history from the current submitted scientific frame when available, or the working model. Use source=working to read the stored model explicitly. Use source=frame to require the prepared frame and optionally pass its expected frameKey.',{...targetSchema,...frameSchema,source:enumeration('working','frame')},[],args=>{
+      const row=target(args),observes=resultBound(row.entry);
+      if(args.source==='working'&&args.frameKey!==undefined)throw toolError('invalid_arguments','工作模型读取不接受科学帧身份。',{path:'arguments.frameKey'});
+      const currentResult=args.source===undefined&&observes&&row.entry.id===currentModel()&&Boolean(row.port?.frameKey());
+      const fromFrame=args.source==='frame'||args.frameKey!==undefined||currentResult;
+      const frameKey=fromFrame?assertFrame(args,row,true):undefined;
+      const model=fromFrame?readModelFrame(row,frameKey):row.document;
+      const selected=fromFrame||observes?model.selection:row.port?.selection()??model.selection;
+      const selectionFrameKey=fromFrame?frameKey??null:observes?null:row.port?.frameKey()??null;
+      return {...stamp(row.entry),source:frameKey?'frame':'working',frameKey,scientificFrame:fromFrame&&observes?ctx.currentFrame?.(row.entry.id):undefined,label:row.entry.label,geometryUnits:'angstrom',structure:model.draft.structure,selection:selected,selectionVersion:selectionVersion(row,selected,selectionFrameKey),auxiliaryRelations:model.auxiliaryRelations,attachmentPorts:model.attachmentPorts??[],coordinates:displayedCoordinateObjects(model),sharedConstraints:model.sharedConstraints,effectiveFrozenAtomIds:getFrozenAtomIds(model),electronicStateConfirmed:model.electronicStateConfirmed===true,canUndo:ctx.registry.canUndo(row.entry.id),canRedo:ctx.registry.canRedo(row.entry.id)};
     }),
     def('model_stereochemistry','Read native A13 carbon CIP assignments on an exact working model or prepared scientific frame. The geometry and bond graph remain unchanged.',{...targetSchema,...frameSchema,source:enumeration('working','frame')},[],async(args,call)=>{
       const before=target(args),identity=stamp(before.entry),view=args.source==='frame';
-      const key=view?assertFrame(args,before):undefined,geometry=(view?requirePort(before).source(identity.revision):before.document).draft.structure;
+      const key=view?assertFrame(args,before):undefined,geometry=(view?readModelFrame(before,key):before.document).draft.structure;
       if(!carbonCipSource(geometry))return {...identity,frameKey:key,status:'unavailable',assignments:[]};
       await prepareCarbonCipLabels(geometry,call?.signal);
       call?.signal.throwIfAborted();const current=target({...args,modelRef:identity.modelRef});
@@ -638,8 +647,8 @@ export function modelTools(ctx:ModelToolContext):McTool[] {
         const row=target(args),selected=row.port?.selection()??row.document.selection;
         return {...stamp(row.entry),frameKey:row.port?.frameKey(),selection:selected,selectionVersion:selectionVersion(row,selected)};
       }
-      const row=target(args,'view'),port=requirePort(row);assertFrame(args,row);
-      const structure=resultBound(row.entry)?port.source(row.document.revision).draft.structure:row.document.draft.structure,previous=assertSelection(args,row);
+      const row=target(args,'view'),port=requirePort(row),frameKey=assertFrame(args,row);
+      const structure=resultBound(row.entry)?readModelFrame(row,frameKey).draft.structure:row.document.draft.structure,previous=assertSelection(args,row);
       const presentation=presentationMode(args);
       const mode=args.mode===undefined?'replace':choice(args.mode,'mode','replace','add','remove','all','clear');
       let next=args.selection===undefined?emptySelection:selection(args.selection);
@@ -685,7 +694,7 @@ export function modelTools(ctx:ModelToolContext):McTool[] {
     def('model_measure','Measure a distance, angle or dihedral using 2, 3 or 4 ordered atom IDs. Supply periodic endpoint images when relevant. Save optionally adds a model measurement object.',{...editSchema,...frameSchema,...presentationFields,atomIds:stringsSchema,images:imagesSchema,save:booleanSchema,disposition},['atomIds'],(args,call)=>{
       const row=target(args),atomIds=ids(args.atomIds,'atomIds');
       const images=args.images===undefined?undefined:list(args.images,'images').map(value=>image(value,'images'));
-      const source=resultBound(row.entry)?(assertFrame(args,row),requirePort(row).source(row.document.revision)):row.document;
+      const source=resultBound(row.entry)?readModelFrame(row,assertFrame(args,row)):row.document;
       const value=confirmCoordinateSelection(source.draft.structure,atomIds,images);
       if(args.save!==true)return {...stamp(row.entry),frameKey:row.port?.frameKey(),...value};
       const presentation=presentationMode(args),id=newModelId();call?.signal.throwIfAborted();
@@ -726,7 +735,7 @@ export function modelTools(ctx:ModelToolContext):McTool[] {
       const receipt=await requirePort(row).perceiveBonds(row.document.revision,perceptionRequest(args),call?.signal);
       return {modelRef:row.entry.id,documentEpoch:row.entry.epoch,receipt};
     }),
-    def('model_fragment','Capture a whole model or explicit atomIds into an immutable fragmentRef scoped to this ES window and a portable fragment value. Selecting atoms across a cut bond creates a real attachment port. Pass fragmentRef unchanged to model_edit place-copied-fragment, activeAtomIndex of the incoming attachment atom, and targetAtomId of the leaving H. read retrieves a captured snapshot; release frees only that capture. extract creates an editable model.',{...fragmentScopeSchema,action:enumeration('capture','extract','read','release'),fragmentRef:stringSchema,label:stringSchema},['action'],args=>{
+    def('model_fragment','Capture a whole model or explicit atomIds into an immutable fragmentRef scoped to this ES window and a portable fragment value. On a result view, use the frameKey from model_read with source=frame. Selecting atoms across a cut bond creates a real attachment port. Pass fragmentRef unchanged to model_edit place-copied-fragment, activeAtomIndex of the incoming attachment atom, and targetAtomId of the leaving H. read retrieves a captured snapshot; release frees only that capture. extract creates an editable model.',{...fragmentScopeSchema,action:enumeration('capture','extract','read','release'),fragmentRef:stringSchema,label:stringSchema},['action'],args=>{
       const action=choice(args.action,'action','capture','extract','read','release');
       if(action==='read'||action==='release'){
         ctx.assertTarget(undefined,'read');
@@ -735,7 +744,8 @@ export function modelTools(ctx:ModelToolContext):McTool[] {
         if(action==='release'){captures.delete(ref);return {status:'released',fragmentRef:ref};}
         return {status:'captured',fragmentRef:ref,...structuredClone(capture)};
       }
-      const row=target(args,action==='extract'?'edit':'read');
+      const row=target(args);
+      if(action==='extract')ctx.assertTarget(row.entry.id,'edit');
       if(args.expectedRevision!==undefined&&integer(args.expectedRevision,'expectedRevision',0)!==row.document.revision)throw toolError('model-conflict','模型修订已变化，请重新读取。',stamp(row.entry));
       const captured=captureFragment(args,row),source={...stamp(row.entry),frameKey:captured.frameKey};
       if(action==='capture'){
@@ -788,7 +798,7 @@ export function modelTools(ctx:ModelToolContext):McTool[] {
         }
       }
       call?.signal.throwIfAborted();
-      const source=saved?.native.source??(resultBound(row.entry)?editSource(row,()=>port.source(before.revision)):row.document);
+      const source=saved?.native.source??(resultBound(row.entry)?readModelFrame(row,frameKey):row.document);
       const request=saved?.request??transformRequest(raw,source.draft.structure);
       const native=saved?.native??(dataCell&&cellEdit
         ? {source,candidate:prepareCellEditorCandidate(source,request as Parameters<typeof prepareCellEditorCandidate>[1])} as PreparedModelTransform

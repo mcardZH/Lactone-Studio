@@ -1,0 +1,876 @@
+/* ============================================================================
+ * Ester Studio · Layer 01 — Tokens, 8 Curated Skins, Day/Night & Typography
+ * Single Source of Truth: references/01-tokens-color-typography.md
+ * Default Skin: mint (清透薄荷) · Default Font: inter-noto · 8 Skins × Light/Dark
+ * ============================================================================ */
+
+/* ----------------------------------------------------------------------------
+ * 2. Lively Crystal-Jade Adaptive ES Emblem (No awkward corner dot!)
+ * ---------------------------------------------------------------------------- */
+:root[data-opus-edition]:not([data-opus-edition=""]) .workspace-module-rail .workspace-symbol.workspace-global-settings {
+  position: relative;
+  overflow: hidden;
+  background: var(--opus-es-bg, linear-gradient(135deg, #22bf9d 0%, #179b86 54%, #117371 100%)) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.32) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.44),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.16),
+    0 5px 15px -3px var(--opus-es-glow, rgba(22, 175, 146, 0.54)) !important;
+  text-shadow: 0 1px 2px rgba(6, 28, 28, 0.24);
+  letter-spacing: 0.03em;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 200ms ease, filter 180ms ease;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .workspace-module-rail .workspace-symbol.workspace-global-settings::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 22% 16%, rgba(255, 255, 255, 0.42), transparent 54%),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.22) 0%, transparent 48%);
+  pointer-events: none;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .workspace-module-rail .workspace-symbol.workspace-global-settings::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 52%;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.36), transparent);
+  animation: opus-sheen-sweep 1.8s ease-in-out 1;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .workspace-module-rail .workspace-symbol.workspace-global-settings:hover::after {
+  animation: opus-sheen-sweep 1.5s ease-in-out 1;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .workspace-module-rail .workspace-symbol.workspace-global-settings:hover {
+  transform: translateY(-1px) scale(1.06);
+  filter: brightness(1.08) saturate(1.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.56),
+    0 8px 22px -3px var(--opus-es-glow, rgba(22, 175, 146, 0.68)) !important;
+}
+
+
+/* ----------------------------------------------------------------------------
+ * 3. Shared Typography, Cross-Skin Sync, Animated Left Rail & Unified Disabled/Pending Palette
+ * ---------------------------------------------------------------------------- */
+:root[data-opus-edition]:not([data-opus-edition=""]) {
+  --ui-font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  --opus-code-font: "Cascadia Mono", Consolas, monospace;
+  --ui-control-focus: var(--opus-accent);
+}
+
+/* Integrated 8-palette swatches & lively tactile polish inside Settings -> 界面 -> 界面配色 */
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="celadon"] > i:nth-child(1) { background: #edf5f2; }
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="celadon"] > i:nth-child(2) { background: #bfe3d7; }
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="celadon"] > i:nth-child(3) { background: #1a8372; }
+
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="mint"] > i:nth-child(1) { background: #eff8f4; }
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="mint"] > i:nth-child(2) { background: #c2ebd7; }
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="mint"] > i:nth-child(3) { background: #1b8a68; }
+
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="fog"] > i:nth-child(1) { background: #edf4f7; }
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="fog"] > i:nth-child(2) { background: #c2e0ec; }
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="fog"] > i:nth-child(3) { background: #1b7f94; }
+
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="glacier"] > i:nth-child(1) { background: #eef4fb; }
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="glacier"] > i:nth-child(2) { background: #c7ddfb; }
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="glacier"] > i:nth-child(3) { background: #2563eb; }
+
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="spatial"] > i:nth-child(1) { background: #f2f5fa; }
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="spatial"] > i:nth-child(2) { background: #cae0f8; }
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="spatial"] > i:nth-child(3) { background: #0c74d4; }
+
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="bento"] > i:nth-child(1) { background: #f6f1e9; }
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="bento"] > i:nth-child(2) { background: #ebd5c0; }
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="bento"] > i:nth-child(3) { background: #b85c3c; }
+
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="aurora"] > i:nth-child(1) { background: #f1f2fa; }
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="aurora"] > i:nth-child(2) { background: #d6d3f7; }
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="aurora"] > i:nth-child(3) { background: #5a5ec9; }
+
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="precision"] > i:nth-child(1) { background: #f0f2f6; }
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="precision"] > i:nth-child(2) { background: #cfd7e8; }
+:root[data-opus-edition]:not([data-opus-edition=""]) .settings-theme-swatch[data-theme-preview="precision"] > i:nth-child(3) { background: #4353c9; }
+
+:root[data-opus-edition]:not([data-opus-edition=""]) .sy-settings-panel .settings-theme-choice {
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease, border-color 150ms ease, box-shadow 180ms ease;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .sy-settings-panel .settings-theme-choice:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 5px 14px -8px var(--opus-accent-ring);
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .sy-settings-panel .settings-theme-choice[aria-checked="true"] {
+  border-color: var(--opus-accent) !important;
+  background: var(--ui-control-selected-bg) !important;
+  color: var(--ui-control-selected-ink) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--opus-accent) 34%, transparent), 0 4px 12px -6px var(--opus-accent-ring);
+}
+
+/* Harmonized skin-matched disabled palette (eliminates legacy muddy khaki/beige across ALL 8 skins!) */
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-interface-paradigm="dark-studio"]) {
+  --ui-action-disabled-bg: color-mix(in srgb, var(--ui-page-bg) 70%, var(--ui-surface-bg));
+  --ui-action-disabled-border: color-mix(in srgb, var(--ui-surface-border) 86%, transparent);
+  --ui-action-disabled-ink: color-mix(in srgb, var(--ui-note-ink) 72%, var(--ui-page-bg));
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] {
+  --ui-page-bg: #151a22;
+  --ui-sidebar-bg: #1a202a;
+  --ui-workspace-rail-bg: #12161e;
+  --ui-workspace-tabs-bg: #181e28;
+  --ui-workspace-tools-bg: #171c25;
+  --ui-surface-bg: #1e2430;
+  --ui-subcard-bg: #232a38;
+  --ui-control-bg: #181e29;
+  --ui-control-hover-bg: #252e3f;
+  --ui-surface-border: #2c3545;
+  --ui-control-border: #374357;
+  --ui-control-ink: #dde5f0;
+  --ui-field-ink: #e4ecf5;
+  --ui-label-ink: #b0c0d4;
+  --ui-note-ink: #9aaabf;
+  --ui-control-muted: #9aaabf;
+  --ui-action-disabled-bg: color-mix(in srgb, var(--ui-surface-bg) 68%, var(--ui-page-bg));
+  --ui-action-disabled-border: color-mix(in srgb, var(--ui-surface-border) 74%, transparent);
+  --ui-action-disabled-ink: #6a7b92;
+  /* Systemic dark-studio bridge so shared-input-settings, preset cards, and dialogs never flash white */
+  --ui-parameter-card-bg: var(--ui-surface-bg);
+  --ui-panel-bg: var(--ui-surface-bg);
+  --input-card-bg: var(--ui-surface-bg);
+  --input-subcard-bg: var(--ui-subcard-bg);
+  --input-control-bg: var(--ui-control-bg);
+  --input-card-border: var(--ui-surface-border);
+  --input-border: var(--ui-control-border);
+  --input-color: var(--ui-control-ink);
+  --input-muted: var(--ui-note-ink);
+  --surface: var(--ui-surface-bg);
+  --border: var(--ui-surface-border);
+  --muted: var(--ui-note-ink);
+  --accent: var(--opus-accent);
+  --accent-soft: var(--opus-accent-soft);
+}
+
+/* Unify EVERY disabled control, input, select, spinner arrow & button with active skin */
+:root[data-opus-edition]:not([data-opus-edition=""]) :is(
+  .model-tool-rail,
+  .workspace-input-panel,
+  .input-settings-layout,
+  .xtb-optimization-panel,
+  .dynamics-panel
+) :is(button, input:not([type="checkbox"]):not([type="radio"]), select, textarea):disabled,
+:root[data-opus-edition]:not([data-opus-edition=""]) .numeric-adaptive-arrows button:disabled,
+:root[data-opus-edition]:not([data-opus-edition=""]) .input-settings-layout.input-parameter-settings .input-option-group :is(input, select):disabled {
+  background: var(--ui-action-disabled-bg) !important;
+  border-color: var(--ui-action-disabled-border) !important;
+  color: var(--ui-action-disabled-ink) !important;
+  box-shadow: none !important;
+  opacity: 0.88 !important;
+}
+
+/* Item 4: Prominent, crisp attention framing for unconfirmed charge/spin (no muddy yellow text) */
+:root[data-opus-edition]:not([data-opus-edition=""]) .base-electronic-state-card[data-state="pending"] {
+  --field-label-ink: var(--ui-label-ink);
+  --input-color: var(--ui-control-ink);
+  border-radius: 10px;
+  border: 1.5px solid color-mix(in srgb, #e07a22 58%, var(--ui-surface-border)) !important;
+  background: color-mix(in srgb, #f59e0b 6%, var(--ui-surface-bg)) !important;
+  padding: 9px 11px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, #e07a22 28%, transparent);
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] .base-electronic-state-card[data-state="pending"] {
+  border-color: color-mix(in srgb, #f59e0b 62%, rgba(255, 255, 255, 0.14)) !important;
+  background: color-mix(in srgb, #f59e0b 10%, var(--ui-surface-bg)) !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .electronic-state-pending-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #b45309;
+  background: color-mix(in srgb, #f59e0b 16%, var(--ui-surface-bg));
+  border: 1px solid color-mix(in srgb, #e07a22 48%, transparent);
+  white-space: nowrap;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] .electronic-state-pending-badge {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(251, 191, 36, 0.44);
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .electronic-state-pending-badge > i {
+  display: inline-block;
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 999px;
+  background: #e07a22;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] .electronic-state-pending-badge > i {
+  background: #fbbf24;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .base-electronic-state-card .shared-input-field,
+:root[data-opus-edition]:not([data-opus-edition=""]) .base-electronic-state-card[data-state="confirmed"] .shared-input-field,
+:root[data-opus-edition]:not([data-opus-edition=""]) .base-electronic-state-card[data-state="error"] .shared-input-field,
+:root[data-opus-edition]:not([data-opus-edition=""]) .base-electronic-state-card[data-state="pending"] .shared-input-field,
+:root[data-opus-edition]:not([data-opus-edition=""]) .input-settings-layout.input-settings-surface[data-input-layout="standard"] .base-electronic-state-card .shared-input-field,
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] .base-electronic-state-card .shared-input-field,
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] .base-electronic-state-card[data-state="confirmed"] .shared-input-field,
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] .base-electronic-state-card[data-state="error"] .shared-input-field,
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] .base-electronic-state-card[data-state="pending"] .shared-input-field {
+  --field-label-ink: var(--ui-label-ink);
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--ui-control-ink) !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .base-electronic-state-card[data-state="pending"] .shared-input-field input,
+:root[data-opus-edition]:not([data-opus-edition=""]) .input-settings-layout.input-parameter-settings [data-state="pending"] :is(.resource-fields, .orca-grid) :is(input, select),
+:root[data-opus-edition]:not([data-opus-edition=""]) .input-settings-layout.input-parameter-settings [data-input-section="naming-resources"][data-state="pending"] :is(input, select),
+:root[data-opus-edition]:not([data-opus-edition=""]) .input-settings-layout.input-settings-surface[data-input-layout="standard"] [data-input-section="naming-resources"][data-state="pending"] :is(input, select):not(:disabled):not([aria-invalid="true"]),
+:root[data-opus-edition]:not([data-opus-edition=""]) .input-settings-layout.input-parameter-settings .fragment-editor[data-state="pending"] input {
+  border-color: color-mix(in srgb, #e07a22 46%, var(--ui-control-border)) !important;
+  background-color: var(--ui-control-bg) !important;
+  color: var(--ui-control-ink) !important;
+}
+
+/* Ensure global primary buttons (e.g. 导出文献) & active left rail match active skin */
+:root[data-opus-edition]:not([data-opus-edition=""]) .workspace-tabs-row .button-primary {
+  background: var(--ui-action-primary-bg) !important;
+  border-color: var(--ui-action-primary-bg) !important;
+  color: #ffffff !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .workspace-tabs-row .button-primary:hover:not(:disabled) {
+  background: var(--ui-action-primary-hover) !important;
+  border-color: var(--ui-action-primary-hover) !important;
+}
+
+/* Lively animated far-left module rail (.workspace-module-rail) */
+@keyframes opusRailBeamIn {
+  from { transform: translateY(-50%) scaleY(0.25); opacity: 0; }
+  to   { transform: translateY(-50%) scaleY(1); opacity: 1; }
+}
+@keyframes opusNavIconPop {
+  0%   { transform: scale(0.84) translateY(1px); }
+  55%  { transform: scale(1.18) translateY(-1.5px); }
+  100% { transform: scale(1) translateY(0); }
+}
+@keyframes opusStepRadar {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50%      { transform: scale(1.04); opacity: 0.88; }
+}
+@keyframes opusStripFlash {
+  0%   { background: color-mix(in srgb, var(--opus-accent) 24%, var(--ui-surface-bg)); }
+  100% { background: var(--opus-accent-soft); }
+}
+@keyframes opusHoverLineSweep {
+  0%   { background: color-mix(in srgb, var(--opus-accent) 26%, transparent); }
+  100% { background: var(--opus-line-focus); }
+}
+
+:root[data-opus-edition]:not([data-opus-edition=""]) .workspace-module-rail button:not(.workspace-symbol) {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease, color 180ms ease, border-color 180ms ease, box-shadow 200ms ease;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .workspace-module-rail button:not(.workspace-symbol) svg {
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), color 180ms ease;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .workspace-module-rail button:not(.workspace-symbol):hover:not(:disabled) {
+  transform: translateY(-1.5px);
+  color: var(--ui-section-ink);
+  background: color-mix(in srgb, var(--opus-accent) 11%, var(--ui-surface-bg)) !important;
+  border-color: color-mix(in srgb, var(--opus-accent) 28%, transparent);
+  box-shadow: 0 4px 12px -6px var(--opus-accent-ring);
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .workspace-module-rail button:not(.workspace-symbol):hover:not(:disabled) svg {
+  transform: scale(1.14) translateY(-1px);
+  color: var(--opus-accent);
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .workspace-module-rail button:not(.workspace-symbol):is([aria-current="page"], .active, [aria-pressed="true"]) {
+  background: linear-gradient(145deg, color-mix(in srgb, var(--opus-a, var(--opus-accent)) 14%, var(--ui-surface-bg)), color-mix(in srgb, var(--opus-b, var(--opus-accent)) 8%, var(--ui-surface-bg))) !important;
+  color: var(--ui-control-selected-ink) !important;
+  border-color: transparent !important;
+  box-shadow: 0 3px 10px -6px color-mix(in srgb, var(--opus-accent) 44%, transparent);
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .workspace-module-rail button:not(.workspace-symbol):is([aria-current="page"], .active, [aria-pressed="true"])::before {
+  width: 2.5px;
+  height: 20px;
+  background: linear-gradient(180deg, var(--opus-a, var(--opus-accent)), var(--opus-b, var(--opus-accent)));
+  box-shadow: 0 0 6px color-mix(in srgb, var(--opus-accent) 45%, transparent);
+  animation: opusRailBeamIn 240ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .workspace-module-rail button:not(.workspace-symbol):is([aria-current="page"], .active, [aria-pressed="true"]) svg {
+  color: var(--opus-accent);
+  animation: opusNavIconPop 280ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+/* Dark mode legibility & viewport legend contrast boost */
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] {
+  --ui-control-muted: #9aaabf;
+  --ui-note-ink: #9aaabf;
+  --ui-control-accent: var(--opus-accent);
+  --ui-analysis-tools-bg: var(--ui-page-bg);
+  --panel-bg: var(--ui-surface-bg);
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] select:not([multiple]):is(:not([size]), [size="1"]) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.25 6 7.75 9.5 4.25' fill='none' stroke='%23d0dce8' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+  background-position: right 9px center !important;
+  background-size: 12px 12px !important;
+  background-repeat: no-repeat !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] .compact-model-legend {
+  border-color: rgba(255, 255, 255, 0.16) !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] .compact-model-legend a,
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] .compact-model-legend button {
+  color: #70b7ff;
+}
+
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-interface-paradigm="dark-studio"]) {
+  --ui-action-tonal-bg: color-mix(in srgb, var(--opus-accent) 10%, var(--ui-surface-bg));
+  --ui-action-tonal-hover: color-mix(in srgb, var(--opus-accent) 17%, var(--ui-surface-bg));
+  --ui-action-tonal-ink: color-mix(in srgb, var(--opus-accent) 88%, #0f172a);
+  --ui-action-tonal-border: color-mix(in srgb, var(--opus-accent) 28%, var(--ui-surface-border));
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] {
+  --ui-action-tonal-bg: color-mix(in srgb, var(--opus-accent) 16%, #181f2a);
+  --ui-action-tonal-hover: color-mix(in srgb, var(--opus-accent) 24%, #1e2633);
+  --ui-action-tonal-ink: color-mix(in srgb, var(--opus-accent) 68%, #f8fafc);
+  --ui-action-tonal-border: color-mix(in srgb, var(--opus-accent) 36%, #2c3545);
+}
+
+/* --- Skin 1: 宋瓷玉釉 (celadon) --- */
+:root[data-opus-edition="celadon"]:not([data-interface-paradigm="dark-studio"]) {
+  --opus-a: #1ea88f; --opus-b: #2e8ca6; --opus-c: #76d1be;
+  --opus-es-bg: linear-gradient(135deg, #22bf9d 0%, #179b86 54%, #117371 100%);
+  --opus-es-glow: rgba(23, 165, 137, 0.54);
+  --teal: #1a8372; --teal-dark: #146a5c; --teal-light: #e2f3ec;
+  --ui-page-bg: #f1f7f5; --ui-workspace-rail-bg: #f1f7f5; --ui-sidebar-bg: #f1f7f5;
+  --ui-workspace-tabs-bg: #eef5f2; --ui-workspace-tools-bg: #f1f7f5;
+  --ui-workspace-nav-selected: #daf0e7; --ui-workspace-active-tab-line: #1a8372;
+  --ui-surface-bg: rgba(255, 255, 255, 0.94); --ui-subcard-bg: #f8fcfb;
+  --ui-control-bg: #ffffff; --ui-control-hover-bg: #eef7f4;
+  --ui-surface-border: #cce0d7; --ui-control-border: #bdd5cb;
+  --ui-section-ink: #176c5e; --ui-control-ink: #1e383b; --ui-field-ink: #1e383b;
+  --ui-label-ink: #375356; --ui-note-ink: #5a7477; --ui-control-muted: #5a7477;
+  --ui-control-accent: #1a8372; --ui-control-selected-bg: #e2f3ec; --ui-control-selected-ink: #125b4f;
+  --ui-tool-selected-border: #7cb9ab;
+  --ui-action-primary-bg: #1a8372; --ui-action-primary-hover: #146a5c;
+  --opus-accent: #1a8372; --opus-accent-soft: rgba(26, 131, 114, 0.10); --opus-accent-ring: rgba(26, 131, 114, 0.34);
+  --opus-code-bg: #fafefd; --opus-code-head: #ecf6f2;
+  --opus-line-focus: rgba(26, 131, 114, 0.09); --opus-line-diff: rgba(26, 131, 114, 0.15); --opus-line-flash: rgba(34, 184, 156, 0.32);
+  --opus-syn-dir: #9e5320; --opus-syn-kw: #126b5e; --opus-syn-opt: #266199; --opus-syn-com: #6d8588; --opus-syn-num: #324c4f;
+}
+:root[data-opus-edition="celadon"][data-interface-paradigm="dark-studio"] {
+  --opus-a: #34d3b8; --opus-b: #38bdf8; --opus-c: #6ee7d4;
+  --opus-es-bg: linear-gradient(135deg, #24cca9 0%, #1b99a6 58%, #156b76 100%);
+  --opus-es-glow: rgba(45, 212, 191, 0.48);
+  --teal: #1d9a86; --teal-dark: #24b49c;
+  --ui-workspace-nav-selected: rgba(60, 208, 184, 0.16);
+  --ui-control-selected-bg: rgba(60, 208, 184, 0.17); --ui-control-selected-ink: #7ee8d6; --ui-tool-selected-border: #3cd0b8;
+  --ui-action-primary-bg: #1c9682; --ui-action-primary-hover: #24b099;
+  --opus-accent: #3cd0b8; --opus-accent-soft: rgba(60, 208, 184, 0.13); --opus-accent-ring: rgba(60, 208, 184, 0.40);
+  --opus-code-bg: #121a20; --opus-code-head: #172128;
+  --opus-line-focus: rgba(60, 208, 184, 0.11); --opus-line-diff: rgba(60, 208, 184, 0.16); --opus-line-flash: rgba(60, 208, 184, 0.32);
+  --opus-syn-dir: #f0ab73; --opus-syn-kw: #5de0cc; --opus-syn-opt: #7ab8ff; --opus-syn-com: #839ca0; --opus-syn-num: #c1d4d7;
+}
+
+/* --- Skin 2: 清透薄荷 (mint) --- */
+:root[data-opus-edition="mint"]:not([data-interface-paradigm="dark-studio"]) {
+  --opus-a: #28b17e; --opus-b: #1e9e90; --opus-c: #78dbb5;
+  --opus-es-bg: linear-gradient(135deg, #24c486 0%, #1ba28d 55%, #14796b 100%);
+  --opus-es-glow: rgba(36, 196, 134, 0.52);
+  --teal: #1f8e68; --teal-dark: #177253; --teal-light: #e1f5ec;
+  --ui-page-bg: #f1f9f4; --ui-workspace-rail-bg: #f1f9f4; --ui-sidebar-bg: #f1f9f4;
+  --ui-workspace-tabs-bg: #edf7f1; --ui-workspace-tools-bg: #f1f9f4;
+  --ui-workspace-nav-selected: #d7f0e4; --ui-workspace-active-tab-line: #1f8e68;
+  --ui-surface-bg: rgba(255, 255, 255, 0.95); --ui-subcard-bg: #f6fcf8;
+  --ui-control-bg: #ffffff; --ui-control-hover-bg: #ecf7f1;
+  --ui-surface-border: #c8e3d5; --ui-control-border: #b8dac9;
+  --ui-section-ink: #176c4d; --ui-control-ink: #1e362c; --ui-field-ink: #1e362c;
+  --ui-label-ink: #3e5b4e; --ui-note-ink: #5a756a; --ui-control-muted: #5a756a;
+  --ui-control-accent: #1f8e68; --ui-control-selected-bg: #e1f5ec; --ui-control-selected-ink: #145e45;
+  --ui-tool-selected-border: #7dc5a7;
+  --ui-action-primary-bg: #1f8e68; --ui-action-primary-hover: #177253;
+  --opus-accent: #1f8e68; --opus-accent-soft: rgba(31, 142, 104, 0.10); --opus-accent-ring: rgba(31, 142, 104, 0.34);
+  --opus-code-bg: #f9fefb; --opus-code-head: #eaf6ef;
+  --opus-line-focus: rgba(31, 142, 104, 0.09); --opus-line-diff: rgba(31, 142, 104, 0.15); --opus-line-flash: rgba(40, 188, 132, 0.32);
+  --opus-syn-dir: #9e5320; --opus-syn-kw: #167353; --opus-syn-opt: #236599; --opus-syn-com: #6c857a; --opus-syn-num: #2e4b3f;
+}
+:root[data-opus-edition="mint"][data-interface-paradigm="dark-studio"] {
+  --opus-a: #34d399; --opus-b: #2dd4bf; --opus-c: #6ee7b7;
+  --opus-es-bg: linear-gradient(135deg, #27ce8f 0%, #17a38c 100%);
+  --opus-es-glow: rgba(52, 211, 153, 0.48);
+  --teal: #1e966c; --teal-dark: #24ad7d;
+  --ui-workspace-nav-selected: rgba(52, 211, 153, 0.16);
+  --ui-control-selected-bg: rgba(52, 211, 153, 0.17); --ui-control-selected-ink: #72ebb9; --ui-tool-selected-border: #34d399;
+  --ui-section-ink: #66dfb1; --ui-control-accent: #34d399; --ui-action-primary-bg: #1e966c; --ui-action-primary-hover: #24ad7d;
+  --opus-accent: #34d399; --opus-accent-soft: rgba(52, 211, 153, 0.13); --opus-accent-ring: rgba(52, 211, 153, 0.40);
+  --opus-code-bg: #111b17; --opus-code-head: #16231e;
+  --opus-line-focus: rgba(52, 211, 153, 0.11); --opus-line-diff: rgba(52, 211, 153, 0.16); --opus-line-flash: rgba(52, 211, 153, 0.32);
+  --opus-syn-dir: #f0ab73; --opus-syn-kw: #5ee6b5; --opus-syn-opt: #7ab8ff; --opus-syn-com: #839d91; --opus-syn-num: #c1d8ce;
+}
+
+/* --- Skin 3: 青岚科技 (fog) --- */
+:root[data-opus-edition="fog"]:not([data-interface-paradigm="dark-studio"]) {
+  --opus-a: #1d8cb0; --opus-b: #3b7fd4; --opus-c: #7cc4ea;
+  --opus-es-bg: linear-gradient(135deg, #1b9ec4 0%, #2d84e2 100%);
+  --opus-es-glow: rgba(34, 127, 165, 0.52);
+  --teal: #227f91; --teal-dark: #1a6777; --teal-light: #e0f0f7;
+  --ui-page-bg: #f0f6fa; --ui-workspace-rail-bg: #f0f6fa; --ui-sidebar-bg: #f0f6fa;
+  --ui-workspace-tabs-bg: #ecf4f8; --ui-workspace-tools-bg: #f0f6fa;
+  --ui-workspace-nav-selected: #d6ebf5; --ui-workspace-active-tab-line: #227f91;
+  --ui-surface-bg: rgba(255, 255, 255, 0.95); --ui-subcard-bg: #f6fbfd;
+  --ui-control-bg: #ffffff; --ui-control-hover-bg: #ebf4f8;
+  --ui-surface-border: #cadbe6; --ui-control-border: #bad1e0;
+  --ui-section-ink: #1a6778; --ui-control-ink: #1e3342; --ui-field-ink: #1e3342;
+  --ui-label-ink: #42596a; --ui-note-ink: #5d7284; --ui-control-muted: #5d7284;
+  --ui-control-accent: #227f91; --ui-control-selected-bg: #e0f0f7; --ui-control-selected-ink: #175c6b;
+  --ui-tool-selected-border: #7db4c7;
+  --ui-action-primary-bg: #227f91; --ui-action-primary-hover: #1a6777;
+  --opus-accent: #227f91; --opus-accent-soft: rgba(34, 127, 145, 0.10); --opus-accent-ring: rgba(34, 127, 145, 0.34);
+  --opus-code-bg: #f9fcfe; --opus-code-head: #eaf4f8;
+  --opus-line-focus: rgba(34, 127, 145, 0.09); --opus-line-diff: rgba(34, 127, 145, 0.15); --opus-line-flash: rgba(38, 166, 184, 0.32);
+  --opus-syn-dir: #9e5320; --opus-syn-kw: #196c82; --opus-syn-opt: #2e5fa8; --opus-syn-com: #6c8090; --opus-syn-num: #324859;
+}
+:root[data-opus-edition="fog"][data-interface-paradigm="dark-studio"] {
+  --opus-a: #38bdf8; --opus-b: #60a5fa; --opus-c: #93c5fd;
+  --opus-es-bg: linear-gradient(135deg, #22a8d8 0%, #3b82f6 100%);
+  --opus-es-glow: rgba(56, 189, 248, 0.48);
+  --teal: #228196; --teal-dark: #2a97af;
+  --ui-workspace-nav-selected: rgba(56, 192, 212, 0.16);
+  --ui-control-selected-bg: rgba(56, 192, 212, 0.17); --ui-control-selected-ink: #72e0ee; --ui-tool-selected-border: #38c0d4;
+  --ui-section-ink: #64d2e0; --ui-control-accent: #38c0d4; --ui-action-primary-bg: #228196; --ui-action-primary-hover: #2a97af;
+  --opus-accent: #38c0d4; --opus-accent-soft: rgba(56, 192, 212, 0.13); --opus-accent-ring: rgba(56, 192, 212, 0.40);
+  --opus-code-bg: #101922; --opus-code-head: #15212d;
+  --opus-line-focus: rgba(56, 192, 212, 0.11); --opus-line-diff: rgba(56, 192, 212, 0.16); --opus-line-flash: rgba(56, 192, 212, 0.32);
+  --opus-syn-dir: #f0ab73; --opus-syn-kw: #5dd8e8; --opus-syn-opt: #82b8ff; --opus-syn-com: #8397aa; --opus-syn-num: #c1d2e0;
+}
+
+/* --- Skin 4: 晴空冰川 (glacier) --- */
+:root[data-opus-edition="glacier"]:not([data-interface-paradigm="dark-studio"]) {
+  --opus-a: #2563eb; --opus-b: #0ea5e9; --opus-c: #f59e0b;
+  --opus-es-bg: linear-gradient(135deg, #2b6ef2 0%, #0ea5e9 70%, #0284c7 100%);
+  --opus-es-glow: rgba(37, 99, 235, 0.52);
+  --teal: #2563eb; --teal-dark: #1d4ed8; --teal-light: #e8f0fe;
+  --ui-page-bg: #f3f7fc; --ui-workspace-rail-bg: #f3f7fc; --ui-sidebar-bg: #f3f7fc;
+  --ui-workspace-tabs-bg: #eff4fb; --ui-workspace-tools-bg: #f3f7fc;
+  --ui-workspace-nav-selected: #dfeaff; --ui-workspace-active-tab-line: #2563eb;
+  --ui-surface-bg: #ffffff; --ui-subcard-bg: #f8faff;
+  --ui-control-bg: #ffffff; --ui-control-hover-bg: #eff5fe;
+  --ui-surface-border: #d4e0f2; --ui-control-border: #c2d4ec;
+  --ui-section-ink: #1e40af; --ui-control-ink: #172540; --ui-field-ink: #172540;
+  --ui-label-ink: #435574; --ui-note-ink: #607290; --ui-control-muted: #607290;
+  --ui-control-accent: #2563eb; --ui-control-selected-bg: #e8f0fe; --ui-control-selected-ink: #1d4ed8;
+  --ui-tool-selected-border: #8eb2f5;
+  --ui-action-primary-bg: #2563eb; --ui-action-primary-hover: #1d4ed8;
+  --opus-accent: #2563eb; --opus-accent-soft: rgba(37, 99, 235, 0.09); --opus-accent-ring: rgba(37, 99, 235, 0.34);
+  --opus-code-bg: #fbfdff; --opus-code-head: #eff4fb;
+  --opus-line-focus: rgba(37, 99, 235, 0.08); --opus-line-diff: rgba(217, 119, 6, 0.13); --opus-line-flash: rgba(37, 99, 235, 0.26);
+  --opus-syn-dir: #b45309; --opus-syn-kw: #1d4ed8; --opus-syn-opt: #0284c7; --opus-syn-com: #70809c; --opus-syn-num: #2e3e5c;
+}
+:root[data-opus-edition="glacier"][data-interface-paradigm="dark-studio"] {
+  --opus-a: #60a5fa; --opus-b: #38bdf8; --opus-c: #fbbf24;
+  --opus-es-bg: linear-gradient(135deg, #3b82f6 0%, #0ea5e9 100%);
+  --opus-es-glow: rgba(59, 130, 246, 0.5);
+  --teal: #2563eb; --teal-dark: #3b82f6;
+  --ui-workspace-nav-selected: rgba(96, 165, 250, 0.17);
+  --ui-control-selected-bg: rgba(96, 165, 250, 0.18); --ui-control-selected-ink: #93c5fd; --ui-tool-selected-border: #60a5fa;
+  --ui-section-ink: #7bb4ff; --ui-control-accent: #60a5fa; --ui-action-primary-bg: #2563eb; --ui-action-primary-hover: #3b82f6;
+  --opus-accent: #60a5fa; --opus-accent-soft: rgba(96, 165, 250, 0.13); --opus-accent-ring: rgba(96, 165, 250, 0.42);
+  --opus-code-bg: #0f1726; --opus-code-head: #152033;
+  --opus-line-focus: rgba(96, 165, 250, 0.11); --opus-line-diff: rgba(251, 191, 36, 0.14); --opus-line-flash: rgba(96, 165, 250, 0.32);
+  --opus-syn-dir: #fbbf24; --opus-syn-kw: #7cb6ff; --opus-syn-opt: #7dd3fc; --opus-syn-com: #8597b6; --opus-syn-num: #c7d5ec;
+}
+
+/* --- Skin 5: 苹果通透 (spatial) --- */
+:root[data-opus-edition="spatial"]:not([data-interface-paradigm="dark-studio"]) {
+  --opus-a: #0c87e8; --opus-b: #38bdf8; --opus-c: #818cf8;
+  --opus-es-bg: linear-gradient(135deg, #18aef4 0%, #0284c7 52%, #2563eb 100%);
+  --opus-es-glow: rgba(14, 165, 233, 0.54);
+  --teal: #0c74d4; --teal-dark: #095eb0; --teal-light: #e7f2fe;
+  --ui-page-bg: #f0f5fa; --ui-workspace-rail-bg: rgba(246, 250, 254, 0.84); --ui-sidebar-bg: rgba(247, 250, 254, 0.86);
+  --ui-workspace-tabs-bg: rgba(245, 249, 253, 0.88); --ui-workspace-tools-bg: rgba(247, 250, 254, 0.86);
+  --ui-workspace-nav-selected: #dfeefc; --ui-workspace-active-tab-line: #0c74d4;
+  --ui-surface-bg: rgba(255, 255, 255, 0.84); --ui-subcard-bg: rgba(255, 255, 255, 0.92);
+  --ui-control-bg: rgba(255, 255, 255, 0.94); --ui-control-hover-bg: #ffffff;
+  --ui-surface-border: rgba(22, 46, 74, 0.11); --ui-control-border: rgba(22, 46, 74, 0.16);
+  --ui-section-ink: #0c6bc4; --ui-control-ink: #1b2532; --ui-field-ink: #1b2532;
+  --ui-label-ink: #47586c; --ui-note-ink: #6d7e92; --ui-control-muted: #6d7e92;
+  --ui-control-accent: #0c74d4; --ui-control-selected-bg: #e7f2fe; --ui-control-selected-ink: #0859a8;
+  --ui-tool-selected-border: #7cb9f2;
+  --ui-action-primary-bg: #0c74d4; --ui-action-primary-hover: #095eb0;
+  --ui-surface-radius: 14px; --ui-control-radius: 9px;
+  --opus-accent: #0c74d4; --opus-accent-soft: rgba(12, 116, 212, 0.10); --opus-accent-ring: rgba(12, 116, 212, 0.34);
+  --opus-code-bg: rgba(255, 255, 255, 0.88); --opus-code-head: rgba(242, 247, 252, 0.92);
+  --opus-line-focus: rgba(12, 116, 212, 0.08); --opus-line-diff: rgba(12, 116, 212, 0.15); --opus-line-flash: rgba(34, 150, 243, 0.28);
+  --opus-syn-dir: #884bc2; --opus-syn-kw: #0b6bc2; --opus-syn-opt: #2563eb; --opus-syn-com: #76889b; --opus-syn-num: #35475b;
+}
+:root[data-opus-edition="spatial"][data-interface-paradigm="dark-studio"] {
+  --opus-a: #38bdf8; --opus-b: #60a5fa; --opus-c: #a78bfa;
+  --opus-es-bg: linear-gradient(135deg, #38bdf8 0%, #2563eb 100%);
+  --opus-es-glow: rgba(56, 189, 248, 0.5);
+  --teal: #257be0; --teal-dark: #368bef;
+  --ui-workspace-nav-selected: rgba(74, 163, 255, 0.17);
+  --ui-control-selected-bg: rgba(74, 163, 255, 0.18); --ui-control-selected-ink: #8ac8ff; --ui-tool-selected-border: #4aa3ff;
+  --ui-section-ink: #6bb5ff; --ui-control-accent: #4aa3ff; --ui-action-primary-bg: #257be0; --ui-action-primary-hover: #368bef;
+  --ui-surface-radius: 14px; --ui-control-radius: 9px;
+  --opus-accent: #4aa3ff; --opus-accent-soft: rgba(74, 163, 255, 0.13); --opus-accent-ring: rgba(74, 163, 255, 0.40);
+  --opus-code-bg: #121925; --opus-code-head: #182131;
+  --opus-line-focus: rgba(74, 163, 255, 0.11); --opus-line-diff: rgba(74, 163, 255, 0.16); --opus-line-flash: rgba(74, 163, 255, 0.32);
+  --opus-syn-dir: #c89eff; --opus-syn-kw: #66b8ff; --opus-syn-opt: #93c5fd; --opus-syn-com: #889bb2; --opus-syn-num: #c1d0e2;
+}
+
+/* --- Skin 6: 温润学术 Bento (bento) --- */
+:root[data-opus-edition="bento"]:not([data-interface-paradigm="dark-studio"]) {
+  --opus-a: #d46b45; --opus-b: #c48447; --opus-c: #e5a968;
+  --opus-es-bg: linear-gradient(135deg, #e07249 0%, #c05232 58%, #9d4026 100%);
+  --opus-es-glow: rgba(212, 107, 69, 0.52);
+  --teal: #b85e3e; --teal-dark: #994b30; --teal-light: #f7e9e1;
+  --ui-page-bg: #f7f3ec; --ui-workspace-rail-bg: #f7f3ec; --ui-sidebar-bg: #f7f3ec;
+  --ui-workspace-tabs-bg: #f4efe6; --ui-workspace-tools-bg: #f7f3ec;
+  --ui-workspace-nav-selected: #f4e4da; --ui-workspace-active-tab-line: #b85e3e;
+  --ui-surface-bg: #fffdf9; --ui-subcard-bg: #fffdf9;
+  --ui-control-bg: #faf7f1; --ui-control-hover-bg: #f3ece2;
+  --ui-surface-border: #dfd6c7; --ui-control-border: #d2c6b4;
+  --ui-section-ink: #a65235; --ui-control-ink: #27231e; --ui-field-ink: #27231e;
+  --ui-label-ink: #4d473f; --ui-note-ink: #746c61; --ui-control-muted: #746c61;
+  --ui-control-accent: #b85e3e; --ui-control-selected-bg: #f7e9e1; --ui-control-selected-ink: #8f4328;
+  --ui-tool-selected-border: #d99f88;
+  --ui-action-primary-bg: #b85e3e; --ui-action-primary-hover: #994b30;
+  --ui-surface-radius: 13px; --ui-control-radius: 9px;
+  --opus-accent: #b85e3e; --opus-accent-soft: rgba(184, 94, 62, 0.10); --opus-accent-ring: rgba(184, 94, 62, 0.36);
+  --opus-code-bg: #fffdf9; --opus-code-head: #f4eee4;
+  --opus-line-focus: rgba(184, 94, 62, 0.08); --opus-line-diff: rgba(184, 94, 62, 0.14); --opus-line-flash: rgba(184, 94, 62, 0.26);
+  --opus-syn-dir: #a94f30; --opus-syn-kw: #9b5128; --opus-syn-opt: #365c96; --opus-syn-com: #857d72; --opus-syn-num: #454038;
+}
+:root[data-opus-edition="bento"][data-interface-paradigm="dark-studio"] {
+  --opus-a: #e88e6b; --opus-b: #e2a266; --opus-c: #f0bc7e;
+  --opus-es-bg: linear-gradient(135deg, #e57e58 0%, #b85234 100%);
+  --opus-es-glow: rgba(224, 120, 83, 0.48);
+  --teal: #c66d4c; --teal-dark: #d77c5a;
+  --ui-page-bg: #161412; --ui-workspace-rail-bg: #11100e; --ui-sidebar-bg: #191714; --ui-workspace-tools-bg: #181613;
+  --ui-workspace-nav-selected: rgba(223, 135, 102, 0.18);
+  --ui-control-selected-bg: rgba(223, 135, 102, 0.18); --ui-control-selected-ink: #f3ad90; --ui-tool-selected-border: #df8766;
+  --ui-surface-bg: #211e1a; --ui-control-bg: #1a1815; --ui-surface-border: #332e28; --ui-control-border: #423c34;
+  --ui-section-ink: #e49473; --ui-control-accent: #df8766; --ui-action-primary-bg: #c66d4c; --ui-action-primary-hover: #d77c5a;
+  --opus-accent: #df8766; --opus-accent-soft: rgba(223, 135, 102, 0.13); --opus-accent-ring: rgba(223, 135, 102, 0.40);
+  --opus-code-bg: #171613; --opus-code-head: #201d19;
+  --opus-line-focus: rgba(223, 135, 102, 0.11); --opus-line-diff: rgba(223, 135, 102, 0.16); --opus-line-flash: rgba(223, 135, 102, 0.32);
+  --opus-syn-dir: #eb9a78; --opus-syn-kw: #f0b282; --opus-syn-opt: #8ab4f8; --opus-syn-com: #979084; --opus-syn-num: #cfc7ba;
+}
+
+/* --- Skin 7: 极光薄纱 (aurora) --- */
+:root[data-opus-edition="aurora"]:not([data-interface-paradigm="dark-studio"]) {
+  --opus-a: #6366f1; --opus-b: #8b5cf6; --opus-c: #d68ec0;
+  --opus-es-bg: linear-gradient(135deg, #5e66ea 0%, #8258e6 100%);
+  --opus-es-glow: rgba(109, 92, 231, 0.5);
+  --teal: #5862c4; --teal-dark: #4750ad; --teal-light: #eceaf9;
+  --ui-page-bg: #f4f3fa; --ui-workspace-rail-bg: #f4f3fa; --ui-sidebar-bg: #f4f3fa;
+  --ui-workspace-tabs-bg: #f0eff8; --ui-workspace-tools-bg: #f4f3fa;
+  --ui-workspace-nav-selected: #e4e2f8; --ui-workspace-active-tab-line: #5d64c9;
+  --ui-surface-bg: rgba(255, 255, 255, 0.94); --ui-subcard-bg: #faf9fe;
+  --ui-control-bg: #ffffff; --ui-control-hover-bg: #f2f1fc;
+  --ui-surface-border: #dcd9ea; --ui-control-border: #cfcce2;
+  --ui-section-ink: #4954a6; --ui-control-ink: #24283b; --ui-field-ink: #24283b;
+  --ui-label-ink: #4d5169; --ui-note-ink: #6a6d85; --ui-control-muted: #6a6d85;
+  --ui-control-accent: #5d64c9; --ui-control-selected-bg: #eceaf9; --ui-control-selected-ink: #42489e;
+  --ui-tool-selected-border: #a5a2de;
+  --ui-action-primary-bg: #5862c4; --ui-action-primary-hover: #4750ad;
+  --opus-accent: #5d64c9; --opus-accent-soft: rgba(93, 100, 201, 0.10); --opus-accent-ring: rgba(93, 100, 201, 0.34);
+  --opus-code-bg: #fcfbff; --opus-code-head: #f2f1fa;
+  --opus-line-focus: rgba(93, 100, 201, 0.08); --opus-line-diff: rgba(93, 100, 201, 0.14); --opus-line-flash: rgba(116, 102, 222, 0.26);
+  --opus-syn-dir: #9e4b7d; --opus-syn-kw: #4c56bd; --opus-syn-opt: #6d4ec4; --opus-syn-com: #767892; --opus-syn-num: #393d54;
+}
+:root[data-opus-edition="aurora"][data-interface-paradigm="dark-studio"] {
+  --opus-a: #818cf8; --opus-b: #a78bfa; --opus-c: #f472b6;
+  --opus-es-bg: linear-gradient(135deg, #7480f8 0%, #9b70f6 100%);
+  --opus-es-glow: rgba(129, 140, 248, 0.5);
+  --teal: #6366f1; --teal-dark: #7579f7;
+  --ui-workspace-nav-selected: rgba(129, 140, 248, 0.18);
+  --ui-control-selected-bg: rgba(129, 140, 248, 0.18); --ui-control-selected-ink: #b2b9ff; --ui-tool-selected-border: #818cf8;
+  --ui-section-ink: #a2a9ff; --ui-control-accent: #818cf8; --ui-action-primary-bg: #6366f1; --ui-action-primary-hover: #7579f7;
+  --opus-accent: #818cf8; --opus-accent-soft: rgba(129, 140, 248, 0.13); --opus-accent-ring: rgba(129, 140, 248, 0.42);
+  --opus-code-bg: #121320; --opus-code-head: #191b2c;
+  --opus-line-focus: rgba(129, 140, 248, 0.11); --opus-line-diff: rgba(129, 140, 248, 0.16); --opus-line-flash: rgba(129, 140, 248, 0.32);
+  --opus-syn-dir: #f49bc6; --opus-syn-kw: #9ca5ff; --opus-syn-opt: #c4b5fd; --opus-syn-com: #8e92b0; --opus-syn-num: #c8cbe0;
+}
+
+/* --- Skin 8: 精密工程 (precision) --- */
+:root[data-opus-edition="precision"]:not([data-interface-paradigm="dark-studio"]) {
+  --opus-a: #4f46e5; --opus-b: #2563eb; --opus-c: #38bdf8;
+  --opus-es-bg: linear-gradient(135deg, #4f46e5 0%, #2563eb 56%, #0284c7 100%);
+  --opus-es-glow: rgba(79, 70, 229, 0.48);
+  --teal: #4c5be0; --teal-dark: #3a49cc; --teal-light: #eceefe;
+  --ui-page-bg: #f5f7fa; --ui-workspace-rail-bg: #f5f7fa; --ui-sidebar-bg: #f5f7fa;
+  --ui-workspace-tabs-bg: #f1f4f8; --ui-workspace-tools-bg: #f5f7fa;
+  --ui-workspace-nav-selected: #e5e8fd; --ui-workspace-active-tab-line: #4c5be0;
+  --ui-surface-bg: #ffffff; --ui-subcard-bg: #f9fafc;
+  --ui-control-bg: #f8f9fc; --ui-control-hover-bg: #eef1f7;
+  --ui-surface-border: #dce1ea; --ui-control-border: #cdd4e2;
+  --ui-section-ink: #3c4bc8; --ui-control-ink: #171b26; --ui-field-ink: #171b26;
+  --ui-label-ink: #4b5264; --ui-note-ink: #727a8e; --ui-control-muted: #727a8e;
+  --ui-control-accent: #4c5be0; --ui-control-selected-bg: #eceefe; --ui-control-selected-ink: #3441b8;
+  --ui-tool-selected-border: #97a1f0;
+  --ui-action-primary-bg: #4c5be0; --ui-action-primary-hover: #3a49cc;
+  --ui-surface-radius: 8px; --ui-subcard-radius: 6px; --ui-control-radius: 6px; --ui-card-shadow: none;
+  --opus-accent: #4c5be0; --opus-accent-soft: rgba(76, 91, 224, 0.10); --opus-accent-ring: rgba(76, 91, 224, 0.34);
+  --opus-code-bg: #ffffff; --opus-code-head: #f3f5f9;
+  --opus-line-focus: rgba(76, 91, 224, 0.08); --opus-line-diff: rgba(76, 91, 224, 0.13); --opus-line-flash: rgba(76, 91, 224, 0.26);
+  --opus-syn-dir: #9d4524; --opus-syn-kw: #4351d4; --opus-syn-opt: #2563eb; --opus-syn-com: #7d8596; --opus-syn-num: #394050;
+}
+:root[data-opus-edition="precision"][data-interface-paradigm="dark-studio"] {
+  --opus-a: #6366f1; --opus-b: #3b82f6; --opus-c: #38bdf8;
+  --opus-es-bg: linear-gradient(135deg, #6366f1 0%, #3b82f6 100%);
+  --opus-es-glow: rgba(99, 102, 241, 0.46);
+  --teal: #5a68e2; --teal-dark: #6e7cf2;
+  --ui-page-bg: #0b0d12; --ui-workspace-rail-bg: #0d1016; --ui-sidebar-bg: #10131b; --ui-workspace-tools-bg: #0f1219;
+  --ui-workspace-nav-selected: rgba(116, 130, 246, 0.18);
+  --ui-control-selected-bg: rgba(116, 130, 246, 0.18); --ui-control-selected-ink: #adb6ff; --ui-tool-selected-border: #7482f6;
+  --ui-surface-bg: #141821; --ui-control-bg: #11151d; --ui-surface-border: #252b39; --ui-control-border: #323a4c;
+  --ui-section-ink: #929eff; --ui-control-accent: #7482f6; --ui-action-primary-bg: #5a68e2; --ui-action-primary-hover: #6e7cf2;
+  --ui-surface-radius: 8px; --ui-subcard-radius: 6px; --ui-control-radius: 6px;
+  --opus-accent: #7482f6; --opus-accent-soft: rgba(116, 130, 246, 0.13); --opus-accent-ring: rgba(116, 130, 246, 0.42);
+  --opus-code-bg: #0d1017; --opus-code-head: #131720;
+  --opus-line-focus: rgba(116, 130, 246, 0.12); --opus-line-diff: rgba(116, 130, 246, 0.16); --opus-line-flash: rgba(116, 130, 246, 0.32);
+  --opus-syn-dir: #f0a875; --opus-syn-kw: #9ba5ff; --opus-syn-opt: #7dd3fc; --opus-syn-com: #8893aa; --opus-syn-num: #c9d1e0;
+}
+
+
+/* --- 8.9 Item 2: Dark-Mode White-Island Eradication (Modeling Pre-Opt / Postprocess Hirshfeld / Toolbar / Tables) --- */
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] :is(
+  .model-simulation-card.xtb-optimization-panel :is(select, input:not([type="checkbox"])),
+  .model-simulation-card.dynamics-panel :is(select, input:not([type="checkbox"])),
+  .analysis-tile-toggle,
+  .analysis-workspace-toolbar select,
+  .interactive-selection-header-actions > button,
+  .selection-add-button,
+  .shared-coordinate-row-delete,
+  .scientific-tabs button,
+  .linked-atom-controls button,
+  .multi-structure-source-actions button
+) {
+  background-color: var(--ui-control-bg) !important;
+  color: var(--ui-field-ink) !important;
+  border-color: var(--ui-control-border) !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] :is(
+  .analysis-tile-toggle[aria-pressed="true"],
+  .scientific-tabs button[aria-selected="true"],
+  .scientific-tabs button[aria-pressed="true"]
+) {
+  background-color: var(--ui-control-selected-bg) !important;
+  border-color: var(--opus-accent) !important;
+  color: var(--ui-control-selected-ink) !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] :is(
+  .hirshfeld-target-selection > .interactive-selection-field,
+  .scientific-data-table[data-variant="numeric"] .scientific-table-frame,
+  .orbital-selector .orbital-shared-heading,
+  .analysis-settings-dialog,
+  .trajectory-view-options > div,
+  .trajectory-range > div,
+  .analysis-task-card .analysis-task-subcard,
+  .analysis-task-card .analysis-task-section,
+  .postprocess-energy-panel .analysis-task-section,
+  .postprocess-plot-window,
+  .interaction-analysis-card .interactive-selection-field,
+  .input-settings-layout.input-settings-surface .mixed-sampling-card
+) {
+  background-color: var(--ui-surface-bg) !important;
+  color: var(--ui-control-ink) !important;
+  border-color: var(--ui-surface-border) !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] :is(
+  .analysis-group,
+  .analysis-group > div,
+  .analysis-pane-slot,
+  .analysis-instance-container,
+  .analysis-instance-body,
+  .postprocess-display,
+  .postprocess-display.postprocess-analysis-instance,
+  .postprocess-display .analysis-controls,
+  .postprocess-display .input-settings-layout.input-settings-surface,
+  [data-testid="hirshfeld-analysis-controls"]
+) {
+  background-color: var(--ui-page-bg) !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] .analysis-tabs {
+  background-color: var(--ui-sidebar-bg) !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] .analysis-groups .model-document-pane {
+  background: transparent !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] .workspace-global-error {
+  background: rgba(185, 58, 58, 0.16) !important;
+  border-bottom-color: rgba(248, 113, 113, 0.34) !important;
+  color: #fecaca !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] .workspace-global-error button {
+  color: #fca5a5 !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] :is(
+  .scientific-table-viewport,
+  .orbital-channel-scroll,
+  .orbital-shared-scroll
+)::-webkit-scrollbar-track,
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] :is(
+  .scientific-table-viewport,
+  .orbital-channel-scroll,
+  .orbital-shared-scroll
+)::-webkit-scrollbar-corner {
+  background: #171d27 !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] :is(
+  .scientific-table-viewport,
+  .orbital-channel-scroll,
+  .orbital-shared-scroll
+)::-webkit-scrollbar-thumb {
+  background: #3a4659 !important;
+  border-color: #171d27 !important;
+}
+
+
+/* 0. Screen-reader / SSR preservation utility (keeps exact text in DOM for
+ *    accessibility & unit tests while showing compact visual labels) */
+.opus-sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+/* ============================================================================
+ * 1. GLOBAL TYPOGRAPHY & V1+V3+V5 DESIGN TOKENS (Eliminates Rigid YaHei Feel)
+ * ============================================================================ */
+:root[data-opus-edition]:not([data-opus-edition=""]) {
+  --ui-surface-radius: 10px;
+  --ui-subcard-radius: 8px;
+  --ui-control-radius: 6px;
+  --ui-control-height: 29px;
+  --ui-control-compact-height: 26px;
+  --opus-mono: var(--opus-mono-font, "JetBrains Mono", "Cascadia Mono", "Consolas", monospace);
+  --opus-heading: var(--opus-heading-font, var(--ui-font-family));
+  /* A27 CUBE Workbench semantic variable bridge (eliminates 5 undefined-var fallbacks to legacy #147d75 / transparent tiles) */
+  --ui-accent: var(--opus-accent);
+  --ui-panel-bg: var(--ui-subcard-bg);
+  --ui-control-selected-border: var(--ui-tool-selected-border);
+  --ui-mono-font: var(--opus-mono);
+  --ui-error-ink: var(--ui-control-invalid);
+}
+
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-interface-paradigm="dark-studio"]) {
+  --opus-title-ink: #182328;
+  --opus-label-ink: #475861;
+  --opus-value-ink: #162025;
+  --opus-muted-ink: #6e8088;
+}
+
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] {
+  --opus-title-ink: #edf2f8;
+  --opus-label-ink: #9fb0c3;
+  --opus-value-ink: #f1f5f9;
+  --opus-muted-ink: #78889c;
+  --ui-error-ink: #f87171;
+}
+
+/* Dark Studio White-Island Guard for invalid inputs & XTB/D3/AnySolv fields */
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] .input-settings-layout.input-settings-surface[data-input-layout="standard"] :is(input, select, textarea)[aria-invalid="true"]:not(:disabled),
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] .xtb-optimization-panel :is(input, select, textarea):not(:disabled) {
+  background: var(--ui-control-bg) !important;
+  color: var(--ui-field-ink) !important;
+}
+
+/* Override hardcoded legacy Microsoft YaHei / system-ui declarations across ALL modules */
+:root[data-opus-edition]:not([data-opus-edition=""]) body,
+:root[data-opus-edition]:not([data-opus-edition=""]) .input-settings-layout,
+:root[data-opus-edition]:not([data-opus-edition=""]) .shared-input-action,
+:root[data-opus-edition]:not([data-opus-edition=""]) .shared-coordinate-row-title,
+:root[data-opus-edition]:not([data-opus-edition=""]) .analysis-workspace,
+:root[data-opus-edition]:not([data-opus-edition=""]) .postprocess-sidebar,
+:root[data-opus-edition]:not([data-opus-edition=""]) .postprocess-display,
+:root[data-opus-edition]:not([data-opus-edition=""]) .analysis-entry-grid .task-card.shared-task-choice,
+:root[data-opus-edition]:not([data-opus-edition=""]) .analysis-entry-grid .task-title,
+:root[data-opus-edition]:not([data-opus-edition=""]) .task-center,
+:root[data-opus-edition]:not([data-opus-edition=""]) .sy-settings-panel {
+  font-family: var(--ui-font-family) !important;
+  letter-spacing: var(--opus-letter-spacing, 0em);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* 90/10 De-Greening: Card & Section Headings use calm deep charcoal/light-ink, NOT screaming green! */
+:root[data-opus-edition]:not([data-opus-edition=""]) :is(
+  .shared-input-card .shared-input-card-title,
+  .shared-input-card-toggle,
+  .shared-input-section-toggle,
+  .shared-input-section-label,
+  .input-settings-layout.input-settings-surface :is(h2, h3, .subheading h3, .section-default-heading h3),
+  .analysis-task-title,
+  .analysis-task-title .analysis-card-toggle,
+  .analysis-task-section-heading h4,
+  .analysis-task-section-heading .analysis-card-toggle,
+  .postprocess-display h3,
+  .postprocess-display h4,
+  .postprocess-section-heading > strong,
+  .sy-settings-content h2,
+  .sy-settings-card > h3
+) {
+  font-family: var(--opus-heading) !important;
+  color: var(--opus-title-ink) !important;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+/* Remove repetitive green generic document icons (.opus-sec-icon) on card/section headers (preserve U01 freeze snowflake!) */
+:root[data-opus-edition]:not([data-opus-edition=""]) :is(.shared-input-card, .shared-input-section):not(.input-freeze-card) :is(
+  .opus-sec-icon:not(.is-freeze),
+  .input-section-icon,
+  .opus-section-icon:not(.is-freeze)
+) {
+  display: none !important;
+}
+
+/* Global Tabular Monospace on scientific numbers, numeric inputs & embedded units */
+:root[data-opus-edition]:not([data-opus-edition=""]) :is(
+  input[type="number"],
+  input[inputmode="numeric"],
+  input[inputmode="decimal"],
+  .numeric-input-direct,
+  .orbital-index,
+  .orbital-energy,
+  .orbital-occupation-value,
+  .scientific-table td,
+  .postprocess-values dd,
+  .postprocess-energy-number,
+  .conformer-card-progress output,
+  .conformer-stage-progress output,
+  .pes-progress output,
+  .pes-scan-current-readout,
+  .settings-transfer-progress output,
+  .fingertip-frame-values dd,
+  .fingertip-hotkey kbd,
+  .fingertip-settings output,
+  .grid-analysis-readout,
+  [data-input-section="singlepoint-energy"] [data-testid="singlepoint-total-energy"],
+  [data-input-section="singlepoint-energy"] .singlepoint-breakdown-line
+) {
+  font-variant-numeric: tabular-nums;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) :is(
+  .fingertip-frame-values dd,
+  .fingertip-hotkey kbd,
+  .settings-transfer-progress output,
+  [data-input-section="singlepoint-energy"] [data-testid="singlepoint-total-energy"]
+) {
+  font-family: var(--opus-mono);
+}

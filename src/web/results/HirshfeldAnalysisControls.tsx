@@ -17,6 +17,7 @@ import { formatAnalysisValue } from './analysis-display';
 import {prepareHirshfeldDisplayRanges,type HirshfeldDisplayRanges} from './hirshfeld-range-display';
 import { hirshfeldContactKey, hirshfeldContactLabel, hirshfeldContactOptions, type HirshfeldContactFocus } from '../../results/hirshfeld-presentation';
 import type { HirshfeldAnalysisControlsProps } from './hirshfeld-controls-contracts';
+import { PostprocessCubeActions } from './PostprocessCubeActions';
 import { initialHirshfeldState } from './hirshfeld-controls-contracts';
 import HirshfeldFingerprint, { type HirshfeldPlotExportHandle } from './HirshfeldFingerprint';
 import HirshfeldContactContribution from './HirshfeldContactContribution';
@@ -26,6 +27,7 @@ import { exportBlob } from './export-image';
 import AnalysisColorbarLayoutControls from './AnalysisColorbarLayoutControls';
 import { ANALYSIS_PALETTES } from './analysis-display';
 import SurfaceAppearanceControls from './SurfaceAppearanceControls';
+import { applyVestaToHirshfeld, markVestaCustomEdit, matchVestaPresetId, vestaPresetCardsFor, type VestaSurfacePresetId } from './vesta-surface-presets';
 import SaveSurfaceAppearanceDefault from './SaveSurfaceAppearanceDefault';
 import { captureHirshfeldAppearance, restoreHirshfeldAppearance } from './surface-appearance-defaults';
 import { hirshfeldAppearance } from './surface-appearance';
@@ -100,11 +102,12 @@ function HirshfeldAnalysisControlsInner(p: HirshfeldAnalysisControlsProps & {dis
       <InputSettingsRow><InputSettingsField label="计算模式"><select aria-label="Hirshfeld计算模式" value={s.mode} disabled={locked} onChange={event => p.onChange({ mode: event.currentTarget.value as typeof s.mode })}><option value="closed">完整闭合表面</option><option value="open-preview">开放接触面预览</option></select></InputSettingsField>
         <InputSettingsField label="网格间距 / Bohr"><NumericInput aria-label="Hirshfeld网格间距"  min={.05} max={1} step={.05} value={s.spacingBohr} disabled={locked}
           onChange={event => { const value = event.currentTarget.valueAsNumber; if (Number.isFinite(value) && value >= .05 && value <= 1) p.onChange({ spacingBohr: value }); }}/></InputSettingsField>
-        <InputSettingsCheckbox label="显示计算范围" checked={s.showRange} onChange={showRange => p.onChange({ showRange })}/></InputSettingsRow>
+        <InputSettingsCheckbox label="显示计算范围" checked={s.showRange} onChange={showRange => p.onChange({ showRange })}/>
+        <SpatialGridSummary preview={estimated ? { dimensions: estimated.grid.dimensions, pointCount: estimated.grid.dimensions.reduce((a, b) => a * b, 1), axisSpacingBohr: estimated.grid.axes.map(axis => Math.hypot(...axis)), estimated: true } : null}
+          actual={actualGrid ? { dimensions: actualGrid.dimensions, pointCount: actualGrid.dimensions.reduce((a, b) => a * b, 1), axisSpacingBohr: actualGrid.axes.map(axis => Math.hypot(...axis) * (actualGrid.coordinateUnit === 'angstrom' ? 1 / .529177210903 : 1)), estimated: false } : null}/>
+      </InputSettingsRow>
       {rangeIssue && <DismissibleNotice identity={projectUiSourceIdentity(p)}>Hirshfeld范围暂无法显示。{rangeIssue}</DismissibleNotice>}
       {s.showRange && !rangeIssue && <output>{!actualGrid && s.rangeExtensionBohr === null ? '计算范围待读取' : !ranges.resultMatchesDraft || !actualGrid ? '显示预计范围；已有结果保留实际范围' : '显示实际计算范围'}</output>}
-      <SpatialGridSummary preview={estimated ? { dimensions: estimated.grid.dimensions, pointCount: estimated.grid.dimensions.reduce((a, b) => a * b, 1), axisSpacingBohr: estimated.grid.axes.map(axis => Math.hypot(...axis)), estimated: true } : null}
-        actual={actualGrid ? { dimensions: actualGrid.dimensions, pointCount: actualGrid.dimensions.reduce((a, b) => a * b, 1), axisSpacingBohr: actualGrid.axes.map(axis => Math.hypot(...axis) * (actualGrid.coordinateUnit === 'angstrom' ? 1 / .529177210903 : 1)), estimated: false } : null}/>
     </>} actions={<><InputSettingsAction variant="primary" disabled={locked || !!p.sourceError || !!p.resourceError || !p.resourceDefaults || !p.capturePort || !s.targetIds.length || s.targetIds.length >= p.structure.atoms.length} onClick={p.onCalculate}>计算</InputSettingsAction>
       <output>沿全局计算资源</output>
       {p.sessionInfo && <details className="analysis-method-details hirshfeld-resource-record"><summary>资源记录</summary>
@@ -125,8 +128,12 @@ function HirshfeldAnalysisControlsInner(p: HirshfeldAnalysisControlsProps & {dis
           <output>{result.mode === 'open-preview' ? '开放接触面 · 当前计算范围' : '完整闭合Hirshfeld表面'} · dnorm</output>
           <InputSettingsRow><InputSettingsCheckbox label="显示表面" checked={s.display.visible} onChange={visible => display({ visible })}/><InputSettingsCheckbox label="显示环境" checked={s.display.showEnvironment} onChange={showEnvironment => display({ showEnvironment })}/>
             <InputSettingsAction disabled={p.disabled} onClick={() => { void p.onExportImage?.(); }}>导出图像</InputSettingsAction>
-            <ScientificPlotExportMenu disabled={p.disabled} options={[{ key: 'weight', label: '权重 Cube', run: () => p.onExportCube('shape') }, { key: 'dnorm', label: 'dnorm Cube', run: () => p.onExportCube('mapping') }]}/></InputSettingsRow>
-          <SurfaceAppearanceControls label="表面外观" presets={['hirshfeld']} actions={<SaveSurfaceAppearanceDefault family="surface:hirshfeld" appearance={captureHirshfeldAppearance(s.display)}/>} value={s.display.appearancePreset} onChange={id => p.onChange({ display: hirshfeldAppearance(s.display, id) })}>
+            <ScientificPlotExportMenu disabled={p.disabled} options={[{ key: 'weight', label: '权重 Cube', run: () => p.onExportCube('shape') }, { key: 'dnorm', label: 'dnorm Cube', run: () => p.onExportCube('mapping') }]}/>
+            <PostprocessCubeActions analysisId={result.stamp.analysisId} fields={[
+              {field:result.pair.shape,name:'Hirshfeld 权重',provenance:result.provenance},
+              {field:result.pair.mapping,name:'Hirshfeld dnorm',provenance:result.provenance},
+            ]}/></InputSettingsRow>
+          <SurfaceAppearanceControls label="表面外观" presets={['hirshfeld']} actions={<SaveSurfaceAppearanceDefault family="surface:hirshfeld" appearance={captureHirshfeldAppearance(s.display)}/>} value={s.display.appearancePreset} onChange={id => { const next = hirshfeldAppearance(s.display, id); p.onChange({ display: id === 'custom' ? markVestaCustomEdit(next) : next }); }} namedPresets={vestaPresetCardsFor(['vesta:hirshfeld'])} selectedNamedPreset={s.display.appearancePreset==='custom'?matchVestaPresetId(['vesta:hirshfeld'],s.display.colors??ANALYSIS_PALETTES['blue-red'],s.display.finish,s.display.opacity,undefined,s.display):undefined} onNamedPreset={id => p.onChange({ display: applyVestaToHirshfeld(s.display, id as VestaSurfacePresetId) })}>
             <MeshFinishControls value={s.display.finish} onChange={finish => display({ finish })} labelPrefix="Hirshfeld表面"/>
           </SurfaceAppearanceControls>
           <InputSettingsRow><InputSettingsField label="不透明度"><input type="range" aria-label="Hirshfeld表面不透明度滑杆" {...matchingSliderRange(s.display.opacity,.05,1,.01)} value={s.display.opacity} onChange={event => display({ opacity: event.currentTarget.valueAsNumber })}/><NumericInput stepper adaptiveStep={0.1} aria-label="Hirshfeld表面不透明度" min={.05} max={1} step={.01} value={s.display.opacity} onChange={event => { const value = event.currentTarget.valueAsNumber; if (value >= .05 && value <= 1) display({ opacity: value }); }}/></InputSettingsField>
@@ -144,7 +151,6 @@ function HirshfeldAnalysisControlsInner(p: HirshfeldAnalysisControlsProps & {dis
         {result?.fingerprint.sampleDiagnostic && <details className="analysis-method-details"><summary>原生样本诊断</summary><pre>{result.fingerprint.sampleDiagnostic}</pre></details>}
         {!result || !result.vertices.length ? <p className="postprocess-empty">{result ? '当前范围没有可可靠对应的原生指纹样本。' : '计算后显示总图和接触分项。'}</p> : <>
           <InputSettingsRow><InputSettingsField label="图内容"><select aria-label="Hirshfeld指纹图内容" value={focusKey} disabled={exporting} onChange={event => p.onChange({ selectedContact: options.find(focus => hirshfeldContactKey(focus.insideElement, focus.outsideElement, s.merged) === event.currentTarget.value) ?? null })}><option value="">总图</option>{options.map(focus => <option key={hirshfeldContactKey(focus.insideElement, focus.outsideElement, s.merged)} value={hirshfeldContactKey(focus.insideElement, focus.outsideElement, s.merged)}>{hirshfeldContactLabel(focus)}</option>)}</select></InputSettingsField>
-            {p.onOpenFingerprint && <InputSettingsAction onClick={() => p.onOpenFingerprint?.({ result: { stamp: result.stamp, source: result.source, vertices: result.vertices, contacts: result.contacts }, focus: s.selectedContact, decimals: s.decimals, merged: s.merged, plotDisplay: s.plotDisplay })}>独立窗口</InputSettingsAction>}
             <ScientificPlotExportMenu disabled={exporting} options={[{ key: 'all', label: '总图＋全部分项 SVG', run: () => { void exportPlots('all'); } }, { key: 'combined', label: '总图＋选定分项组合 SVG', run: () => { void exportPlots('combined'); } }]}/></InputSettingsRow>
           <details className="analysis-method-details"><summary>组合图分项</summary><InputSettingsRow>{options.map(focus => { const key = hirshfeldContactKey(focus.insideElement, focus.outsideElement, s.merged); return <InputSettingsCheckbox key={key} label={hirshfeldContactLabel(focus)} checked={selectedExport.includes(key)} onChange={checked => setSelectedExport(previous => checked ? [...previous, key] : previous.filter(value => value !== key))}/>; })}</InputSettingsRow></details>
           {exporting && <output role="status">正在导出完整数据指纹图…</output>}{exportError && <DismissibleNotice>{exportError}</DismissibleNotice>}

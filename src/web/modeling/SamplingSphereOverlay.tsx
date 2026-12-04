@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Vector3 } from '../../core/types';
 import { sameSamplingSphereSource, samplingSphereRadiusFromDrag,
   type SamplingSphereRadiusChange, type SamplingSphereViewportDraft } from '../../modeling/advanced/sampling-sphere';
+import type { OverlayProjectionChannel } from './fingertip/CanvasOverlay';
 import './sampling-sphere-overlay.css';
 import {createLatestMoveScheduler} from './viewport-move-scheduler';
 
@@ -14,6 +15,7 @@ export interface SamplingSphereOverlayProps {
   projectSphere?(sphere:{centerAngstrom:Vector3;radiusAngstrom:number}):{center:Point;radius:number}|null;
   viewport: HTMLElement | null;
   projectionVersion?: unknown;
+  projectionChannel?: OverlayProjectionChannel;
   onRadiusChange(change: SamplingSphereRadiusChange): void;
   onDragStart?(): void;
   onDragEnd?(cancel: boolean): void;
@@ -41,6 +43,8 @@ export function samplingSphereProjectedOutline(draft: SamplingSphereViewportDraf
 }
 
 export default function SamplingSphereOverlay(props: SamplingSphereOverlayProps) {
+  const [, setProjectionTick] = useState(0);
+  useEffect(() => props.projectionChannel?.subscribe(() => setProjectionTick(value => value + 1)), [props.projectionChannel]);
   const { draft, project, viewport } = props;
   const latest = useRef(props); latest.current = props;
   const gesture = useRef<{ pointerId: number; initial: SamplingSphereViewportDraft; pointer: Point; center: Point; pixelScale: number;target:SVGPathElement } | null>(null);

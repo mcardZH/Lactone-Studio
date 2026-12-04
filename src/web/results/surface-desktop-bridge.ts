@@ -4,10 +4,14 @@ import type { Structure } from '../../core/types';
 import type { DesktopBridge } from '../../modeling/contracts';
 import { CUBE_READ_LIMITS, molecularCubeField, type KnownCubeDomain } from '../../results/cube-reader';
 import { cubeOptions, materializeCubeFields, readImportedCubeAsset, readRegisteredCubeAsset, restoreOriginalCubeAsset, retainImportedCubeAsset, type CubeAssetDesktop } from './cube-asset-bridge';
-import { exportSavedCube } from './export-saved-cube';
+import { exportSavedCube, stageOriginalAnalysisFile, stageSurfaceMaterialCube } from './export-saved-cube';
+import { cubeByteStream } from './cube-display-reader';
+import { readCubeDatasetHeader } from '../../results/grid-processing/grid-io';
+import { borrowProjectCubeField, openProjectCubeOriginal } from '../../projects/cube-field-registry';
+import { sameSurfaceMaterialSource } from '../../projects/surface-project-materials';
 import { postprocessWavefunctionFrame, type PostprocessDocument } from '../../results/postprocess-document';
 import { sameSurfaceContext, sameSurfaceStamp, validateSurfaceAnalysisResult, validateSurfaceAreaDistribution, validateSurfaceFieldPair, validateSurfaceScalarField } from '../../results/surface-field';
-import type { SurfaceAnalysisResult, SurfaceCapability, SurfaceContext, SurfaceCubeQuality, SurfaceCubeSourceRef, SurfaceScalarField, SurfaceSourceRequest, SurfaceStamp, SurfaceValidDomain } from '../../results/surface-contracts';
+import type { SurfaceAnalysisResult, SurfaceCapability, SurfaceContext, SurfaceCubeQuality, SurfaceCubeSourceRef, SurfaceProjectMaterialSourceRef, SurfaceScalarField, SurfaceSourceRequest, SurfaceStamp, SurfaceValidDomain } from '../../results/surface-contracts';
 import type { SurfaceAnalysisInvocation, SurfaceCapabilityRequest, SurfaceControlsBridge } from './surface-controls-contracts';
 import { traceTrajectoryOperation } from '../../results/trajectory-operations';
 import {surfaceCapabilityKey} from './surface-capability';
@@ -22,8 +26,8 @@ export interface SurfaceDesktopBridgeOptions {
   structure: Structure; coordinateRoundingAngstrom: number | null; active: boolean;
   onCleanupError?(message: string): void;
 }
-interface SourceSession { id: string; key: string; function: 'esp' | 'alie'; analysis: SurfaceAnalysisResult | null; capabilities: readonly SurfaceCapability[] }
-interface Operation { requestId: string; epoch: number; abort: AbortController; sessionId?: string; cancel?: Promise<unknown>; settlement?: Promise<unknown>; candidate?: SourceSession; readOnly: boolean }
+interface SourceSession { id: string; key: string; function: 'esp' | 'alie'; analysis: SurfaceAnalysisResult | null; capabilities: readonly SurfaceCapability[]; materialTokens?: string[] }
+interface Operation { requestId: string; epoch: number; abort: AbortController; sessionId?: string; cancel?: Promise<unknown>; settlement?: Promise<unknown>; candidate?: SourceSession; readOnly: boolean; materialTokens: string[] }
 interface ImportedField { ref: SurfaceCubeSourceRef; revision: string; signature: string; projectRestored?: boolean }
 interface GeneratedField { session: SourceSession; stamp: SurfaceStamp; revision: string }
 interface GeneratedArtifact { session: SourceSession; stamp: SurfaceStamp; quality: SurfaceCubeQuality; shape: string; mapping: string | null }
@@ -119,6 +123,7 @@ export function createSurfaceDesktopBridge(options: SurfaceDesktopBridgeOptions)
   async function closeSession(session: SourceSession): Promise<void> {
     assert(desktop.closeSurfaceSession, '当前环境缺少表面会话关闭入口。');
     await desktop.closeSurfaceSession(session.id);
+    for (const token of session.materialTokens??[]) await releaseToken(token).catch(report);
     for (const [id, owner] of generated) if (owner.session === session) generated.delete(id);
     for(const[id,owner]of artifacts)if(owner.session===session)artifacts.delete(id);
     if (sessions.get(session.function) === session) sessions.delete(session.function);
@@ -132,7 +137,7 @@ export function createSurfaceDesktopBridge(options: SurfaceDesktopBridgeOptions)
     if (disposed || !active && !readOnly || signal.aborted) return Promise.reject(abortError());
     if (operation) return Promise.reject(new Error('当前表面操作尚未结束，请先完成或取消。'));
     assert(requestId, '表面操作缺少本次请求身份。');
-    const op: Operation = { requestId, epoch, abort: new AbortController(), readOnly }; operation = op;
+    const op: Operation = { requestId, epoch, abort: new AbortController(), readOnly, materialTokens: [] }; operation = op;
     const abort = () => { void cancelOperation(op).catch(report); };
     signal.addEventListener('abort', abort, { once: true });
     const promise = Promise.resolve().then(async () => {
@@ -148,6 +153,7 @@ export function createSurfaceDesktopBridge(options: SurfaceDesktopBridgeOptions)
       await op.cancel?.catch(()=>{});
       const candidate = op.candidate;
       if (candidate) await closeSession(candidate).catch(error => { orphanSessions.add(candidate.id); report(error); });
+      for (const token of op.materialTokens) await releaseToken(token).catch(report);
       signal.removeEventListener('abort', abort);
       if (operation === op) operation = null;
       inFlight.delete(promise);
@@ -189,7 +195,50 @@ export function createSurfaceDesktopBridge(options: SurfaceDesktopBridgeOptions)
       imported.set(fieldId,entry);tokens.add(receipt.token);retainDomain(receipt.sourceRevision,field.validDomain);accepted=true;return {entry,field};
     } finally {if(!accepted)await desktop.releaseSurfaceCube?.(receipt.token).catch(report);}
   }
+  async function projectMaterialRef(materialId:string, field:SurfaceScalarField, op:Operation):Promise<SurfaceProjectMaterialSourceRef> {
+    assert(desktop.registerSurfaceCubeAsset&&desktop.releaseSurfaceCube, '当前环境缺少受管项目 CUB 来源注册入口。');
+    const lease=await borrowProjectCubeField(materialId);
+    try {
+      current(op);
+      assert(sameSurfaceMaterialSource(lease.field.context,context) && lease.field.values===field.values
+        && lease.field.id===field.id && lease.field.source.revision===field.source.revision
+        && lease.field.function===field.function && lease.field.valueUnit===field.valueUnit,
+        '项目 CUB 与当前确认的来源、物理量或样值不同。');
+      assertSurfaceCubeSourceGeometry(field,structure,options.coordinateRoundingAngstrom);
+      const signal=op.abort.signal;
+      const original=await openProjectCubeOriginal(materialId);current(op);
+      let useOriginal=false;
+      if (original) {
+        assert(original.sourceRevision===field.source.revision,'项目 CUB 原件与科学来源身份不同。');
+        if (field.source.producer!=='cp2k') {
+          const header=await readCubeDatasetHeader({size:original.bytes,stream:()=>cubeByteStream(original.bytes,original.readRange,signal)},
+            {...cubeOptions(field.grid.coordinateUnit),signal});
+          current(op);
+          useOriginal=header.datasetCount===1&&(lease.entry.datasetOrdinal??1)===1;
+        }
+      }
+      const staged=useOriginal&&original ? await stageOriginalAnalysisFile(original,desktop,signal) : await stageSurfaceMaterialCube(field,desktop,signal);
+      try {
+        current(op);
+        const name=useOriginal&&original ? original.name : 'project-material.cub';
+        const receipt=await desktop.registerSurfaceCubeAsset({name,assetId:staged.file.id,sourceRevision:staged.file.sha256});
+        tokens.add(receipt.token); op.materialTokens.push(receipt.token);
+        current(op);
+        assert(receipt.sourceRevision===staged.file.sha256&&receipt.bytes===staged.file.size,'受管项目 CUB 载荷与文件回执不一致。');
+        return {token:receipt.token,materialId:lease.entry.id,payloadRevision:receipt.sourceRevision,fieldMetadata:metadata(field)};
+      } finally { for(const failure of await staged.dispose())report(failure.message); }
+    } finally {lease.release();}
+  }
   async function sourceRequest(request: SurfaceAnalysisInvocation, op: Operation): Promise<SurfaceSourceRequest> {
+    if (request.input.kind==='project-material') {
+      const {pair,materialIds}=request.input, validation=validateSurfaceFieldPair(pair);
+      assert(validation.compatible&&pair.isovalue===request.isovalue&&pair.mapping?.function===request.function,
+        validation.reasons.join('；') || '材料 CUB 的物理量或密度等值与本次请求不同。');
+      checkedContext(pair.shape.context);checkedContext(pair.mapping.context);
+      const shape=await projectMaterialRef(materialIds.shape,pair.shape,op);
+      const mapping=await projectMaterialRef(materialIds.mapping,pair.mapping,op);
+      return {kind:'project-material',shape,mapping,context};
+    }
     if (request.input.kind === 'cubes') {
       const pair = request.input.pair, validation = validateSurfaceFieldPair(pair);
       assert(validation.compatible && pair.isovalue === request.isovalue, validation.reasons.join('；') || 'Cube表面等值与本次请求不一致。');
@@ -216,8 +265,8 @@ export function createSurfaceDesktopBridge(options: SurfaceDesktopBridgeOptions)
     const key = surfaceCapabilityKey(request), existing = sessions.get(request.function);
     assert(desktop.openSurfaceSession && desktop.closeSurfaceSession, '当前环境没有独立表面会话入口。');
     // Keep the accepted native analysis and its artifacts available while a replacement runs.
-    const source = await sourceRequest(request, op); current(op);
     if (existing?.key === key && !existing.analysis) { op.sessionId = existing.id; return existing; }
+    const source = await sourceRequest(request, op); current(op);
     if (existing && !existing.analysis) { await closeSession(existing); current(op); }
     const session: SourceSession = { id: `surface-${crypto.randomUUID()}`, key, function: request.function, analysis: null, capabilities: [] };
     op.sessionId = session.id;
@@ -225,6 +274,7 @@ export function createSurfaceDesktopBridge(options: SurfaceDesktopBridgeOptions)
       const opened = await desktop.openSurfaceSession({ sessionId: session.id, source }); current(op);
       assert(opened.sessionId === session.id && sameSurfaceContext(opened.context, context), '表面会话回执的来源身份不一致。');
       session.capabilities = opened.capabilities;
+      session.materialTokens = op.materialTokens.splice(0);
       if (existing?.analysis) op.candidate = session;
       else sessions.set(request.function, session);
       return session;
@@ -243,7 +293,7 @@ export function createSurfaceDesktopBridge(options: SurfaceDesktopBridgeOptions)
       const expected = stamp(request.requestId), result = await traceTrajectoryOperation('surface',traceContext,()=>desktop.analyzeSurface!(session.id, { stamp: expected, function: request.function, isovalue: request.isovalue,
         quantitativeGrid: request.quantitativeGrid, regions: [{ id: 'molecule', kind: 'molecule', label: '全分子', atomIndices: [] }] }));
       current(op); assert(sameSurfaceStamp(result.stamp, expected) && result.function === request.function && result.isovalue === request.isovalue
-        && result.route === (request.input.kind === 'cubes' ? 'cube-interpolation' : 'wavefunction-direct')
+        && result.route === (request.input.kind === 'wavefunction' ? 'wavefunction-direct' : 'cube-interpolation')
         && result.quantitativeGrid.mode === request.quantitativeGrid.mode
         && (request.quantitativeGrid.mode !== 'spacing' || result.quantitativeGrid.spacingBohr === request.quantitativeGrid.spacingBohr), '表面分析回执不属于本次请求。');
       validateSurfaceAnalysisResult(result);

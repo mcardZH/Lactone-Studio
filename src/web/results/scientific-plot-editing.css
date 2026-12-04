@@ -29,13 +29,13 @@
 .scientific-plot-svg.is-editable [data-plot-current],
 .scientific-plot-svg.is-editable [data-plot-hit="text"]:hover {
   paint-order: stroke fill;
-  stroke: #cde2d8;
+  stroke: color-mix(in srgb, var(--ui-action-primary-bg, #0f8772) 26%, transparent);
   stroke-width: .9;
 }
 .scientific-plot-svg.is-editable [data-plot-hit="line"]:hover,
-.scientific-plot-svg.is-editable [data-plot-hit="guide"]:hover { stroke: #17816b25; }
+.scientific-plot-svg.is-editable [data-plot-hit="guide"]:hover { stroke: color-mix(in srgb, var(--ui-action-primary-bg, #0f8772) 18%, transparent); }
 .scientific-plot-svg.is-picking [data-plot-hit] { cursor: crosshair !important; }
-.scientific-plot-svg.is-editable { --plot-grip-fill: #e1eee8; --plot-grip-stroke: #709c8d; }
+.scientific-plot-svg.is-editable { --plot-grip-fill: color-mix(in srgb, var(--ui-action-primary-bg, #0f8772) 16%, #ffffff); --plot-grip-stroke: var(--ui-action-primary-bg, #0f8772); }
 .plot-frame-grip { fill: var(--plot-grip-fill); stroke: var(--plot-grip-stroke); stroke-width: 1.4; vector-effect: non-scaling-stroke; cursor: nwse-resize; }
 .plot-frame-grip[data-plot-key="n"], .plot-frame-grip[data-plot-key="s"] { cursor: ns-resize; }
 .plot-frame-grip[data-plot-key="e"], .plot-frame-grip[data-plot-key="w"] { cursor: ew-resize; }
@@ -75,7 +75,7 @@
 .plot-edit-item details[open] summary { margin-bottom: 6px; }
 .plot-edit-font { display: grid; grid-template-columns: minmax(95px, 1.5fr) minmax(55px, .8fr) auto auto; align-items: end; gap: 4px; }
 .plot-edit-font :is(button, input, select) { min-width: 0; }
-.plot-edit-font button[aria-pressed="true"], .plot-edit-tabs button[aria-selected="true"] { border-color: #3b9582; color: #1b7366; background: #e7f3ec; }
+.plot-edit-font button[aria-pressed="true"], .plot-edit-tabs button[aria-selected="true"] { border-color: var(--ui-action-primary-bg, #0f8772); color: var(--ui-action-tonal-ink, var(--ui-action-primary-bg, #0f8772)); background: var(--ui-action-tonal-bg, color-mix(in srgb, var(--ui-action-primary-bg, #0f8772) 12%, transparent)); }
 .plot-edit-font .native-numeric-input { width: 100%; }
 .plot-edit-position > summary { cursor: pointer; }
 .plot-edit-actions, .plot-edit-presets, .plot-edit-tabs { display:flex; align-items:center; flex-wrap:wrap; gap:5px; min-width:0; }

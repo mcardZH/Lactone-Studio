@@ -29,5 +29,45 @@
     "path": ["ci-neb", "fsm", "de-gsm"],
     "hessian": ["numeric"],
     "ts": ["prfo", "dimer"]
+  },
+  "pet-mad-1.6-xs": {
+    "opt": ["lbfgs", "fire2"],
+    "ts": ["prfo", "dimer"],
+    "scan": ["lbfgs-scan", "fire2-scan"],
+    "path": ["ci-neb", "fsm", "de-gsm"],
+    "hessian": ["numeric"],
+    "irc": ["sella-irc"]
+  },
+  "orb-v3-omat": {
+    "opt": ["lbfgs", "fire2"],
+    "ts": ["prfo", "dimer"],
+    "scan": ["lbfgs-scan", "fire2-scan"],
+    "path": ["ci-neb", "fsm", "de-gsm"],
+    "hessian": ["numeric"],
+    "irc": ["sella-irc"]
+  },
+  "mace-polar-1-m": {
+    "opt": ["lbfgs", "fire2"],
+    "scan": ["lbfgs-scan", "fire2-scan"],
+    "path": ["ci-neb", "fsm", "de-gsm"],
+    "hessian": ["numeric"],
+    "ts": ["prfo", "dimer"],
+    "irc": ["sella-irc"]
+  },
+  "mace-mh1-omat-pbe": {
+    "opt": ["lbfgs", "fire2"],
+    "scan": ["lbfgs-scan", "fire2-scan"],
+    "path": ["ci-neb", "fsm", "de-gsm"],
+    "hessian": ["numeric"],
+    "ts": ["prfo", "dimer"],
+    "irc": ["sella-irc"]
+  },
+  "mace-mh1-oc20": {
+    "opt": ["lbfgs", "fire2"],
+    "scan": ["lbfgs-scan", "fire2-scan"],
+    "path": ["ci-neb", "fsm", "de-gsm"],
+    "hessian": ["numeric"],
+    "ts": ["prfo", "dimer"],
+    "irc": ["sella-irc"]
   }
 }

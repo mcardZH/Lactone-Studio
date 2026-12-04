@@ -6,7 +6,9 @@
   "entrypoints": {
     "python": "python/python.exe",
     "bootstrap": "bootstrap.py",
-    "worker": "chemistry/pes_worker.py"
+    "worker": "chemistry/pes_worker.py",
+    "fingertipWorker": "chemistry/fingertip_worker.py",
+    "deltaAlpbWorker": "chemistry/pes_delta_alpb_worker.py"
   },
   "residentLibrary": {
     "subdirectory": "libxtb",
@@ -16,16 +18,74 @@
     "lockPath": "desktop/packaging/pes-libxtb-runtime.lock.json"
   },
   "baseRuntime": {
-    "lockSha256": "1bb73c09eba5d88a5ebb0fd6b016dbf03b99f9197cd5428c56b0f16eddfc5317",
+    "lockSha256": "7200c953b78e8296c8c5c1fd6cc7c78cb7d0506c02f2df4a748bb29048e651fa",
     "runtimeManifest": {
       "path": "runtime.json",
-      "bytes": 962819,
-      "sha256": "769ae0c1ea1426511ba4e09676639891ec46337f591d9402c6c7a6b6b3dde9af"
+      "bytes": 963301,
+      "sha256": "ccfe221c0d0914030deb6248c39b57da47f8a3512570d590399216f4875452e8"
     }
   },
+  "compatibleBaseRuntimes": [
+    {
+      "lockSha256": "f43c438badc6bfbfa7ab413eb0536ca2fc1c40792addcf1f3c9be0683243809c",
+      "runtimeManifest": {
+        "path": "runtime.json",
+        "bytes": 964455,
+        "sha256": "1f3517edfc54073016b08d7be78714a327914ac0c915831d1fe9a863027e2198"
+      }
+    },
+    {
+      "lockSha256": "d10a9193e54682d1e58b85da2dc1cc99c3cb1448c40ce52236b945be6a3216d0",
+      "runtimeManifest": {
+        "path": "runtime.json",
+        "bytes": 964116,
+        "sha256": "e4965bfbbed9f84af13d7307a3a3baed93dd2f7025be8fdc0d70f6e9b55722e0"
+      }
+    },
+    {
+      "lockSha256": "36dce63af4424882dedcc062827a2377b68495efcf1d4926f2caea8c919bd2af",
+      "runtimeManifest": {
+        "path": "runtime.json",
+        "bytes": 964455,
+        "sha256": "2ff7e6053228e06ff1816464282dc07aabd00ab2826cb59af4b347fe119f7801"
+      }
+    },
+    {
+      "lockSha256": "16a81d89e32b436b62d3bed3d3d8b184572a0ee7d3f5b2a4d7465b593ac99937",
+      "runtimeManifest": {
+        "path": "runtime.json",
+        "bytes": 964621,
+        "sha256": "37a909ef231080f777a5d779b07e143b7619fb22ce5cee638ec1ca19b9c37528"
+      }
+    },
+    {
+      "lockSha256": "16a81d89e32b436b62d3bed3d3d8b184572a0ee7d3f5b2a4d7465b593ac99937",
+      "runtimeManifest": {
+        "path": "runtime.json",
+        "bytes": 964621,
+        "sha256": "ac421813d6cf4d1f797f7501633b8f8c7ec671af5b60553a9dcf0d1d2dae5a7"
+      }
+    },
+    {
+      "lockSha256": "c994951b0d7f2ff8a879ba96e3a15f331650ce52abe819ac3f166e8ff2658b64",
+      "runtimeManifest": {
+        "path": "runtime.json",
+        "bytes": 964961,
+        "sha256": "d774b54179c001fb90f92415d4ec7831dfd575ae829ed5e0d1f2b090a5b33576"
+      }
+    },
+    {
+      "lockSha256": "2b09681df087e1a1c00c3499399fceb6832904e8c6d079297619cca25bfd8cdb",
+      "runtimeManifest": {
+        "path": "runtime.json",
+        "bytes": 965449,
+        "sha256": "c9be802ea8b6d9bda22ef615295ed76696cc747bd5d2d8a4aa7cbb2c12061202"
+      }
+    }
+  ],
   "pythonVersion": "3.12.13",
   "pythonSha256": "0d84b0acc6a5a3e7906d07c63a364e19b76410fa726c4412c74d3af7408b08d5",
-  "bootstrapSha256": "c2eb90f03f9f5a3e6fe9421dbca8178d2045bf991fced143fbe26743a77a8069",
+  "bootstrapSha256": "53e4ac48e6628f7095d31f21231b63e13546099fc37bcc47c89a936657d4723e",
   "pythonToolchain": {
     "path": "desktop/packaging/native-toolchain.lock.json",
     "bytes": 5843,
@@ -326,16 +386,32 @@
   },
   "productModules": [
     "desktop/chemistry/pes_worker.py",
+    "desktop/chemistry/fingertip_worker.py",
+    "desktop/chemistry/fingertip_dynamics.py",
+    "desktop/chemistry/fingertip_md_constraints.py",
+    "desktop/chemistry/fingertip_fields.py",
+    "desktop/chemistry/fingertip_grab.py",
+    "desktop/chemistry/fingertip_step_opt.py",
+    "desktop/chemistry/ase_md.py",
     "desktop/chemistry/native_stdin.py",
     "desktop/chemistry/pes_core.py",
     "desktop/chemistry/pes_periodic.py",
     "desktop/chemistry/pes_libxtb.py",
+    "desktop/chemistry/pes_net.py",
+    "desktop/chemistry/pes_net_workload.py",
+    "desktop/chemistry/pes_net_identity.py",
+    "desktop/chemistry/pes_net_delta_alpb.py",
+    "desktop/chemistry/pes_delta_alpb_process.py",
+    "desktop/chemistry/pes_delta_alpb_worker.py",
+    "desktop/chemistry/pes_net_protocol.py",
     "desktop/chemistry/pes_opt.py",
     "desktop/chemistry/pes_opt_evaluator.py",
+    "desktop/chemistry/pes_tric.py",
     "desktop/chemistry/pes_irc.py",
     "desktop/chemistry/pes_coordinates.py",
     "desktop/chemistry/pes_scan_ts.py",
     "desktop/chemistry/pes_paths.py",
+    "desktop/chemistry/pes_path_ipc.py",
     "desktop/chemistry/pes_path_pool.py",
     "desktop/chemistry/pes_neb.py",
     "desktop/chemistry/pes_strings.py",
@@ -355,9 +431,7 @@
     "members": [
       "third-party/pysisyphus.ini",
       "third-party/sources/pysisyphus-1.0.0.tar.gz",
-      "chemistry/pes_single_end.py",
-      "chemistry/pes_net.py",
-      "chemistry/pes_net_protocol.py"
+      "chemistry/pes_single_end.py"
     ]
   }
 }

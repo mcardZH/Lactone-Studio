@@ -29,24 +29,30 @@ const toolFamilies:ReadonlyArray<readonly [RegExp,string]> = [
   [/^(es_(connect|context|targets|tabs|show|project|import|export|capabilities)$|source_attach$|file_)/, '窗口、项目和文件'],
   [/^(structure_source$|sketch_|model_(fragment|library|personal_))/, '片段、结构库和二维'],
   [/^(model_|history_)/, '建模和选择'],
-  [/^(analysis_|vibration_|plot_|view_export$)/, '分析、绘图和图像'],
+  [/^(analysis_|vibration_|plot_|grid_|view_export$)/, '分析、绘图和图像'],
   [/^(view_|frames?_|trajectory_|result_)/, '视图、轨迹和结果'],
   [/^(input_|job_)/, '输入和外部作业'],
-  [/^es_(opt_|md_|xtb2_|conformer_|pes_|ci_neb_|run_)/, 'ES 内部计算'],
-  [/^(settings_|compute_|multiwfn_|gxtb_|citation_|batch_)/, '设置、环境与组合'],
+  [/^es_(opt_|md_|singlepoint_|xtb2_|conformer_|pes_|ci_neb_|run_|fingertip_)/, 'ES 内部计算'],
+  [/^(settings_|compute_|multiwfn_|gxtb_|net_|citation_|batch_)/, '设置、环境与组合'],
 ];
 function toolTopic(name:string) {
   return toolFamilies.find(([family])=>family.test(name))?.[1]??'其他操作';
 }
 
 const capabilityIntents: ReadonlyArray<readonly [RegExp, readonly string[]]> = [
+  [/格点|CUB 材料|材料库|场运算|切片|等值面|平面平均|\bcub(?:e)?\b|scalar field|grid field|isosurface/iu,
+    ['grid_context', 'grid_materials', 'grid_fields', 'grid_card', 'grid_result']],
   [/原始.{0,8}跃迁|跃迁.{0,6}表|raw transitions|transition table/u, ['result_read', 'plot_export', 'analysis_view']],
   [/溶剂|气相|solvents?|solvation|\bsmd\b|\biefpcm\b|\bcpcm\b/u, ['input_solvents', 'input_draft', 'input_preview']],
-  [/相机|机位|视角|裁剪.{0,6}(图|图像)|camera|cropp?ing/u, ['view_camera', 'view_export', 'view_style']],
+  [/anysolv|delta.?alpb|δ.?alpb|神经网络势|\bnet\b|pet.?mad|orbmol|orb.?v3|mace|aimnet|导入.{0,6}权重|权重.{0,6}导入/u, ['net_models', 'net_model_import', 'net_solvation', 'net_dispersion', 'settings_show', 'es_opt_start', 'es_md_start', 'es_pes_parameters']],
+  [/相机|机位|视角|裁剪.{0,6}(图|图像)|导出.{0,6}(图|图像)|极值球|高分|\bdpi\b|camera|cropp?ing/u, ['view_camera', 'view_export', 'view_style']],
   [/裁剪.{0,6}轨迹|截取.{0,6}轨迹|抽帧|subsample|crop trajectory/u, ['trajectory_derive', 'frames_select', 'trajectory_export']],
   [/目录|列文件|找文件|directory|folder/u, ['file_list', 'file_inspect', 'es_import']],
   [/取帧|第.+帧|轨迹|conformer frame|trajectory|frame selection/u, ['frames_select', 'frame_read', 'trajectory_view', 'trajectory_export']],
   [/构象|conformer|conformational/u, ['es_conformer_read', 'es_conformer_configure', 'es_conformer_run', 'frames_select']],
+  [/指尖建模|受控形变|fingertip|controlled deformation/u, ['es_fingertip_read', 'es_fingertip_configure', 'es_fingertip_run', 'es_fingertip_drag', 'es_run_wait', 'es_fingertip_snapshot', 'es_fingertip_adopt']],
+  [/单点|单点能|single ?point|energy only/u, ['es_singlepoint_start', 'net_models', 'es_run_wait', 'es_run_read']],
+  [/色散|配位数截断|两体截断|dispersion|d3\s*\(bj\)|d3bj/u, ['net_dispersion', 'net_models', 'es_run_read']],
   [/虚频|反应模态|振动|hessian|imaginary|normal mode/u, ['es_pes_mode_read', 'vibration_view', 'es_run_read', 'input_assets']],
   [/扫描曲线|势能曲线|scan profile|scan energy/u, ['result_read', 'plot_open', 'plot_export']],
   [/内坐标扫描|松弛扫描|relaxed scan|ci neb|过渡态|\birc\b/u, ['es_pes_parameters', 'es_pes_configure', 'es_pes_run', 'es_run_read']],
@@ -94,7 +100,7 @@ function capabilityGuide(tools:McTool[]) {
     '连接后用 es_context 读取绑定窗口的项目、模型和当前帧。用 es_targets 定位其他对象。',
     '用 es_capabilities({"query":"建模"}) 搜索，或用 es_capabilities({"action":"model_read"}) 读参数和单位。取回执中的 modelRef、frameRef、runId 或已保存文件路径接续。',
     '可见操作默认跟随 ES 目标窗口。支持 presentation 的工具可按任务选择 background，显式 foreground 可恢复和置前窗口。',
-    '长程任务沿原 runId 观察。遇到拒绝时按返回的原因、受影响对象和 recovery 选择下一步。',
+    '长程任务沿提交回执调用 es_run_wait。对指尖续段和手势原样保留 modelRef、segmentId 或 gestureId。遇到拒绝时按原因、受影响对象和 recovery 选择下一步。',
     '便携包 harness/skills/ester-studio 提供可选的使用指导。MCP 连接页可另存完整 Skill ZIP。',
     ...topics.map(group=>'- '+group.topic+'：'+group.tools.join('、')),
   ].join('\n\n');
@@ -179,9 +185,10 @@ export function workspaceTools(ctx:CoreToolContext):McTool[] {
         }
         return bridge.file({requestId:call.requestId,batchIndex:call.batchIndex,action:a.action});
       }),
-    tool('es_import','Load absolute paths or inline structure text into ES. For inline data pass {text, format, name?, source?} in items; its default is structure mode. Path-only auto mode uses native recognition; analysis loads scientific results from files. The receipt identifies the created objects.',
-      {items:{type:'array',minItems:1,items:{oneOf:[string,objectSchema({path:string},['path']),inlineStructureItem]}},
-        mode:{enum:['auto','structure','analysis']},show:boolean,...presentationFields},['items'],(a,c)=>ctx.importFiles(a,requireCall(c),false)),
+    tool('es_import','Load absolute paths or inline structure text into ES. For inline data pass {text, format, name?, source?} in items; its default is structure mode. Use grid-materials to add mixed supported files to this project’s Grid Processing materials library. Path-only auto mode sends CUBE files to the field book and recognizes other native files; analysis loads scientific results.',
+      {items:{type:'array',minItems:1,items:{oneOf:[string,objectSchema({path:string,gridCoordinateUnit:{
+        enum:['bohr','angstrom'],description:'Explicit source coordinate unit for a CUBE file in auto or grid-materials mode. Use the producing program or file evidence.'}},['path']),inlineStructureItem]}},
+        mode:{enum:['auto','structure','analysis','grid-materials']},show:boolean,...presentationFields},['items'],(a,c)=>ctx.importFiles(a,requireCall(c),false)),
     tool('file_list','List directory files from one user-authorized absolute directory. Returns regular files directly in that directory with names, absolute paths and byte sizes. Use extension or query to filter and nextCursor to continue. Pass a returned path to es_import or file_inspect.',
       {directory:string,extension:{...string,description:'Optional case-insensitive extension, e.g. out or .out.'},query:{type:'string',description:'Optional case-insensitive filename substring.'},
         cursor:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,description:'Page size, defaults to 100.'}},['directory'],(_a,c)=>{

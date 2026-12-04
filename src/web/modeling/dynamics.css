@@ -17,6 +17,10 @@
   pointer-events:none; color:var(--ui-control-muted); font:inherit;
 }
 .dynamics-panel .xtb-electronic-fields { margin-top:0; }
+.dynamics-md-primary > .dismissible-notice { grid-area:3 / 1 / auto / -1; }
+.dynamics-panel .dynamics-md-primary .conformer-choice-field .shared-input-field-control > select {
+  width:100%; min-width:0;
+}
 .dynamics-panel .input-settings-layout.input-settings-surface[data-input-layout=standard] .shared-input-stack { gap:4px; }
 .dynamics-compact-secondary,
 .dynamics-readout {

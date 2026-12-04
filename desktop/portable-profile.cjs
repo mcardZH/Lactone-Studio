@@ -116,6 +116,16 @@ function createPortableProfile({ app, fs = nativeFS, executable, version, revisi
     const retries = [];
     const filesystem = prepareWritableDirectory(fs, paths.profile, retries);
     for (const key of ['cache', 'temp', 'logs', 'crashDumps']) prepareWritableDirectory(fs, paths[key], retries);
+    // Warp separates its own versioned kernel caches under this portable base.
+    // If the stable cache is unavailable, use this run's checked temporary
+    // directory and leave the rest of the portable profile usable.
+    let warpCache = paths.temp;
+    const stableWarpCache = path.join(path.dirname(paths.cache), 'warp', tag);
+    try {
+      createDirectory(fs, root, stableWarpCache);
+      prepareWritableDirectory(fs, stableWarpCache, retries);
+      warpCache = stableWarpCache;
+    } catch { /* Warp can still use the owned, writable run directory. */ }
     if (retries.length) filesystem.retries = retries;
     const identities = Object.fromEntries(Object.entries(paths).map(([key, directory]) => [key, checkedDirectory(fs, directory)]));
     if (checkedDirectory(fs, root) !== rootIdentity) throw Object.assign(new Error('Portable root changed during preparation'), { code: 'PORTABLE_PATH_CHANGED' });
@@ -123,7 +133,7 @@ function createPortableProfile({ app, fs = nativeFS, executable, version, revisi
     for (const [name, key] of [['userData', 'profile'], ['sessionData', 'cache'], ['temp', 'temp'], ['logs', 'logs'], ['crashDumps', 'crashDumps']]) app.setPath(name, paths[key]);
     const run = { schema: 'sciyue-portable-run-v1', version, revision, runId, pid: process.pid, startedAt: new Date().toISOString(), state: 'active' };
     const runFile = path.join(paths.temp, '.portable-run.json'); atStep('run-marker', runFile, () => fs.writeFileSync(runFile, JSON.stringify(run) + '\n', { flag: 'wx' }));
-    return { schema: 1, mode: 'portable', version, revision, root, ...(layout ? { layout } : {}), paths, runId, writable: true, filesystem, identities: { root: rootIdentity, ...identities }, workerEnv: { TEMP: paths.temp, TMP: paths.temp }, run };
+    return { schema: 1, mode: 'portable', version, revision, root, ...(layout ? { layout } : {}), paths, runId, writable: true, filesystem, identities: { root: rootIdentity, ...identities }, workerEnv: { TEMP: paths.temp, TMP: paths.temp, WARP_CACHE_PATH: warpCache }, run };
   } catch (error) { error.portableStartupFailure = startupFailure(error, root); error.storage = error.portableStartupFailure; throw error; }
 }
 module.exports = { createPortableProfile, checkedDirectory, probeWritable };

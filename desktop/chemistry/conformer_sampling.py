@@ -15,8 +15,10 @@ import numpy as np
 from ase.data import atomic_numbers
 from native_stdin import control_blocks, route_native_output
 from conformer_solvation import CAPABILITY, native_alpb_supported
+from pes_core import MOLECULAR_NET_METHODS, NET_METHODS, PERIODIC_NET_METHODS, PET_METHOD, validate_net_solvation
 
 METHODS = tuple(CAPABILITY['methodDefinitions'])
+TRAINED_STATE_METHODS = ('orb-v3-omat', 'mace-mh1-omat-pbe', 'mace-mh1-oc20')
 OPERATIONS = ('md', 'metadynamics')
 DEFAULTS = dict(threads=2, maxSteps=100000, maxEvaluations=200001,
                 maxFrames=2000, seed=731,
@@ -128,8 +130,8 @@ def validate_request(raw):
     keys(raw, {'schema', 'stamp', 'runIdentity', 'segment', 'operation', 'structure', 'method', 'charge', 'uhf',
                'frozenAtomIds', 'constraints', 'calculator', 'solvation', 'annealing', 'metadynamics',
                'molecularMD', 'sphericalMD', 'sphere', 'coreProtection', 'nativeProtection', 'memoryBudgetBytes', 'driver', 'driverReason',
-               'hydrogenMassAmu', 'integrator', 'device', 'maxWallTimeSeconds', 'seedMode', *DEFAULTS})
-    require(raw.get('schema') == 1 and raw.get('operation') in OPERATIONS and raw.get('method') in METHODS,
+               'hydrogenMassAmu', 'integrator', 'device', 'dispersion', 'maxWallTimeSeconds', 'seedMode', *DEFAULTS})
+    require(raw.get('schema') == 1 and raw.get('operation') in OPERATIONS and raw.get('method') in (*METHODS, *NET_METHODS),
             'Unsupported sampling operation/method')
     require(raw.get('integrator', 'xtb') in ('xtb', 'ase'), 'Unsupported sampling integrator')
     request = copy.deepcopy({**DEFAULTS, **raw})
@@ -137,7 +139,12 @@ def validate_request(raw):
     require(native or request.get('integrator') == 'ase' and request['operation'] == 'md',
             'RMSD metadynamics requires the native xTB molecular route.')
     require(request['method'] != 'gxtb' or native, 'g-xTB sampling requires native MD/MTD')
-    require('device' not in request, 'This sampling method uses its CPU evaluator.')
+    require('device' not in request or request['method'] in NET_METHODS and request['device'] in ('cpu', 'gpu'),
+            'Device selection is available only on the supported NET sampling route.')
+    require(request['method'] not in NET_METHODS or not native and 'device' in request,
+            'NET sampling requires the selected device and ASE ordinary MD.')
+    require('dispersion' not in request or request['method'] in NET_METHODS,
+            'External NET dispersion requires a NET sampling method.')
     if native:
         if 'seed' not in raw or request['method'] == 'gxtb':
             request.pop('seed', None)
@@ -173,9 +180,11 @@ def validate_request(raw):
         require(isinstance(vectors, list) and len(vectors) == 3 and all(isinstance(row, list) and len(row) == 3
                 and all(finite(value, -1e6, 1e6) for value in row) for row in vectors)
                 and abs(float(np.linalg.det(vectors))) > 0, 'Periodic sampling requires finite three-dimensional lattice vectors.')
+    require(request['method'] not in NET_METHODS or request['method'] in (PERIODIC_NET_METHODS if periodic else MOLECULAR_NET_METHODS),
+            'The NET method must match the source molecule or fixed-cell boundary.')
     atoms = structure['atoms']; ids = [a.get('id') for a in atoms]
     require(all(isinstance(i, str) and i for i in ids) and len(set(ids)) == len(ids), 'Unique stable atom IDs required')
-    max_atomic_number = 103 if request['method'] == 'gxtb' else 86
+    max_atomic_number = 118 if request['method'] in NET_METHODS else 103 if request['method'] == 'gxtb' else 86
     require(all(a.get('element') in atomic_numbers and 1 <= atomic_numbers[a['element']] <= max_atomic_number
                 and integer(a.get('formalCharge', 0), -100, 100)
                 and all(finite(a.get(k), -1e6, 1e6) for k in ('x', 'y', 'z')) for a in atoms), 'Invalid atom or coordinates')
@@ -209,8 +218,12 @@ def validate_request(raw):
                 and (electrons - (multiplicity-1)) % 2 == 0), 'Source multiplicity/electron parity mismatch')
     else:
         require(integer(request.get('uhf'), 0, 2**53-2), 'Explicit nonnegative integer sampling UHF required')
-        require(electrons > 0 and request['uhf'] <= electrons
+        trained = request['method'] in TRAINED_STATE_METHODS or periodic and request['method'] == PET_METHOD
+        require(trained or electrons > 0 and request['uhf'] <= electrons
                 and (electrons-request['uhf']) % 2 == 0, 'Charge/UHF parity mismatch')
+        if request['method'] == PET_METHOD and not periodic:
+            require(request['charge'] == 0 and request['uhf'] == 0,
+                    'PET-MAD-1.6 的孤立分子入口要求中性闭壳层。')
         multiplicity = request['uhf'] + 1
         require('multiplicity' not in structure or integer(structure['multiplicity'], multiplicity, multiplicity),
                 'Source multiplicity differs from sampling request')
@@ -270,7 +283,12 @@ def validate_request(raw):
     require(finite(calc['accuracy'], .001, 10) and integer(calc['maxIterations'], 1, 2000)
             and finite(calc['electronicTemperatureK'], 0, 10000), 'Invalid electronic settings')
     request['calculator'] = calc
-    if 'solvation' in request:
+    if 'solvation' in request and request['method'] in NET_METHODS:
+        validate_net_solvation(request, request['solvation'])
+        require(request['solvation']['model'] != 'delta-alpb'
+                or native_alpb_supported('gfn2', request['operation'], request['solvation']['solvent']),
+                'Δ-ALPB 需要 GFN2-xTB 已参数化的溶剂。')
+    elif 'solvation' in request:
         keys(request['solvation'], ['model', 'solvent']); sol = request['solvation']
         require(set(sol) == {'model', 'solvent'}
                 and sol['model'] in ('alpb', 'gbsa') and isinstance(sol['solvent'], str)

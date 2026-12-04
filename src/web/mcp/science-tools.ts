@@ -5,13 +5,15 @@ import type { AdvancedController } from '../../modeling/advanced/controller';
 import type { AdvancedFrameSource } from '../../modeling/advanced/frame-source';
 import type { ElectronicStateSourceContext } from '../../modeling/application/electronic-state-draft';
 import type { AdvancedTaskRecord, AdvancedTaskRun, AdvancedResultFrame } from '../../modeling/advanced/contracts';
+import { resolveSinglepointMethod, startAdvancedSinglepoint, type AdvancedSinglepointOptions } from '../../modeling/advanced/singlepoint';
 import { buildAdvancedClusterCollection } from '../../modeling/advanced/conformer-cluster-collection';
 import { conformerOptimizerAvailable, DEFAULT_CONFORMER_CONVERGENCE } from '../../modeling/advanced/conformer-shared-optimization';
 import { getConformerSamplingCapability, NATIVE_CONFORMER_SEED_MAX, type ConformerSamplingMethod } from '../../modeling/advanced/sampling-contracts';
-import type { PesRun, PesFrame, PesPathRecord } from '../../modeling/pes/contracts';
+import { isPesNetMethod, PES_NET_METHODS, PES_PERIODIC_NET_METHODS, type PesRun, type PesFrame, type PesPathRecord } from '../../modeling/pes/contracts';
+import { netMethodMatchesScope, NET_SAMPLING_METHODS, NET_PERIODIC_SAMPLING_METHODS } from '../../modeling/pes/net-model-settings';
 import { pesPathRecords } from '../../modeling/pes/path-records';
 import { pesFramesForPlot, pesScanPoints, pesSeriesForFrame } from '../../modeling/pes/result-adapter';
-import type { ComputeResourceSnapshot } from '../../modeling/resource-preferences';
+import { isNetGpuBatchLimit, NET_GPU_BATCH_LIMITS, type ComputeResourceSnapshot } from '../../modeling/resource-preferences';
 import { desktopBridge } from '../../modeling/platform/desktop';
 import { compileAdvancedSinglepointOptions, initialAdvancedMethod, type AdvancedMethodDraft } from '../advanced/AdvancedMethodControls';
 import { changeSamplingMethod, type SamplingDraft } from '../advanced/process-config';
@@ -25,12 +27,18 @@ import { pesTools, pesRuns, pesSourceEvidence, type SciencePesContext } from './
 import { isScienceFrameReference, pesFrameEvidence, pesRequestEvidence, presentScienceRun, type ScienceMdOptions, type ScienceModelRuntime, type ScienceOptOptions, type ScienceOptSubmission, type ScienceRuntimeRun } from './science-runtime';
 import { publishConformerMcpConfiguration } from './science-conformer-state';
 import { aseSamplingSeedMax, availableSamplingCards, conformerSamplingPlan, discoverConformerSampling } from './science-conformer-discovery';
-import { pesRunScientificEvidence } from './pes-evidence';
+import { netMdEvidence, netRunEvidence, pesOptimizationEvidence, pesRunScientificEvidence } from './pes-evidence';
 import { conformerRunCollectionId, conformerRunCollectionRef, pesRecordRef, retainedOptimizationCollection, retainedPesSeriesCollections } from './frame-shell';
 import { objectSchema, presentationFields, presentationMode, toolError, type McCall, type McpPresentationMode, type McTool } from './types';
 import { checkToolArguments } from './tool-arguments';
+import type { FingertipMcpObservation, FingertipMcpObservedRun, FingertipMcpPort } from './fingertip-port';
+import { fingertipTools } from './fingertip-tools';
+import { netDispersionSchema, netDispersionTool, readNetDispersionArgument, type McpProjectCalculationLevel } from './net-dispersion-tools';
+import { netSolvationSchema, netSolvationTool, readScienceSolvation, scienceSolvationSchema } from './net-solvation-tools';
 
 export interface ScienceToolsContext extends SciencePesContext {
+  fingertip?: FingertipMcpPort;
+  projectCalculationLevel?: McpProjectCalculationLevel;
   advanced(): AdvancedController | undefined | Promise<AdvancedController | undefined>;
   resources(): ComputeResourceSnapshot;
   modelRuntime(target: unknown, options?:{allowInactive?:boolean}): ScienceModelRuntime;
@@ -51,27 +59,33 @@ const string = {type:'string'};
 const boolean = {type:'boolean'};
 const positiveInteger = {type:'integer',minimum:1};
 const positiveNumber = {type:'number',exclusiveMinimum:0};
+const device = {enum:['cpu','gpu'],description:'Use cpu or omit for xTB. Neural potentials can use cpu or gpu when available.'};
 const solvents = {anyOf:[{type:'null'},objectSchema({model:{const:'alpb'},solvent:string},['model','solvent'])]};
 const convergence = ['loose','medium','tight','custom'] as const;
 const limits = objectSchema({energyDifferenceHartree:positiveNumber,gradientNormHartreePerBohr:positiveNumber},
   ['energyDifferenceHartree','gradientNormHartreePerBohr']);
 const ordinaryOptimizerNames = Object.keys(ordinaryOptimizers) as (keyof typeof ordinaryOptimizers)[];
-const conformerOptimizerNames = [...ordinaryOptimizerNames,'native-rf'] as const;
+const conformerOptimizerNames = ['lbfgs', 'fire2', 'native-rf', 'tric'] as const;
+const optimizationMethods = [...new Set([...XTB_METHOD_IDS,...PES_NET_METHODS,...PES_PERIODIC_NET_METHODS])];
+const mdMethods = [...new Set([...XTB_METHOD_IDS,...NET_SAMPLING_METHODS,...NET_PERIODIC_SAMPLING_METHODS])];
+const netRecipeFields = {solvation:scienceSolvationSchema,dispersion:netDispersionSchema};
 const optimizationSchema = {
-  method:{enum:XTB_METHOD_IDS},
-  convergencePreset:{enum:convergence},convergenceLimits:limits,maxSteps:positiveInteger,maxSccIterations:positiveInteger,solvation:solvents,
+  method:{enum:optimizationMethods,
+    description:'For NET, use models[].methods[].id from net_models. Match structure scope, runtimeDevices, model head and requested electronic state.'},device,
+  convergencePreset:{enum:convergence},convergenceLimits:limits,maxSteps:positiveInteger,maxSccIterations:positiveInteger,...netRecipeFields,
 };
-const mdSchema = {method:{enum:XTB_METHOD_IDS},integrator:{enum:['xtb','ase']},temperatureK:{type:'number',minimum:0.01,maximum:5000},
-  seed:{type:'integer',minimum:0,maximum:2147483647,description:'Realtime MD seed. Omit for g-xTB, which initializes its own random numbers.'},
-  shakeHydrogenBonds:boolean,solvation:solvents,maxWallTimeSeconds:positiveNumber};
+const singlepointMethods = [...new Set(['gfn2','gxtb',...PES_NET_METHODS,...PES_PERIODIC_NET_METHODS] as const)];
+const mdSchema = {method:{enum:mdMethods},device,integrator:{enum:['xtb','ase']},temperatureK:{type:'number',minimum:0.01,maximum:5000},
+  seed:{type:'integer',minimum:0,maximum:aseSamplingSeedMax,description:'Native xTB accepts 0–2147483647. ASE accepts 0–4294967295. Omit for g-xTB.'},
+  shakeHydrogenBonds:boolean,...netRecipeFields,maxWallTimeSeconds:positiveNumber};
 const scheduleSchema={temperatureK:positiveNumber,durationFs:positiveNumber,sampleEveryFs:positiveNumber};
 const samplingCommon={id:string,shakeHydrogenBonds:boolean,solvation:solvents,dtFs:{type:'number',minimum:0.01,maximum:2},reportEvery:positiveInteger};
 const samplingSchema={oneOf:[
   objectSchema({...samplingCommon,kind:{const:'md'},...scheduleSchema,seed:{type:'integer',minimum:0,maximum:aseSamplingSeedMax,
     description:'Native xTB accepts 0–2147483647. ASE accepts 0–4294967295. Omit for g-xTB.'},
     molecularTemperatureK:positiveNumber,molecularDurationFs:positiveNumber,molecularSampleEveryFs:positiveNumber,
-    method:{enum:XTB_METHOD_IDS},integrator:{enum:['xtb','ase']}},['kind']),
-  objectSchema({...samplingCommon,kind:{const:'metadynamics'},...scheduleSchema,method:{enum:XTB_METHOD_IDS},integrator:{const:'xtb'},
+    method:{enum:mdMethods},device,integrator:{enum:['xtb','ase']},...netRecipeFields},['kind']),
+  objectSchema({...samplingCommon,kind:{const:'metadynamics'},...scheduleSchema,method:{enum:XTB_METHOD_IDS},device,integrator:{const:'xtb'},
     seed:{type:'integer',minimum:0,maximum:NATIVE_CONFORMER_SEED_MAX,description:'Omit for g-xTB.'},
     metaAtomIds:{type:'array',items:string},depositEveryFs:positiveNumber,heightEV:positiveNumber,sigmaAngstrom:positiveNumber,maxHistory:positiveInteger},['kind']),
   objectSchema({id:string,kind:{const:'conformer-search'},targetCount:{anyOf:[{type:'null'},positiveInteger]},
@@ -79,8 +93,9 @@ const samplingSchema={oneOf:[
 ]};
 const stageSchema = objectSchema({
   ...optimizationSchema,
-  optimizer:{enum:conformerOptimizerNames,description:'Native xTB RF is the default for new stages with a supported molecular xTB method and a named convergence preset. Omit to retain an existing stage’s optimizer.'},
+  optimizer:{enum:conformerOptimizerNames,description:'New molecular NET stages default to TRIC. Molecular xTB with a named convergence preset defaults to native RF. Fixed-cell stages default to L-BFGS. Omit to retain an existing stage’s optimizer.'},
   convergencePreset:{enum:convergence,description:'New stages default to Normal (medium). Omit to retain an existing stage’s preset.'},
+  netGpuBatchLimit:{enum:NET_GPU_BATCH_LIMITS,description:'Optional upper limit for one compatible NET GPU batch. Defaults to auto.'},
   resourceOverrides:objectSchema({xtbBatchParallelism:positiveInteger},['xtbBatchParallelism']),
   id:string,inputStride:positiveInteger,inputClusterCount:positiveInteger,
   energyThresholdKcalMol:{type:'number',minimum:0},rmsdThresholdAngstrom:positiveNumber,eliminateEquivalent:boolean,internalConstraintsConfirmed:boolean,
@@ -93,26 +108,27 @@ function solvation(value:unknown) {
   return {model:'alpb' as const,solvent:textValue(options.solvent,'solvation.solvent')};
 }
 
-function commonOptOptions(args:Record<string,unknown>):Omit<ScienceOptOptions,'scope'|'optimizer'|'rebuildBonds'> {
-  if(Object.hasOwn(args,'device'))throw toolError('INVALID_ARGUMENT','优化不接受 device 参数。',{field:'device',submitted:false});
+function commonOptOptions(args:Record<string,unknown>,method?:string,periodic=false):Omit<ScienceOptOptions,'scope'|'optimizer'|'rebuildBonds'> {
   const requested=args.convergenceLimits===undefined?undefined:record(args.convergenceLimits,'convergenceLimits');
   const convergenceLimits=requested?{energyDifferenceHartree:positive(requested.energyDifferenceHartree,'energyDifferenceHartree')!,
     gradientNormHartreePerBohr:positive(requested.gradientNormHartreePerBohr,'gradientNormHartreePerBohr')!}:undefined;
-  return {method:oneOf(args.method,XTB_METHOD_IDS,'method'),
+  return {method,device:oneOf(args.device,['cpu','gpu'],'device'),
     convergencePreset:oneOf(args.convergencePreset,convergence,'convergencePreset'),convergenceLimits,
     maxSteps:integer(args.maxSteps,'maxSteps',1),maxSccIterations:integer(args.maxSccIterations,'maxSccIterations',1),
-    solvation:solvation(args.solvation)};
+    dispersion:readNetDispersionArgument(args.dispersion,method),...readScienceSolvation(args,method,periodic)};
 }
 
-function optOptions(args:Record<string,unknown>):ScienceOptOptions {
-  return {...commonOptOptions(args),scope:oneOf(args.scope,['all','selection','unselected'],'scope'),
+function optOptions(args:Record<string,unknown>,periodic:boolean):ScienceOptOptions {
+  return {...commonOptOptions(args,oneOf(args.method,optimizationMethods,'method'),periodic),scope:oneOf(args.scope,['all','selection','unselected'],'scope'),
     optimizer:oneOf(args.optimizer,ordinaryOptimizerNames,'optimizer'),rebuildBonds:flag(args.rebuildBonds,'rebuildBonds')};
 }
 
-function mdOptions(args:Record<string,unknown>):ScienceMdOptions{
-  return {method:oneOf(args.method,XTB_METHOD_IDS,'method'),integrator:oneOf(args.integrator,['xtb','ase'],'integrator'),
+function mdOptions(args:Record<string,unknown>,periodic:boolean):ScienceMdOptions{
+  const method=oneOf(args.method,mdMethods,'method');
+  return {method,device:oneOf(args.device,['cpu','gpu'],'device'),integrator:oneOf(args.integrator,['xtb','ase'],'integrator'),
     temperatureK:positive(args.temperatureK,'temperatureK'),seed:integer(args.seed,'seed',0),
-    shakeHydrogenBonds:flag(args.shakeHydrogenBonds,'shakeHydrogenBonds'),solvation:solvation(args.solvation),
+    shakeHydrogenBonds:flag(args.shakeHydrogenBonds,'shakeHydrogenBonds'),dispersion:readNetDispersionArgument(args.dispersion,method),
+    ...readScienceSolvation(args,method,periodic),
     maxWallTimeSeconds:positive(args.maxWallTimeSeconds,'maxWallTimeSeconds')};
 }
 
@@ -199,6 +215,11 @@ function conformerConfiguration<T>(source:AdvancedFrameSource,taskId:string|unde
   }
 }
 
+function assertScienceDevice(method:string,value:'cpu'|'gpu'|undefined) {
+  if(value==='gpu'&&!isPesNetMethod(method))throw toolError('INVALID_ARGUMENT','所选 xTB 方法使用 CPU。可填写 cpu 或省略 device。',
+    {field:'device',method,effectiveDevice:'cpu',supportedDevices:['cpu'],submitted:false});
+}
+
 function samplingCard(value:unknown,source:AdvancedFrameSource,previous:readonly MixedSamplingCardDraft[]):MixedSamplingCardDraft{
   checkToolArguments(samplingSchema,value);
   const args=record(value,'sampling card');
@@ -223,8 +244,11 @@ function samplingCard(value:unknown,source:AdvancedFrameSource,previous:readonly
   }
   const periodic=isPeriodic(source.structure);
   const method=args.method===undefined?card.sampling.method:textValue(args.method,'method');
-  if(!supportsXtbOperation(method,kind,periodic))throw toolError('INVALID_ARGUMENT','请选择当前体系支持的 xTB 采样方法。');
-  const medium=solvation(args.solvation);
+  const netSamplingMethods=periodic?NET_PERIODIC_SAMPLING_METHODS:NET_SAMPLING_METHODS;
+  if(!supportsXtbOperation(method,kind,periodic)&&!(kind==='md'&&netSamplingMethods.some(value=>value===method)))
+    throw toolError('INVALID_ARGUMENT','所选方法不属于当前体系的采样工作台。');
+  const {solvation:medium,netSolvation}=readScienceSolvation(args,method,periodic);
+  const dispersion=readNetDispersionArgument(args.dispersion,method);
   const requestedIntegrator=oneOf(args.integrator,['xtb','ase'],'integrator');
   const integrator=requestedIntegrator??(periodic?'ase':card.sampling.integrator);
   const sampling=changeSamplingMethod({...card.sampling,integrator},method as ConformerSamplingMethod,periodic);
@@ -241,16 +265,20 @@ function samplingCard(value:unknown,source:AdvancedFrameSource,previous:readonly
     const selected=args[canonical]??args[alias];if(selected!==undefined)settings[canonical]=selected as number;
   }
   const seed=integer(args.seed,'seed',0);
+  const device=oneOf(args.device,['cpu','gpu'],'device');
   const shakeHydrogenBonds=flag(args.shakeHydrogenBonds,'shakeHydrogenBonds');
   const seedMax=capability.driver==='native-xtb-md'?NATIVE_CONFORMER_SEED_MAX:aseSamplingSeedMax;
   if(seed!==undefined&&method==='gxtb')throw toolError('INVALID_ARGUMENT','g-xTB 由程序初始化随机种子，请省略 seed。',
     {field:'seed',method,integrator:capability.integrator,seedTreatment:'native-program-random',submitted:false});
   if(seed!==undefined&&seed>seedMax)throw toolError('INVALID_ARGUMENT',`当前采样后端的随机种子须为 0–${seedMax} 的整数。`,
     {field:'seed',method,integrator:capability.integrator,minimum:0,maximum:seedMax,submitted:false});
+  assertScienceDevice(method,device);
   if(shakeHydrogenBonds&&!capability.shakeSupported)throw toolError('INVALID_ARGUMENT','所选采样方法和积分器不支持 X–H SHAKE。');
-  card.sampling={...sampling,...settings,...(seed===undefined?{}:{seed,seedMode:'explicit'}),
+  card.sampling={...sampling,...settings,...(device&&isPesNetMethod(method)?{device}:{}),...(seed===undefined?{}:{seed,seedMode:'explicit'}),
     ...(shakeHydrogenBonds===undefined?{}:{shakeHydrogenBonds,hydrogenMassAmu:shakeHydrogenBonds?1:4}),
     ...(medium===undefined?{}:{solvationModel:medium?'alpb':'none',solvent:medium?.solvent??sampling.solvent}),
+    ...(netSolvation===undefined?{}:{netSolvation:netSolvation??undefined}),
+    ...(dispersion===undefined?{}:{dispersion}),
     ...(args.metaAtomIds===undefined?{}:{metaIds:textArray(args.metaAtomIds,'metaAtomIds'),metaScope:'selected'})};
   return card;
 }
@@ -259,9 +287,10 @@ function stageDraft(value:unknown,index:number,previous:MixedConformerDraft['sta
   checkToolArguments(stageSchema,value);
   const args=record(value,'stage'),id=args.id===undefined?'stage-'+(index+1):textValue(args.id,'id');
   const defaults=previous.find(row=>row.id===id)??{...defaultMixedStages()[0],id};
-  const options=commonOptOptions(args),method=options.method??defaults.method.method;
-  if(!isXtbMethod(method))throw toolError('INVALID_ARGUMENT','所选计算级别不属于构象优化工作台。');
-  const optimizer=oneOf(args.optimizer,conformerOptimizerNames,'optimizer')??defaults.method.optimizer;
+  const method=oneOf(args.method,optimizationMethods,'method')??defaults.method.method;
+  const options=commonOptOptions(args,method,periodic);
+  if(!isXtbMethod(method)&&!isPesNetMethod(method))throw toolError('INVALID_ARGUMENT','所选计算级别不属于构象优化工作台。');
+  const optimizer=oneOf(args.optimizer,conformerOptimizerNames,'optimizer')??(defaults.method.method===method?defaults.method.optimizer:undefined);
   const convergencePreset=options.convergencePreset??defaults.method.convergencePreset??DEFAULT_CONFORMER_CONVERGENCE;
   if(optimizer==='native-rf'&&!conformerOptimizerAvailable(method,periodic,optimizer))
     throw toolError('INVALID_ARGUMENT','xTB 原生 RF 仅适用于支持原生优化的非周期 xTB 方法。',{field:'optimizer',method,submitted:false});
@@ -269,8 +298,15 @@ function stageDraft(value:unknown,index:number,previous:MixedConformerDraft['sta
     throw toolError('INVALID_ARGUMENT','xTB 原生 RF 请选择宽松、普通或严格收敛。',{field:'convergencePreset',method,submitted:false});
   if(options.convergenceLimits&&convergencePreset!=='custom')throw toolError('INVALID_ARGUMENT','自定义收敛限度需配合自定义预设。');
   if(options.maxSccIterations!==undefined&&!usesXtbSccIterations(method))throw toolError('INVALID_ARGUMENT','所选方法不使用 SCC 迭代上限。');
+  assertScienceDevice(method,options.device);
+  const device=(isPesNetMethod(method)?options.device:undefined)??defaults.method.device;
+  const netGpuBatchLimit=isNetGpuBatchLimit(args.netGpuBatchLimit)?args.netGpuBatchLimit:undefined;
+  if(netGpuBatchLimit!==undefined&&(!isPesNetMethod(method)||device==='cpu'))
+    throw toolError('INVALID_ARGUMENT','NET GPU 批大小仅适用于使用 GPU 的神经网络势优化级。');
   const batchParallelism=args.resourceOverrides===undefined?undefined:
     integer(record(args.resourceOverrides,'resourceOverrides').xtbBatchParallelism,'resourceOverrides.xtbBatchParallelism',1);
+  if(batchParallelism!==undefined&&!isXtbMethod(method))
+    throw toolError('INVALID_ARGUMENT','xTB 批量并行数仅适用于 xTB 构象优化级。');
   if(options.solvation&&!supportsXtbAlpb(method,options.solvation.solvent,periodic))throw toolError('INVALID_ARGUMENT','当前体系或方法不支持所选的 ALPB 溶剂。');
   if(index===0&&args.inputClusterCount!==undefined||index!==0&&args.inputStride!==undefined)throw toolError('INVALID_ARGUMENT','第一级使用抽帧间隔，后续级使用输入簇数。');
   if(periodic&&args.eliminateEquivalent===true)throw toolError('INVALID_ARGUMENT','固定晶胞归簇现有流程不进行分子等价消除。');
@@ -280,11 +316,14 @@ function stageDraft(value:unknown,index:number,previous:MixedConformerDraft['sta
     inputStride:integer(args.inputStride,'inputStride',1)??defaults.inputStride,inputClusterCount:integer(args.inputClusterCount,'inputClusterCount',1)??defaults.inputClusterCount,
     eliminateEquivalent:flag(args.eliminateEquivalent,'eliminateEquivalent')??defaults.eliminateEquivalent,
     method:{...defaults.method,method:method as typeof defaults.method.method,retiredMethod:undefined,
-      device:undefined,netGpuBatchLimit:undefined,optimizer,maxSteps:options.maxSteps??defaults.method.maxSteps,convergencePreset,
+      device,optimizer,maxSteps:options.maxSteps??defaults.method.maxSteps,convergencePreset,
+      ...(netGpuBatchLimit!==undefined?{netGpuBatchLimit}:{}),
       ...(batchParallelism!==undefined?{resourceOverrides:{xtbBatchParallelism:batchParallelism}}:{}),
       convergenceLimits:convergencePreset==='custom'?(options.convergenceLimits??defaults.method.convergenceLimits):undefined,
       ...(options.maxSccIterations===undefined?{}:{sccIterationLimit:options.maxSccIterations,sccIterationLimitExplicit:true}),
       ...(options.solvation===undefined?{}:{solvationModel:options.solvation?'alpb':'none',solvent:options.solvation?.solvent??defaults.method.solvent}),
+      ...(options.netSolvation===undefined?{}:{netSolvation:options.netSolvation??undefined}),
+      ...(options.dispersion===undefined?{}:{dispersion:options.dispersion}),
       internalConstraintsConfirmed:flag(args.internalConstraintsConfirmed,'internalConstraintsConfirmed')??defaults.method.internalConstraintsConfirmed}};
 }
 
@@ -313,6 +352,13 @@ async function generateWavefunction(ctx:ScienceToolsContext,controller:AdvancedC
   const origin=source.ref;
   const draft=ctx.wavefunctionSettings?.(source.ref.documentId)??initialAdvancedMethod;
   const method=oneOf(args.method,['gfn2','gxtb'],'method')??draft.method;
+  if(!supportsXtbOperation(method,'wavefunction',isPeriodic(source.structure)))
+    throw toolError('WAVEFUNCTION_UNAVAILABLE','该方法在当前体系上没有可接管的 Molden 波函数。',{
+      method,source:source.ref,submitted:false,
+      ...(supportsXtbOperation(method,'singlepoint',isPeriodic(source.structure))&&{
+        recovery:{tool:'es_singlepoint_start',arguments:{target,method}},recoveryOutcome:'singlepoint-energy',
+      }),
+    });
   const medium=solvation(args.solvation);
   const options=compileAdvancedSinglepointOptions({...draft,method,threads:ctx.resources().effective.threads,
     ...(args.maxSccIterations===undefined?{}:{sccIterationLimit:integer(args.maxSccIterations,'maxSccIterations',1)!,sccIterationLimitText:undefined}),
@@ -335,6 +381,61 @@ async function generateWavefunction(ctx:ScienceToolsContext,controller:AdvancedC
     next:{tool:'es_run_read',arguments:{runId}},presentationWarning};
 }
 
+async function submitSinglepoint(ctx:ScienceToolsContext,controller:AdvancedController,args:Record<string,unknown>,call?:McCall) {
+  const electronic=electronicOptions(args.electronic);
+  const project=await ctx.projectCalculationLevel?.read(call);
+  let source=await ctx.resolveSource(args.target,call?.signal,electronic);
+  const origin=source.ref;
+  const periodic=isPeriodic(source.structure),scope=periodic?'periodic':'molecule';
+  const draft=ctx.wavefunctionSettings?.(origin.documentId)??initialAdvancedMethod;
+  const method=oneOf(args.method,singlepointMethods,'method')??resolveSinglepointMethod(project,periodic,draft.method);
+  const chosenDevice=oneOf(args.device,['cpu','gpu'],'device');
+  const {solvation:medium,netSolvation}=readScienceSolvation(args,method,periodic);
+  const scc=integer(args.maxSccIterations,'maxSccIterations',1);
+  const dispersion=readNetDispersionArgument(args.dispersion,method);
+  const requestElectronic=explicitElectronic(source,args.electronic);
+  const recovery={tool:'net_models',arguments:{}};
+  let request:AdvancedSinglepointOptions;
+  if(isPesNetMethod(method)){
+    if(!netMethodMatchesScope(method,periodic)||medium||scc!==undefined)
+      throw toolError('INVALID_ARGUMENT','请选择适用于当前体系的 NET 头。NET 单点使用原生模型配方，无 SCC 参数。',
+        {method,scope,source:origin,submitted:false,recovery});
+    request={backend:'net',options:{method,device:chosenDevice??project?.device??'gpu',
+      dispersion:dispersion??project?.dispersion,
+      netSolvation:periodic?undefined:netSolvation===undefined?project?.netSolvation:netSolvation??undefined}};
+  }else{
+    if(!supportsXtbOperation(method,'singlepoint',periodic)||chosenDevice==='gpu'||periodic&&medium)
+      throw toolError('INVALID_ARGUMENT','固定晶胞的 xTB 单点使用 CPU 上的气相 GFN2-xTB。分子可选 GFN2-xTB 或 g-xTB。',
+        {method,scope,source:origin,submitted:false});
+    const options=compileAdvancedSinglepointOptions({...draft,method,threads:ctx.resources().effective.threads,
+      ...(scc===undefined?{}:{sccIterationLimit:scc,sccIterationLimitText:undefined}),
+      ...(periodic?{solvationModel:'none',solvent:''}:medium===undefined?{}:
+        {solvationModel:medium?'alpb':'none',solvent:medium?.solvent??''})});
+    await checkGxtb(method);
+    call?.signal.throwIfAborted();
+    // Molecular xTB can adopt an actual electronic artifact in its existing owner.
+    if(!periodic&&ctx.prepareWavefunctionSource)source=await ctx.prepareWavefunctionSource(source);
+    request={backend:'xtb',options};
+  }
+  call?.signal.throwIfAborted();
+  let createdTaskId:string|undefined;
+  let receipt:ReturnType<typeof startAdvancedSinglepoint>;
+  try{
+    receipt=startAdvancedSinglepoint({createTask:spec=>createdTaskId=controller.createTask(spec),start:id=>controller.start(id)},
+      source,request,origin!==source.ref?origin:undefined);
+  }catch(cause){throw toolError('START_FAILED',cause instanceof Error?cause.message:String(cause),{
+    taskId:createdTaskId,source:source.ref,origin,method,submitted:false,
+    recovery:isPesNetMethod(method)?recovery:undefined,
+  });}
+  const {taskId,runId}=receipt;
+  const task=taskRecord(controller,taskId);
+  const saved=task.runs.find(run=>run.id===runId);
+  const submitted=task.spec.kind==='singlepoint'?task.spec.options:request.options;
+  return presentScienceRun(ctx,{kind:'advanced',operation:'singlepoint',taskId,runId,documentId:source.ref.documentId,
+    source:source.ref,origin,electronic:requestElectronic,backend:request.backend,request:submitted,status:saved?.status,accepted:true,
+    next:{tool:'es_run_wait',arguments:{runId,waitMs:5000}}},args,call);
+}
+
 function runSummary(task:AdvancedTaskRecord,run:AdvancedTaskRun,controller:AdvancedController,ctx:ScienceToolsContext){
   const native=controller.getSnapshot().activeNative;
   const capturedSource=run.mixedSampling?.source;
@@ -344,7 +445,11 @@ function runSummary(task:AdvancedTaskRecord,run:AdvancedTaskRun,controller:Advan
     {ref:legacySource.ref,origin:task.spec.originFrame,charge:legacySource.structure.charge,multiplicity:legacySource.structure.multiplicity};
   const mixed=run.mixedSampling;
   const mixedTask=!!(task.mixedSampling||task.spec.kind==='sampling'&&task.spec.mixedSampling);
-  const singlepoint=task.spec.kind==='singlepoint'?task.spec.options:undefined;
+  const singlepointSpec=task.spec.kind==='singlepoint'?task.spec:undefined;
+  const singlepoint=singlepointSpec?.backend!=='net'?singlepointSpec?.options:undefined;
+  const singlepointResult=singlepointSpec?run.results[0]:undefined;
+  const netSinglepoint=singlepointResult?.netSinglepoint;
+  const singlepointFrame=singlepointResult?.frameId?run.frames.find(frame=>frame.id===singlepointResult.frameId):undefined;
   const electronicRequest=singlepoint&&(({
     maxSteps:_maxSteps,optimizationStepPolicy:_optimizationStepPolicy,internalConstraintsConfirmed:_internalConstraintsConfirmed,...scientific
   })=>scientific)(singlepoint);
@@ -365,7 +470,12 @@ function runSummary(task:AdvancedTaskRecord,run:AdvancedTaskRun,controller:Advan
     electronic:{charge:identity.charge,multiplicity:identity.multiplicity},
     activeNative:native?.runId===run.id?native:undefined,progress:run.backgroundProgress,checkpoint:run.checkpoint,
     frameCount:run.frames.length,resultCount:run.results.length,stopReason:run.stopReason,error:run.error,
-    request:electronicRequest??(mixedTask?undefined:run.sourceConfiguration),
+    request:electronicRequest??(singlepointSpec?.backend==='net'?singlepointSpec.options:mixedTask?undefined:run.sourceConfiguration),
+    ...(singlepointSpec&&{backend:singlepointSpec.backend??'xtb'}),
+    ...(singlepointFrame&&singlepointFrame.energyHartree!==undefined&&{energyHartree:singlepointFrame.energyHartree,energyUnit:'hartree',
+      frameId:singlepointFrame.id,next:{tool:'es_run_frame_read',arguments:{runId:run.id,frameId:singlepointFrame.id}}}),
+    ...(netSinglepoint&&{effective:{...netRunEvidence(netSinglepoint.effective),resourceGrant:netSinglepoint.resourceGrant,
+      energyUnit:netSinglepoint.energyUnit}}),
     ...(singlepoint?{notApplicable:['maxSteps','geometryOptimization','geometryConstraints'],effective:acceptedMetadata&&{
       method:acceptedMetadata.method,threads:acceptedMetadata.threads,resourceGrant:acceptedMetadata.resourceGrant,
       sccIterationLimit:acceptedMetadata.sccIterationLimit,sccIterations:acceptedMetadata.sccIterations,solvation:acceptedMetadata.solvation,
@@ -493,6 +603,7 @@ type RunOwners=Awaited<ReturnType<typeof readRuns>>;
 type OwnedRun={kind:'advanced';controller:AdvancedController;task:AdvancedTaskRecord;run:AdvancedTaskRun}|
   {kind:'pes';controller:NonNullable<Awaited<ReturnType<SciencePesContext['pes']>>>;run:PesRun;targetRef?:string}|
   {kind:'model';runtime:ScienceModelRuntime;run:ScienceRuntimeRun};
+type ObservedRun=OwnedRun|{kind:'fingertip';observer:FingertipMcpObservation;run:FingertipMcpObservedRun};
 
 function ownedRun(owners:RunOwners,value:unknown):OwnedRun{
   const runId=textValue(value,'runId');
@@ -512,11 +623,15 @@ function ownedRun(owners:RunOwners,value:unknown):OwnedRun{
   throw toolError('TARGET_MISSING','运行已关闭或不属于当前项目。');
 }
 
-function ownedSummary(owner:OwnedRun,ctx:ScienceToolsContext){
+function ownedSummary(owner:ObservedRun,ctx:ScienceToolsContext){
   switch(owner.kind){
     case 'advanced':return runSummary(owner.task,owner.run,owner.controller,ctx);
     case 'pes':return pesRunSummary(owner.run,owner.targetRef);
-    case 'model':return {...owner.run};
+    case 'model':{
+      const actual=owner.run.kind==='md'?netMdEvidence(owner.run.frame?.aseMD):pesOptimizationEvidence(owner.run.diagnostics);
+      return {...owner.run,...(actual?{actual}:{})};
+    }
+    case 'fingertip':return owner.run;
   }
 }
 
@@ -527,19 +642,21 @@ function settledStopDisposition(owner:OwnedRun) {
     ['completed','stopped','failed','error','interrupted','checkpoint'].includes(status))return 'already-finished';
 }
 
-function runObservationSettled(owner:OwnedRun) {
+function runObservationSettled(owner:ObservedRun) {
+  if(owner.kind==='fingertip')return owner.run.workerSettled||owner.run.historyOnly===true;
   if(!['completed','stopped','failed','error','interrupted','checkpoint'].includes(owner.run.status))return false;
   if(owner.kind==='advanced')return owner.controller.getSnapshot().activeNative?.runId!==owner.run.id;
   if(owner.kind==='model'&&(owner.run.resultAdoption==='pending'||owner.run.workerSettled===false))return false;
   return owner.run.workerSettled===true||!owner.run.nativeStarted;
 }
 
-function sameRunOwner(before:OwnedRun,after:OwnedRun) {
+function sameRunOwner(before:ObservedRun,after:ObservedRun) {
+  if(before.kind==='fingertip')return after.kind==='fingertip'&&before.observer===after.observer;
   if(before.kind==='model')return after.kind==='model'&&(before.runtime.identity??before.runtime)===(after.runtime.identity??after.runtime);
   return after.kind===before.kind&&before.controller===after.controller;
 }
 
-function waitForRunUpdate(owner:OwnedRun,ms:number,signal?:AbortSignal) {
+function waitForRunUpdate(owner:ObservedRun,ms:number,signal?:AbortSignal) {
   signal?.throwIfAborted();
   return new Promise<void>((resolve,reject)=>{
     let release=()=>{};
@@ -547,7 +664,8 @@ function waitForRunUpdate(owner:OwnedRun,ms:number,signal?:AbortSignal) {
     const done=()=>{cleanup();resolve();};
     const abort=()=>{cleanup();reject(signal?.reason);};
     const timer=setTimeout(done,ms);
-    release=owner.kind==='model'?owner.runtime.subscribe?.(done)??(()=>{}):owner.controller.subscribe(done);
+    release=(owner.kind==='model'?owner.runtime.subscribe?.(done):owner.kind==='fingertip'
+      ?owner.observer.subscribe?.(done):owner.controller.subscribe(done))??(()=>{});
     signal?.addEventListener('abort',abort,{once:true});
     if(signal?.aborted)abort();
   });
@@ -555,6 +673,7 @@ function waitForRunUpdate(owner:OwnedRun,ms:number,signal?:AbortSignal) {
 
 function frameSummary(frame:AdvancedResultFrame,geometry:boolean){
   const data=frame.process?.kind==='sampling'?frame.process.data:undefined;
+  const actual=netMdEvidence(data?.aseMD);
   return {frameId:frame.id,source:frame.source.ref,parentRef:frame.parentRef,parentRefs:frame.parentRefs,
     sessionId:frame.sessionId,taskId:frame.taskId,runId:frame.runId,stageId:frame.stageId,candidateId:frame.candidateId,kind:frame.kind,
     coordinateUnit:frame.source.coordinateUnit,energyUnit:'hartree',energyHartree:frame.energyHartree,step:frame.step,
@@ -564,6 +683,7 @@ function frameSummary(frame:AdvancedResultFrame,geometry:boolean){
       protectedAtomIds:frame.samplingOrigin.protectedAtomIds,discreteTorsions:frame.samplingOrigin.discreteTorsions},
     sampling:data&&{driver:data.driver,timeFs:data.timeFs,localStep:data.localStep,localTimeFs:data.localTimeFs,cumulativeStep:data.cumulativeStep,cumulativeTimeFs:data.cumulativeTimeFs,
       temperatureK:data.temperatureK,targetTemperatureK:data.targetTemperatureK,biasHistoryCount:data.biasHistoryCount,source:data.nativeMD,
+      ...(actual?{actual}:{}),
       energyEV:{physical:data.physicalEnergyEV,coreBias:data.coreBiasEV,metaBias:data.metaBiasEV,sphereBias:data.sphereBiasEV,sampledPotential:data.sampledPotentialEV,kinetic:data.kineticEnergyEV}},
     ...(geometry?{structure:frame.source.structure}:{})};
 }
@@ -594,7 +714,13 @@ export function scienceTools(ctx:ScienceToolsContext):McTool[]{
     try{return {...config,presentation:await ctx.presentConformerConfiguration(config.taskId,mode,call)};}
     catch(cause){return {...config,presentation:{mode,status:'unavailable',message:cause instanceof Error?cause.message:String(cause)}};}
   }
-  return [...pesTools(ctx),{
+  return [...pesTools(ctx),...fingertipTools(()=>ctx.fingertip),netDispersionTool(()=>ctx.projectCalculationLevel),
+    netSolvationTool(()=>ctx.projectCalculationLevel),{
+    name:'es_singlepoint_start',description:'Submit a native single-point energy from the current ES structure or exact model/frame. Omit method to use the same current project level and xTB fallback as the single-point panel. Supports GFN2-xTB, g-xTB and NET methods for the matching system type. Wait with the returned es_run_wait arguments and read the same run and energy in Hartree. Use es_xtb2_generate to request a wavefunction.',
+    inputSchema:objectSchema({target:targetSchema,...wavefunctionSchema,method:{enum:singlepointMethods},device,
+      ...netRecipeFields,netSolvation:netSolvationSchema,...presentationFields}),
+    async call(args,call){return submitSinglepoint(ctx,await advancedController(ctx),args,call);},
+  },{
     name:'es_opt_start',description:'Start ordinary optimization with the applied modeling method (also used by Space), or explicitly select a method for this system type. A compatible electronic pair updates the editable model or applies to this derived result-frame run. Set retainTrajectory=true for subsequent crop, export or frame-based inputs. Read the finished run with es_run_read, then pass its collectionRef as frames_select targetRef.',
     inputSchema:objectSchema({target:targetSchema,...optimizationSchema,optimizer:{enum:ordinaryOptimizerNames},electronic:wavefunctionSchema.electronic,
       scope:{enum:['all','selection','unselected']},rebuildBonds:boolean,retainTrajectory:boolean,
@@ -610,7 +736,7 @@ export function scienceTools(ctx:ScienceToolsContext):McTool[]{
         }
         const threads=args.resourceOverrides===undefined?undefined:
           integer(record(args.resourceOverrides,'resourceOverrides').xtbSingleTaskThreads,'resourceOverrides.xtbSingleTaskThreads',1);
-        const options={...optOptions(args),electronic,retainTrajectory:flag(args.retainTrajectory,'retainTrajectory'),presentation,
+        const options={...optOptions(args,isPeriodic(source.structure)),electronic,retainTrajectory:flag(args.retainTrajectory,'retainTrajectory'),presentation,
           ...(threads===undefined?{}:{resourceOverrides:{xtbSingleTaskThreads:threads}})};
         const run=isScienceFrameReference(source.ref)&&ctx.startFrameOptimization
           ?await ctx.startFrameOptimization(source,options)
@@ -619,13 +745,13 @@ export function scienceTools(ctx:ScienceToolsContext):McTool[]{
       }catch(cause){throw scienceStartError(cause,source,args.target);}
     },
   },{
-    name:'es_md_start',description:'Start native realtime MD on an editable model. If the requested result frame has no realtime owner, extract the exact frame and use the returned editable model. Use es_run_wait to follow an existing run and es_run_control to stop continuous MD.',
+    name:'es_md_start',description:'Start native realtime MD on an editable model. Use ASE for NET and fixed-cell MD. An omitted method uses the workspace MD settings. If a result frame has no realtime owner, extract it into an editable model. Reuse the returned runId with es_run_wait, es_run_read and es_run_control.',
     inputSchema:objectSchema({target:targetSchema,...mdSchema,...presentationFields}),
     async call(args,call){
       const source=await ctx.resolveSource(args.target,call?.signal);
       call?.signal.throwIfAborted();
       try{
-        const run=await ctx.modelRuntime(modelTarget(source)).startMd(source,mdOptions(args));
+        const run=await ctx.modelRuntime(modelTarget(source)).startMd(source,mdOptions(args,isPeriodic(source.structure)));
         return presentScienceRun(ctx,{...run,next:{tool:'es_run_read',arguments:{runId:run.runId}}},args,call);
       }catch(cause){throw scienceStartError(cause,source,args.target);}
     },
@@ -669,7 +795,7 @@ export function scienceTools(ctx:ScienceToolsContext):McTool[]{
       return {tasks:controller.getSnapshot().tasks.filter(task=>task.mixedSampling&&task.spec.kind==='sampling').map(task=>conformerSummary(conformerTask(controller,task.id)))};
     },
   },{
-    name:'es_conformer_configure',description:'Create or update the native mixed conformer workflow. New optimization stages default to Normal (medium). Eligible molecular xTB stages default to native-rf. Omitted sampling cards and stages preserve current settings. Supplied lists replace them.',
+    name:'es_conformer_configure',description:'Create or update the native mixed conformer workflow. New optimization stages default to Normal (medium). Molecular NET stages default to tric. Eligible molecular xTB stages default to native-rf. Fixed-cell stages default to lbfgs. Omitted sampling cards and stages preserve current settings. Supplied lists replace them.',
     inputSchema:objectSchema({target:targetSchema,taskId:string,expectedRevision:{type:'integer',minimum:0},expectedWorkflowRevision:{type:'integer',minimum:0},electronic:wavefunctionSchema.electronic,
       cards:{type:'array',items:samplingSchema},stages:{type:'array',items:stageSchema},deduplicationEnabled:boolean,dedupRmsdAngstrom:positiveNumber,
       allowResultInvalidation:boolean,...presentationFields}),
@@ -773,10 +899,8 @@ export function scienceTools(ctx:ScienceToolsContext):McTool[]{
       if(action==='sampling-reorganize')runId=submit(()=>controller.reorganizeSampling(task.id));
       else if(action.startsWith('sampling')){
         const preview=action==='sampling'?controller.previewMixedConfiguration(task.id,task.mixedSampling.draft):undefined;
-        const pendingMethods=task.mixedSampling.draft.cards.flatMap(card=>card.kind==='sampling'&&
-          (!preview||preview.pendingCardIds.includes(card.id))?[card.sampling.method]:[]);
-        if(pendingMethods.some(method=>!isXtbMethod(method)))throw toolError('INVALID_ARGUMENT','请为待运行的采样卡选择支持的 xTB 方法。',{taskId:task.id,submitted:false});
-        if(pendingMethods.includes('gxtb'))await checkGxtb('gxtb');
+        if(task.mixedSampling.draft.cards.some(card=>card.kind==='sampling'&&card.sampling.method==='gxtb'&&(!preview||preview.pendingCardIds.includes(card.id))))
+          await checkGxtb('gxtb');
         call?.signal.throwIfAborted();guardRevision();
         const source=ctx.readConformerSource?.(task.id)??conformerTask(controller,task.id).spec.source;
         controller.confirmMixedInitialSource(task.id,source,explicitElectronic(source,args.electronic));
@@ -786,8 +910,6 @@ export function scienceTools(ctx:ScienceToolsContext):McTool[]{
         const stageId=action==='all-stages'?undefined:textValue(args.stageId,'stageId');
         const stages=stageId?task.spec.optimizationStages.filter(stage=>stage.id===stageId):task.spec.optimizationStages;
         if(!stages.length)throw toolError('TARGET_MISSING','没有对应的构象优化级。');
-        if(stages.some(stage=>stage.method.backend==='net'))throw toolError('INVALID_ARGUMENT','请为待运行的构象优化级选择支持的 xTB 方法。',
-          {taskId:task.id,stageId,submitted:false});
         const readiness=candidateReadiness(task);
         if(readiness.state!=='available')throw toolError('CONFORMER_CANDIDATES_UNAVAILABLE','当前优化级没有可用的上游采样候选。',
           {taskId:task.id,stageId,submitted:false,configurationChanged:false,...readiness});
@@ -833,24 +955,43 @@ function runTools(ctx:ScienceToolsContext):McTool[]{
     inputSchema:objectSchema({runId:string},['runId']),
     async call(args){return ownedSummary(ownedRun(await readRuns(ctx),args.runId),ctx);},
   },{
-    name:'es_run_wait',description:'Observe the exact internal ES run for up to waitMs, returning its actual scientific state and retained results when native execution and result adoption settle. A timeout, cancellation or disconnected observer never stops or resubmits the calculation. Reuse runId to continue waiting.',
-    inputSchema:objectSchema({runId:string,waitMs:{type:'integer',minimum:0}},['runId','waitMs']),
+    name:'es_run_wait',description:'Observe an exact internal run for up to waitMs, including native settlement and result adoption. For fingertip MD, step optimization, or a released gesture, use the returned wait.arguments with modelRef and the exact segmentId or gestureId. A timeout, cancellation or disconnect only ends observation.',
+    inputSchema:objectSchema({runId:string,waitMs:{type:'integer',minimum:0},
+      modelRef:{...string,description:'Fingertip trajectory or gesture model from the submission receipt.'},
+      documentEpoch:{...string,description:'Fingertip document identity from the submission receipt.'},
+      segmentId:{...string,description:'Exact native fingertip run segment. Reuse the same ID after a timeout or a later continuation.'},
+      gestureId:{...string,description:'Exact fingertip gesture. If both IDs are supplied they must refer to the same segment.'}},['runId','waitMs']),
     async call(args,call){
       const waitMs=integer(args.waitMs,'waitMs',0)!;
-      const original=ownedRun(await readRuns(ctx),args.runId),started=performance.now();
+      const runId=textValue(args.runId,'runId');
+      const scoped=[args.modelRef,args.documentEpoch,args.segmentId,args.gestureId].some(value=>value!==undefined);
+      let observer:FingertipMcpObservation|undefined;
+      if(scoped){
+        if(args.modelRef===undefined||(args.segmentId===undefined&&args.gestureId===undefined))
+          throw toolError('INVALID_ARGUMENT','请用指尖建模回执中的 modelRef 和 segmentId 或 gestureId。',
+            {runId,recovery:{tool:'es_fingertip_read',arguments:{modelRef:args.modelRef,runId}}});
+        if(!ctx.fingertip)throw toolError('UNAVAILABLE','当前工作台没有指尖建模观察入口。');
+        observer=await ctx.fingertip.observe({runId,modelRef:textValue(args.modelRef,'modelRef'),
+          documentEpoch:args.documentEpoch===undefined?undefined:textValue(args.documentEpoch,'documentEpoch'),
+          segmentId:args.segmentId===undefined?undefined:textValue(args.segmentId,'segmentId'),
+          gestureId:args.gestureId===undefined?undefined:textValue(args.gestureId,'gestureId')},call);
+      }
+      const read=async():Promise<ObservedRun>=>observer?{kind:'fingertip',observer,run:observer.read()}:ownedRun(await readRuns(ctx),runId);
+      const original=await read(),started=performance.now();
+      let current=original;
       while(true){
         call?.signal.throwIfAborted();
-        let current:OwnedRun;
-        try{current=ownedRun(await readRuns(ctx),args.runId);}
-        catch(cause){
-          if((cause as {code?:string})?.code!=='TARGET_MISSING')throw cause;
-          return {...ownedSummary(original,ctx),waitDisposition:'target-missing'};
-        }
         if(!sameRunOwner(original,current))return {...ownedSummary(current,ctx),waitDisposition:'owner-changed'};
         if(runObservationSettled(current))return {...ownedSummary(current,ctx),waitDisposition:'observed-terminal'};
         const remaining=waitMs-(performance.now()-started);
         if(remaining<=0)return {...ownedSummary(current,ctx),waitDisposition:'observation-timeout'};
         await waitForRunUpdate(current,Math.min(remaining,500),call?.signal);
+        try{current=await read();}
+        catch(cause){
+          const code=(cause as {code?:string})?.code;
+          if(code!=='TARGET_MISSING'&&!(observer&&code==='SCIENCE_SOURCE_CHANGED'))throw cause;
+          return {...ownedSummary(current,ctx),waitDisposition:code==='TARGET_MISSING'?'target-missing':'owner-changed'};
+        }
       }
     },
   },{
@@ -928,12 +1069,13 @@ function runTools(ctx:ScienceToolsContext):McTool[]{
           sessionId:result.sessionId,frameId:result.frameId,reusedFromRunId:result.reusedFromRunId,
           diagnosticDirectory:result.diagnosticDirectory,error:result.error,electronic:result.electronic,
           metadata:owner.task.spec.kind==='singlepoint'&&result.metadata?electronicMetadata:result.metadata,
+          netSinglepoint:result.netSinglepoint&&{...result.netSinglepoint,effective:netRunEvidence(result.netSinglepoint.effective)},
           sharedOptimization:result.sharedOptimization,resourceRequests:run.resourceRequests?.filter(row=>row.candidateId===result.candidateId&&row.stageId===result.stageId)};
       }),...(adoptionRecovery.length?{adoptionRecovery}:{}),samplingExecutions:run.mixedSampling?.executions?.map(({frameIds,candidateFrameIds,...execution})=>({...execution,
         frameCount:frameIds?.length,candidateFrameCount:candidateFrameIds?.length})),optionalDiagnostics:run.mixedSampling?undefined:run.sampling?.optionalDiagnostics};
     },
   },{
-    name:'es_run_frame_read',description:'Read provenance and energy for a real retained frame. Pass collectionRef unchanged to frames_select for reusable frameRefs. Use geometry with an exact frameId to read coordinates, listRecords for PES path rounds, or listScanPoints for actual SCAN grid point records including missing and failed points.',
+    name:'es_run_frame_read',description:'Read provenance and energy for a real retained frame, including its own dispersion and solvent components when recorded. Pass collectionRef unchanged to frames_select for reusable frameRefs. Use geometry with an exact frameId to read coordinates, listRecords for PES path rounds, or listScanPoints for actual SCAN grid point records including missing and failed points.',
     inputSchema:objectSchema({runId:string,frameId:string,recordId:string,seriesId:string,geometry:boolean,listRecords:boolean,listScanPoints:boolean,
       offset:{type:'integer',minimum:0},limit:positiveInteger},['runId']),
     async call(args,call){
@@ -1006,8 +1148,7 @@ function runTools(ctx:ScienceToolsContext):McTool[]{
           {runId,recordId,recovery:{tool:'es_run_frame_read',arguments:{runId,recordId}}});
         const listed=seriesId?frames.filter(frame=>frame.seriesId===seriesId):frames;
         return {groupId,runId,...collection,...(collections.length?{collections}:{}),recordId,frameSelection,plot,...origin,count:listed.length,offset,
-          nextOffset:offset+limit<listed.length?offset+limit:undefined,items:listed.slice(offset,offset+limit).map(frame=>
-          Array.isArray(frame.positions)?pesFrameEvidence(frame as PesFrame):{...frame,coordinateUnit:'angstrom',energyUnit:'hartree'})};
+          nextOffset:offset+limit<listed.length?offset+limit:undefined,items:listed.slice(offset,offset+limit).map(pesFrameEvidence)};
       }
       const matches=frames.filter(matchesFrame);
       if(matches.length!==1)throw toolError(matches.length?'PES_SERIES_REQUIRED':'TARGET_MISSING',

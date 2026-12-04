@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Structure,Vector3 } from '../../core/types';
 import { pickerStructureIdentity } from '../../core/geometry-guides';
 import { inputSelectionIndices } from '../../core/input-selection';
+import { validatePeriodicEndpointImages } from '../../core/periodic';
 import type { AnalysisSelectionHandle, AnalysisSelectionIntent, AnalysisSelectionPort } from '../analysis-selection-intent';
 import type { AnalysisAtomCapture } from '../modeling/ModelViewport';
 
@@ -21,12 +22,35 @@ export interface AnalysisCaptureTarget {
   label?: string;
   /** Exact optional PES origin for display annotations during a capture preview. */
   displayGeometry?:import('../../modeling/pes/contracts').PesGeometry;
+  periodicImages?: boolean;
+  initialImages?: readonly Vector3[];
+  orderedAtoms?: boolean;
   assertCurrent(): void;
 }
 interface Session { id: string; key: string; generation: number; intent: AnalysisSelectionIntent; ids: string[]; images?:Vector3[]; target?: AnalysisCaptureTarget; geometryIdentity?:string }
 
+const baseImage: Vector3 = [0, 0, 0];
+function relativeImages(images: readonly Vector3[]): Vector3[] {
+  const origin = images[0] ?? baseImage;
+  return images.map(([a, b, c]) => [a - origin[0], b - origin[1], c - origin[2]]);
+}
+function validateMembers(target: Pick<Session, 'intent'|'target'>, structure: Structure, ids: readonly string[], images?: readonly Vector3[]) {
+  if (target.target?.periodicImages && images) {
+    if (images.some(image => image.some((n, axis) => !Number.isSafeInteger(n) || n !== 0 && !structure.cell?.pbc[axis])))
+      throw Error('选择包含无效的周期原子映像。');
+    validatePeriodicEndpointImages(structure, ids, relativeImages(images));
+    if (target.intent.kind === 'coordinate' || target.target.orderedAtoms) return;
+  }
+  inputSelectionIndices(structure, ids);
+}
+
+function resultImages(target: Session): Vector3[] | undefined {
+  if (!target.images) return;
+  return target.intent.kind === 'coordinate' ? relativeImages(target.images) : structuredClone(target.images);
+}
+
 function notifyDraft(target:Session){
-  if(target.images)target.intent.onDraftChange?.([...target.ids],structuredClone(target.images));
+  if(target.images)target.intent.onDraftChange?.([...target.ids],resultImages(target));
   else target.intent.onDraftChange?.([...target.ids]);
 }
 
@@ -80,23 +104,26 @@ export function useAnalysisAtomCapture(options: AnalysisAtomCaptureOptions): {
       if (intent.owner.kind !== 'analysis' || intent.owner.id !== latest.current.options.ownerId || intent.contextKey !== (targetSource?.contextKey??key) || intent.purpose !== expectedPurpose || !kindAllowed)
         throw new Error('分析选择请求与当前分析实例不匹配。');
       const structure=targetSource?.structure??latest.current.options.structure;
-      inputSelectionIndices(structure,intent.initialAtomIds);
+      const initialImages = targetSource?.periodicImages ? targetSource.initialImages?.map(image => [...image] as Vector3) : undefined;
+      validateMembers({intent,target:targetSource},structure,intent.initialAtomIds,initialImages);
       cancel();
-      const target:Session={id:`analysis-capture-${++serial.current}`,key,generation,intent,ids:[...intent.initialAtomIds],target:targetSource,
+      const target:Session={id:`analysis-capture-${++serial.current}`,key,generation,intent,ids:[...intent.initialAtomIds],images:initialImages,target:targetSource,
         ...(latest.current.options.lazyStructureIdentity ? {geometryIdentity:geometryIdentity(latest.current.options.structure)} : {})};
       session.current=target;
       const assertCurrent=()=>{assertContext(key,generation);if(session.current!==target)throw Error('分析选择已结束或被替换，请重新选择。');assertGeometry(target);targetSource?.assertCurrent();};
       if(!targetSource||intent.origin==='interactive')setSnapshot({session:target,ids:[...target.ids]});
       try{notifyDraft(target);}catch(error){end(target,'cancelled');throw error;}
       return {assertCurrent,cancel:()=>end(target,'cancelled'),setAtomIds(ids){
-        assertCurrent();inputSelectionIndices(structure,ids);
-        if(ids.length!==target.ids.length||ids.some((id,index)=>id!==target.ids[index]))target.images=undefined;
+        assertCurrent();
+        const images = ids.length === target.ids.length && ids.every((id,index)=>id===target.ids[index]) ? target.images : undefined;
+        validateMembers(target,structure,ids,images);
+        target.images=images;
         target.ids=[...ids];if(!targetSource||intent.origin==='interactive')setSnapshot({session:target,ids:[...ids]});notifyDraft(target);
       },confirm(){
-        assertCurrent();inputSelectionIndices(structure,target.ids);
+        assertCurrent();validateMembers(target,structure,target.ids,target.images);
         if(!target.ids.length)throw Error('请至少选择一个原子。');
         if(intent.kind==='coordinate'&&(target.ids.length<2||target.ids.length>4))throw Error('请按顺序选择2、3或4个不同原子。');
-        const confirmed=target.images?intent.onConfirm([...target.ids],structuredClone(target.images)):intent.onConfirm([...target.ids]);
+        const confirmed=target.images?intent.onConfirm([...target.ids],resultImages(target)):intent.onConfirm([...target.ids]);
         if(confirmed!==false)end(target,'confirmed');
       }};
   },[key,generation,cancel]);
@@ -119,13 +146,30 @@ export function useAnalysisAtomCapture(options: AnalysisAtomCaptureOptions): {
     if (!target || session.current !== target || target.key !== key || target.generation !== generation || !options.active) return undefined;
     const assertCurrent = () => { assertContext(key, generation); if (session.current !== target) throw new Error('分析选择已结束或被替换，请重新选择。');assertGeometry(target);target.target?.assertCurrent(); };
     const draft = (ids: string[],images?:Vector3[]) => {
-      assertCurrent(); inputSelectionIndices(target.target?.structure??latest.current.options.structure, ids);
+      assertCurrent(); validateMembers(target,target.target?.structure??latest.current.options.structure,ids,images);
       target.ids = [...ids];target.images=images&&structuredClone(images);setSnapshot({session:target,ids:[...ids]});notifyDraft(target);
     };
-    return { requestId: target.id, ownerId: latest.current.options.ownerId, contextKey: target.intent.contextKey, atomIds: snapshot.ids,kind:target.intent.kind,
+    const periodicImages = target.target?.periodicImages;
+    const orderedAtoms = target.target?.orderedAtoms;
+    return { requestId: target.id, ownerId: latest.current.options.ownerId, contextKey: target.intent.contextKey,
+      atomIds: snapshot.ids,kind:target.intent.kind,periodicImages,orderedAtoms,images:target.images,
       assertCurrent, onCancel: () => end(target, 'cancelled'),
-      onPick(id) { draft(id === null ? [] : target.ids.includes(id) ? target.ids.filter(value => value !== id) : [...target.ids, id]); },
-      onBox(ids) { if(target.intent.kind==='atoms')draft([...new Set([...target.ids, ...ids])]); },
+      onPick(id, image) {
+        if (id === null) { draft([]); return; }
+        if (!periodicImages) { draft(target.ids.includes(id) ? target.ids.filter(value => value !== id) : [...target.ids,id]); return; }
+        const picked = image ?? baseImage, images = target.images ?? target.ids.map(() => baseImage);
+        const index = target.ids.findIndex((value, i) => value === id && images[i].every((n, axis) => n === picked[axis]));
+        if (index !== -1) { draft(target.ids.filter((_, i) => i !== index), images.filter((_, i) => i !== index)); return; }
+        const replacement = target.intent.kind === 'atoms' && !orderedAtoms ? target.ids.indexOf(id) : -1;
+        if (replacement !== -1) { draft(target.ids, images.map((old, i) => i === replacement ? picked : old)); return; }
+        draft([...target.ids, id], [...images, picked]);
+      },
+      onBox(ids) {
+        if(target.intent.kind !== 'atoms' || orderedAtoms) return;
+        const added = [...new Set(ids)].filter(id => !target.ids.includes(id));
+        const images = target.images ?? (periodicImages ? target.ids.map(() => baseImage) : undefined);
+        draft([...target.ids, ...added],images ? [...images, ...added.map(() => baseImage)] : undefined);
+      },
       onCoordinate(ids,images) { if(target.intent.kind==='coordinate')draft(ids,images); },
     };
   }, [key, generation, snapshot, options.active]);

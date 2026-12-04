@@ -32,6 +32,22 @@ def require(condition, message, code='md-ase-settings'):
         raise MDError(message, code)
 
 
+class ReplicaCoordinate:
+    """Evaluate distinct lattice images of a shared base atom."""
+    def __init__(self, row, indices, geometry):
+        self.indices = np.array(indices)
+        endpoints = tuple(str(index) for index in range(len(indices)))
+        definition = dict(row, atomIds=endpoints)
+        self.expression = CoordinateSet(endpoints, [definition], geometry=geometry).compile(row['id'])
+        self.periodic = self.expression.periodic
+
+    def value_gradient(self, positions):
+        value, expanded = self.expression.value_gradient(positions[self.indices])
+        gradient = np.zeros_like(positions)
+        np.add.at(gradient, self.indices, expanded)
+        return value, gradient
+
+
 def constraint_rows(request, ids, reference, geometry):
     coordinates = CoordinateSet(ids, geometry=geometry)
     seen = set()
@@ -48,6 +64,8 @@ def constraint_rows(request, ids, reference, geometry):
                 and isinstance(atom_ids, (list, tuple)) and all(isinstance(i, str) and i in coordinates.indices for i in atom_ids),
                 'Invalid MD internal-coordinate constraint.')
         images = definition.get('images')
+        if len(set(atom_ids)) != len(atom_ids):
+            require(geometry is not None and images is not None, 'Repeated coordinate atoms require explicit distinct lattice images.')
         indices, _ = coordinates.resolve_endpoints(definition)
         if geometry is not None and images is None:
             images = geometry.coordinate_images(reference[list(indices)]).tolist()
@@ -117,8 +135,16 @@ class RattleBlock:
         members = sorted({indices[atom_id] for row in rows for atom_id in row['atomIds']})
         self.indices = np.array(members)
         block_ids = [ids[index] for index in members]
+        block_indices = {atom_id: index for index, atom_id in enumerate(block_ids)}
+        ordinary, replicas = [], []
+        for row in rows:
+            if len(set(row['atomIds'])) == len(row['atomIds']):
+                ordinary.append(row)
+            else:
+                expression = ReplicaCoordinate(row, [block_indices[atom_id] for atom_id in row['atomIds']], geometry)
+                replicas.append((row['id'], expression, row['value']))
         self.space = ConstraintSpace(reference[self.indices], block_ids,
-            dict(frozenAtomIds=frozen.intersection(block_ids), coordinates=rows), geometry=geometry)
+            dict(frozenAtomIds=frozen.intersection(block_ids), coordinates=ordinary), equations=replicas, geometry=geometry)
         self.inverse_mass = np.repeat(inverse_masses[self.indices], 3)[self.space.free]
         self.sqrt_inverse = np.sqrt(self.inverse_mass)
         kinds = {row['id']: row['type'] for row in rows}
@@ -290,7 +316,7 @@ class Integrator:
         self.calculator = None
         self.closed = True
         self.forces = None
-        require(isinstance(context, dict) and context.get('backend') in ('libxtb', 'tblite'),
+        require(isinstance(context, dict) and context.get('backend') in ('libxtb', 'tblite', 'net'),
                 'ASE MD requires the owned energy/force context.', 'md-ase-context')
         structure = request['structure']
         atoms = structure['atoms']
@@ -305,10 +331,17 @@ class Integrator:
         require(not structure.get('periodicSource') or self.geometry is not None, 'ASE periodic MD requires the actual fixed XYZ lattice.')
         require(not self.geometry or not request.get('sphere'), 'A molecular sphere cannot be used in a periodic lattice.')
         require(not self.geometry or not request.get('solvation'), 'Fixed-cell ASE MD does not use molecular implicit solvent.')
+        from pes_core import MOLECULAR_NET_METHODS, NET_METHODS, PERIODIC_NET_METHODS
         method = request['method']
-        backend = 'tblite' if self.geometry and method in ('gfn1', 'gfn2') else 'libxtb'
-        require(method in ('gfnff', 'gfn0', 'gfn1', 'gfn2') and context['backend'] == backend and 'device' not in request,
-                'The ASE MD method and source boundary do not match the owned provider.')
+        if method in NET_METHODS:
+            require(method in (PERIODIC_NET_METHODS if self.geometry else MOLECULAR_NET_METHODS)
+                    and context['backend'] == 'net' and request.get('device') in ('cpu', 'gpu')
+                    and request['device'] == (context.get('net') or {}).get('device'),
+                    'The ASE NET method, source boundary and selected device must agree.')
+        else:
+            backend = 'tblite' if self.geometry and method in ('gfn1', 'gfn2') else 'libxtb'
+            require(method in ('gfnff', 'gfn0', 'gfn1', 'gfn2') and context['backend'] == backend and 'device' not in request,
+                    'The ASE MD method and source boundary do not match the owned provider.')
         reference = np.array([[atom[k] for k in ('x', 'y', 'z')] for atom in atoms])
         require(np.isfinite(reference).all(), 'ASE MD needs finite source coordinates.')
         self.atoms = Atoms([atom['element'] for atom in atoms], positions=reference,

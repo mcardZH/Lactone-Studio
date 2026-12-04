@@ -16,7 +16,7 @@ from ase.optimize import FIRE, LBFGS
 from ase.optimize.fire2 import FIRE2
 
 from pes_coordinates import CoordinateError
-from pes_core import BOHR_ANGSTROM, HARTREE_EV, PesError
+from pes_core import BOHR_ANGSTROM, HARTREE_EV, PesError, path_energy_components
 
 
 EV_PER_ANGSTROM = HARTREE_EV / BOHR_ANGSTROM
@@ -100,11 +100,13 @@ class PhysicalNodeCalculator(Calculator):
         self.energy_hartree = None
         self.evaluated_positions = None
         self.active_dofs = None
+        self.energy_components = {}
 
     def calculate(self, atoms=None, properties=('energy', 'forces'), system_changes=all_changes):
         # A failed native evaluation cannot re-sign the previous energy with
         # Calculator.calculate()'s newly assigned atoms/positions.
         self.energy_hartree = self.evaluated_positions = self.active_dofs = None
+        self.energy_components = {}
         xyz = atoms.get_positions()
         value = self.ctx.evaluate(xyz, node_id=self.node_id)
         self.accept(atoms, value)
@@ -118,6 +120,7 @@ class PhysicalNodeCalculator(Calculator):
                         'forces': force}
         self.energy_hartree = value['energyHartree']
         self.evaluated_positions = xyz.copy()
+        self.energy_components = path_energy_components(value)
 
 
 class ConstrainedTangent(ImprovedTangentMethod):
@@ -303,7 +306,7 @@ def run_ci_neb(reference, symbols, ctx, options, result):
             calculator = image.calc
             if (calculator.energy_hartree is not None and calculator.evaluated_positions is not None
                     and np.array_equal(calculator.evaluated_positions, image.positions)):
-                partial[i] = (image.positions.copy(), calculator.energy_hartree, step, {})
+                partial[i] = (image.positions.copy(), calculator.energy_hartree, step, calculator.energy_components)
         phase = 'ci-neb-climb' if band.climb else 'ci-neb-ordinary'
         result.remember_partial(partial, phase + '-interrupted')
 
@@ -339,7 +342,8 @@ def run_ci_neb(reference, symbols, ctx, options, result):
                     metadata['optimizerResets'] += 1
                 lbfgs_climbing_bead = band.imax
             state = {i: (image.positions.copy(), image.calc.energy_hartree, completed,
-                         {**statistics.get(i, {}), **({'climbingImage': True} if band.climb and i == band.imax else {})})
+                         {**image.calc.energy_components, **statistics.get(i, {}),
+                          **({'climbingImage': True} if band.climb and i == band.imax else {})})
                      for i, image in enumerate(images)}
             result.remember_band(state, phase)
             metadata['lastNormalPerpendicularForce'] = pool

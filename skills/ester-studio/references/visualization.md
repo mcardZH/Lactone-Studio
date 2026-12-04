@@ -24,5 +24,7 @@
 
 - 用 `view_export({format:"png",preview:true})` 查看已经就绪的三维视口。用 `plot_export({plotId,format:"png",preview:true})` 看实际图面。需要文件时同时给绝对 destination，或传 save:true 保存到便携包导出位置。PNG 的 `imageSize` 给出实际像素，用它和来源报告文件。用户要求统一图片大小时传支持的输出尺寸，图像视觉比较则用 `preview:true` 返回的真实图。
 - 需要裁剪科学视口时，在 `view_export` 的 `crop` 中传 `{x,y,width,height}`。四项采用视口比例，起点在左上角，范围须位于视口内。顶层 `width`、`height` 是裁后输出像素。需要保留色标时把它纳入裁剪区域。
+- 科学视口导出可单独控制标注、ESP 极值球、XYZ 坐标轴与图例。保留极值球并隐藏其他标注时，传 `includeAnnotations:false,includeExtremaMarkers:true`。坐标轴默认沿当前视口设置，传 `includeAxes` 会覆盖。传 `includeLegend:false` 隐去图例和色标。
+- 印刷用 PNG 可传整数 `dpi`，范围为 36–2400。比如 `view_export({format:"png",width:1800,height:1200,dpi:300,save:true})` 保存 1800 × 1200 像素的图，同时写入 300 DPI 打印元数据。
 - 只需定量数据时可按 `plot_read` 的 formats 导出 TXT 或 raw。若用户要可编辑科学图，保存有原生图的项目。涉及指定帧的几何则用 `es_export` 或 `trajectory_export`，按需求保留晶胞和单位。
 - 要解释已有结果或补分析场，见 [后处理](postprocessing.md)。查看计算进度以原运行和帧为准，预览用来判断实际显示。排查显示时可用 `view_export({scope:"workbench",preview:true})` 取当前已连接工作台。取可见的停靠分析面板用 `scope:"analysis-panel"`，附实际 `targetRef` 和 `panelId`。两者以原生 PNG 尺寸取图并保留当前界面。

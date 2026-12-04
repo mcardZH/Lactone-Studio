@@ -4,6 +4,7 @@ import type { PeriodicCell, Vector3 } from '../../core/types';
 import type { StructureTransformCandidate } from '../../core/modeling/contracts';
 import { cellParameters } from '../../core/periodic';
 import NumericInput from '../NumericInput';
+import { formatNumericInputDefault } from '../geometry-number-format';
 import { assignedCellLengths, cellOutsideAtomCount, orthogonalCellFrame, prepareCellEditorCandidate,
   type AssignCellRequest, type CellAxis, type CellAtomHandling, type CellEditorRequest } from '../../core/modeling/cell-editor';
 import { TransformPreviewFooter, useStructureTransformPreview, type StructureTransformPanelProps } from './structure-transform-panel';
@@ -17,7 +18,7 @@ export interface CellEditorViewportDraft {
   onAxisHover(axis: CellAxis | null): void;
   onLengthChange(axis: CellAxis, length: number): void;
   onDragStart(): void;
-  onDragEnd(cancel?: boolean): void;
+  onDragEnd(cancel?: boolean, finalLength?: { axis: CellAxis; length: number }): void;
   onLengthCommit(axis: CellAxis, length: number): void;
 }
 export interface CellEditorPanelProps extends StructureTransformPanelProps<CellEditorRequest> {
@@ -37,7 +38,7 @@ export interface CellEditorPanelState {
 type LengthTexts = [string, string, string];
 const axes = [0, 1, 2] as const;
 const initialAssign: AssignCellRequest = { type: 'assign-cell', mode: 'padding', lengths: [10, 10, 10], padding: 5, shape: 'orthogonal', center: true };
-const texts = (lengths: Vector3): LengthTexts => lengths.map(value => String(Number(value.toPrecision(12)))) as LengthTexts;
+const texts = (lengths: Vector3): LengthTexts => lengths.map(value => formatNumericInputDefault(value)) as LengthTexts;
 
 /** Two peer cards; model data alone determines whether an editable cell exists. */
 export default function CellEditorPanel(props: CellEditorPanelProps) {
@@ -98,13 +99,20 @@ export default function CellEditorPanel(props: CellEditorPanelProps) {
       if (latest.current.props.disabled || !latest.current.frame) return;
       dragBefore.current = [...latest.current.editTexts]; setDragging(true);
     },
-    onDragEnd: (cancel = false) => {
+    onDragEnd: (cancel = false, finalLength?: { axis: CellAxis; length: number }) => {
       if (cancel && dragBefore.current) setEditTexts(dragBefore.current);
-      if (!cancel) void latest.current.commitEdit(latest.current.editTexts);
+      if (!cancel) {
+        const { editTexts, commitEdit } = latest.current;
+        const values = finalLength && Number.isFinite(finalLength.length) && finalLength.length > 0
+          ? editTexts.map((value, index) => index === finalLength.axis ? String(Number(finalLength.length.toFixed(4))) : value) as LengthTexts
+          : editTexts;
+        if (values !== editTexts) setEditTexts(values);
+        void commitEdit(values);
+      }
       dragBefore.current = null; setDragging(false); setActiveAxis(null);
     },
     onLengthCommit: (axis: CellAxis, length: number) => {
-      const values = latest.current.editTexts.map((value, index) => index === axis ? String(length) : value) as LengthTexts;
+      const values = latest.current.editTexts.map((value, index) => index === axis ? formatNumericInputDefault(length) : value) as LengthTexts;
       setEditTexts(values); void latest.current.commitEdit(values);
     },
   }), []);
@@ -152,7 +160,7 @@ export default function CellEditorPanel(props: CellEditorPanelProps) {
       <h3><button type="button" className="cell-editor-card-toggle" aria-expanded={editOpen} onClick={() => setEditOpen(!editOpen)}>编辑晶胞 <span>{editOpen ? '收起' : '展开'}</span></button></h3>
       {editOpen && <>
         {cellError ? <><p className="cell-editor-facts">{cellParameters(structure.cell!).map((value, index) => `${['a', 'b', 'c', 'α', 'β', 'γ'][index]} ${Number(value.toPrecision(8))}${index < 3 ? ' Å' : '°'}`).join(' · ')}</p><p role="status" className="cell-editor-warning">{cellError}</p></> : <fieldset disabled={props.disabled || committing}>
-          {axes.map(axis => <div key={axis} className={`cell-editor-axis ${activeAxis === axis ? 'is-active' : ''}`} onPointerEnter={() => setActiveAxis(axis)} onPointerLeave={() => { if (!dragging) setActiveAxis(null); }}>
+          {axes.map(axis => <div key={axis} data-axis={'abc'[axis]} className={`cell-editor-axis ${activeAxis === axis ? 'is-active' : ''}`} onPointerEnter={() => setActiveAxis(axis)} onPointerLeave={() => { if (!dragging) setActiveAxis(null); }}>
             <strong>{'abc'[axis]}</strong><span>当前 {Number((frame?.lengths[axis] ?? 0).toPrecision(8))} Å</span>
             <label>长度 / Å<NumericInput min="0" step="0.1" aria-label={`编辑晶胞 ${'abc'[axis]} 新长度 / Å`} value={editTexts[axis]} onChange={event => { const value = event.target.value; setEditTexts(current => updateText(current, axis, value)); }} onBlur={() => void commitEdit(editTexts)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void commitEdit(editTexts); } }}/></label>
             <label>原子处理<select aria-label={`晶胞 ${'abc'[axis]} 原子处理`} value={handling[axis]} onChange={event => setHandling(current => current.map((value, index) => index === axis ? event.target.value as CellAtomHandling : value) as typeof handling)}><option value="cartesian">仅改晶胞</option><option value="stretch">随胞拉伸</option></select></label>

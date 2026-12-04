@@ -13,6 +13,7 @@ import {assertStructureInteractionContext,interactionUsesStructure} from '../res
 import type {ModelDocument} from '../modeling/contracts';
 import type {SurfaceContext} from '../results/surface-contracts';
 import { isXtbPreparationProvenance } from '../modeling/xtb/accept-result';
+import { collectNetCorrectionFacts, knownNetCitationMethod, netCitationEvidence, netEvaluationObserved } from './net-facts';
 
 export interface GeneratedInputCitationReceipt {
   engine: 'gaussian' | 'orca'; text: string; documentId: string; receiptId: string; sourceName: string;
@@ -197,22 +198,36 @@ function modelingMDFacts(structure:Structure,documentId:string,output:CitationFa
     &&Number.isSafeInteger(raw.sourceStep)&&raw.sourceStep>=0&&raw.sourceStep<=md.step&&raw.sourceTimeFs===raw.sourceStep*2);
   if(native && (!['gfn0','gfn1','gfn2','gfnff','gxtb'].includes(md.method) || md.native?.dtFs!==2 || md.timeFs!==md.step*2 || md.step===0&&!rawExecuted))return true;
   if(rdkit && (md.step<=0 || !['mmff94','mmff94s','uff'].includes(md.method.toLowerCase())))return true;
-  if(ase && (!['gfn0','gfn1','gfn2','gfnff'].includes(md.method) || md.ase?.method!==md.method || md.ase?.driver!=='ase-bussi'
+  if(ase && (md.ase?.method!==md.method || md.ase?.driver!=='ase-bussi'
     || md.ase?.thermostat!=='Bussi' || md.ase.dtFs!==2 || md.timeFs!==md.step*2 || !Number.isFinite(md.ase.physicalEnergyEV)))return true;
+  const base={documentId,sourceId:`md:${md.documentId}:${md.sourceRevision}`,frameId:String(md.frameSeq),stage:'modeling-md',kind:'model-operation' as const,
+    evidence:[{kind:'metadata' as const,locator:`${structure.id}:preparation:md`,detail:JSON.stringify(md)}],purpose:'保留的建模MD实际运行帧；方法、版本与原始输入来源分别记录'};
+  if (ase && md.ase?.backend === 'net') {
+    const calculator = md.ase.calculatorEvidence;
+    const identity = bag(calculator?.identity);
+    const net = calculator?.engine === 'net' && calculator.method === md.method ? netCitationEvidence(md.method, identity) : undefined;
+    if (md.step > 0 && net && netEvaluationObserved(identity)) {
+      addFact(output, { ...base, software: net.software, version: net.version }, 'method', net.method, suffix);
+      output.push(...collectNetCorrectionFacts(base, net, identity));
+      const aseVersion = str(md.ase.aseVersion);
+      if (aseVersion) addFact(output, { ...base, software: 'ASE', version: aseVersion, kind: 'runtime-dependency' }, 'runtime-dependency', 'ASE', suffix);
+    }
+    return true;
+  }
+  if(ase && !['gfn0','gfn1','gfn2','gfnff'].includes(md.method))return true;
   const software=rdkit?'RDKit':md.ase?.backend==='tblite'?'tblite':'xTB';
   const observed=md.software.find(item=>item?.name===software);
   if(!observed)return true;
-  const base={documentId,sourceId:`md:${md.documentId}:${md.sourceRevision}`,frameId:String(md.frameSeq),stage:'modeling-md',kind:'model-operation' as const,
-    software,version:str(observed.version),evidence:[{kind:'metadata' as const,locator:`${structure.id}:preparation:md`,detail:JSON.stringify(md)}],purpose:'保留的建模MD实际运行帧；方法、版本与原始输入来源分别记录'};
-  addFact(output,base,'method',normalizeCitationMethod(md.method,software),suffix);
+  const provider={...base,software,version:str(observed.version)};
+  addFact(output,provider,'method',normalizeCitationMethod(md.method,software),suffix);
   if(native){
-   gxtbRuntimeFacts(output,base,md.method,md.native?.engineIdentity,suffix);
+   gxtbRuntimeFacts(output,provider,md.method,md.native?.engineIdentity,suffix);
    const solvation=md.native?.solvation;
    if(solvation?.sourceField==='stdout:solvation-model'&&solvation.model==='alpb'&&solvation.solvent)
-    addFact(output,{...base,parameters:{solvent:solvation.solvent,temperatureKelvin:solvation.temperatureKelvin}},'solvation','alpb',suffix);
+    addFact(output,{...provider,parameters:{solvent:solvation.solvent,temperatureKelvin:solvation.temperatureKelvin}},'solvation','alpb',suffix);
   }
   if(ase&&md.ase?.solvation?.model==='alpb')
-    addFact(output,{...base,parameters:{solvent:md.ase.solvation.solvent}},'solvation','alpb',suffix);
+    addFact(output,{...provider,parameters:{solvent:md.ase.solvation.solvent}},'solvation','alpb',suffix);
   // The driver determines which observed producers did scientific work. Native
   // xTB does not gain an ASE integrator citation from importing unit constants.
   for(const name of native?[software]:[software,'ASE']){
@@ -480,6 +495,33 @@ function collectNativeSamplingSolvation(run:Bag,taskId:string|undefined,owners:r
   }
 }
 
+function collectAseSamplingFrame(frame: Bag | undefined, taskId: string | undefined, stage: string, frameId: string | undefined,
+  owners: readonly WorkspaceDocumentEntry[], output: CitationFact[]): boolean {
+  const ase = bag(frame?.aseMD), calculator = bag(ase?.calculatorEvidence);
+  if (ase?.driver !== 'ase-bussi' || !Number.isFinite(frame?.physicalEnergyEV) ||
+      typeof calculator?.evaluations !== 'number' || calculator.evaluations <= 0) return false;
+  const provider = str(calculator.engine), identity = bag(calculator.identity), method = str(calculator.method);
+  const net = provider === 'net' && method ? netCitationEvidence(method, identity) : undefined;
+  const software = provider === 'tblite' ? 'tblite' : provider === 'libxtb' ? 'xTB' : undefined;
+  for (const owner of owners) {
+    const base = { documentId: owner.id, taskId, stage, frameId, kind: 'retained-result' as const,
+      evidence: [{ kind: 'metadata' as const, locator: `advanced:${taskId}:${stage}:ase-md${frameId ? `:${frameId}` : ''}`,
+        detail: JSON.stringify({ calculator, thermostat: ase.thermostat, dtFs: ase.dtFs, solvation: ase.solvation }) }],
+      purpose: '实际 ASE Bussi 采样帧及其求值来源' };
+    if (net && netEvaluationObserved(identity)) {
+      addFact(output, { ...base, software: net.software, version: net.version }, 'method', net.method);
+      output.push(...collectNetCorrectionFacts(base, net, identity));
+    }
+    if (method && software) addFact(output, { ...base, software, version: str(calculator.version) }, 'method', method);
+    if (software) addFact(output, { ...base, software, version: str(calculator.version), kind: 'runtime-dependency' }, 'runtime-dependency', software);
+    if (str(ase.aseVersion)) addFact(output, { ...base, software: 'ASE', version: str(ase.aseVersion), kind: 'runtime-dependency' }, 'runtime-dependency', 'ASE');
+    const solvent = bag(ase.solvation);
+    if (solvent?.model === 'alpb' && str(solvent.solvent))
+      addFact(output, { ...base, software, parameters: { solvent: str(solvent.solvent)! } }, 'solvation', 'alpb');
+  }
+  return true;
+}
+
 function collectAdvancedFacts(root: unknown, documents: readonly WorkspaceDocumentEntry[], output: CitationFact[]) {
   for (const taskValue of items(bag(root)?.tasks)) {
     const task = bag(taskValue); if (!task) continue;
@@ -489,6 +531,16 @@ function collectAdvancedFacts(root: unknown, documents: readonly WorkspaceDocume
     for (const runValue of items(task.runs)) {
       const run = bag(runValue); if (!run) continue;
       collectNativeSamplingSolvation(run,taskId,owners,output);
+      if (run.mixedSampling) {
+        const seen = new Set<string>();
+        for (const value of items(run.frames)) {
+          const frame = bag(value), process = bag(frame?.process), origin = bag(frame?.samplingOrigin);
+          const cardId = str(origin?.cardId), frameId = str(frame?.id), segmentId = str(origin?.segmentId) ?? 'original';
+          if (process?.kind !== 'sampling' || !frameId || !cardId || frame?.taskId !== taskId || frame?.runId !== run.id) continue;
+          const stage = `${str(run.id)}:sampling:${cardId}:${segmentId}`;
+          if (!seen.has(stage) && collectAseSamplingFrame(bag(process.data), taskId, stage, frameId, owners, output)) seen.add(stage);
+        }
+      }
       for (const stageValue of items(run.stages)) {
         const stage=bag(stageValue),clustering=bag(stage?.clustering),equivalence=bag(clustering?.equivalence);
         // Configuration, an unfinished stage and legacy results without actual
@@ -519,14 +571,61 @@ function collectAdvancedFacts(root: unknown, documents: readonly WorkspaceDocume
       }
       const calculations = [...items(run.results), ...items(run.stages).flatMap(s => items(bag(s)?.results))];
       let framesById:Map<unknown,Bag|undefined>|undefined;
+      const retainedFrame = (id: string) => {
+        framesById ??= new Map(items(run.frames).map(value => { const frame = bag(value); return [frame?.id, frame]; }));
+        return framesById.get(id);
+      };
       for (const calculationValue of calculations) {
         const calculation = bag(calculationValue), metadata = bag(calculation?.metadata);
         const identity=bag(calculation?.identity),frameId=str(calculation?.frameId),runId=str(run.id),stageId=str(calculation?.stageId);
+        const singlepoint = bag(calculation?.netSinglepoint);
+        if (singlepoint) {
+          const requested = str(bag(singlepoint.requested)?.method), effective = bag(singlepoint.effective);
+          const net = requested && netCitationEvidence(requested, effective);
+          if (!net || !calculation || calculation.status !== 'completed' || spec?.kind !== 'singlepoint' ||
+              !taskId || !runId || !stageId || !frameId || !netEvaluationObserved(effective) || singlepoint.energyUnit !== 'hartree' ||
+              !Number.isFinite(singlepoint.energyHartree) || calculation.energyHartree !== singlepoint.energyHartree) continue;
+          const frame = retainedFrame(frameId);
+          if (!frame || frame.taskId !== taskId || frame.runId !== runId || frame.stageId !== stageId ||
+              frame.candidateId !== calculation.candidateId || frame.kind !== 'singlepoint' ||
+              frame.energyHartree !== singlepoint.energyHartree) continue;
+          for (const owner of owners) {
+            const base = { documentId: owner.id, sourceId: str(bag(bag(calculation.input)?.ref)?.sourceId), taskId, jobId: runId,
+              stage: stageId, frameId, kind: 'retained-result' as const, software: net.software, version: net.version,
+              purpose: '保留 NET 单点结果的实际求值器、权重与模型头', evidence: [{ kind: 'metadata' as const,
+                locator: `advanced:${taskId}:${runId}:${stageId}:${frameId}:netSinglepoint`,
+                detail: JSON.stringify({ ...net.detail, energyHartree: singlepoint.energyHartree }) }] };
+            addFact(output, base, 'method', net.method);
+            output.push(...collectNetCorrectionFacts(base, net, effective));
+          }
+          continue;
+        }
+        const shared = bag(calculation?.sharedOptimization), provenance = bag(shared?.provenance);
+        const netMethod = str(provenance?.method);
+        if (netMethod && knownNetCitationMethod(netMethod)) {
+          const net = netCitationEvidence(netMethod, provenance);
+          if (net && netEvaluationObserved(provenance) && calculation && taskId && runId && stageId && frameId
+              && ['completed', 'unconverged'].includes(String(calculation.status)) && Number.isFinite(calculation.energyHartree)) {
+            const frame = retainedFrame(frameId);
+            if (frame && frame.taskId === taskId && (frame.runId === undefined || frame.runId === runId)
+                && frame.stageId === stageId && frame.candidateId === calculation.candidateId
+                && ['optimized', 'intermediate'].includes(String(frame.kind)) && frame.energyHartree === calculation.energyHartree) {
+              for (const owner of owners) {
+                const base = { documentId: owner.id, sourceId: str(bag(bag(calculation.input)?.ref)?.sourceId), taskId, jobId: runId,
+                  stage: stageId, frameId, kind: 'retained-result' as const, software: net.software, version: net.version,
+                  purpose: '保留构象优化的物理求值与实际权重', evidence: [{ kind: 'metadata' as const,
+                    locator: `advanced:${taskId}:${runId}:${stageId}:${frameId}`, detail: JSON.stringify(net.detail) }] };
+                addFact(output, base, 'method', net.method);
+                output.push(...collectNetCorrectionFacts(base, net, provenance));
+              }
+            }
+          }
+          continue;
+        }
         const forcefield=identity?.energyKind==='forcefield-potential'&&str(identity.method)?.match(/^RDKit:([^:\s]+):(MMFF94s?|UFF)$/);
         if(forcefield&&calculation&&frameId&&runId&&stageId&&taskId&&['completed','unconverged'].includes(String(calculation.status))
           &&Number.isFinite(calculation.energyHartree)){
-          framesById??=new Map(items(run.frames).map(value=>{const frame=bag(value);return [frame?.id,frame];}));
-          const frame=framesById.get(frameId);
+          const frame=retainedFrame(frameId);
           if(frame&&frame.taskId===taskId&&(frame.runId===undefined||frame.runId===runId)&&frame.stageId===stageId
             &&frame.candidateId===calculation.candidateId&&['optimized','intermediate'].includes(String(frame.kind))&&frame.energyHartree===calculation.energyHartree){
             const [,version,method]=forcefield,optimization=bag(calculation.forcefieldOptimization);
@@ -544,7 +643,7 @@ function collectAdvancedFacts(root: unknown, documents: readonly WorkspaceDocume
             continue;
           }
         }
-        if (!metadata || !str(metadata.method) || !str(metadata.engine)) continue;
+        if (!metadata || !str(metadata.method) || !str(metadata.engine) || knownNetCitationMethod(str(metadata.method)!)) continue;
         for (const owner of owners) {
           const software = producer(str(metadata.engine)), method = normalizeCitationMethod(str(metadata.method)!, software);
           const base = { documentId: owner.id, sourceId: str(bag(bag(calculation?.input)?.ref)?.sourceId), taskId, stage: str(calculation?.stageId), frameId: str(calculation?.frameId), kind: 'retained-result' as const, software, version: str(metadata.version), evidence: [{ kind: 'metadata' as const, locator: `advanced:${taskId}:${str(run.id)}:${str(calculation?.stageId)}:${str(calculation?.candidateId)}`, detail: JSON.stringify({ engine: metadata.engine, version: metadata.version, method: metadata.method, status: calculation?.status }) }], purpose: '保留高级任务的实际计算结果' };
@@ -555,32 +654,13 @@ function collectAdvancedFacts(root: unknown, documents: readonly WorkspaceDocume
       }
       for (const branch of ['path', 'sampling', 'docking']) {
         const terminal = bag(bag(run[branch])?.terminal), backend = bag(terminal?.backend);
-        const samplingFrame = branch === 'sampling' ? bag(terminal?.lastFrame) : undefined;
-        const ase = bag(samplingFrame?.aseMD), calculator = bag(ase?.calculatorEvidence);
-        if (ase?.driver === 'ase-bussi' && typeof samplingFrame?.physicalEnergyEV === 'number'
-          && Number.isFinite(samplingFrame.physicalEnergyEV) && typeof calculator?.evaluations === 'number' && calculator.evaluations > 0) {
-          const provider = str(calculator.engine), identity = bag(calculator.identity);
-          const method = provider === 'net' ? str(identity?.engine) : str(calculator.method);
-          const software = provider === 'tblite' ? 'tblite' : provider === 'libxtb' ? 'xTB' : undefined;
-          for (const owner of owners) {
-            const base = { documentId: owner.id, taskId, stage: `${str(run.id)}:sampling`, kind: 'retained-result' as const,
-              evidence: [{ kind: 'metadata' as const, locator: `advanced:${taskId}:${str(run.id)}:sampling:ase-md`,
-                detail: JSON.stringify({ calculator, thermostat: ase.thermostat, dtFs: ase.dtFs, solvation: ase.solvation }) }],
-              purpose: '实际 ASE Bussi 采样帧及其求值来源' };
-            if (method && (software || /^[a-f0-9]{64}$/.test(str(identity?.weightSha256) ?? '')))
-              addFact(output, { ...base, software, version: str(calculator.version) }, 'method', method);
-            if (software) addFact(output, { ...base, software, version: str(calculator.version), kind: 'runtime-dependency' }, 'runtime-dependency', software);
-            if (str(ase.aseVersion)) addFact(output, { ...base, software: 'ASE', version: str(ase.aseVersion), kind: 'runtime-dependency' }, 'runtime-dependency', 'ASE');
-            const solvent = bag(ase.solvation);
-            if (solvent?.model === 'alpb' && str(solvent.solvent))
-              addFact(output, { ...base, software, parameters: { solvent: str(solvent.solvent)! } }, 'solvation', 'alpb');
-          }
-          continue;
-        }
+        if (branch === 'sampling' && collectAseSamplingFrame(bag(terminal?.lastFrame), taskId,
+            `${str(run.id)}:sampling`, undefined, owners, output)) continue;
         if (!terminal || !['completed', 'stopped', 'search-checkpoint'].includes(str(terminal.event) || '')) continue;
         if (branch === 'sampling') {
           const frame = bag(terminal.lastFrame), native = bag(frame?.nativeMD) || bag(frame?.calculatorEvidence);
-          if (frame && str(terminal.method) && (native || typeof frame.physicalEnergyEV === 'number')) for (const owner of owners) {
+          if (frame && str(terminal.method) && !knownNetCitationMethod(str(terminal.method)!)
+              && (native || typeof frame.physicalEnergyEV === 'number')) for (const owner of owners) {
             const software = native ? 'xTB' : undefined;
             const base = { documentId: owner.id, taskId, stage: `${str(run.id)}:sampling`, kind: 'retained-result' as const, software, version: str(native?.version), evidence: [{ kind: 'metadata' as const, locator: `advanced:${taskId}:${str(run.id)}:sampling:terminal`, detail: JSON.stringify({ event: terminal.event, method: terminal.method, driver: terminal.driver, native }) }], purpose: '保留的实际采样帧；不是严格系综或优化收敛证明' };
             addFact(output, base, 'method', normalizeCitationMethod(str(native?.method) || str(terminal.method)!, software));
@@ -596,7 +676,7 @@ function collectAdvancedFacts(root: unknown, documents: readonly WorkspaceDocume
           const base = { documentId: owner.id, taskId, stage: `${str(run.id)}:${branch}`, kind: 'retained-result' as const, evidence: [{ kind: 'metadata' as const, locator: `advanced:${taskId}:${str(run.id)}:${branch}:terminal`, detail: JSON.stringify(backend) }], purpose: `高级${branch}的实际终止来源；不推定优化收敛` };
           const software = producer(str(backend.engine)), calculator = producer(str(backend.calculator));
           const method = str(backend.method) || str(backend.precomputeMethod);
-          if (method && backend.physicalCalculatorCreated !== false) addFact(output, { ...base, software, version: str(backend.version) }, 'method', normalizeCitationMethod(method, software));
+          if (method && !knownNetCitationMethod(method) && backend.physicalCalculatorCreated !== false) addFact(output, { ...base, software, version: str(backend.version) }, 'method', normalizeCitationMethod(method, software));
           for (const [name, version] of [[software, str(backend.version)], [producer(str(backend.driver)), str(backend.aseVersion)], [backend.physicalCalculatorCreated === true ? calculator : undefined, undefined]]) if (name) addFact(output, { ...base, software: name, version, kind: 'runtime-dependency' }, 'runtime-dependency', name);
           if (str(backend.scoreMethod)) addFact(output, base, 'analysis', str(backend.scoreMethod)?.toLowerCase());
         }

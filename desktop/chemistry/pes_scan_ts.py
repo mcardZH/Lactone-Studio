@@ -1,16 +1,16 @@
 """Relaxed scans, transition-state optimization and physical finite-difference Hessians."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from importlib.metadata import version
+from itertools import islice
 import math
+import re
 
 import numpy as np
-from scipy.constants import physical_constants, speed_of_light
-from scipy.linalg import null_space, orth, qr
-from scipy.optimize import minimize
 
-from pes_coordinates import CentroidComponent, CoordinateError
-from pes_core import BOHR_ANGSTROM, HARTREE_EV, PesCancelled, PesError, atom_numbers, frame, require
+from pes_coordinates import CentroidComponent, CoordinateError, wrap_degrees
+from pes_core import (BOHR_ANGSTROM, HARTREE_EV, NET_METHODS, PesCancelled, PesError, atom_numbers,
+                      electronic_accuracy, frame, require)
 
 
 CONSTRAINT_TOLERANCE = 1e-7
@@ -42,7 +42,7 @@ def error_details(error):
 def recoverable_geometry_error(error):
     return (isinstance(error, CoordinateError)
             or isinstance(error, PesError)
-            and error.code in ('PES_XTB_SCC', 'PES_XTB_GEOMETRY'))
+            and error.code in ('PES_XTB_SCC', 'PES_XTB_GEOMETRY', 'PES_NET_GEOMETRY'))
 
 
 def constraint_valid(space, positions):
@@ -102,6 +102,9 @@ def bounded_move(space, before, trial, maximum):
 
 def relax(positions, ctx, space, max_steps, threshold=ATOM_FORCE_PRESETS['loose'], observe=None):
     """Run SLSQP on movable XYZ variables, preserving the last feasible E/G."""
+    from scipy.linalg import qr
+    from scipy.optimize import minimize
+
     start = space.project(positions)
     initial = ctx.evaluate(start)
     best = [start, initial]
@@ -173,12 +176,27 @@ def relax(positions, ctx, space, max_steps, threshold=ATOM_FORCE_PRESETS['loose'
     return pack(*best, metadata)
 
 
-def relax_projected(positions, ctx, space, max_steps, threshold, maximum, observe, algorithm):
-    positions = space.project(positions)
+def relaxation_normals(space, positions):
+    """Normal rows used to transport L-BFGS corrections between relaxation points."""
+    if not space.equations or not len(space.free):
+        return np.empty((0, len(space.free)))
+    return space._projection_basis(positions)
+
+
+def relax_projected(positions, ctx, space, max_steps, threshold, maximum, observe, algorithm, *,
+                    optimizer=None, return_raw=False, initial_projected=False, tric_topology=None):
+    """Relax one point. A caller owning adjacent points may supply compatible L-BFGS history."""
+    if optimizer is not None:
+        require(algorithm == 'lbfgs', 'Only projected L-BFGS accepts a retained optimizer')
+        optimizer.ctx, optimizer.space, optimizer.maximum = ctx, space, maximum
+    if not initial_projected:
+        positions = space.project(positions)
     raw = ctx.evaluate(positions)
     displacement = np.zeros_like(positions)
     completed, reason, warning = 0, 'step-limit', None
-    metadata = dict(name=algorithm, coordinateSystem='xyz')
+    coordinate_system = 'tric' if tric_topology is not None else 'xyz'
+    metadata = dict(name=algorithm, coordinateSystem=coordinate_system)
+    metric = None
     with ExitStack() as resources:
         if algorithm == 'fire2':
             from ase.optimize import FIRE2
@@ -199,10 +217,18 @@ def relax_projected(positions, ctx, space, max_steps, threshold, maximum, observ
         else:
             from pes_opt import ProjectedLBFGS
 
-            optimizer = ProjectedLBFGS(ctx, space, maximum)
+            if tric_topology is not None:
+                from pes_tric import SparseTric
+
+                metric = SparseTric(tric_topology, space)
+                optimizer = ProjectedLBFGS(ctx, space, maximum, initial_inverse=metric.inverse,
+                                           retract=metric.retract, prepare_inverse=metric.prepare)
+            elif optimizer is None:
+                optimizer = ProjectedLBFGS(ctx, space, maximum)
 
             def step():
-                return optimizer.step(positions, raw)
+                return optimizer.step_with_fallback(positions, raw, metadata, completed,
+                                                    fallback='lbfgs-scan', allow_line_search=tric_topology is not None)
 
         for index in range(max_steps + 1):
             metrics, converged = atom_force_convergence(positions, raw, space, threshold, displacement)
@@ -232,10 +258,15 @@ def relax_projected(positions, ctx, space, max_steps, threshold, maximum, observ
             completed += 1
             if observe:
                 observe(positions, raw)
-    return dict(positions=positions, energyHartree=raw['energyHartree'], convergence=metrics,
-                converged=reason == 'converged', stopped=reason == 'stopped',
-                failed=reason == 'evaluation-failed', warning=warning,
-                optimizer=dict(metadata, steps=completed, terminationReason=reason))
+    if metric is not None:
+        metadata['tricMetric'] = metric.evidence()
+    result = dict(positions=positions, energyHartree=raw['energyHartree'], convergence=metrics,
+                  converged=reason == 'converged', stopped=reason == 'stopped',
+                  failed=reason == 'evaluation-failed', warning=warning,
+                  optimizer=dict(metadata, steps=completed, terminationReason=reason))
+    if return_raw:
+        result['raw'] = raw
+    return result
 
 
 def scan_sequence(axes):
@@ -252,13 +283,103 @@ def coordinate_parameter(parameters, coordinates, positions):
     return coordinates.compile(expression, reference=positions)
 
 
+def _scan_torsion_branch(expression, bonds, space):
+    """Find the movable side of a non-ring central bond."""
+    if not expression.periodic or not bonds:
+        return None
+    _, (a, b, c, d) = expression.definitions[expression.root[1]]
+    neighbours = [[] for _ in space.atom_ids]
+    for bond in bonds:
+        i, j = bond['a'], bond['b']
+        if (i, j) not in ((b, c), (c, b)):
+            neighbours[i].append(j)
+            neighbours[j].append(i)
+    branches = []
+    for pivot, other, end in ((b, c, a), (c, b, d)):
+        group, todo = {pivot}, [pivot]
+        while todo:
+            for index in neighbours[todo.pop()]:
+                if index not in group:
+                    group.add(index)
+                    todo.append(index)
+        if other in group:
+            return None
+        moving = np.array(sorted(group - {pivot}), dtype=np.intp)
+        if end in group and not space.frozen[moving].any():
+            branches.append(moving)
+    return (b, c, min(branches, key=len)) if branches else None
+
+
+def prepare_scan_start(ctx, positions, expressions, targets, maximum):
+    """Approach a distant first target without introducing extra sampled points."""
+    base = ctx.constraints
+    values = np.asarray([expr.value(positions) for expr in expressions])
+    changes = np.asarray([wrap_degrees(delta) if expr.periodic else delta
+                          for expr, delta in zip(expressions, np.asarray(targets) - values, strict=True)])
+    spans = []
+    for expr, delta in zip(expressions, changes, strict=True):
+        unit_span = {'degree': 24., 'angstrom': max(.24, 2. * maximum)}.get(expr.unit)
+        if unit_span is None:
+            sensitivity = np.linalg.norm(base.project_vector(positions, expr.gradient(positions)))
+            unit_span = max(1e-10, 2. * maximum * sensitivity)
+        spans.append(abs(delta) / unit_span)
+    if max(spans) <= 1.:
+        return positions, None
+    branch = _scan_torsion_branch(expressions[0], ctx.request['structure'].get('bonds'), base) if len(expressions) == 1 else None
+    nominal = .5 / max(spans)
+    step = nominal
+    fraction, accepted, attempts, largest = 0., 0, 0, 0.
+    while fraction < 1. and accepted < 256:
+        ctx.check_cancelled()
+        prospective = min(1., fraction + step)
+        local_targets = values + prospective * changes
+        equations = [(f'scan-axis-{i + 1}', expr, target)
+                     for i, (expr, target) in enumerate(zip(expressions, local_targets, strict=True))]
+        space = base.with_equations(equations)
+        seed = positions
+        if branch is not None:
+            from scipy.spatial.transform import Rotation
+
+            i, j, moving = branch
+            axis = positions[j] - positions[i]
+            axis /= np.linalg.norm(axis)
+            relative = positions[moving] - positions[i]
+            slope = float(np.vdot(expressions[0].gradient(positions)[moving], np.cross(axis, relative)))
+            if abs(slope) > 1.:
+                turn = (prospective - fraction) * changes[0] / slope
+                seed = positions.copy()
+                seed[moving] = Rotation.from_rotvec(turn * axis).apply(relative) + positions[i]
+        attempts += 1
+        try:
+            trial = space.project(seed)
+            displacement = float(np.linalg.norm(trial - positions, axis=1).max())
+        except CoordinateError:
+            displacement = math.inf
+        if displacement <= maximum * (1. + 1e-10):
+            positions, fraction = trial, prospective
+            accepted += 1
+            largest = max(largest, displacement)
+            step = min(nominal, 1.4 * step)
+        else:
+            step *= .5
+            if step <= 1e-7:
+                break
+    # The usual exact first-point relaxation remains available at the last
+    # valid seed if this optional preparation could only approach the target.
+    return positions, dict(method='bond-axis-rotation' if branch is not None else 'segmented-projection',
+                           substeps=accepted, attempts=attempts, completed=fraction == 1.,
+                           maximumAtomicDisplacementAngstrom=largest)
+
+
 def run_scan(request, ctx):
     parameters = request['parameters']
     algorithm = request['algorithm']
     sella = algorithm == 'sella-scan'
-    projected = algorithm in ('lbfgs-scan', 'fire2-scan')
+    tric = algorithm == 'tric-scan'
+    projected = algorithm in ('lbfgs-scan', 'fire2-scan', 'tric-scan')
     require(sella or projected or algorithm == 'slsqp', 'Unsupported SCAN optimizer')
-    require(ctx.constraints.geometry is None or projected, 'Fixed-cell SCAN requires L-BFGS or FIRE2')
+    require(ctx.constraints.geometry is None or algorithm in ('lbfgs-scan', 'fire2-scan'),
+            'Fixed-cell SCAN requires L-BFGS or FIRE2')
     if sella:
         require(parameters.get('executionProfile') == SELLA_PROFILE, 'Sella SCAN requires the pes-v222 execution profile')
     coordinate_system = parameters.get('coordinateSystem', 'ric') if sella else 'xyz'
@@ -266,8 +387,15 @@ def run_scan(request, ctx):
     definitions = parameters.get('axes', ())
     require(len(definitions) in (1, 2), 'SCAN requires one or two axes')
     steps = positive(parameters, 'maxSteps', 200 if algorithm == 'slsqp' else 500, integer=True)
+    maximum = positive(parameters, 'maxStepAngstrom', .1) if projected else None
     threshold = atom_force_threshold(parameters, 'loose')
     previous = ctx.constraints.project(ctx.initial)
+    tric_topology = None
+    if tric:
+        from pes_core import atom_numbers
+        from pes_tric import TricTopology
+
+        tric_topology = TricTopology(previous, atom_numbers(request), request['structure'].get('bonds'), scan=True)
     expressions = [coordinate_parameter(axis, ctx.coordinates, previous) for axis in definitions]
     axes = []
     for axis, expression in zip(definitions, expressions):
@@ -291,7 +419,7 @@ def run_scan(request, ctx):
     def keep_point(record):
         records.append(record)
         ctx.emit('scan-point', record)
-    terminal, failure = 'completed', None
+    terminal, failure, starting_preparation = 'completed', None, None
     total = math.prod(len(axis) for axis in axes)
     ctx.emit('progress', dict(phase='scan', completed=0, total=total))
     for step, indices in enumerate(scan_sequence(axes)):
@@ -302,13 +430,15 @@ def run_scan(request, ctx):
             expressions = [expression.rebase(previous) for expression in expressions]
             equations = [(f'scan-axis-{i + 1}', expression, target)
                          for i, (expression, target) in enumerate(zip(expressions, targets))]
-            space = ctx.constraints.with_equations(equations)
+            space = ctx.constraints.with_equations(equations, reuse_point_geometry=True)
             def observe(_, __):
                 ctx.emit('progress', dict(phase='scan', completed=step, total=total, pointIndex=step))
             if projected:
-                result = relax_projected(previous, ctx, space, steps, threshold,
-                                         positive(parameters, 'maxStepAngstrom', .1), observe,
-                                         algorithm.removesuffix('-scan'))
+                seed = previous
+                if step == 0 and ctx.constraints.geometry is None and algorithm in ('lbfgs-scan', 'tric-scan'):
+                    seed, starting_preparation = prepare_scan_start(ctx, previous, expressions, targets, maximum)
+                result = relax_projected(seed, ctx, space, steps, threshold, maximum, observe,
+                                         algorithm.removesuffix('-scan'), tric_topology=tric_topology)
             elif sella:
                 result = relax_sella(previous, ctx, space, steps, threshold, observe,
                                      coordinate_system=coordinate_system)
@@ -367,10 +497,12 @@ def run_scan(request, ctx):
                       continuation='last-feasible-geometry', pointCount=total,
                       forceThresholds={'fmaxHartreePerBohr': threshold},
                       coordinateUnits=[expression.unit for expression in expressions],
-                      coordinateSystem=coordinate_system, maxStepsPerPoint=steps,
+                      coordinateSystem='tric' if tric else coordinate_system, maxStepsPerPoint=steps,
                       convergencePreset=parameters.get('convergencePreset', 'loose'),
                       convergenceCriterion=('sella-max-atom-projected-force-and-exact-equalities' if sella else
                                             'max-atom-projected-force-and-exact-equalities'))
+    if starting_preparation is not None:
+        provenance['firstPointPreparation'] = starting_preparation
     if sella:
         used = any(record.get('optimizer', {}).get('initialized', False) for record in processed_records)
         provenance['optimizer'] = 'sella' if used else 'none'
@@ -380,6 +512,10 @@ def run_scan(request, ctx):
                           nativeConstraintNormTolerance=SELLA_CMAX, nativeConstraintNormRole='diagnostic',
                           formalConstraintTolerance=CONSTRAINT_TOLERANCE,
                           constraintNormalization='one source unit per equation; fixed XYZ in angstrom')
+    elif tric:
+        provenance['optimizerVersion'] = version('scipy')
+        provenance['fallbackPoints'] = sum(record.get('optimizer', {}).get('effectiveAlgorithm') == 'lbfgs-scan'
+                                          for record in processed_records)
     elif algorithm == 'fire2-scan':
         provenance['optimizerVersion'] = version('ase')
     elif algorithm == 'slsqp':
@@ -389,38 +525,175 @@ def run_scan(request, ctx):
                 **({'error': failure} if failure else {}))
 
 
+def _hessian_probe_values(geometry, columns, delta, ctx, *, batch_net):
+    def displacements():
+        for column in columns:
+            for sign in (1., -1.):
+                displaced = geometry.copy()
+                displaced.flat[column] += sign * delta
+                yield displaced
+
+    pending = displacements()
+    if not batch_net:
+        for displaced in pending:
+            yield ctx.evaluate(displaced)
+        return
+
+    from pes_net_protocol import MAX_BATCH_EG
+
+    slots = []
+    try:
+        while batch := list(islice(pending, MAX_BATCH_EG)):
+            ctx.check_cancelled()
+            while len(slots) < len(batch):
+                slots.append(ctx.new_node_id('hessian-probe'))
+            outcomes = ctx.evaluate_many(list(zip(slots[:len(batch)], batch, strict=True)))
+            require(len(outcomes) == len(batch), 'NET Hessian batch did not return every displaced gradient',
+                    'PES_NET_HESSIAN')
+            for outcome in outcomes:
+                ctx.check_cancelled()
+                if isinstance(outcome, Exception):
+                    raise outcome
+                yield outcome
+    finally:
+        for node_id in slots:
+            ctx.release_node(node_id)
+
+
+def _hessian_probe_jobs(columns):
+    return [(f'hessian-column-{column}', int(column)) for column in columns]
+
+
+def _pooled_hessian_probes(ctx, geometry, columns, delta, phase):
+    pool = getattr(ctx, 'hessian_probe_pool', None)
+    if pool is None or not len(columns):
+        return None
+    jobs = _hessian_probe_jobs(columns)
+
+    def progress(completed_pairs, total_pairs):
+        ctx.emit('progress', dict(phase=phase, completed=2 * completed_pairs, total=2 * total_pairs))
+
+    progress(0, len(jobs))
+    outcomes = pool.evaluate_displacements(geometry, jobs, delta, on_progress=progress)
+    require(len(outcomes) == len(jobs), 'Hessian pool did not return all displacement pairs', 'PES_PATH_LANE')
+    unavailable = False
+    for outcome in outcomes:
+        if isinstance(outcome, PesError) and outcome.code == 'PES_HESSIAN_SEED_UNAVAILABLE':
+            unavailable = True
+        elif isinstance(outcome, Exception):
+            raise outcome
+        else:
+            require(isinstance(outcome, (tuple, list)) and len(outcome) == 2,
+                    'Hessian pool returned an incomplete displacement pair', 'PES_PATH_LANE')
+    if unavailable:
+        ctx.hessian_probe_pool = None
+        ctx.hessian_probe_unavailable = True
+        return None
+    require(pool.last_displacement_policy == ctx.displacement_probe_policy,
+            'Hessian pool reported a different native displacement policy', 'PES_PATH_LANE')
+    ctx.last_hessian.update(displacementSeedPolicy=pool.last_displacement_policy, displacementExecution='child-pool')
+    return (value for pair in outcomes for value in pair)
+
+
+def _local_hessian_probes(ctx, geometry, columns, delta, phase):
+    from itertools import chain
+
+    from pes_path_pool import _DISPLACEMENT_COUNTS, local_displacement_pairs
+
+    counts = dict.fromkeys(_DISPLACEMENT_COUNTS, 0)
+    pairs = local_displacement_pairs(ctx, geometry, _hessian_probe_jobs(columns), delta, counts)
+    ctx.emit('progress', dict(phase=phase, completed=0, total=2 * len(columns)))
+    try:
+        first = next(pairs)
+    except PesError as error:
+        pairs.close()
+        if error.code != 'PES_HESSIAN_SEED_UNAVAILABLE':
+            raise
+        ctx.local_hessian_probe = False
+        ctx.hessian_probe_unavailable = True
+        return None
+
+    ctx.last_hessian.update(displacementSeedPolicy=ctx.displacement_probe_policy, displacementExecution='local-serial')
+
+    def probes():
+        with closing(pairs):
+            try:
+                for completed, pair in enumerate(chain((first,), pairs), start=1):
+                    ctx.emit('progress', dict(phase=phase, completed=2 * completed, total=2 * len(columns)))
+                    yield from pair
+            finally:
+                ctx.last_hessian.update(counts)
+
+    return probes()
+
+
+def prefers_native_hessian(ctx):
+    space = getattr(ctx, 'constraints', None)
+    return (ctx.request.get('method') == 'gfn2' and space is not None and space.geometry is None
+            and len(space.free) == space.reference.size)
+
+
 def physical_hessian(positions, ctx, phase, step=None):
-    """Physical Cartesian Hessian in Eh/Bohr², on movable coordinates for PBC."""
+    """Physical Cartesian Hessian in Eh/Bohr² on the requested Cartesian axes."""
     request = getattr(ctx, 'request', {})
+    method = request.get('method')
     space = getattr(ctx, 'constraints', None)
     periodic = getattr(space, 'geometry', None) is not None
+    needs_gradient_difference = (request.get('dispersion') is not None or
+                                 (request.get('solvation') or {}).get('model') in ('delta-alpb', 'anysolv'))
+    net_autograd = (method in NET_METHODS and not periodic and method != 'pet-mad-1.6-xs'
+                    and not needs_gradient_difference)
     if step is None:
-        step = positive(request.get('parameters', {}), 'hessianStepBohr', DIFFERENCE_STEP_BOHR)
+        step = (DIFFERENCE_STEP_BOHR if net_autograd else
+                positive(request.get('parameters', {}), 'hessianStepBohr', DIFFERENCE_STEP_BOHR))
     geometry = np.asarray(positions, dtype=float)
-    columns = space.free if periodic else np.arange(geometry.size)
+    columns = space.free if space is not None else np.arange(geometry.size)
     dimensions = len(columns)
     ctx.last_hessian = dict(derivativeMethod='central-unprojected-physical-gradient-difference',
                             displacementBohr=step, derivativeEvaluations=2 * dimensions,
                             nativeHessianCalls=0)
     provider = getattr(ctx, 'physical_hessian', None)
-    if provider is not None and not periodic:
+    native_first = provider is not None and prefers_native_hessian(ctx)
+    if native_first:
         ctx.emit('progress', dict(phase=phase))
         result = provider(geometry, step)
         if result is not None:
             return result
-    hessian = np.empty((dimensions, dimensions))
+
     delta = step * BOHR_ANGSTROM
-    completed = 0
-    ctx.emit('progress', dict(phase=phase, completed=completed, total=2 * dimensions))
-    for index, column in enumerate(columns):
-        gradients = []
-        for sign in (1., -1.):
-            displaced = geometry.copy()
-            displaced.flat[column] += sign * delta
-            gradients.append(ctx.evaluate(displaced)['gradientHartreePerBohr'].ravel()[columns])
-            completed += 1
-            ctx.emit('progress', dict(phase=phase, completed=completed, total=2 * dimensions))
-        hessian[:, index] = (gradients[0] - gradients[1]) / (2 * step)
+    pooled = _pooled_hessian_probes(ctx, geometry, columns, delta, phase)
+    if getattr(ctx, 'local_hessian_probe', False) and dimensions:
+        pooled = _local_hessian_probes(ctx, geometry, columns, delta, phase)
+    seed_fallback = dimensions and getattr(ctx, 'hessian_probe_unavailable', False)
+    if pooled is None and dimensions and provider is not None and not periodic and not native_first:
+        ctx.emit('progress', dict(phase=phase))
+        result = provider(geometry, step)
+        if result is not None:
+            matrix, asymmetry = result
+            if dimensions < geometry.size and matrix.shape == (geometry.size, geometry.size):
+                matrix = matrix[np.ix_(columns, columns)]
+            require(matrix.shape == (dimensions, dimensions), 'Hessian does not match the selected Cartesian axes')
+            if seed_fallback:
+                ctx.last_hessian['displacementSeedFallback'] = 'PES_HESSIAN_SEED_UNAVAILABLE'
+            return matrix, asymmetry
+    hessian = np.empty((dimensions, dimensions))
+    if pooled is None:
+        if seed_fallback:
+            ctx.last_hessian['displacementSeedFallback'] = 'PES_HESSIAN_SEED_UNAVAILABLE'
+        ctx.emit('progress', dict(phase=phase, completed=0, total=2 * dimensions))
+    batch_net = method in NET_METHODS and getattr(ctx, 'supports_evaluation_batch', False)
+    probes = pooled if pooled is not None else _hessian_probe_values(geometry, columns, delta, ctx, batch_net=batch_net)
+    with closing(probes):
+        completed = 0
+        for index in range(dimensions):
+            gradients = []
+            for _ in range(2):
+                gradients.append(next(probes)['gradientHartreePerBohr'].ravel()[columns])
+                completed += 1
+                if pooled is None:
+                    ctx.emit('progress', dict(phase=phase, completed=completed, total=2 * dimensions))
+            ctx.check_cancelled()
+            hessian[:, index] = (gradients[0] - gradients[1]) / (2 * step)
     asymmetry = float(np.max(np.abs(hessian - hessian.T), initial=0.))
     ctx.last_hessian['maximumRawAntisymmetryHartreePerBohr2'] = asymmetry
     return .5 * (hessian + hessian.T), asymmetry
@@ -459,6 +732,8 @@ def lagrangian_hessian(hessian, positions, gradient, space, *, active_only=False
 
 def vibrational_space(positions, masses, tangent, *, periodic=False):
     """Mass-weighted free tangent, with only allowed rigid motions removed."""
+    from scipy.linalg import null_space, orth
+
     mass_sqrt = np.repeat(np.sqrt(masses), 3)
     free = orth(mass_sqrt[:, None] * tangent)
     motions = [np.broadcast_to(axis, positions.shape).ravel() for axis in np.eye(3)]
@@ -474,16 +749,57 @@ def vibrational_space(positions, masses, tangent, *, periodic=False):
     return vibration / mass_sqrt[:, None], permitted.shape[1]
 
 
+def xtb_curvature_recipe(ctx, *, native_hessian=False, prospective=False):
+    method = ctx.request['method']
+    if method not in ('gfn0', 'gfn1', 'gfn2', 'gfnff'):
+        return None
+    evidence = ctx.provenance()
+    if native_hessian:
+        evidence = evidence.get('nativeAuxiliaryProvider') or evidence
+        if evidence.get('engine') != 'native-xtb':
+            return None
+    provider = evidence.get('engine')
+    required_digests = {
+        'libxtb': ('librarySha256', 'manifestSha256'),
+        'tblite': ('librarySha256',),
+        'native-xtb': ('executableSha256', 'parameterDigest'),
+    }.get(provider)
+    identity = evidence.get('engineIdentity')
+    if (not required_digests or not isinstance(identity, dict) or any(
+            not isinstance(identity.get(key), str) or not re.fullmatch(r'[0-9a-f]{64}', identity[key])
+            for key in required_digests)):
+        return None
+    settings_key = 'requestedElectronicSettings' if provider == 'native-xtb' else 'providerSettings'
+    settings = evidence.get(settings_key) or {}
+    if prospective and native_hessian:
+        settings = dict(accuracy=electronic_accuracy(ctx.request, hessian=True),
+                        electronicTemperatureK=ctx.request.get('parameters', {}).get('electronicTemperatureK', 300.))
+    accuracy = settings.get('accuracy')
+    if type(accuracy) not in (int, float) or not math.isfinite(accuracy) or accuracy <= 0.:
+        return None
+    temperature = settings.get('electronicTemperatureK')
+    if method in ('gfn1', 'gfn2') and (
+            type(temperature) not in (int, float) or not math.isfinite(temperature) or temperature < 0.):
+        return None
+    return dict(provider=provider, engineIdentity={key: identity[key] for key in required_digests},
+                accuracy=accuracy, electronicTemperatureK=temperature)
+
+
 def harmonic_result(positions, raw, hessian, asymmetry, ctx, frame_id):
     from ase.data import atomic_masses
+    from scipy.constants import physical_constants, speed_of_light
+
     space = ctx.constraints
     periodic = space.geometry is not None
+    active_only = hessian.shape != (positions.size,) * 2
+    require(not active_only or hessian.shape == (len(space.free),) * 2,
+            'Hessian does not match the current Cartesian freedoms')
     tangent = space.tangent(positions)
-    lagrangian = lagrangian_hessian(hessian, positions, raw['gradientHartreePerBohr'], space, active_only=periodic)
+    lagrangian = lagrangian_hessian(hessian, positions, raw['gradientHartreePerBohr'], space, active_only=active_only)
     mass_basis, rigid_modes = vibrational_space(positions, atomic_masses[atom_numbers(ctx.request)], tangent,
                                                 periodic=periodic)
-    active_basis = mass_basis[space.free] if periodic else mass_basis
-    active_tangent = tangent[space.free] if periodic else tangent
+    active_basis = mass_basis[space.free] if active_only else mass_basis
+    active_tangent = tangent[space.free] if active_only else tangent
     weighted = active_basis.T @ lagrangian @ active_basis
     eigenvalues, eigenvectors = np.linalg.eigh(weighted)
     eh = physical_constants['Hartree energy'][0]
@@ -510,13 +826,18 @@ def harmonic_result(positions, raw, hessian, asymmetry, ctx, frame_id):
         constraints=space.residuals(positions),
         frozenAtomIds=[atom_id for atom_id, fixed in zip(ctx.atom_ids, space.frozen) if fixed],
     )
+    if active_only:
+        evidence['space'] = dict(kind='cartesian-active', activeDofs=space.free.tolist())
+    elif periodic:
+        evidence['space'] = dict(kind='cartesian-full')
     if periodic:
-        matrix_space = (dict(kind='cartesian-full') if len(space.free) == positions.size else
-                        dict(kind='cartesian-active', activeDofs=space.free.tolist()))
-        evidence.update(space=matrix_space, cell=ctx.request['structure']['cell'])
+        evidence['cell'] = ctx.request['structure']['cell']
     evidence.update(getattr(ctx, 'last_hessian', None) or dict(
         derivativeMethod='central-unprojected-physical-gradient-difference',
         displacementBohr=DIFFERENCE_STEP_BOHR, maximumRawAntisymmetryHartreePerBohr2=asymmetry))
+    recipe = xtb_curvature_recipe(ctx, native_hessian=evidence['derivativeMethod'] == 'native-xtb-unprojected-hessian.out')
+    if recipe is not None:
+        evidence['xtbCurvature'] = recipe
     return evidence, frequencies
 
 
@@ -1019,6 +1340,46 @@ def run(request, ctx):
     require(operation in ('scan', 'ts', 'hessian'), 'Unexpected scan or TS operation')
     if operation == 'scan':
         return run_scan(request, ctx)
-    if operation == 'hessian':
-        return run_hessian(request, ctx)
-    return run_ts(request, ctx)
+    driver = run_hessian if operation == 'hessian' else run_ts
+    return run_with_hessian_probes(request, ctx, driver)
+
+
+def run_with_hessian_probes(request, ctx, driver):
+    lanes = request.get('parameters', {}).get('xtbBatchParallelism')
+    columns = len(ctx.constraints.free)
+    if request['method'] in NET_METHODS or not columns:
+        return driver(request, ctx)
+    # Four one-thread children beat the four-thread parent from 90 active
+    # axes in the half-frozen tests, including startup and shutdown. The 60-axis
+    # cold result was close; other lane counts keep their existing cutoff.
+    pool_cutoff = 90 if lanes == 4 else 150
+    local = lanes is None or lanes == 1 or columns < pool_cutoff
+    if local and ctx.displacement_probe_policy is not None:
+        ctx.local_hessian_probe = True
+        ctx.hessian_probe_unavailable = False
+        try:
+            return driver(request, ctx)
+        finally:
+            del ctx.local_hessian_probe
+            del ctx.hessian_probe_unavailable
+    if ctx.displacement_probe_policy is None:
+        if lanes is None:
+            return driver(request, ctx)
+        ctx.hessian_probe_unavailable = True
+        try:
+            return driver(request, ctx)
+        finally:
+            del ctx.hessian_probe_unavailable
+    from pes_path_pool import PathPool
+
+    with PathPool(request, ctx, min(lanes, columns), child_only=True) as pool:
+        ctx.hessian_probe_pool = pool
+        ctx.hessian_probe_unavailable = False
+        try:
+            result = driver(request, ctx)
+        finally:
+            del ctx.hessian_probe_pool
+            del ctx.hessian_probe_unavailable
+    if pool.remote:
+        result['provenance'].update(pool.result_evidence())
+    return result

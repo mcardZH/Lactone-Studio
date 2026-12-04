@@ -213,7 +213,7 @@ async function publicationReceipt(error, destination, isDefault, companions = []
       ...(error.temporaryCleanupFailed ? { cleanupPending: true } : {}) } };
 }
 
-function createMcpFiles({ assertRequest, launchSources, projectIPC, createWindow, publicTarget, requestClose, assertDestination, takeBinaryAsset, saveAnalysisCube, copyTaskFile, fetchStructureSource, bundleRoot = () => undefined }) {
+function createMcpFiles({ assertRequest, launchSources, projectIPC, createWindow, publicTarget, requestClose, assertDestination, takeBinaryAsset, saveAnalysisCube, copyTaskFile, fetchStructureSource, readCubeImportDomain, bundleRoot = () => undefined }) {
   const reserved = new Set();
   const groups = new WeakMap();
   const groupKey = spec => `${spec.batchIndex ?? ''}:${spec.group ?? ''}`;
@@ -375,20 +375,29 @@ function createMcpFiles({ assertRequest, launchSources, projectIPC, createWindow
     if (cause) throw cause;
     return receipt;
   }
-  async function openImportItems(owner, items, active) {
+  async function openImportItems(owner, args, active, signal) {
+    const { items, mode } = args;
     if (!Array.isArray(items) || !items.length) throw failure('invalid_source', '请选择导入来源。');
     const results = [], retained = [];
     try {
       for (const [index, item] of items.entries()) {
         active();
         if (isRecord(item) && typeof item.text === 'string' && !Object.hasOwn(item, 'path')) continue;
+        let source;
         try {
           if (isRecord(item) && Object.hasOwn(item, 'text')) throw failure('invalid_source', '路径与结构正文须为独立导入成员。');
           const file = location(typeof item === 'string' ? item : item?.path);
-          const [source] = await launchSources.open(owner, [file]);
+          [source] = await launchSources.open(owner, [file]);
           retained.push(source);
-          results.push({ index, source });
+          const knownDomain = readCubeImportDomain && (mode === undefined || mode === 'auto' || mode === 'grid-materials') && /\.cube?$/i.test(source.name)
+            ? await readCubeImportDomain(owner, file, source.token, signal) : undefined;
+          active();
+          results.push({ index, source, ...(knownDomain ? { knownDomain } : {}) });
         } catch (error) {
+          if (source) {
+            await launchSources.close(owner, source.token);
+            retained.pop();
+          }
           active();
           results.push({ index, error: error.message, code: error.code ?? 'source_unavailable' });
         }
@@ -463,7 +472,7 @@ function createMcpFiles({ assertRequest, launchSources, projectIPC, createWindow
       return { ...result, original };
     }
     if (spec.action === 'export-group') return planGroup(name, args, spec, active);
-    if (spec.action === 'sources' && name === 'es_import') return openImportItems(owner, args.items, active);
+    if (spec.action === 'sources' && name === 'es_import') return openImportItems(owner, args, active, request.signal);
     if (spec.action === 'sources' && sourceTools.has(name)) {
       const paths = sourceLocations(name, args);
       if (!paths.length) return [];

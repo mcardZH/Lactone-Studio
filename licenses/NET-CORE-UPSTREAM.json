@@ -1,0 +1,129 @@
+{
+  "schema": "ester-net-core-upstream/v1",
+  "scope": "Upstream identities for NET source adapted in the core application. Final application member identities are recorded in the signed package inventory.",
+  "components": [
+    {
+      "name": "Metatrain",
+      "version": "2026.4.1",
+      "license": "BSD-3-Clause",
+      "repositoryRevision": "6fd4aff17b7d3eac10cafebe0eef5c8d32c73f11",
+      "release": "https://pypi.org/project/metatrain/2026.4.1/",
+      "wheel": {
+        "file": "metatrain-2026.4.1-py3-none-any.whl",
+        "bytes": 3022059,
+        "sha256": "c26aa6bc13ecf727f369e84b49e5032a0da420cf582caa86032c142a543e0f8f"
+      },
+      "coreFiles": ["desktop/chemistry/pes_net_pet_fast.py"],
+      "originalLicense": {
+        "wheelMember": "metatrain-2026.4.1.dist-info/licenses/LICENSE",
+        "file": "NET-CORE/metatrain-2026.4.1-LICENSE.txt",
+        "bytes": 1535,
+        "sha256": "ec41a14cf9266dce4aeb21f5e81b60570a3e6885f839d75a5d9e8c3cf0dff4b7"
+      },
+      "upstreamFiles": [
+        {
+          "path": "metatrain/pet/modules/transformer.py",
+          "bytes": 24143,
+          "sha256": "93f8fe593ebd99f05e8a22ba5562e923d10cd0d4f9d9b16008babd40643c6b15"
+        },
+        {
+          "path": "metatrain/pet/modules/adaptive_cutoff.py",
+          "bytes": 15244,
+          "sha256": "47a0f4fce595da568686f6dc7fbe68ba47a3864f107f8ae76db193976a75bf24"
+        },
+        {
+          "path": "metatrain/pet/modules/structures.py",
+          "bytes": 16550,
+          "sha256": "69034daa8651055b09fcbe54efd1c6038bbe73f5a27b5c1493aef1a60124ebcc"
+        }
+      ]
+    },
+    {
+      "name": "AnySolv",
+      "version": "0.1.0",
+      "license": "MIT",
+      "repositoryRevision": "1778e1f18384e5f59de1475182765733a7401e39",
+      "release": "https://pypi.org/project/anysolv/0.1.0/",
+      "wheel": {
+        "file": "anysolv-0.1.0-py3-none-any.whl",
+        "bytes": 23757128,
+        "sha256": "2babc7499e2529ca57b9ce0d07ab8eba4dbb94cb64f969daad555868e88c25c1"
+      },
+      "coreFiles": ["desktop/chemistry/pes_net_anysolv_warp.py", "desktop/anysolv-solvents.json"],
+      "originalLicense": {
+        "wheelMember": "anysolv-0.1.0.dist-info/licenses/LICENSE",
+        "file": "NET-CORE/anysolv-0.1.0-LICENSE.txt",
+        "bytes": 1081,
+        "sha256": "8e329a100b25a4caaa2db75bdbe7ba494d7b61673470a666b87745eb808d287a"
+      },
+      "upstreamFiles": [
+        {
+          "path": "anysolv/_backbone/common/rotation.py",
+          "bytes": 4044,
+          "sha256": "eea376121696bad26ba045d253197c73ab1429ff41c24a9b28f8747858a149f4"
+        },
+        {
+          "path": "anysolv/_backbone/escn_md.py",
+          "bytes": 48074,
+          "sha256": "f8b463bbe7ebc1f9fcf533821253478952e5e099603af9ac58d006eb946d4c1c"
+        },
+        {
+          "path": "anysolv/_backbone/escn_md_block.py",
+          "bytes": 12231,
+          "sha256": "84d9ba1218d50eb1cb3eed53cb6ee19ec59bda27ad2ee298fbd6ef49a0edeec0"
+        },
+        {
+          "path": "anysolv/_backbone/nn/embedding.py",
+          "bytes": 11375,
+          "sha256": "78f541c1fa2731f72bd4df416a4f9875b2c7f16757b86c1374fa1a2eb8c099bf"
+        },
+        {
+          "path": "anysolv/_backbone/nn/execution_backends.py",
+          "bytes": 14442,
+          "sha256": "de1776fe51fd6deab77b92d77f633bc6bf7b92d9f7924cd23ce0e378e8c77fdf"
+        },
+        {
+          "path": "anysolv/_const/solvent_descriptors.json",
+          "bytes": 29254,
+          "sha256": "21fc32459bea59b64441da1af2da4a0dab6ae3509920eea84bb3f16a555f3bec"
+        }
+      ],
+      "optionalRuntimeAsset": {
+        "wheelMember": "anysolv/models/model_compact.pt",
+        "bytes": 25523533,
+        "sha256": "f1983178f6987a74870044b9077d9f49bd5138aab532765841dabe0b3bf19b2d",
+        "inCorePackage": false
+      }
+    },
+    {
+      "name": "e3nn",
+      "version": "0.4.0",
+      "license": "MIT",
+      "repositoryRevision": "3afd6b07a19a2daa94864c50c5baeda0ff1fc6a9",
+      "release": "https://github.com/e3nn/e3nn/tree/3afd6b07a19a2daa94864c50c5baeda0ff1fc6a9",
+      "inheritedVia": "AnySolv 0.1.0 anysolv/_backbone/common/rotation.py",
+      "coreFiles": ["desktop/chemistry/pes_net_anysolv_warp.py"],
+      "originalLicense": {
+        "upstreamPath": "LICENSE",
+        "file": "NET-CORE/e3nn-0.4.0-LICENSE.txt",
+        "bytes": 1389,
+        "sha256": "2f875c146f567528415acaf19def2531b65e6dba7fb2485f25d86dd4b3912ad7"
+      },
+      "originalNotice": {
+        "upstreamPath": "README.md",
+        "upstreamSection": "Copyright, U.S. Department of Energy notice paragraph",
+        "upstreamSha256": "316c2c7bc09e5fc99ecd93af33181d2750a121bf3ba7c7fcf83b0dad1538b8af",
+        "file": "NET-CORE/e3nn-0.4.0-NOTICE.txt",
+        "bytes": 457,
+        "sha256": "55f21bef2255ced204362e27471f24638646abab9225813b0b694bea062da1da"
+      },
+      "upstreamFiles": [
+        {
+          "path": "e3nn/o3/_wigner.py",
+          "bytes": 6773,
+          "sha256": "13a5abf999fc301061c9c08f00baf8687562363d5f37bf55c30d392cfb2bd293"
+        }
+      ]
+    }
+  ]
+}

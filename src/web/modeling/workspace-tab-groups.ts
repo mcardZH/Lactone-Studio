@@ -8,7 +8,7 @@ export interface TabGroupPresentation {
 export const emptyTabGroupPresentation: TabGroupPresentation = { groups: {}, members: {} };
 
 export function scientificTabGroup(entry: WorkspaceDocumentEntry | undefined): string | undefined {
-  return entry?.pesGroup?.groupId ?? entry?.conformerGroup?.taskId;
+  return entry?.fingertipGroup?.groupId ?? entry?.pesGroup?.groupId ?? entry?.conformerGroup?.taskId;
 }
 
 export function tabGroupId(entry: WorkspaceDocumentEntry | undefined, presentation: TabGroupPresentation): string | undefined {
@@ -22,9 +22,10 @@ function record(value: unknown): Record<string, unknown> {
 export function restoreTabGroupPresentation(value: unknown, documents: readonly WorkspaceDocumentEntry[]): TabGroupPresentation {
   const saved = record(value);
   const nativeGroups = new Set(documents.map(scientificTabGroup));
+  const fingertipGroups = new Set(documents.flatMap(entry => entry.fingertipGroup ? [entry.fingertipGroup.groupId] : []));
   const groups: TabGroupPresentation['groups'] = Object.fromEntries(Object.entries(record(saved.groups)).flatMap(([id, item]) => {
     const row = record(item);
-    return id.startsWith('tab-group-') && !nativeGroups.has(id) && typeof row.label === 'string' && row.label.trim() &&
+    return (id.startsWith('tab-group-') && !nativeGroups.has(id) || fingertipGroups.has(id)) && typeof row.label === 'string' && row.label.trim() &&
       typeof row.collapsed === 'boolean' ? [[id, { label: row.label, collapsed: row.collapsed }]] : [];
   }));
   // Scientific groups can hydrate after document restoration. Their saved node

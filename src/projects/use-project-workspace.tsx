@@ -1,15 +1,17 @@
-import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {createProjectAssetIO,invokeProject,projectFormatFloor,projectSaveFormatVersion,type ProjectSessionDescription,type ProjectFormatVersion,type SyProjectInvoke} from './desktop-bridge';
 import type {ProjectAssetWriter,ProjectAssetReader} from './result-snapshot';
 import {commitWorkspaceProjectCapture} from './workspace-snapshot';
-import DialogShell from '../web/DialogShell';
-import {InputSettingsField,InputSettingsRow,InputSettingsStack} from '../web/InputSettingsFields';
-import {InputSettingsAction,InputSettingsLayout} from '../web/InputSettingsLayout';
+import WorkspaceChoiceDialog from '../web/WorkspaceChoiceDialog';
+import {InputSettingsField,InputSettingsRow} from '../web/InputSettingsFields';
+import {InputSettingsAction} from '../web/InputSettingsLayout';
 
-export interface ProjectWorkspacePorts {
-  capture(writer:ProjectAssetWriter,reader:ProjectAssetReader,options:{reuse:boolean}):Promise<unknown>;
+export interface ProjectWorkspacePorts<CaptureAnchor=undefined> {
+  startManualCapture?():CaptureAnchor;
+  capture(writer:ProjectAssetWriter,reader:ProjectAssetReader,options:{reuse:boolean;anchor?:CaptureAnchor}):Promise<unknown>;
   restore(state:unknown,reader:ProjectAssetReader):Promise<void>;
   revision:string; onError(message:string):void;
+  externalRevision?:{subscribe(listener:()=>void):()=>void; read():number};
   restoring?:boolean;
   onSaved?(project:ProjectSessionDescription,detail:{automatic:boolean;asNew:boolean}):void;
 }
@@ -38,19 +40,29 @@ export function createProjectReaderRouter(invoke:SyProjectInvoke,sessionId:strin
 }
 export const projectCloseSaveIsCurrent=(savedRevision:string|null,currentRevision:string)=>savedRevision!==null&&savedRevision===currentRevision;
 export const projectCopyName=(indexPath?:string)=>indexPath?indexPath.split(/[\\/]/).at(-1)!.replace(/\.es$/i,'')+'-copy':'project';
+const noRevisionSubscription=()=>()=>{};
 /** A window owns one project. No timer writes an unnamed workspace. */
-export function useProjectWorkspace(p:ProjectWorkspacePorts){
+export function useProjectWorkspace<CaptureAnchor=undefined>(p:ProjectWorkspacePorts<CaptureAnchor>){
  const current=useRef(p);current.current=p;
+ const revisionNow=useCallback(()=>{
+  const {revision,externalRevision}=current.current;
+  return externalRevision?`${externalRevision.read()}:${revision}`:revision;
+ },[]);
  const invoke=window.sciyueDesktop?.syProject as SyProjectInvoke|undefined;
  const [project,setProject]=useState<ProjectSessionDescription|null>(null),[busy,setBusy]=useState(false),[status,setStatus]=useState('');
  const live=useRef(project);live.current=project;
- const saving=useRef(false),savedRevision=useRef<string|null>(p.revision),automaticRevision=useRef<string|null>(null),alive=useRef(true),baselinePending=useRef(false),claimed=useRef(false),claiming=useRef(false);
+ const [initialRevision]=useState(revisionNow);
+ const saving=useRef(false),savedRevision=useRef<string|null>(initialRevision),automaticRevision=useRef<string|null>(null),alive=useRef(true),baselinePending=useRef(false),claimed=useRef(false),claiming=useRef(false);
  const formatFloor=useRef<ProjectFormatVersion>(1),writeBlocked=useRef(false);
  const [,setBaselineEpoch]=useState(0),routers=useRef(new Map<string,ReturnType<typeof createProjectReaderRouter>>()),closePending=useRef<Promise<boolean>|null>(null);
  const [closeChoice,setCloseChoice]=useState<{force:boolean;notice?:string;clean:boolean;stopOwnedWork:boolean;stopping?:boolean;resolve(value:'save'|'discard'|'cancel'):void}|null>(null);
  const [nameChoice,setNameChoice]=useState<{name:string;location?:{locationToken:string;label:string};choosing:boolean;resolve(value:{name:string;locationToken:string}|null):void}|null>(null);
- const dirty=savedRevision.current!==p.revision;
- useLayoutEffect(()=>{if(baselinePending.current&&!p.restoring){baselinePending.current=false;savedRevision.current=p.revision;automaticRevision.current=p.revision;setBaselineEpoch(value=>value+1);}},[project,p.revision,p.restoring]);
+ // UI observes the dirty transition. Save and restore still compare each exact revision.
+ const readDirty=useCallback(()=>savedRevision.current!==revisionNow(),[revisionNow]);
+ const dirty=useSyncExternalStore(p.externalRevision?.subscribe??noRevisionSubscription,readDirty,readDirty);
+ useLayoutEffect(()=>{if(baselinePending.current&&!p.restoring){
+  baselinePending.current=false;savedRevision.current=revisionNow();automaticRevision.current=savedRevision.current;setBaselineEpoch(value=>value+1);
+ }},[project,p.revision,p.restoring,revisionNow]);
  const readerFor=useCallback((value:ProjectSessionDescription)=>{let router=routers.current.get(value.sessionId);if(!router){router=createProjectReaderRouter(invoke!,value.sessionId);routers.current.set(value.sessionId,router);}return router.reader;},[invoke]);
  const save=useCallback(async(asNew=false,automatic=false,providedTarget?:{name:string;locationToken:string},throwOnError=false)=>{
   if(!invoke||saving.current||claiming.current||current.current.restoring||baselinePending.current){if(throwOnError)throw Object.assign(new Error('项目正在保存或载入，请在当前操作完成后再保存。'),{code:'SY_SAVE_BUSY'});return false;}
@@ -61,20 +73,24 @@ export function useProjectWorkspace(p:ProjectWorkspacePorts){
    if(throwOnError)throw Object.assign(new Error(message),{code:'SY_READ_ONLY'});
    return false;
   }
-  if(automatic&&(!live.current?.manifest||automaticRevision.current===current.current.revision))return true;
+  if(automatic&&(!live.current?.manifest||automaticRevision.current===revisionNow()))return true;
   saving.current=true;setBusy(true);setStatus(automatic?'自动保存项目…':'保存项目…');
   const previous=live.current;let selected=previous,transactionId:string|undefined;
   try{
+   const anchor=automatic?undefined:current.current.startManualCapture?.();
+   const anchoredRevision=anchor===undefined?undefined:revisionNow();
    const sourceFormatFloor=projectFormatFloor(formatFloor.current,previous?.manifest?.formatVersion,previous?.recovery.auto?.formatVersion,previous?.recovery.previous?.formatVersion);
    if(asNew||!selected){
     const name=projectCopyName(previous?.indexPath);
     const target=providedTarget??await new Promise<{name:string;locationToken:string}|null>(resolve=>setNameChoice({name,choosing:false,resolve}));setNameChoice(null);
     if(!target){setStatus('');return false;}const value=await invokeProject(invoke,{action:'create',...target});if('cancelled'in value){setStatus('');return false;}selected=value;
    }
-   const revision=current.current.revision;
+   const revision=anchoredRevision??revisionNow();
    const started=await invokeProject(invoke,{action:'begin',sessionId:selected.sessionId,kind:automatic?'auto':'manual',state:null});transactionId=started.transactionId;
    const io=createProjectAssetIO(selected.sessionId,transactionId,invoke,[],Object.keys(selected.manifest?.assets??{}));
-   const state=await current.current.capture(io.writer,previous?readerFor(previous):io.reader,{reuse:previous?.sessionId===selected.sessionId});
+   // The initial save also publishes archived readers for live analysis
+   // sources. Route them through the same movable lease as restored sources.
+   const state=await current.current.capture(io.writer,readerFor(previous??selected),{reuse:previous?.sessionId===selected.sessionId,anchor});
    const references=new Set(io.assetIds());
    // Existing immutable assets may be reused by an unchanged lazy DTO.
    let preserveUnlisted=false;
@@ -92,23 +108,23 @@ export function useProjectWorkspace(p:ProjectWorkspacePorts){
    try{await invokeProject(invoke,{action:'gc',sessionId:result.sessionId});}catch(error){current.current.onError('项目已保存，冗余数据回收未完成：'+(error instanceof Error?error.message:String(error)));}return true;
   }catch(error){if(previous&&selected?.sessionId===previous.sessionId&&(error as {code?:string})?.code==='SY_SCHEMA_UNSUPPORTED')writeBlocked.current=true;current.current.onError(error instanceof Error?error.message:String(error));setStatus('保存未完成');if(throwOnError)throw error;return false;}
   finally{if(transactionId&&selected)await invokeProject(invoke,{action:'abort',sessionId:selected.sessionId,transactionId}).catch(()=>{});if(selected&&selected!==previous&&live.current?.sessionId!==selected.sessionId)await invokeProject(invoke,{action:'close',sessionId:selected.sessionId}).catch(()=>{});saving.current=false;if(alive.current)setBusy(false);}
- },[invoke,readerFor]);
+ },[invoke,readerFor,revisionNow]);
  const reopen=useCallback(async(options:{unsaved?:'error'|'save'|'discard';signal?:AbortSignal}={})=>{
   const selected=live.current;
   options.signal?.throwIfAborted();
   if(!invoke||!selected?.manifest)throw Object.assign(new Error('当前项目还没有已保存的 .es 入口。'),{code:'SY_INDEX_MISSING'});
   if(saving.current||claiming.current||current.current.restoring||baselinePending.current)throw Object.assign(new Error('项目正在保存或载入，请在当前操作完成后重开。'),{code:'SY_PROJECT_BUSY'});
-  if(savedRevision.current!==current.current.revision){
+  if(savedRevision.current!==revisionNow()){
    if(options.unsaved==='save'){
-    if(!await save(false,false,undefined,true)||savedRevision.current!==current.current.revision)throw Object.assign(new Error('保存期间项目仍有修改，请检查后重开。'),{code:'SY_PROJECT_CHANGED'});
+    if(!await save(false,false,undefined,true)||savedRevision.current!==revisionNow())throw Object.assign(new Error('保存期间项目仍有修改，请检查后重开。'),{code:'SY_PROJECT_CHANGED'});
    }else if(options.unsaved!=='discard')throw Object.assign(new Error('项目有未保存修改，请指定 unsaved="save" 保存后重开，或 unsaved="discard" 载入手动保存点。'),{code:'SY_PROJECT_DIRTY'});
   }
-  const revision=current.current.revision;
+  const revision=revisionNow();
   claiming.current=true;setBusy(true);
   try{
    const value=await invokeProject(invoke,{action:'read-saved',sessionId:selected.sessionId});
    options.signal?.throwIfAborted();
-   if(live.current?.sessionId!==selected.sessionId||current.current.revision!==revision)throw Object.assign(new Error('读取保存点期间项目已有修改，已保留当前窗口。'),{code:'SY_PROJECT_CHANGED'});
+   if(live.current?.sessionId!==selected.sessionId||revisionNow()!==revision)throw Object.assign(new Error('读取保存点期间项目已有修改，已保留当前窗口。'),{code:'SY_PROJECT_CHANGED'});
    const floor=projectFormatFloor(value.manifest?.formatVersion,value.recovery.auto?.formatVersion,value.recovery.previous?.formatVersion);
    for(const router of routers.current.values())router.clearBatchCache();
    await current.current.restore(value.state,readerFor(value));
@@ -116,7 +132,7 @@ export function useProjectWorkspace(p:ProjectWorkspacePorts){
    baselinePending.current=true;setProject(value);setStatus(value.readOnly?'项目已只读重开':'项目已重新打开');
    return value;
   }finally{claiming.current=false;if(alive.current)setBusy(false);}
- },[invoke,readerFor,save]);
+ },[invoke,readerFor,save,revisionNow]);
  const claim=useCallback(async()=>{
   if(!invoke||claimed.current)return;
   claimed.current=true;claiming.current=true;
@@ -152,7 +168,7 @@ export function useProjectWorkspace(p:ProjectWorkspacePorts){
   if(closePending.current)return closePending.current;
   const pending=(async()=>{
   if(saving.current)throw new Error('项目正在保存，请完成后关闭。');
-  const clean=projectCloseSaveIsCurrent(savedRevision.current,current.current.revision);
+  const clean=projectCloseSaveIsCurrent(savedRevision.current,revisionNow());
   if(!force&&clean&&!notice)return true;
   const choice=await new Promise<'save'|'discard'|'cancel'>(resolve=>setCloseChoice({force,notice,clean,stopOwnedWork:!!stopOwnedWork,resolve}));
   try {
@@ -161,15 +177,17 @@ export function useProjectWorkspace(p:ProjectWorkspacePorts){
     await stopOwnedWork();
    }
   } finally { setCloseChoice(null); }
-  if(choice==='cancel')return false;if(choice==='save'){if(!await save(!!live.current?.readOnly))return false;if(!projectCloseSaveIsCurrent(savedRevision.current,current.current.revision)){current.current.onError('保存期间项目又有修改，已保留窗口；请检查后重新关闭。');return false;}return true;}return true;})();
+  if(choice==='cancel')return false;if(choice==='save'){if(!await save(!!live.current?.readOnly))return false;if(!projectCloseSaveIsCurrent(savedRevision.current,revisionNow())){current.current.onError('保存期间项目又有修改，已保留窗口；请检查后重新关闭。');return false;}return true;}return true;})();
   closePending.current=pending;void pending.finally(()=>{if(closePending.current===pending)closePending.current=null;}).catch(()=>{});return pending;
- },[save]);
+ },[save,revisionNow]);
  const chooseLocation=async()=>{if(!invoke||!nameChoice||nameChoice.choosing)return;setNameChoice(value=>value?{...value,choosing:true}:value);try{const value=await invokeProject(invoke,{action:'choose-location'});if(!('cancelled'in value))setNameChoice(previous=>previous?{...previous,location:value}:previous);}catch(error){current.current.onError(error instanceof Error?error.message:String(error));}finally{setNameChoice(value=>value?{...value,choosing:false}:value);}};
  const validName=Boolean(nameChoice&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(nameChoice.name)&&!/\.$/.test(nameChoice.name)&&!/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(nameChoice.name));
  return{project,currentProject:()=>live.current,busy,status,dirty,save,reopen,prepareClose,reader:project?readerFor(project):null,
-  dialog:nameChoice?<DialogShell aria-label="保存项目" className="modal workspace-import-choice" backdropClassName="modal-backdrop" onCancel={()=>nameChoice.resolve(null)}>
-    <header><h2>保存项目</h2></header>
-    <InputSettingsLayout><InputSettingsStack>
+  dialog:nameChoice?<WorkspaceChoiceDialog title="保存项目" onCancel={()=>nameChoice.resolve(null)} actions={<>
+    <InputSettingsAction onClick={()=>nameChoice.resolve(null)}>取消</InputSettingsAction>
+    <InputSettingsAction variant="primary" disabled={!validName||!nameChoice.location||nameChoice.choosing}
+      onClick={()=>nameChoice.resolve({name:nameChoice.name,locationToken:nameChoice.location!.locationToken})}>保存项目</InputSettingsAction>
+  </>}>
       <p>完整项目文件：{nameChoice.name||'project'}.es</p>
       <InputSettingsRow>
         <InputSettingsField label="项目名称" controlWidth="text">
@@ -182,22 +200,14 @@ export function useProjectWorkspace(p:ProjectWorkspacePorts){
         </InputSettingsField>
         <InputSettingsAction disabled={nameChoice.choosing} onClick={()=>void chooseLocation()}>选择…</InputSettingsAction>
       </InputSettingsRow>
-      <InputSettingsRow variant="actions">
-        <InputSettingsAction onClick={()=>nameChoice.resolve(null)}>取消</InputSettingsAction>
-        <InputSettingsAction variant="primary" disabled={!validName||!nameChoice.location||nameChoice.choosing}
-          onClick={()=>nameChoice.resolve({name:nameChoice.name,locationToken:nameChoice.location!.locationToken})}>保存项目</InputSettingsAction>
-      </InputSettingsRow>
-    </InputSettingsStack></InputSettingsLayout>
-  </DialogShell>:closeChoice?<DialogShell aria-label="项目关闭确认" className="modal workspace-import-choice" backdropClassName="modal-backdrop" onCancel={()=>{if(!closeChoice.stopping)closeChoice.resolve('cancel');}}>
-    <header><h2>{closeChoice.force?'关闭项目':closeChoice.clean?'关闭窗口':'项目有未保存的修改'}</h2></header>
-    <InputSettingsLayout><InputSettingsStack>
-      {closeChoice.stopping?<p role="status">正在停止本项目任务，等待结束回执。</p>:closeChoice.force?<p>关闭将停止本项目正在运行的任务。</p>:null}
-      {closeChoice.notice?<p>{closeChoice.notice}</p>:null}
-      <InputSettingsRow variant="actions">
-        <InputSettingsAction disabled={closeChoice.stopping} onClick={()=>closeChoice.resolve('cancel')}>取消</InputSettingsAction>
-        <InputSettingsAction disabled={closeChoice.stopping} onClick={()=>closeChoice.resolve('discard')}>{closeChoice.stopOwnedWork?'停止并关闭':'不保存并关闭'}</InputSettingsAction>
-        {(!closeChoice.stopOwnedWork||!closeChoice.clean)&&<InputSettingsAction variant="primary" disabled={closeChoice.stopping} onClick={()=>closeChoice.resolve('save')}>{closeChoice.stopOwnedWork?'停止、保存并关闭':'保存并关闭'}</InputSettingsAction>}
-      </InputSettingsRow>
-    </InputSettingsStack></InputSettingsLayout>
-  </DialogShell>:null};
+  </WorkspaceChoiceDialog>:closeChoice?<WorkspaceChoiceDialog ariaLabel="项目关闭确认"
+    title={closeChoice.force?'关闭项目':closeChoice.clean?'关闭窗口':'项目有未保存的修改'}
+    onCancel={()=>{if(!closeChoice.stopping)closeChoice.resolve('cancel');}} actions={<>
+      <InputSettingsAction disabled={closeChoice.stopping} onClick={()=>closeChoice.resolve('cancel')}>取消</InputSettingsAction>
+      <InputSettingsAction disabled={closeChoice.stopping} onClick={()=>closeChoice.resolve('discard')}>{closeChoice.stopOwnedWork?'停止并关闭':'不保存并关闭'}</InputSettingsAction>
+      {(!closeChoice.stopOwnedWork||!closeChoice.clean)&&<InputSettingsAction variant="primary" disabled={closeChoice.stopping} onClick={()=>closeChoice.resolve('save')}>{closeChoice.stopOwnedWork?'停止、保存并关闭':'保存并关闭'}</InputSettingsAction>}
+    </>}>
+    {closeChoice.stopping?<p role="status">正在停止本项目任务，等待结束回执。</p>:closeChoice.force?<p>关闭将停止本项目正在运行的任务。</p>:null}
+    {closeChoice.notice?<p>{closeChoice.notice}</p>:null}
+  </WorkspaceChoiceDialog>:null};
 }

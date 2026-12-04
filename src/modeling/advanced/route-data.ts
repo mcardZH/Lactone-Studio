@@ -1,5 +1,7 @@
 import { isPeriodic, minimumImage } from '../../core/periodic';
 import { isPesNetMethod } from '../pes/contracts';
+import { observedNetDispersion, sameNetDispersion } from '../pes/dispersion';
+import { checkedNetSolvation, matchesNetSolvationEvidence } from '../pes/net-solvation';
 import type { Structure } from '../../core/types';
 import {builderCoordinateValue} from '../../core/builder-geometry';
 import type { AdvancedPathFrameData, AdvancedPathRequest, AdvancedPathEvent, AdvancedPathScanSettings } from './path-contracts';
@@ -173,11 +175,15 @@ function validateAseSamplingEvidence(request: ConformerSamplingRequest, data: Co
     || calculator.engine !== evidence.backend || json(calculator) !== json(data.calculatorEvidence)
     || evidence.physicalEnergyEV !== data.physicalEnergyEV || evidence.sphereBiasEV !== data.sphereBiasEV
     || evidence.sampledPotentialEV !== data.sampledPotentialEV) throw Error('ASE MD 的方法、能量、固定晶胞或冻结回执与采样帧不符。');
-  if (isPesNetMethod(request.method)) {
+  if (isPesNetMethod(request.method) || request.device !== undefined && calculator.engine === 'net') {
     const identity = calculator.identity as Record<string, unknown> | undefined;
     if (calculator.engine !== 'net' || identity?.device !== request.device
       || typeof identity?.weightSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(identity.weightSha256))
       throw Error('ASE MD 缺少匹配的 NET 设备或模型权重回执。');
+    if (calculator.energyHartree !== undefined && (!finite(calculator.energyHartree)
+      || !sameNetDispersion(observedNetDispersion(identity.netDispersion), request.dispersion)
+      || !matchesNetSolvationEvidence(checkedNetSolvation(request.solvation), identity.netSolvation)))
+      throw Error('ASE MD 的 NET 溶剂、色散或能量与采样帧不符。');
   } else if (calculator.engine === 'net') throw Error('xTB 采样混入了 NET 计算回执。');
   const constraints = request.constraints ?? [], rows = evidence.internalConstraints;
   if (!Array.isArray(rows) || rows.length !== constraints.length) throw Error('ASE MD 的 B/A/D 冻结库存与请求不符。');

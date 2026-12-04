@@ -13,10 +13,10 @@ describe('Lactone Studio rebranding & LICENSE.txt Article 7/8 compliance', () =>
   it('exposes structured Lactone Studio identity and unofficial modification provenance in applicationVersion', () => {
     expect(applicationVersion.productName).toBe('Lactone Studio');
     expect(applicationVersion.shortName).toBe('LS');
-    expect(applicationVersion.displayVersion).toBe('2.1.4');
+    expect(applicationVersion.displayVersion).toBe('2.2.1');
     expect(modificationNotice.unofficialModification).toBe(true);
     expect(modificationNotice.unofficialLabel).toBe('非官方修改版');
-    expect(modificationNotice.modifiedVersion).toBe('2.1.4-lactone.1');
+    expect(modificationNotice.modifiedVersion).toBe('2.2.1-lactone.1');
     expect(modificationNotice.modifier).toBe('mcardZH');
     expect(modificationNotice.sourceRepository).toBe('https://github.com/mcardZH/Lactone-Studio');
     expect(modificationNotice.upstreamName).toBe('Ester Studio (ES)');
@@ -24,14 +24,17 @@ describe('Lactone Studio rebranding & LICENSE.txt Article 7/8 compliance', () =>
     expect(modificationNotice.upstreamRepository).toBe('https://github.com/Ahey1/Ester-Studio');
   });
 
-  it('registers the About & Version page in SettingsPanel and renders complete Article 7 & 8 notices', () => {
+  it('registers the About & Version page in SettingsPanel (omitting update) and renders complete Article 7 & 8 notices', () => {
     expect(SETTINGS_PAGES.some(([id, label]) => id === 'about' && label === '关于与版本')).toBe(true);
+    expect(SETTINGS_PAGES.some(([id]) => (id as string) === 'update')).toBe(false);
 
     const html = renderToStaticMarkup(createElement(SettingsAboutCard));
     expect(html).toContain('data-testid="lactone-about-card"');
     expect(html).toContain('Lactone Studio (LS)');
     expect(html).toContain('非官方修改版');
-    expect(html).toContain('v2.1.4-lactone.1');
+    expect(html).toContain('v2.2.1-lactone.1');
+    expect(html).toContain('LICENSE.txt 第七条');
+    expect(html).toContain('LICENSE.txt 第八条');
     expect(html).toContain('mcardZH');
     expect(html).toContain('https://github.com/mcardZH/Lactone-Studio');
     expect(html).toContain('Zixuan Zhang');
@@ -55,8 +58,8 @@ describe('Lactone Studio rebranding & LICENSE.txt Article 7/8 compliance', () =>
       }),
     );
     expect(html).toContain('Lactone Studio');
-    expect(html).toContain('v2.1.4-lactone.1');
-    expect(html).toContain('Ester Studio v2.1.4');
+    expect(html).toContain('v2.2.1-lactone.1');
+    expect(html).toContain('Ester Studio v2.2.1');
     expect(html).toContain('非官方修改版');
     expect(html).toContain('mcardZH');
     expect(html).toContain('https://github.com/mcardZH/Lactone-Studio');
@@ -66,7 +69,7 @@ describe('Lactone Studio rebranding & LICENSE.txt Article 7/8 compliance', () =>
     const readme = fs.readFileSync(path.join(repoRoot, 'README.md'), 'utf8');
     expect(readme).toContain('# Lactone Studio (LS)');
     expect(readme).toContain('非官方修改版');
-    expect(readme).toContain('v2.1.4-lactone.1');
+    expect(readme).toContain('v2.2.1-lactone.1');
     expect(readme).toContain('https://github.com/mcardZH/Lactone-Studio');
     expect(readme).toContain('https://github.com/Ahey1/Ester-Studio');
     expect(readme).toContain('Zixuan Zhang');
@@ -80,8 +83,11 @@ describe('Lactone Studio rebranding & LICENSE.txt Article 7/8 compliance', () =>
     expect(mainCjs).toContain('（非官方修改版） · 分子建模');
 
     const licenseTxt = fs.readFileSync(path.join(repoRoot, 'LICENSE.txt'), 'utf8');
-    expect(licenseTxt).toContain('Ester Studio 免费源码公开许可协议');
-    expect(licenseTxt).toContain('适用软件版本  Ester Studio 2.1.4');
+    expect(licenseTxt).toContain('Ester Studio（ES）免费源码公开许可协议');
+    expect(licenseTxt).toContain('协议版本：1.0');
+    expect(licenseTxt).toContain('适用软件版本：Ester Studio（ES）2.2.1');
+    expect(licenseTxt).toContain('第七条');
+    expect(licenseTxt).toContain('第八条');
     expect(licenseTxt).toContain('Copyright (c) 2026 Zixuan Zhang');
   });
 

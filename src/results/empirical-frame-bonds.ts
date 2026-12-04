@@ -19,6 +19,8 @@ export interface EmpiricalFrameBondOptions {
 }
 export interface EmpiricalFrameBondReadOptions {
   signal?: AbortSignal;
+  /** An immutable owner/segment/frame revision when frame indices can be reused. */
+  frameIdentity?: string;
   /** Input topology carried alongside new coordinates is not same-frame evidence. */
   inheritedSourceGraph?: boolean;
   /** The trajectory owner has already validated and recursively frozen this frame. */
@@ -48,8 +50,8 @@ export function empiricalFrameBondDisplayWarnings(projection: Pick<EmpiricalFram
 const STAMP_KEYS = ['documentId', 'revision', 'graphFingerprint', 'coordinatesFingerprint', 'constraintsFingerprint'] as const;
 const SUMMARY_COUNTS = ['bondCount', 'coordinationCount', 'evidenceCount', 'conflictCount', 'rdkitComponentCount', 'fallbackComponentCount'] as const;
 
-function frameKey(source: Structure, index: number): string {
-  return JSON.stringify([index, source.id, source.revision ?? null, source.atoms, source.cell ?? null, source.periodicSource ?? null,
+function frameKey(source: Structure, index: number, identity?: string): string {
+  return JSON.stringify([index, identity ?? null, source.id, source.revision ?? null, source.atoms, source.cell ?? null, source.periodicSource ?? null,
     source.charge, source.multiplicity, source.bonds ?? null, source.bondSource ?? null]);
 }
 function atomOnly(source: Structure): Structure {
@@ -173,7 +175,7 @@ export class EmpiricalFrameBonds {
 
   resolve(source: Structure, index: number, options: EmpiricalFrameBondReadOptions = {}): Promise<EmpiricalFrameBondProjection> {
     const reference = options.immutableSource ? source : structuredClone(source);
-    const key = options.immutableSource && this.options.retainCache === false ? null : frameKey(reference, index);
+    const key = options.immutableSource && this.options.retainCache === false ? null : frameKey(reference, index, options.frameIdentity);
     const signal = AbortSignal.any([this.lifetime.signal, ...(options.signal ? [options.signal] : [])]);
     const projection = (status: EmpiricalFrameBondProjection['status'], warnings: string[] = [], structure = atomOnly(reference)): EmpiricalFrameBondProjection => ({
       status, structure, warnings,
@@ -183,7 +185,7 @@ export class EmpiricalFrameBonds {
     const current = () => {
       if (this.closed || signal.aborted) return 'cancelled' as const;
       try { options.guard?.(); } catch { return 'stale' as const; }
-      if (!options.immutableSource && frameKey(source, index) !== key) return 'stale' as const;
+      if (!options.immutableSource && frameKey(source, index, options.frameIdentity) !== key) return 'stale' as const;
       return null;
     };
     const run = async (): Promise<EmpiricalFrameBondProjection> => {
@@ -246,7 +248,8 @@ export class EmpiricalFrameBonds {
         const order=this.orderFor(movableAtomIds);
         const stamp: DocumentStamp = { documentId: this.options.sourceId, revision: reference.revision ?? index,
           graphFingerprint: graphFingerprint(structure,order), coordinatesFingerprint: coordinatesFingerprint(structure,order),
-          constraintsFingerprint: JSON.stringify([this.options.sourceRevision ?? null, index]) };
+          constraintsFingerprint: JSON.stringify([this.options.sourceRevision ?? null, index,
+            ...(options.frameIdentity === undefined ? [] : [options.frameIdentity])]) };
         const request: ChemistryRequest = { operation: 'perceive-bonds', structure: options.immutableSource ? structure : structuredClone(structure), stamp,
           movableAtomIds, aggression: 'standard', bondPerceptionPolicy: 'composite-v1' };
         const result = await traceTrajectoryOperation('empirical', { sourceId: this.options.sourceId, ...this.options.operationContext, sourceFrameIndex: index }, async (): Promise<EmpiricalFrameBondProjection> => {

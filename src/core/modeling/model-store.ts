@@ -29,12 +29,12 @@ import { canonicalFreezeRows, migrateCanonicalFreezes } from '../../modeling/app
 import { applyXtbCoordinates, applyXtbStoppedCoordinates } from '../../modeling/xtb/accept-result';
 import { bondOrderObservation, bondOrderStructureKey } from '../../modeling/bond-orders';
 import { validateOptimizationBondOrderObservation } from './bond-order-evidence';
-import { supportsXtbOperation, XTB_METHOD_LABELS } from '../xtb-capabilities';
+import { isXtbMethod, supportsXtbOperation, XTB_METHOD_LABELS } from '../xtb-capabilities';
 import { reindexStructureAtoms } from './graph-reindex';
 import { mapStructureTransformDocument, mapStructureTransformContext } from './structure-transform-document';
 import { resolveFinitePeriodicFragment } from './periodic-modeling';
 import { captureCellCheckpoint, removeDocumentCell } from './cell-editor';
-import { preparePeriodicAppendFragment, periodicAppendNote, periodicSelectionNote, type PeriodicAppendExtraction } from './periodic-append-fragment';
+import { retainsSelectedLattice, preparePeriodicAppendFragment, periodicAppendNote, periodicSelectionNote, type PeriodicAppendExtraction } from './periodic-append-fragment';
 import {inheritRuntimePreviewLineage,runtimePreviewSourceCurrent} from './runtime-source-lineage';
 import {electronicStateAfterModelEdit,electronicInventorySignature,reconcileElectronicStateAfterInventoryEdit} from './electronic-state-policy';
 import {normalizeRestoredPeriodicProjectState,normalizePeriodicModelContentKey} from './periodic-working-structure';
@@ -374,7 +374,7 @@ function runtimeMDProvenance(frame:DynamicsFrame):import('../types').MDPreparati
   if (frame.aseMD && Number.isFinite(frame.energyEV)) {
     const {nativeClosed: _nativeClosed,...ase}=frame.aseMD;
     const providerVersion=ase.calculatorEvidence?.version;
-    const software=[{name:'ASE',version:version(ase.aseVersion)},{name:ase.backend==='tblite'?'tblite':'xTB',
+    const software=[{name:'ASE',version:version(ase.aseVersion)},{name:ase.backend==='net'?ase.method:ase.backend==='tblite'?'tblite':'xTB',
       version:typeof providerVersion==='string'?version(providerVersion):undefined}];
     return {...base,driver:'ase-bussi',method:ase.method,software,ase:clone(ase)};
   }
@@ -401,6 +401,15 @@ function clippedAssignments(assignments: BuilderAssignments, ids: Set<string>): 
 
 /** The store is one independent model/window. Every physical edit, including
  * its auxiliary objects and deletion intent, is one atomic undo step. */
+function initializePastedElectronicState(next:ModelDocument,source:Structure){
+  const structure=next.draft.structure;
+  const {charge,multiplicity}=source;
+  const compatible=charge!==null&&multiplicity!==null&&!electronicStateError(structure.atoms,charge,multiplicity);
+  structure.charge=compatible?charge:0;
+  structure.multiplicity=compatible?multiplicity:suggestedMultiplicity(structure.atoms,0);
+  next.electronicStateConfirmed=false;
+}
+
 export function createModelStore(initial: Structure | null = null, assignments: Partial<BuilderAssignments> = {}, initialCoordinates?: ModelCoordinate[], extras?:Pick<FragmentSnapshot,'auxiliaryRelations'|'deletedBonds'|'attachmentPorts'|'sharedConstraints'|'coordinateObjects'|'gaussianBoundCoordinates'|'cellCheckpoint'>, analysisBindingId?: string, runtimeSource?: ModelDocument): ModelStore {
   if (analysisBindingId !== undefined && !initial) throw new Error('后处理绑定需要已解析结构。');
   const restoredState = initialCoordinates !== undefined || extras?.sharedConstraints !== undefined || extras?.coordinateObjects !== undefined || extras?.gaussianBoundCoordinates !== undefined;
@@ -1271,6 +1280,7 @@ export function createModelStore(initial: Structure | null = null, assignments: 
           const result=placeCopiedFragment(fragment,seed,command);
           assertFrozenCoordinatesPreserved(current,result.fragment.structure,replaced);
           next.draft.structure=result.fragment.structure;next.draft.assignments=result.fragment.assignments;
+          if(command.mode==='independent'&&!structure.atoms.length)initializePastedElectronicState(next,seed.fragment.structure);
           next.auxiliaryRelations=result.fragment.auxiliaryRelations;next.deletedBonds=result.fragment.deletedBonds;
           next.attachmentPorts=result.fragment.attachmentPorts;next.internalCoordinates=result.fragment.internalCoordinates;
           next.sharedConstraints=result.fragment.sharedConstraints;next.coordinateObjects=result.fragment.coordinateObjects;
@@ -1760,7 +1770,8 @@ export function createModelStore(initial: Structure | null = null, assignments: 
       }
       else if(ase){
         const md=runtimeMDProvenance(frame);
-        next.draft.structure.preparation={...(md?{forcefield:ase.method,after:frame.energyEV,unit:'eV',md}:{}),status:`${XTB_METHOD_LABELS[ase.method]} ASE MD${ase.periodic?'（固定晶胞）':''}`};
+        const method = isXtbMethod(ase.method) ? XTB_METHOD_LABELS[ase.method] : ase.method;
+        next.draft.structure.preparation={...(md?{forcefield:ase.method,after:frame.energyEV,unit:'eV',md}:{}),status:`${method} ASE MD${ase.periodic?'（固定晶胞）':''}`};
       }
       else if(frame.engine==='RDKit+ASE'){
         const md=runtimeMDProvenance(frame);next.draft.structure.preparation={...(md?{forcefield:frame.forcefield,after:frame.energyEV,unit:'eV',md}:{}),status:'内置力场MD'};
@@ -1954,7 +1965,7 @@ export function createModelStore(initial: Structure | null = null, assignments: 
         if (unique(ids).length !== ids.length) conflicts.push({ kind: 'assignments', message: `剪贴板${category}区域身份重复，不能无歧义合并。` });
       }
       let extraction:PeriodicAppendExtraction|undefined;
-      if(target.atoms.length&&target.cell?.pbc.some(Boolean)&&policy.cell===undefined){
+      if(target.atoms.length&&target.cell?.pbc.some(Boolean)&&policy.cell===undefined&&!retainsSelectedLattice(source.structure,target.cell)){
         const normalized=preparePeriodicAppendFragment(source,payload.sourceDocumentId,target.cell);
         source=normalized.fragment;extraction=normalized.extraction;sourceDraft=createBuilderDraft(source.structure,source.assignments);
       }
@@ -1974,13 +1985,7 @@ export function createModelStore(initial: Structure | null = null, assignments: 
       const remapId = (id: string): string => { const mapped = idMap.get(id); if (!mapped) throw new Error('剪贴板引用了未复制对象。'); return mapped; };
       const initialCount = structure.atoms.length;
       structure.atoms.push(...sourceDraft.structure.atoms.map(atom => ({ ...clone(atom), id: remapId(atom.id!), x: atom.x + offset[0], y: atom.y + offset[1], z: atom.z + offset[2] })));
-      if (!initialCount && structure.atoms.length) {
-        const { charge, multiplicity } = sourceDraft.structure;
-        const validSource = charge !== null && multiplicity !== null && !electronicStateError(structure.atoms, charge, multiplicity);
-        structure.charge = validSource ? charge : 0;
-        structure.multiplicity = validSource ? multiplicity : suggestedMultiplicity(structure.atoms, 0);
-        next.electronicStateConfirmed = false;
-      }
+      if (!initialCount && structure.atoms.length) initializePastedElectronicState(next,sourceDraft.structure);
       if(extraction)structure.notes.push(periodicAppendNote(extraction,Object.fromEntries(idMap)));
       structure.bonds = [...(structure.bonds ?? []), ...(sourceDraft.structure.bonds ?? []).map(bond => ({ ...clone(bond), a: bond.a + initialCount, b: bond.b + initialCount }))];
       if(sourceDraft.structure.bondPerceptionIssues?.length)structure.bondPerceptionIssues=[...(structure.bondPerceptionIssues??[]),...sourceDraft.structure.bondPerceptionIssues.map(issue=>({...clone(issue),atomIds:issue.atomIds.map(remapId) as [string,string]}))];

@@ -380,6 +380,9 @@ export function usePesWorkspaceIntegration(registry:WorkspaceRegistry,onError:(e
   const observed=useRef(new WeakMap<WorkspaceDocumentEntry['store'],ModelDocument>());
   const constraintProjection=useRef(false);
   const synchronizingStores=useRef(false);
+  const batchingSyncPersistence=useRef(false);
+  const pendingSyncPersistence=useRef(false);
+  const suppressRevisionSyncPersistence=useRef(false);
   const lastConstraintProjection=useRef(new WeakMap<WorkspaceDocumentEntry['store'],{constraints:SharedModelConstraints;atoms:Structure['atoms']}>());
   const initialOwner=useRef<WorkspaceDocumentEntry|undefined>(undefined);
   const removingDocuments=useRef<PesDocumentRemoval|null>(null);
@@ -450,11 +453,15 @@ export function usePesWorkspaceIntegration(registry:WorkspaceRegistry,onError:(e
       const geometryChanged=pesScientificModelKey({...previousStructure,charge:structure.charge,multiplicity:structure.multiplicity})!==pesScientificModelKey(structure);
       if(electronicChanged||geometryChanged||node.geometry.documentId!==entry.id||node.geometry.revision!==model.revision){
         const ids=new Set(structure.atoms.map(atom=>atom.id));
-        current.updateNodeGeometry(group.id,node.id,{...node.geometry,documentId:entry.id,revision:model.revision,structure},{
-          removedAtomIds:previousStructure.atoms.flatMap(atom=>atom.id&&!ids.has(atom.id)?[atom.id]:[]),
-          electronicChanged,geometryChanged,
-          electronicConfirmed:model.electronicStateConfirmed===true,
-        });
+        const pureProjectionRevision=constraintProjection.current&&!electronicChanged&&!geometryChanged&&node.geometry.documentId===entry.id;
+        if(pureProjectionRevision)suppressRevisionSyncPersistence.current=true;
+        try{
+          current.updateNodeGeometry(group.id,node.id,{...node.geometry,documentId:entry.id,revision:model.revision,structure},{
+            removedAtomIds:previousStructure.atoms.flatMap(atom=>atom.id&&!ids.has(atom.id)?[atom.id]:[]),
+            electronicChanged,geometryChanged,
+            electronicConfirmed:model.electronicStateConfirmed===true,
+          });
+        }finally{if(pureProjectionRevision)suppressRevisionSyncPersistence.current=false;}
       }
       if(!previous)continue;
       // A structural edit prunes the authoritative initial separately. A peer's
@@ -468,6 +475,20 @@ export function usePesWorkspaceIntegration(registry:WorkspaceRegistry,onError:(e
         const constraints=mergePesConstraintEdit(liveGroup,structure,retained,model.sharedConstraints);
         if(JSON.stringify(constraints)!==JSON.stringify(liveGroup.constraints))current.updateConstraints(group.id,constraints);
       }
+    }
+  }
+  function flushSyncStore(current:PesController){
+    if(synchronizingStores.current)return;
+    synchronizingStores.current=true;
+    batchingSyncPersistence.current=true;
+    pendingSyncPersistence.current=false;
+    try{syncStore(current);}finally{
+      synchronizingStores.current=false;
+      batchingSyncPersistence.current=false;
+    }
+    if(pendingSyncPersistence.current){
+      pendingSyncPersistence.current=false;
+      if(!restoring.current)bump(++persistentRevision.current);
     }
   }
   function projectCurrentConstraints(current:PesController){
@@ -511,14 +532,18 @@ export function usePesWorkspaceIntegration(registry:WorkspaceRegistry,onError:(e
       return follow.current()&&state.module==='advanced'&&binding?.groupId===groupId&&binding.nodeId===nodeId;
     }});owner.current=current;setController(current);
     const persistent=current.subscribePersistence(kind=>{
-      try{if(kind==='content'){reconcile(current);projectCurrentConstraints(current);}if(!restoring.current)bump(++persistentRevision.current);}
+      try{
+        if(kind==='content'){reconcile(current);projectCurrentConstraints(current);}
+        if(restoring.current||suppressRevisionSyncPersistence.current)return;
+        if(batchingSyncPersistence.current){pendingSyncPersistence.current=true;return;}
+        bump(++persistentRevision.current);
+      }
       catch(cause){onError(cause instanceof Error?cause.message:String(cause));}
     });
     const documents=registry.subscribe(()=>{
       if(synchronizingStores.current)return;
       try{
-        synchronizingStores.current=true;
-        try{syncStore(current);}finally{synchronizingStores.current=false;}
+        flushSyncStore(current);
         projectCurrentConstraints(current);
       }catch(cause){onError(cause instanceof Error?cause.message:String(cause));}
     });
@@ -554,7 +579,7 @@ export function usePesWorkspaceIntegration(registry:WorkspaceRegistry,onError:(e
         }
         pending.current=null;bumpLoad(value=>value+1);
       }finally{restoring.current=false;}
-      syncStore(current);projectCurrentConstraints(current);
+      flushSyncStore(current);projectCurrentConstraints(current);
     })();
     try{await target.pending;}finally{target.pending=undefined;}
   }

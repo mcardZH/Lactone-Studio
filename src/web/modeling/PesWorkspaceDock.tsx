@@ -316,8 +316,15 @@ export default function PesWorkspaceDock(p:Props){
   const onCanvas=p.onCanvas;
   // Use effects through the JSX owner so progress-only publications stay local.
   usePublishPesCanvas(onCanvas,p.entry.id,published);
-  const fixedReplay=Boolean(run?.result&&!['starting','running','stopping'].includes(run.status)&&activeCanvas?.trajectoryPlayback?.state.playing);
-  useObservedPesFrame(p.controller,link.groupId,link.nodeId,runId,submittedGeometry?.source.seriesId,visibleFrame,p.active,Boolean(submittedGeometry),fixedReplay,selectedRecord?.id,livePreviewSourceFrameIndex>=0);
+  const submittedSeries=submittedGeometry?.source.seriesId;
+  const fixedResult=Boolean(run?.result&&!['starting','running','stopping'].includes(run.status));
+  // A jump within the selected terminal IRC series is the same read-only
+  // cursor move as playback. Switching series or path records still selects
+  // the controller's new source before it can own a cursor.
+  const sameIrcSeries=run?.request.operation==='irc'&&!selectedRecord&&Boolean(submittedSeries&&node?.selection&&
+    node.selection.runId===runId&&node.selection.seriesId===submittedSeries&&!node.selection.recordId);
+  const cursorOnly=fixedResult&&Boolean(activeCanvas?.trajectoryPlayback?.state.playing||sameIrcSeries);
+  useObservedPesFrame(p.controller,link.groupId,link.nodeId,runId,submittedSeries,visibleFrame,p.active,Boolean(submittedGeometry),cursorOnly,selectedRecord?.id,livePreviewSourceFrameIndex>=0);
   const stopFollowing=useCallback(()=>{
     if(runId&&(run?.request.operation==='ts'||run?.request.operation==='scan'))
       setFollowChoice(current=>current?.runId===runId&&!current.enabled?current:{runId,enabled:false});
@@ -463,12 +470,12 @@ function usePublishPesCanvas(publish:Props['onCanvas'],id:string,value:PesWorksp
   useLayoutEffect(()=>{publish(id,value);},[publish,id,value]);
   useLayoutEffect(()=>()=>publish(id,null),[publish,id]);
 }
-function useObservedPesFrame(controller:PesController,group:string,node:string,run:string|undefined,series:string|undefined,frame:string|undefined,active:boolean,ready:boolean,playing:boolean,recordId?:string,following=false){
+function useObservedPesFrame(controller:PesController,group:string,node:string,run:string|undefined,series:string|undefined,frame:string|undefined,active:boolean,ready:boolean,cursorOnly:boolean,recordId?:string,following=false){
   useLayoutEffect(()=>{
     if(!active||!ready||!run||!series||!frame)return;
-    if(playing)controller.observePlaybackFrame(group,node,run,series,frame,recordId);
+    if(cursorOnly)controller.observePlaybackFrame(group,node,run,series,frame,recordId);
     else controller.selectFrame(group,node,run,series,frame,recordId,following);
-  },[controller,group,node,run,series,frame,active,ready,playing,recordId,following]);
+  },[controller,group,node,run,series,frame,active,ready,cursorOnly,recordId,following]);
   useLayoutEffect(()=>{
     if(active&&run&&series)return()=>controller.settlePlaybackFrame(group,node,run,series,recordId);
   },[controller,group,node,run,series,active,recordId]);

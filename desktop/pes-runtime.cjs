@@ -63,6 +63,12 @@ function pythonEnvironment(executable, platform = process.platform) {
   return env;
 }
 
+function pesWorkerEnvironment(executable, cwd, threads, platform = process.platform) {
+  return { ...pythonEnvironment(executable, platform), PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1', OMP_NUM_THREADS: String(threads),
+    OMP_MAX_ACTIVE_LEVELS: '1', OMP_DYNAMIC: 'FALSE', OPENBLAS_NUM_THREADS: String(threads), MKL_NUM_THREADS: String(threads),
+    MPLCONFIGDIR: path.join(cwd, 'mpl-cache'), NUMBA_CACHE_DIR: path.join(cwd, 'numba-cache') };
+}
+
 function ownedMember(root, relative) {
   const displacement = typeof relative === 'string' ? path.relative(root, path.resolve(root, relative)) : '..';
   if (typeof relative !== 'string' || !relative || path.isAbsolute(relative)
@@ -124,12 +130,18 @@ function pesRuntimeRoot({ packaged, resourcesPath, appPath, platform = process.p
   };
 }
 
-function resolveMdResidentLibrary(location) {
+function resolveMdResidentLibrary(location, request) {
+  if (request?.solvation?.model === 'delta-alpb') {
+    const worker = resolvePesRuntime({ ...location, request });
+    if (!worker.libxtbRoot) throw new Error(worker.libxtbError || 'Δ-ALPB 常驻 xTB 运行环境不可用。');
+    return { libxtbRoot: worker.libxtbRoot, libxtbManifestSha256: worker.libxtbManifestSha256,
+      deltaAlpbWorker: worker.deltaAlpbWorker };
+  }
   const { root, lock, platformId } = pesRuntimeRoot(location);
   return resolveResidentLibrary(root, lock.residentLibrary, platformId);
 }
 
-function resolvePesRuntime({ request, ...location }) {
+function resolvePesRuntime({ request, fingertip = false, ...location }) {
   const { root, lockPath, lock, platformId } = pesRuntimeRoot(location);
   try {
     const manifest = JSON.parse(fs.readFileSync(ownedMember(root, 'runtime.json'), 'utf8'));
@@ -138,19 +150,26 @@ function resolvePesRuntime({ request, ...location }) {
     }
     const executable = ownedMember(root, lock.entrypoints.python);
     const bootstrap = ownedMember(root, lock.entrypoints.bootstrap);
-    const worker = ownedMember(root, lock.entrypoints.worker);
+    const workerKey = fingertip ? 'fingertipWorker' : 'worker';
+    const workerPath = lock.entrypoints[workerKey];
+    const worker = ownedMember(root, workerPath);
+    const workerMember = fingertip ? manifest.members?.find(entry => entry.path === workerPath) : undefined;
+    if (fingertip && (!workerMember || workerMember.bytes !== fs.statSync(worker).size)) {
+      throw new Error('The fingertip worker is absent from the PES runtime member manifest');
+    }
     const entrypointIdentities = [
       ['python', executable, lock.pythonSha256],
       ['bootstrap', bootstrap, lock.bootstrapSha256],
-      ['worker', worker, manifest.entrypointSha256?.worker],
+      [workerKey, worker, fingertip ? workerMember.sha256 : manifest.entrypointSha256?.worker],
     ];
     for (const [name, file, expected] of entrypointIdentities) {
       if (typeof expected !== 'string' || digest(file) !== expected) {
         throw new Error(`PES runtime ${name} identity changed`);
       }
     }
-    const resolved = { executable, args: ['-I', '-B', bootstrap, '--pes-worker'], cwd: root,
+    const resolved = { executable, args: ['-I', '-B', bootstrap, fingertip ? '--fingertip-worker' : '--pes-worker'], cwd: root,
       workerIdentity: entrypointIdentities.map(([, , expected]) => expected).join(':') };
+    if (request?.solvation?.model === 'delta-alpb') resolved.deltaAlpbWorker = { executable, bootstrap };
     if (requiresResidentLibrary(request)) {
       try { Object.assign(resolved, resolveResidentLibrary(root, lock.residentLibrary, platformId)); }
       catch (error) { resolved.libxtbError = error.message; }
@@ -165,4 +184,4 @@ function resolvePesRuntime({ request, ...location }) {
   }
 }
 
-module.exports = { pythonEnvironment, resolvePesRuntime, resolveResidentLibrary, resolveMdResidentLibrary };
+module.exports = { pythonEnvironment, pesWorkerEnvironment, resolvePesRuntime, resolveResidentLibrary, resolveMdResidentLibrary };

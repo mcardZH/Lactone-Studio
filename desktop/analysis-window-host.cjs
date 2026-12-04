@@ -7,6 +7,7 @@ const EVENT_CHANNEL='sciyue:analysis-window-event';
 const workbenchPanels = new Map([
   ['workbench-agent-tools', { width: 700, height: 560 }],
   ['workbench-model-tools', { width: 440, height: 670 }],
+  ['workbench-grid-plot', { width: 800, height: 700 }],
 ]);
 const alive=window=>window&&!window.isDestroyed()&&!window.webContents.isDestroyed();
 function placement(value){
@@ -56,6 +57,9 @@ function createAnalysisWindowHost({sendToOwner,headless=false,icon,now=Date.now,
     child.on('focus',()=>emit(record,'focus'));child.on('blur',()=>emit(record,'blur'));
     child.on('restore',()=>{if(owners.get(owner)?.isFocused?.())stackOwnerChildren(owner);});
     if (!record.workbench) for(const name of ['move','resize'])child.on(name,()=>emit(record,'geometry',{bounds:bounds(child)}));
+    if (record.instanceId === 'workbench-grid-plot') {
+      for (const name of ['moved', 'resized']) child.on(name, () => emit(record, 'geometry', {bounds: bounds(child)}));
+    }
     emit(record,'opened',{bounds:bounds(child)});
     if(owners.get(owner)?.isFocused?.())stackOwnerChildren(owner);
   }

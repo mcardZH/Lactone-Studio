@@ -11,6 +11,7 @@ import {usePlotFigure} from './scientific-plot-figure';
 import type {PlotScfZero} from '../../results/scientific-plot-editing';
 import {settingEnum} from './analysis-mcp-settings';
 import {objectSchema} from '../mcp/types';
+import {getOpusPlotAccent, useOpusVisualEdition} from '../opus-review-edition';
 import './Postprocess.css';
 import './PostprocessPlot.css';
 
@@ -104,6 +105,7 @@ function ScfPlot({ snapshot, compact }: PostprocessPlotProps) {
 }
 
 function OrbitalPlot({ snapshot, compact = false, orbitalDisplayOffset = snapshot.orbitalDisplayOffset ?? 0, onSelectOrbital }: PostprocessPlotProps) {
+  const plotAccent = getOpusPlotAccent(useOpusVisualEdition());
   const adjustable = (value: number | null | undefined) => formatResultValue(value, snapshot.decimals ?? 2);
   const [index, setIndex] = useState(0), [span, setSpan] = useState(6);
   const appearanceKey = `postprocess:${snapshot.id}:${snapshot.kind}:${index}`;
@@ -122,10 +124,10 @@ function OrbitalPlot({ snapshot, compact = false, orbitalDisplayOffset = snapsho
       const occupation = Number.isInteger(orbital.occupation) ? String(orbital.occupation) : adjustable(orbital.occupation);
       const displayIndex=orbital.index+orbitalDisplayOffset;
       const tooltip = `Orbital ${displayIndex}${frontier ? ` · ${frontier}` : ''}\nEnergy ${formatEnergyValue(orbital.energy,snapshot.decimals??2)} ${postprocessUnitLabel(unit)}\nOccupation ${occupation}`;
-      return { id: `orbital-${orbital.index}`, label:`Orbital ${displayIndex}`, color: frontier ? '#c07c36' : orbital.occupation > 1e-8 ? '#2b7c83' : '#728ca8', pointLabels: true,
+      return { id: `orbital-${orbital.index}`, label:`Orbital ${displayIndex}`, color: frontier ? '#c07c36' : orbital.occupation > 1e-8 ? plotAccent : '#728ca8', pointLabels: true,
         points: [{ x, y: orbital.energy, index: orbital.index, readoutId:displayIndex, tooltip }, { x: x + .85, y: orbital.energy, index: orbital.index, readoutId:displayIndex, label: frontier || undefined, tooltip }] };
     });
-  }, [snapshot.decimals, channel, span, unit, orbitalDisplayOffset]);
+  }, [snapshot.decimals, channel, span, unit, orbitalDisplayOffset, plotAccent]);
   const hasChart = series.some(line => line.points.some(point => point.y != null && Number.isFinite(point.y)));
   const toolbar = <><label>单位 <select aria-label="能级图能量单位" value={unit} onChange={event => setUnit(event.target.value as PostprocessEnergyUnit)}><option value="eV">eV</option><option value="hartree">Eh</option></select></label>
     <label>通道 <select aria-label="能级图自旋通道" value={index} onChange={event => setIndex(Number(event.target.value))}>{data.channels.map((channel, index) => <option value={index} key={index}>{channel.spin}</option>)}</select></label><label>前线两侧轨道数 <NumericInput aria-label="能级图轨道数量" stepper min={1} max={30} value={span} onChange={event => { const value = Number(event.target.value); if (Number.isInteger(value) && value >= 1 && value <= 30) setSpan(value); }}/></label>

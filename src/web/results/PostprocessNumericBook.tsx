@@ -6,13 +6,14 @@ import { frontierOrbitals } from '../../results/scientific-analysis';
 import { exportBlob } from './export-image';
 import { scientificDisplayValue as number, frameBindingLabel } from './scientific-presentation';
 import { postprocessSoftwareLabel } from './postprocess-import-policy';
-import { postprocessFields, postprocessFieldGroups, postprocessEnergyFields, postprocessThermochemistryGroups, postprocessDipoleFields, postprocessSourceLabel, postprocessSolventLabel, postprocessFinalSpinFields, postprocessStatusLabel, postprocessUnitLabel, postprocessFieldLabel,isPostprocessEnergyField,preferredPostprocessAtomic, type PostprocessEnergyUnit } from './PostprocessPresentation';
+import { postprocessFields, postprocessFieldGroups, postprocessEnergyFields, isPotentialEnergyFrame, postprocessThermochemistryGroups, postprocessDipoleFields, postprocessSourceLabel, postprocessSolventLabel, postprocessFinalSpinFields, postprocessStatusLabel, postprocessUnitLabel, postprocessFieldLabel,isPostprocessEnergyField,preferredPostprocessAtomic, type PostprocessEnergyUnit } from './PostprocessPresentation';
 import './ScientificResultPanels.css';
 import './Postprocess.css';
 import {decimalEnergyValue,formatEnergyValue,formatResultValue,fullPrecisionValue} from '../../results/numeric-format';
 import { scientificTableText } from './scientific-table';
 import type {ScientificTableProjection,ScientificTableLayoutState} from './scientific-table';
 import {ScientificDataTable} from './ScientificDataTable';
+import OpusInfoBadge from '../OpusInfoBadge';
 import {AnalysisTaskSection} from './AnalysisTaskLayout';
 import {nmrCouplingTableProjection,nmrCouplingAuditText} from '../../results/nmr-coupling-projection';
 import NmrCouplingTable from './NmrCouplingTable';
@@ -104,7 +105,7 @@ export function PostprocessEnergyPanel({ result, currentIndex, dipoleControl }: 
   const [decimals,setDecimals]=useState(2);
   const [expanded,setExpanded]=useState(false);
   const fields = postprocessEnergyFields(result, currentIndex), dipole=postprocessDipoleFields(result,currentIndex);
-  const thermochemistry=result.frames[currentIndex]?.energyQuantity!=='potential'&&(result.scientific?.thermochemistry??[]).some(field=>field.frameIndex===currentIndex||field.frameIndex==null);
+  const thermochemistry=!isPotentialEnergyFrame(result,currentIndex)&&(result.scientific?.thermochemistry??[]).some(field=>field.frameIndex===currentIndex||field.frameIndex==null);
   const groups=postprocessThermochemistryGroups(fields);
   const coupling=useMemo(()=>result.scientific?nmrCouplingTableProjection(result.scientific,result.source,currentIndex):undefined,[result.scientific,result.source,currentIndex]);
   const visible=thermochemistry?[...groups.summary,...(expanded?groups.extra:[])]:fields;
@@ -114,17 +115,15 @@ export function PostprocessEnergyPanel({ result, currentIndex, dipoleControl }: 
 export function PostprocessBasicInfo({ result, currentIndex, metadata }: { result: TrajectoryResult | null; currentIndex: number; metadata?: PostprocessMetadata }) {
   const fields = result ? postprocessFields(result) : [];
   const field = (...keys: string[]) => [...fields].reverse().find(field => keys.includes(field.key) && field.frameIndex === currentIndex) ?? [...fields].reverse().find(field => keys.includes(field.key) && field.frameIndex == null);
-  const energy = result?.frames[currentIndex]?.energy;
-  const potential=result?.frames[currentIndex]?.energyQuantity==='potential';
+  const potential=isPotentialEnergyFrame(result,currentIndex);
   const displayedEnergy=result?postprocessEnergyFields(result,currentIndex).find(value=>value.key===(potential?'display-potential-energy':'display-electronic-energy')):undefined;
   const dipoleTotal = result ? postprocessDipoleFields(result,currentIndex).find(value=>value.key==='display-dipole-total') : undefined;
   const scfStatus = field('scf-status'), scfCount = field('scf-iterations', 'scf-cycle-count');
   const version=result?.scientific?.version;
   const software=postprocessSoftwareLabel(result?.engine==='gaussian'||result?.engine==='orca'?result.engine:result?.source.software);
   const readLimited=!!result?.scientific?.readLimits?.observations?.omitted;
-  const energyField=field('Total Energy', 'SCF Energy', 'target-energy', 'final-energy');
-  const energyValue=displayedEnergy?.rawValue??displayedEnergy?.value??energy?.value??energyField?.rawValue??energyField?.value;
-  const energyUnit=displayedEnergy?.unit??energy?.unit??energyField?.unit;
+  const energyValue=displayedEnergy?.rawValue??displayedEnergy?.value;
+  const energyUnit=displayedEnergy?.unit;
   const shownEnergy=energyValue==null?'未输出':<><span className="postprocess-energy-number">{decimalEnergyValue(energyValue)}</span>{energyUnit&&<span className="postprocess-energy-unit">{energyUnit==='hartree'?'Eh':energyUnit}</span>}</>;
   const info:[string,ReactNode][] = [ ['软件', result ? version&&/^(?:Gaussian|ORCA)\b/i.test(version)?version:`${software}${version?` ${version}`:''}` : '未载入'],
     ['任务', result?.scientific?.tasks.map(task => task.toUpperCase()).join(' + ') || '未确认'],
@@ -138,6 +137,7 @@ export function PostprocessBasicInfo({ result, currentIndex, metadata }: { resul
   return <section className="postprocess-basic" aria-label="后处理基础信息"><div className="postprocess-section-heading"><strong>基础信息</strong><span>{readLimited?`${result?.status==='failed'?'异常结束 · ':''}数据读取受限`:postprocessStatusLabel(result?.status)}</span></div><dl className="postprocess-values" style={{ fontSize: 'var(--workflow-body-size, 14px)', fontWeight: 500 }}>{info.map(([label, value]) => <div key={label as string} className={['方法', '基组', '电子能量','势能'].includes(label)&&value!=null&&value!==''&&value!=='未输出' ? 'postprocess-value-accent' : undefined}><dt>{label}</dt><dd>{value==null||typeof value==='string'||typeof value==='number'?number(value):value}</dd></div>)}</dl>{result && <details className="postprocess-metadata-details"><summary>详细计算设置</summary><SourceFields fallbackSource={result.source} fields={fields.filter(item => ['optimization-settings', 'ecp', 'relativistic', 'auxiliary-basis', 'ri', 'output-verbosity'].includes(item.key) && (item.frameIndex == null || item.frameIndex === currentIndex))}/>{result.scientific?.route && <pre>{result.scientific.route}</pre>}</details>}</section>;
 }
 export default function PostprocessNumericBook({ result, currentIndex, sourceDifferences = [] }: PostprocessNumericBookProps) {
+  const [bookOpen, setBookOpen] = useState(false);
   const [precisions,setPrecisions]=useState<Record<string,number>>({});
   const [units,setUnits]=useState<Record<string,PostprocessEnergyUnit>>({});
   const [layouts,setLayouts]=useState<Record<string,ScientificTableLayoutState>>({});
@@ -145,26 +145,32 @@ export default function PostprocessNumericBook({ result, currentIndex, sourceDif
   const [atomicIndex, setAtomicIndex] = useState<number | null>(null);
   const [exportMessage, setExportMessage] = useState('');
   const [sourceOpen, setSourceOpen] = useState(false);
-  const data = result.scientific, fields = postprocessFields(result), groups = postprocessFieldGroups(fields);
+  const data = result.scientific;
+  const fields = useMemo(() => bookOpen ? postprocessFields(result) : [], [bookOpen, result]);
+  const groups = useMemo(() => bookOpen ? postprocessFieldGroups(fields) : { dipole: [], quadrupole: [], traceless: [], spin: [] }, [bookOpen, fields]);
   const properties = data?.atomicProperties ?? [];
-  const defaultAtomic = properties.indexOf(preferredPostprocessAtomic(properties, currentIndex)!);
-  const atomic = properties[atomicIndex ?? defaultAtomic];
+  const defaultAtomic = bookOpen ? properties.indexOf(preferredPostprocessAtomic(properties, currentIndex)!) : -1;
+  const atomic = bookOpen ? properties[atomicIndex ?? defaultAtomic] : undefined;
   const channels = data?.orbitals ?? [];
-  const coupling=useMemo(()=>page==='properties'&&data?nmrCouplingTableProjection(data,result.source,currentIndex):undefined,[data,result.source,currentIndex,page]);
+  const coupling=useMemo(()=>bookOpen&&page==='properties'&&data?nmrCouplingTableProjection(data,result.source,currentIndex):undefined,[bookOpen,data,result.source,currentIndex,page]);
   type BookTable={id:string;label:string;projection:ScientificTableProjection;fields?:readonly ScientificField[];fullPrecision?:boolean;channel?:OrbitalChannel;coupling?:boolean};
   const tableId=(id:string)=>`${result.source.id}:${id}`,precision=(id:string)=>precisions[tableId(id)]??2,unit=(id:string)=>units[tableId(id)]??'eV';
-  const tables:BookTable[]=page==='energy'?[{id:'energy',label:'来源能量与修正',fields:postprocessEnergyFields(result,currentIndex),projection:sourceFieldsProjection(postprocessEnergyFields(result,currentIndex),result.source,2,true),fullPrecision:true}]
-    :page==='orbitals'?channels.map((channel,index)=>{const id=`orbital:${channel.sourceId??result.source.id}:${channel.spin}:${channel.frameIndex??'global'}:${index}`;return{id,label:`${channel.spin==='restricted'?'受限':channel.spin==='alpha'?'α':'β'} · ${frameBindingLabel(channel.frameIndex)}`,channel,projection:orbitalTableProjection(channel,unit(id),precision(id))};})
-    :page==='atoms'?atomic?[{id:`atomic:${atomicIndex??defaultAtomic}`,label:atomic.scheme,projection:atomicTableProjection(atomic,precision(`atomic:${atomicIndex??defaultAtomic}`))}]:[]
-    :page==='properties'?([['dipole','偶极矩 μ',groups.dipole],['quadrupole','普通四极矩 Q',groups.quadrupole],['traceless','无迹四极矩',groups.traceless],['spin','S²（当前结构最终记录）',postprocessFinalSpinFields(groups.spin,currentIndex)],['unbound-spin','结构归属未确认的 S²',groups.spin.filter(field=>field.frameIndex==null)]] as const).filter(([_id,_label,values])=>values.length).map(([id,label,values])=>({id,label,fields:values,projection:sourceFieldsProjection(values,result.source,precision(id))})):[];
-  if(coupling?.rows.length)tables.push({id:'nmr-couplings',label:'核自旋耦合',projection:coupling,coupling:true});
+  const tables:BookTable[]=useMemo(()=>{
+    if(!bookOpen)return [];
+    const list:BookTable[]=page==='energy'?[{id:'energy',label:'来源能量与修正',fields:postprocessEnergyFields(result,currentIndex),projection:sourceFieldsProjection(postprocessEnergyFields(result,currentIndex),result.source,2,true),fullPrecision:true}]
+      :page==='orbitals'?channels.map((channel,index)=>{const id=`orbital:${channel.sourceId??result.source.id}:${channel.spin}:${channel.frameIndex??'global'}:${index}`;return{id,label:`${channel.spin==='restricted'?'受限':channel.spin==='alpha'?'α':'β'} · ${frameBindingLabel(channel.frameIndex)}`,channel,projection:orbitalTableProjection(channel,unit(id),precision(id))};})
+      :page==='atoms'?atomic?[{id:`atomic:${atomicIndex??defaultAtomic}`,label:atomic.scheme,projection:atomicTableProjection(atomic,precision(`atomic:${atomicIndex??defaultAtomic}`))}]:[]
+      :page==='properties'?([['dipole','偶极矩 μ',groups.dipole],['quadrupole','普通四极矩 Q',groups.quadrupole],['traceless','无迹四极矩',groups.traceless],['spin','S²（当前结构最终记录）',postprocessFinalSpinFields(groups.spin,currentIndex)],['unbound-spin','结构归属未确认的 S²',groups.spin.filter(field=>field.frameIndex==null)]] as const).filter(([_id,_label,values])=>values.length).map(([id,label,values])=>({id,label,fields:values,projection:sourceFieldsProjection(values,result.source,precision(id))})):[];
+    if(coupling?.rows.length)list.push({id:'nmr-couplings',label:'核自旋耦合',projection:coupling,coupling:true});
+    return list;
+  },[bookOpen,page,result,currentIndex,channels,atomic,atomicIndex,defaultAtomic,groups,coupling,precisions,units]);
   const exportData = () => {
     try { const output = page==='source'?numericBookAuditText(result):tables.map(table=>`# ${table.label}\n${scientificTableText(table.projection)}`).join('\n');
       exportBlob(new Blob([output], { type: 'text/plain;charset=utf-8' }), `Ester-Studio-result-job-${result.jobIndex + 1}.txt`); setExportMessage('已发起 TXT 下载。');
     } catch (error) { setExportMessage(error instanceof Error ? error.message : String(error)); }
   };
-  return <details className="postprocess-book"><summary>详细数值{sourceDifferences.length > 0 && <span className="postprocess-warning"> · {sourceDifferences.length} 项来源差异</span>}</summary>
-    <nav className="postprocess-book-tabs" aria-label="结果数值册分页">{([['energy', '能量'], ['orbitals', '轨道'], ['atoms', '原子'], ['properties', '性质'], ['source', '来源']] as const).map(([id, label]) => <button type="button" key={id} aria-pressed={page === id} onClick={() => setPage(id)}>{label}</button>)}</nav>
+  return <details className="postprocess-book" onToggle={event=>{if(event.target===event.currentTarget)setBookOpen(event.currentTarget.open);}}><summary>详细数值{sourceDifferences.length > 0 && <span className="postprocess-warning"> · {sourceDifferences.length} 项来源差异</span>}</summary>
+    {bookOpen && <><nav className="postprocess-book-tabs" aria-label="结果数值册分页">{([['energy', '能量'], ['orbitals', '轨道'], ['atoms', '原子'], ['properties', '性质'], ['source', '来源']] as const).map(([id, label]) => <button type="button" key={id} aria-pressed={page === id} onClick={() => setPage(id)}>{label}</button>)}</nav>
     <div className="postprocess-actions"><button type="button" onClick={exportData} disabled={page!=='source'&&!tables.some(table=>table.projection.rows.length)}>{page==='source'?'导出原始审计 TXT':'导出当前页 TXT'}</button></div>
     <div className="postprocess-book-page">
       {page==='atoms'&&<label>来源原子性质 <select aria-label="数值册原子性质" value={atomicIndex??defaultAtomic} onChange={event=>setAtomicIndex(Number(event.target.value))}><option value={-1}>请选择来源方案</option>{properties.map((property,index)=><option key={index} value={index}>{property.kind==='spin'?'自旋布居':property.kind==='shielding'?'屏蔽常数':'净电荷'} · {property.scheme} · {frameBindingLabel(property.frameIndex)}</option>)}</select></label>}
@@ -173,7 +179,7 @@ export default function PostprocessNumericBook({ result, currentIndex, sourceDif
         {table.coupling?<NmrCouplingTable result={result} currentIndex={currentIndex} projection={table.projection} hideTitle selectionScope={tableId(table.id)} layoutState={layouts[tableId(table.id)]} onLayoutChange={value=>setLayouts(old=>({...old,[tableId(table.id)]:value}))}/>:table.fields?<SourceFields fields={table.fields} fallbackSource={result.source} fullPrecision={table.fullPrecision} decimals={precision(table.id)} onDecimalsChange={value=>setPrecisions(old=>({...old,[tableId(table.id)]:value}))} tableLabel={table.label} scope={tableId(table.id)} layoutState={layouts[tableId(table.id)]} onLayoutChange={value=>setLayouts(old=>({...old,[tableId(table.id)]:value}))}/>
           :<ScientificDataTable variant={table.channel?'legacy':'numeric'} title={table.label} projection={table.projection} selectionScope={tableId(table.id)} layoutState={layouts[tableId(table.id)]} onLayoutChange={value=>setLayouts(old=>({...old,[tableId(table.id)]:value}))} format={{decimals:precision(table.id),onDecimalsChange:value=>setPrecisions(old=>({...old,[tableId(table.id)]:value})),ariaLabel:table.label,...(table.channel?{unit:unit(table.id),units:[{value:'eV',label:'eV'},{value:'hartree',label:'Eh'}],onUnitChange:(value:string)=>setUnits(old=>({...old,[tableId(table.id)]:value as PostprocessEnergyUnit}))}:{})}}/>}
       </section>)}
-      {page === 'source' && <><p className="postprocess-source-name">{result.source.name}</p><p>来源 ID：{result.source.id} · 作业 {result.jobIndex + 1} · {result.source.size} bytes</p>{sourceDifferences.map((difference, index) => <p className="postprocess-warning" key={index}><strong>{difference.label}</strong> · {difference.message}</p>)}<p className="postprocess-note">来源数值保留完整精度；界面概览只做显示取舍，导出保留原始单位、来源行与结构归属。</p><details onToggle={event => setSourceOpen(event.currentTarget.open)}><summary>全部科学数据 / 完整精度</summary>{sourceOpen && <pre>{JSON.stringify(data ?? null, null, 2)}</pre>}</details>{result.messages.map((message, index) => <p className="postprocess-note" key={index}>{message}</p>)}</>}
-    </div>{exportMessage && <p role="status">{exportMessage}</p>}
+      {page === 'source' && <><div className="opus-inline-label-group"><p className="postprocess-source-name">{result.source.name}</p><OpusInfoBadge label="来源数值精度说明" items={['来源数值保留完整精度；界面概览只做显示取舍，导出保留原始单位、来源行与结构归属。']} align="right"/></div><p>来源 ID：{result.source.id} · 作业 {result.jobIndex + 1} · {result.source.size} bytes</p>{sourceDifferences.map((difference, index) => <p className="postprocess-warning" key={index}><strong>{difference.label}</strong> · {difference.message}</p>)}<details onToggle={event => setSourceOpen(event.currentTarget.open)}><summary>全部科学数据 / 完整精度</summary>{sourceOpen && <pre>{JSON.stringify(data ?? null, null, 2)}</pre>}</details>{result.messages.map((message, index) => <p className="postprocess-note" key={index}>{message}</p>)}</>}
+    </div>{exportMessage && <p role="status">{exportMessage}</p>}</>}
   </details>;
 }

@@ -1,10 +1,28 @@
 import { scientificLinePresets, type ScientificLinePresetId } from './scientific-line-presets';
 import { plotTicks, type ScientificPlotViewport } from './scientific-plot';
+import {scientificHeatmapScaleAppearance} from './scientific-scatter-scale';
 import type {ScatterColorScaleValue, ScatterScaleAppearance} from './scientific-scatter-scale';
 import type {ResultQuantity} from './contracts';
 import type {EnergyReference, EnergyUnit} from './energy';
+import type {GridContourOptions} from './grid-processing/contour';
 
-export type PlotFamily = 'line' | 'spectrum' | 'histogram' | 'scatter' | 'fingerprint' | 'orbital' | 'contact';
+export type PlotFamily = 'line' | 'spectrum' | 'histogram' | 'scatter' | 'fingerprint' | 'orbital' | 'contact' | 'heatmap';
+export const heatmapPalettePresets = [
+  {id:'blue-white-red',label:'蓝–白–红'}, {id:'green',label:'绿色渐变'}, {id:'viridis',label:'Viridis'},
+  {id:'navy-white-burgundy',label:'深蓝–白–深红'}, {id:'vesta',label:'VESTA 蓝–绿–红'},
+] as const;
+export type PlotHeatmapPalette = typeof heatmapPalettePresets[number]['id'];
+export type SavedPlotHeatmapPalette = PlotHeatmapPalette | 'default' | 'elf' | 'spin-density' | 'signed';
+export const defaultHeatmapPalette: PlotHeatmapPalette = 'blue-white-red';
+
+export function canonicalHeatmapPalette(value: unknown): PlotHeatmapPalette | undefined {
+  switch (value) {
+    case 'default': return 'green';
+    case 'elf': return 'viridis';
+    case 'spin-density': case 'signed': return 'navy-white-burgundy';
+    default: return heatmapPalettePresets.find(preset=>preset.id===value)?.id;
+  }
+}
 export type PlotAxis = 'x' | 'y';
 export type PlotDash = 'solid' | 'dash' | 'dot' | 'dash-dot';
 export type PlotMarker = 'circle' | 'square' | 'triangle' | 'diamond' | 'cross';
@@ -79,6 +97,7 @@ export interface PlotStyle {
   contactColors?: readonly string[];
   scatterOpacity?: number;
   scatterScaleStyle?: ScatterScaleAppearance;
+  heatmapPalette?: SavedPlotHeatmapPalette;
 }
 
 export type PlotTickSide = 'left' | 'bottom' | 'right' | 'top';
@@ -158,6 +177,7 @@ export interface PlotSpectrumViewEdits {
 export type PlotSpectrumSampling = {kind:'count'|'step';value:number};
 export interface PlotScreenSize { dimensions: {width: number; height: number} | null; lockedRatio: number | null }
 export interface PlotFigureEdits extends PlotPaneEdits {
+  gridContours?:GridContourOptions;
   conformer?: {clusterIds?: string[]};
   inset?: PlotInset;
   scf?: {unit?: EnergyUnit; zero?: PlotScfZero};
@@ -198,6 +218,7 @@ export const builtinPlotPresets = (family: PlotFamily) => {
     case 'spectrum': return [{id:'hollow',label:'谱图'}, {id:'trace',label:'纯曲线'}];
     case 'histogram': return [{id:'filled',label:'实色柱'}, {id:'gradient',label:'单色渐变'}];
     case 'scatter': return [{id:'source',label:'ES 原配色'}];
+    case 'heatmap': return [...heatmapPalettePresets];
     case 'fingerprint': return [{id:'gallery',label:'图库蓝青绿'}, {id:'mist',label:'雾蓝密度'}, {id:'warm',label:'黄橙红密度'}];
     case 'orbital': case 'contact': return [{id:'source',label:'ES 默认'}];
   }
@@ -228,6 +249,13 @@ export function plotStyleForPreset(family: PlotFamily, id?: string): PlotStyle {
     style.line.points = false;
     style.showZero = false;
     style.showAnnotation = false;
+  }
+  if (family === 'heatmap') {
+    style.showLegend = true;
+    style.scatterScaleStyle = scientificHeatmapScaleAppearance;
+    style.showZero = false;
+    style.showAnnotation = false;
+    style.heatmapPalette = canonicalHeatmapPalette(id) ?? defaultHeatmapPalette;
   }
   return style;
 }
@@ -291,8 +319,15 @@ export function plotDashArray(dash: PlotDash, width: number): string | undefined
   }
 }
 
-export function plotPointKey(series: string, index: number) {
+export function plotPointKey(series: string, index: number | string) {
   return JSON.stringify([series, index]);
+}
+
+export function plotSourcePointId(key: string, series: string): string | undefined {
+  try {
+    const value: unknown = JSON.parse(key);
+    if (Array.isArray(value) && value[0] === series && typeof value[1] === 'string') return value[1];
+  } catch { /* Older or unrecognized keys remain in the figure. */ }
 }
 
 export function inheritedPlotFont(figure: PlotPaneEdits, style: PlotStyle, guides: readonly PlotGuide[], preferGuides = false): PlotFontStyle {

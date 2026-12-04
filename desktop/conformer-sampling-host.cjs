@@ -46,7 +46,7 @@ function createConformerSamplingHost({spawn,resolveRuntime,resolveXtbRuntime,res
   }
   function onceRelease(release){let released=false;const wrapped=()=>{if(released)return;released=true;return release();};if(release.resources)Object.defineProperty(wrapped,'resources',{value:release.resources});return wrapped;}
   function resourceFields(value){assert(value&&Number.isSafeInteger(value.threads)&&value.threads>=1&&Number.isSafeInteger(value.memoryBudgetBytes)&&value.memoryBudgetBytes>0,'Invalid trusted compute-resource grant');return structuredClone(value);}
-  function ownedWait(s,promise,lease=false){
+  function ownedWait(s,promise,lease=false,releaseLate){
     return new Promise((resolve,reject)=>{
       const signal=s.abortController.signal;let settled=false;
       const abort=()=>{if(settled)return;settled=true;reject(Error('Owned sampling admission/runtime wait cancelled'));};
@@ -54,7 +54,7 @@ function createConformerSamplingHost({spawn,resolveRuntime,resolveXtbRuntime,res
       Promise.resolve(promise).then(value=>{
         signal.removeEventListener('abort',abort);
         if(lease){assert(typeof value==='function','Shared resource admission must return its release function');value=onceRelease(value);}
-        if(settled){if(lease)Promise.resolve().then(value).catch(()=>{});return;}
+        if(settled){if(lease)Promise.resolve().then(value).catch(()=>{});else releaseLate?.(value);return;}
         settled=true;if(lease)s.release=value;resolve(value);
       },error=>{signal.removeEventListener('abort',abort);if(!settled){settled=true;reject(error);}}).catch(error=>{signal.removeEventListener('abort',abort);if(!settled){settled=true;reject(error);}});
     });
@@ -87,7 +87,7 @@ function createConformerSamplingHost({spawn,resolveRuntime,resolveXtbRuntime,res
         catch(error){console.warn('SAMPLING_DIAGNOSTIC_RETAINED',error.message);outgoing.diagnosticDirectory=s.job;}
       }
     }catch(error){s.failure=error;outgoing=terminal(s,'error',{error:{code:'SAMPLING_HOST_FINALIZE_FAILED',message:String(error.message).slice(0,8192)},workerSettled:true,exit:{code,signal},...(s.job?{diagnosticDirectory:s.job}:{}),lastFrame:s.lastFrame});}
-    finally{try{if(s.storeEntry&&!s.storeEntry.committed)await resultStore.abandon(s.storeEntry);if(s.job&&outgoing?.kind!=='error'&&(!s.storeEntry||outgoing.resultHandle))try{await cleanTaskDirectory(s.job,fs);}catch(error){console.warn('SAMPLING_TASK_CACHE_RETAINED',error.message);}await s.release?.();if(s.ownerClosed)detachResults(s.owner);}finally{sessions.delete(key(s.owner,s.id));if(outgoing)emit(s,outgoing);s.resolve();}}
+    finally{try{if(s.storeEntry&&!s.storeEntry.committed)await resultStore.abandon(s.storeEntry);if(s.job&&outgoing?.kind!=='error'&&(!s.storeEntry||outgoing.resultHandle))try{await cleanTaskDirectory(s.job,fs);}catch(error){console.warn('SAMPLING_TASK_CACHE_RETAINED',error.message);}}finally{try{s.aseContext?.net?.release?.();await s.release?.();if(s.ownerClosed)detachResults(s.owner);}finally{sessions.delete(key(s.owner,s.id));if(outgoing)emit(s,outgoing);s.resolve();}}}
   }
   async function start(owner,raw,id,beforeStart=()=>{},recoveryScope){
     assert(!disposed&&Number.isSafeInteger(owner)&&owner>=0&&!closedOwners.has(owner)&&typeof admit==='function','Sampling owner/shared resource admission unavailable');sessionIdentity(id);
@@ -107,7 +107,7 @@ function createConformerSamplingHost({spawn,resolveRuntime,resolveXtbRuntime,res
         assert(typeof resolveAseContext==='function','Host-owned ASE calculator runtime unavailable');
         await createWorkspace(s);
         s.abortController.signal.throwIfAborted();
-        s.aseContext=await ownedWait(s,resolveAseContext(request,s.release.resources,s.job,s.abortController.signal));
+        s.aseContext=await ownedWait(s,resolveAseContext(request,s.release.resources,s.job,s.abortController.signal),false,context=>context?.net?.release?.());
       }
       if(resultStore)s.storeEntry=await resultStore.create(owner,{request,expectedCount:s.expectedFrames.length,scope:recoveryScope});
       beforeStart();if(s.stopReason||s.ownerClosed||disposed){stop(s);await finish(s,null,null);return{sessionId:id,status:'stopped'};}

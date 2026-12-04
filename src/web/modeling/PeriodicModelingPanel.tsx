@@ -14,7 +14,12 @@ import { ScientificDataTable } from "../results/ScientificDataTable";
 import NumericInput from "../NumericInput";
 import { InputSettingsCard, InputSettingsStack } from "../InputSettingsFields";
 import { InputSettingsLayout } from "../InputSettingsLayout";
+import OpusInfoBadge from "../OpusInfoBadge";
+import { formatNumericInputDefault } from "../geometry-number-format";
+import { inferClosestMillerPlane } from "../geometry/spatial-definition";
 import CellEditorPanel, { type CellEditorViewportDraft, type CellEditorPanelState } from "./CellEditorPanel";
+import SlabCrossSectionVisualizer, { type SlabFocusField } from "./SlabCrossSectionVisualizer";
+import SupercellMiniPreview from "./SupercellMiniPreview";
 import { candidateSlabGuides } from './slab-preview-presentation';
 import type { StructureTransformEdit } from "../../core/modeling/structure-transform";
 import type { StructureTransformCandidate } from "../../core/modeling/contracts";
@@ -265,6 +270,7 @@ export default function PeriodicModelingPanel(props: PeriodicModelingPanelProps)
 	const [positionInput, setPositionInput] = useState(draft.position);
 	const positionDirty = useRef(false);
 	const [totalInput, setTotalInput] = useState<string | null>(null);
+	const [slabFocus, setSlabFocus] = useState<SlabFocusField>(null);
 	const stamp = JSON.stringify([
 			props.document.id,
 			props.document.revision,
@@ -403,8 +409,27 @@ export default function PeriodicModelingPanel(props: PeriodicModelingPanelProps)
 				)
 			: [];
 	const actualThickness = details?.actualThickness;
+	const [inferredMillerNote, setInferredMillerNote] = useState<string>("");
+	const selectedMillerPositions = useMemo(() => {
+		const selected = new Set(props.document.selection.atomIds);
+		if (selected.size < 3) return [];
+		return structure.atoms
+			.filter((atom) => atom.id && selected.has(atom.id))
+			.map((atom) => [atom.x, atom.y, atom.z] as Vector3);
+	}, [props.document.selection.atomIds, structure.atoms]);
+	function inferSlabMillerFromSelection() {
+		if (!structure.cell || selectedMillerPositions.length < 3) return;
+		const match = inferClosestMillerPlane(structure.cell, selectedMillerPositions);
+		if (!match) {
+			preview.setError("所选原子共线或无法拟合平面，请至少选择 3 个非共线原子。");
+			return;
+		}
+		set("miller", match.miller.join(" "));
+		setInferredMillerNote(`匹配 (${match.miller.join(" ")}) · 偏差 ${match.deviationDeg.toFixed(2)}°`);
+		preview.setError("");
+	}
 	const previewStatus = preview.busy ? "更新中 · " : !preview.candidate && preview.displayCandidate ? "上次有效预览 · " : "";
-	const totalThickness = actualThickness === undefined ? "" : String(Number((actualThickness + Number(draft.slabVacuum)).toPrecision(12)));
+	const totalThickness = actualThickness === undefined ? "" : formatNumericInputDefault(actualThickness + Number(draft.slabVacuum));
 	function commitPosition(force = false) {
 		if (!force && !positionDirty.current) return;
 		try {
@@ -421,7 +446,7 @@ export default function PeriodicModelingPanel(props: PeriodicModelingPanelProps)
 			if (actualThickness === undefined) throw new Error("请先生成有效切面预览。");
 			const next = number(totalInput, "总盒子厚度") - actualThickness;
 			if (next < 0) throw new Error("总盒子厚度不能小于实际表面厚度。");
-			set("slabVacuum", String(Number(next.toPrecision(12))));
+			set("slabVacuum", formatNumericInputDefault(next));
 			setTotalInput(null);
 			preview.setError("");
 		} catch (cause) { preview.setError(cause instanceof Error ? cause.message : String(cause)); }
@@ -436,7 +461,7 @@ export default function PeriodicModelingPanel(props: PeriodicModelingPanelProps)
 				next = stepSlabLayer(edge, direction, layer.levels, layer.tolerance, layer.period),
 				result = name === "start" ? next : next - start;
 			if (name === "thickness" && result <= 0) throw new Error("保留厚度须大于零。");
-			set(name, String(Number((result * factor).toPrecision(12))));
+			set(name, formatNumericInputDefault(result * factor));
 		} catch (cause) {
 			preview.setError(cause instanceof Error ? cause.message : String(cause));
 		}
@@ -451,8 +476,8 @@ export default function PeriodicModelingPanel(props: PeriodicModelingPanelProps)
 		setDraft((current) => ({
 			...current,
 			thicknessMode: mode,
-			start: String(Number((Number(current.start) * factor).toPrecision(12))),
-			thickness: String(Number((Number(current.thickness) * factor).toPrecision(12)))
+			start: formatNumericInputDefault(Number(current.start) * factor),
+			thickness: formatNumericInputDefault(Number(current.thickness) * factor)
 		}));
 	}
 	let expected = "";
@@ -530,6 +555,7 @@ export default function PeriodicModelingPanel(props: PeriodicModelingPanelProps)
 					<fieldset disabled={props.disabled || Boolean(cellError)}>
 						{operation === "supercell" && (
 							<>
+								<SupercellMiniPreview repeatText={draft.repeat} baseAtomCount={structure.atoms.length} />
 								<div className="structure-transform-row">
 									{fields("repeat", "复制倍数", ["a", "b", "c"])}
 								</div>
@@ -626,17 +652,51 @@ export default function PeriodicModelingPanel(props: PeriodicModelingPanelProps)
 											<option value="idealize">理想化</option>
 										</select>
 									</label>
+									{draft.symmetryOperation === "idealize" && (
+										<OpusInfoBadge label="理想化说明" items={["理想化可能改变原子坐标与晶胞。"]} align="right" />
+									)}
 								</div>
-								{draft.symmetryOperation === "idealize" && (
-									<p className="structure-transform-muted">理想化可能改变原子坐标与晶胞。</p>
-								)}
 							</>
 						)}
 						{operation === "slab" && (
 							<InputSettingsLayout className="slab-settings"><InputSettingsStack>
+								<SlabCrossSectionVisualizer
+									miller={draft.miller}
+									spacing={layer?.spacing}
+									levels={layer?.levels}
+									actualThickness={details?.actualThickness}
+									lowerVacuum={details?.lowerVacuum}
+									upperVacuum={details?.upperVacuum}
+									vacuumTotal={Number(draft.slabVacuum)}
+									center={draft.center}
+									position={Number(draft.position)}
+									focusedField={slabFocus}
+									disabled={props.disabled || Boolean(cellError)}
+									onSelectMiller={(millerValue) => set("miller", millerValue)}
+									onPositionChange={(pos, isCenter) => {
+										if (isCenter) {
+											set("center", true);
+										} else {
+											positionDirty.current = false;
+											setPositionInput(String(pos));
+											setDraft((current) => ({ ...current, position: String(pos), center: false }));
+										}
+									}}
+								/>
 								<InputSettingsCard title="切面" level="subcard" stack>
-								<div className="structure-transform-row slab-miller-row">
+								<div className="structure-transform-row slab-miller-row" onMouseEnter={() => setSlabFocus("miller")} onMouseLeave={() => setSlabFocus(null)}>
 									{fields("miller", "Miller指数", ["h", "k", "l"])}
+									{structure.cell && selectedMillerPositions.length >= 3 && (
+										<button
+											type="button"
+											className="shared-input-action"
+											disabled={props.disabled}
+											onClick={inferSlabMillerFromSelection}
+										>
+											由选中原子推算 (hkl)
+										</button>
+									)}
+									{inferredMillerNote && <small className="structure-transform-muted">{inferredMillerNote}</small>}
 								</div>
 								<div className="structure-transform-row slab-range-row">
 									<label>
@@ -653,7 +713,7 @@ export default function PeriodicModelingPanel(props: PeriodicModelingPanelProps)
 										</select>
 									</label>
 								</div>
-								<div className="structure-transform-row slab-range-row">
+								<div className="structure-transform-row slab-range-row" onMouseEnter={() => setSlabFocus("thickness")} onMouseLeave={() => setSlabFocus(null)}>
 									{(["thickness"] as const).map((name) => (
 										<div key={name} className="structure-transform-layer-input">
 											{input(
@@ -677,7 +737,7 @@ export default function PeriodicModelingPanel(props: PeriodicModelingPanelProps)
 										</div>
 									))}
 								</div>
-								<div className="structure-transform-row slab-range-row">
+								<div className="structure-transform-row slab-range-row" onMouseEnter={() => setSlabFocus("start")} onMouseLeave={() => setSlabFocus(null)}>
 									<div className="structure-transform-layer-input">
 										{input("start", `起始位置 / ${draft.thicknessMode === "fractional" ? "dₕₖₗ" : "Å"}`)}
 										<button type="button" aria-label="起点上一原子层" onClick={() => step("start", -1)}>↓</button>
@@ -696,16 +756,16 @@ export default function PeriodicModelingPanel(props: PeriodicModelingPanelProps)
 								)}
 								</InputSettingsCard>
 								<InputSettingsCard title="真空与位置" level="subcard" stack>
-								<div className="structure-transform-row slab-vacuum-row">
+								<div className="structure-transform-row slab-vacuum-row" onMouseEnter={() => setSlabFocus("vacuum")} onMouseLeave={() => setSlabFocus(null)}>
 									{input("slabVacuum", "真空层厚度 / Å")}
 								</div>
-								<div className="structure-transform-row slab-vacuum-row">
+								<div className="structure-transform-row slab-vacuum-row" onMouseEnter={() => setSlabFocus("vacuum")} onMouseLeave={() => setSlabFocus(null)}>
 									<label>总盒子厚度 / Å<NumericInput step="any" aria-label="总盒子厚度 / Å"
 										value={totalInput ?? totalThickness} disabled={actualThickness === undefined || preview.busy || !preview.candidate}
 										onChange={event => setTotalInput(event.target.value)} onBlur={commitTotal}
 										onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); commitTotal(); } }}/></label>
 								</div>
-								<div className="structure-transform-row slab-position-row">
+								<div className="structure-transform-row slab-position-row" onMouseEnter={() => setSlabFocus("position")} onMouseLeave={() => setSlabFocus(null)}>
 									<label className="structure-transform-check">
 										<input
 											type="radio"
@@ -716,7 +776,7 @@ export default function PeriodicModelingPanel(props: PeriodicModelingPanelProps)
 										居中
 									</label>
 								</div>
-								<div className="structure-transform-row slab-position-row slab-vacuum-row">
+								<div className="structure-transform-row slab-position-row slab-vacuum-row" onMouseEnter={() => setSlabFocus("position")} onMouseLeave={() => setSlabFocus(null)}>
 									<label className="structure-transform-check"><input type="radio" name={`slab-position-${props.document.id}`}
 										checked={!draft.center} onChange={() => commitPosition(true)}/>层距底部 / Å</label>
 									<NumericInput step="any" aria-label="层距底部 / Å" value={positionInput}

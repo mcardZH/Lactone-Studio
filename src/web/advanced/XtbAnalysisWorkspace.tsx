@@ -1,6 +1,6 @@
 import {GxtbAvailability,useGxtbBackend,gxtbMethodLabel,gxtbRunBlocked} from '../results/GxtbPathControl';
 import {DismissibleNotice} from '../DismissibleNotice';
-import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from 'react';
+import {useContext,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import type {AdvancedController} from '../../modeling/advanced/controller';
 import type {AdvancedFrameSource} from '../../modeling/advanced/frame-source';
@@ -27,6 +27,17 @@ import {advancedElectronicConfirmationMatches,advancedElectronicInputIdentity,ad
 import {submitAdvancedElectronicText} from './electronic-state-sync';
 import {assertConfirmedElectronicSnapshot,createElectronicStateDraft,electronicDraftSourceKey,electronicDraftValues,electronicStateDraftForSource,validateElectronicStateDraft,
  type ElectronicStateDraft,type ElectronicStateSourceContext,type ConfirmedElectronicSnapshot,type ElectronicStateDraftField} from '../../modeling/application/electronic-state-draft';
+import {isPeriodic} from '../../core/periodic';
+import {isPesNetMethod} from '../../modeling/pes/contracts';
+import {NET_MOLECULAR_METHODS, NET_PERIODIC_METHODS, netMethodMatchesScope} from '../../modeling/pes/net-model-settings';
+import {DEFAULT_NET_DISPERSION} from '../../modeling/pes/dispersion';
+import {NetDispersionFields} from '../modeling/NetDispersionFields';
+import {NetSolvationFields} from '../modeling/NetSolvationFields';
+import {ProjectOptimizationContext} from '../modeling/project-calculation-level';
+import {ConformerDeviceField,ConformerMethodField} from './ConformerMethodFields';
+import {resolveSinglepointMethod, startAdvancedSinglepoint} from '../../modeling/advanced/singlepoint';
+import type {AdvancedOutputBridge} from '../../modeling/advanced/output-contracts';
+import {singlepointResultText,SinglepointResultCard} from './SinglepointResultCard';
 import {compileAdvancedSinglepointOptions,initialAdvancedMethod,type AdvancedMethodDraft} from './AdvancedMethodControls';
 
 /** A captured geometry preview is not a calculated result or saved wavefunction. */
@@ -42,7 +53,7 @@ export interface XtbAnalysisTaskSelection {taskId:string;runId?:string}
 export interface XtbAnalysisWorkspaceProps {
  controller:Pick<AdvancedController,'getSnapshot'|'subscribe'|'createTask'|'start'|'stop'>;active:boolean;displayTargetId?:string;
  configurationHost:HTMLElement|null;resultHost:HTMLElement|null;
- computeResources:ComputeResourceValues|null;resourceError?:string;
+ computeResources:ComputeResourceValues|null;resourceError?:string;outputBridge?:AdvancedOutputBridge|null;netAvailable?:boolean;
  analysisBindings:Readonly<Record<string,string>>;documents:Readonly<Record<string,PostprocessDocument>>;
  isAnalysisAvailable?(documentId:string,targetId?:string,taskId?:string,runId?:string):boolean;
  modelDocumentFor?(targetId:string):ModelDocument|undefined;
@@ -95,7 +106,8 @@ export function XtbAnalysisResultScope(p:{ownerId:string;document:PostprocessDoc
 
 /** One shared analysis UI, separate from the immutable task/native/source owners. */
 export default function XtbAnalysisWorkspace(p:XtbAnalysisWorkspaceProps){
- const gxtbBackend=useGxtbBackend();
+ const gxtbBackend=useGxtbBackend(),project=useContext(ProjectOptimizationContext);
+ const [saving,setSaving]=useState(false);
  const state=useSyncExternalStore(p.controller.subscribe,p.controller.getSnapshot,p.controller.getSnapshot);
  const [selections,setSelections]=useState<Record<string,Selection>>({}),[methods,setMethods]=useState<Record<string,AdvancedMethodDraft>>({});
  const [electronicDrafts,setElectronicDrafts]=useState<Record<string,ElectronicStateDraft>>({}),[preparingOwners,setPreparingOwners]=useState<Record<string,boolean>>({});
@@ -103,7 +115,7 @@ export default function XtbAnalysisWorkspace(p:XtbAnalysisWorkspaceProps){
  const electronicEditSerials=useRef(new Map<string,number>());
  const electronicLastEdits=useRef(new Map<string,ElectronicStateDraftField>());
  const immediateDraft=useRef<ElectronicStateDraft|undefined>(undefined);
- const [confirmations,setConfirmations]=useState<Record<string,{snapshot:ConfirmedElectronicSnapshot;frameIdentity:string}>>({});
+ const [confirmations,setConfirmations]=useState<Record<string,{snapshot:ConfirmedElectronicSnapshot;frameIdentity:string;origin?:AdvancedFrameSource['ref']}>>({});
  const [savedConfirmations,setSavedConfirmations]=useProjectState<Record<string,string>>('xtb-wavefunction-confirmations',{});
  const latest=useRef(p);latest.current=p;
  const selectedRef=useRef(selections);selectedRef.current=selections;
@@ -171,9 +183,25 @@ export default function XtbAnalysisWorkspace(p:XtbAnalysisWorkspaceProps){
  const preparing=!!owner&&!!preparingOwners[owner];
  const method=owner?p.methodDrafts?.[owner]??methods[owner]??initialAdvancedMethod:initialAdvancedMethod;
  const setMethod=(value:AdvancedMethodDraft)=>{if(owner){setMethods(previous=>({...previous,[owner]:value}));p.onMethodDraftChange?.(owner,structuredClone(value));}};
+ const ownedTasks=state.tasks.filter(row=>row.spec.kind==='singlepoint'&&(row.spec.source.ref.documentId===owner||taskOwners.current.get(row.id)===owner));
  const task=state.tasks.find(row=>row.id===selected?.taskId),run=task?.runs.find(row=>row.id===selected?.runId)??task?.runs.at(-1);
  const analysisFor=(id:string|undefined,targetId?:string,taskId?:string,runId?:string)=>id&&p.isAnalysisAvailable?.(id,targetId,taskId,runId)!==false?p.documents[id]:undefined;
- const resultId=task&&run?p.analysisBindings[`${task.id}:${run.id}`]:undefined,result=analysisFor(resultId,owner,task?.id,run?.id);
+ const directResultId=task&&run?p.analysisBindings[`${task.id}:${run.id}`]:undefined,directResult=analysisFor(directResultId,owner,task?.id,run?.id);
+ const fallbackBinding=(()=>{
+  if(directResult||!owner)return undefined;
+  for(let i=ownedTasks.length-1;i>=0;i--){
+   const prevTask=ownedTasks[i];
+   for(let j=prevTask.runs.length-1;j>=0;j--){
+    const prevRun=prevTask.runs[j],boundId=p.analysisBindings[`${prevTask.id}:${prevRun.id}`],boundDoc=analysisFor(boundId,owner,prevTask.id,prevRun.id);
+    if(boundDoc)return{task:prevTask,run:prevRun,resultId:boundId!,result:boundDoc};
+   }
+  }
+  return undefined;
+ })();
+ const resultId=directResult?directResultId:fallbackBinding?.resultId??directResultId;
+ const result=directResult??fallbackBinding?.result;
+ const resultTask=directResult?task:fallbackBinding?.task??task;
+ const resultRun=directResult?run:fallbackBinding?.run??run;
  useLayoutEffect(()=>{if(owner)p.onAnalysisSelection(owner,p.active&&result?resultId:undefined);},[owner,p.active,resultId,result,p.onAnalysisSelection]);
  const source=selected?.source,context=p.electronicSourceContext??selected?.context??source;
  const sourceKey=context?electronicDraftSourceKey(context):undefined;
@@ -194,7 +222,19 @@ export default function XtbAnalysisWorkspace(p:XtbAnalysisWorkspaceProps){
   &&values.charge===confirmed.snapshot.charge&&values.multiplicity===confirmed.snapshot.multiplicity;
  const savedConfirmation=owner?savedConfirmations[owner]:undefined;
  const currentConfirmationIdentity=context?confirmationSourceIdentity(context):undefined;
- const solvationIssue=conformerSolvationDraftIssue(method.method,method);
+ const periodic=!!context&&isPeriodic(context.structure);
+ const projectLevel=project?.preferences.calculationLevel;
+ const appliedMethod=resolveSinglepointMethod(projectLevel,periodic,method.method);
+ const netMethod=isPesNetMethod(appliedMethod)?appliedMethod:undefined;
+ const xtbMethod=isPesNetMethod(appliedMethod)?'gfn2':appliedMethod;
+ const xtbDraft={...method,method:xtbMethod};
+ const activeNet=busy&&task?.spec.kind==='singlepoint'
+   ?task.spec.backend==='net'?task.spec.options:undefined:netMethod?{method:netMethod,device:projectLevel?.device??'gpu',
+     dispersion:projectLevel?.dispersion,netSolvation:projectLevel?.netSolvation}:undefined;
+ const isNet=!!activeNet;
+ const netIssue=activeNet&&(p.netAvailable!==true?'当前运行环境尚未接入 NET 单点能。':
+  !netMethodMatchesScope(activeNet.method,periodic)?'所选 NET 单点方法不支持当前体系。':undefined);
+ const solvationIssue=!isNet&&!periodic&&conformerSolvationDraftIssue(xtbMethod,xtbDraft);
  const sccText=method.sccIterationLimitText??String(method.sccIterationLimit),sccInvalid=!/^\+?\d+$/.test(sccText)||!Number.isSafeInteger(Number(sccText))||Number(sccText)<1;
  function revokeConfirmation(id:string){
   setConfirmations(previous=>{if(!previous[id])return previous;const next={...previous};delete next[id];return next;});
@@ -271,7 +311,7 @@ export default function XtbAnalysisWorkspace(p:XtbAnalysisWorkspaceProps){
    else{
     const prepared=p.onPrepareGeneration?await p.onPrepareGeneration(actual as AdvancedFrameSource):actual as AdvancedFrameSource;
     if(!prepared)return;
-    assertAdvancedIsolated(prepared);
+    if(!isPeriodic(prepared.structure))assertAdvancedIsolated(prepared);
     snapshot={source:prepared,...values,uhf:values.multiplicity-1,confirmationKey:advancedElectronicSourceConfirmationKey(prepared,values)};
    }
    if(!snapshot||!alive.current||!latest.current.active||(electronicEditSerials.current.get(draft.sourceKey)??0)!==editSerial)return;
@@ -282,7 +322,7 @@ export default function XtbAnalysisWorkspace(p:XtbAnalysisWorkspaceProps){
    assertConfirmedElectronicSnapshot(snapshot,draft);
    const currentIdentity=latest.current.currentScientificFrameIdentity?.(target)??electronicDraftSourceKey(snapshot.source);
    captureEpoch.current++;
-   setConfirmations(previous=>({...previous,[target]:{snapshot,frameIdentity:currentIdentity}}));
+   setConfirmations(previous=>({...previous,[target]:{snapshot,frameIdentity:currentIdentity,origin:actual.ref}}));
    setSavedConfirmations(previous=>({...previous,[target]:confirmationSourceIdentity(snapshot.source)}));
    setSelections(previous=>({...previous,[target]:{...previous[target],context:snapshot.source,capturing:false,error:undefined}}));
   }finally{
@@ -291,7 +331,8 @@ export default function XtbAnalysisWorkspace(p:XtbAnalysisWorkspaceProps){
   }
  }
  function generate(){
-  if(gxtbRunBlocked(gxtbBackend,method.method))throw Error('请先在全局设置中配置可用的 g-xTB 程序。');
+  if(netIssue)throw Error(netIssue);
+  if(!isNet&&!periodic&&gxtbRunBlocked(gxtbBackend,xtbMethod))throw Error('请先在全局设置中配置可用的 g-xTB 程序。');
   if(latest.current.scientificFrameReady===false)return;
   if(!p.active||!owner||locked||!confirmedCurrent||!confirmed)throw Error('请先确定当前帧及电子态。');
   p.assertTargetCurrent?.(owner);
@@ -299,37 +340,62 @@ export default function XtbAnalysisWorkspace(p:XtbAnalysisWorkspaceProps){
   // A confirmation accepts q/M for this input; the new job captures the latest
   // valid metadata/constraints, while old jobs keep their original snapshot.
   const prepared=captureAdvancedFrame(context.structure,context.ref,context.stamp,context.label,context.constraints);
-  p.assertConfirmedSourceCurrent?.(prepared);assertAdvancedIsolated(prepared);
+  p.assertConfirmedSourceCurrent?.(prepared);
   if(!p.computeResources)throw Error(p.resourceError??'正在读取全局计算资源。');
-  const options=compileAdvancedSinglepointOptions({...method,threads:p.computeResources.threads});
-  const taskId=p.controller.createTask({kind:'singlepoint',source:prepared,options}),runId=p.controller.start(taskId);
+  const {taskId,runId}=startAdvancedSinglepoint(p.controller,prepared,
+   activeNet?{backend:'net',options:activeNet}:{backend:'xtb',options:compileAdvancedSinglepointOptions({...xtbDraft,
+    ...(periodic?{solvationModel:'none'} as const:{}),threads:p.computeResources.threads})},
+   confirmed.origin?.frameId?confirmed.origin:undefined);
   captureEpoch.current++;
   taskOwners.current.set(taskId,owner);setSelections(previous=>({...previous,[owner]:{source:prepared,context:prepared,taskId,runId}}));
   p.onTaskSelectionChange?.(owner,{taskId,runId});
  }
- function selectTask(id:string){
-  if(!owner||!p.active)return;p.assertTargetCurrent?.(owner);const selected=state.tasks.find(row=>row.id===id&&row.spec.kind==='singlepoint'&&(row.spec.source.ref.documentId===owner||taskOwners.current.get(row.id)===owner));if(!selected)return;
-  captureEpoch.current++;setSelections(previous=>({...previous,[owner]:{source:selected.spec.source,context:selected.spec.source,taskId:id,runId:selected.runs.at(-1)?.id}}));p.onObserve(selected.spec.source);
-  p.onTaskSelectionChange?.(owner,{taskId:id,runId:selected.runs.at(-1)?.id});
- }
- function chooseTask(id:string){
-  if(id){selectTask(id);return;}
-  if(!owner||!p.active)return;
-  setSelections(previous=>({...previous,[owner]:{context:previous[owner]?.context}}));
-  p.onTaskSelectionChange?.(owner,undefined);
- }
- const displayedMethod:AdvancedMethodDraft=busy&&task?.spec.kind==='singlepoint'?{...initialAdvancedMethod,...method,
+ const displayedMethod:AdvancedMethodDraft=busy&&task?.spec.kind==='singlepoint'&&task.spec.backend!=='net'?{...initialAdvancedMethod,...method,
   method:task.spec.options.method,sccIterationLimitText:undefined,threads:task.spec.options.threads,sccIterationLimit:task.spec.options.maxSccIterations??initialAdvancedMethod.sccIterationLimit,
-  solvationModel:task.spec.options.solvation?.model??'none',solvent:task.spec.options.solvation?.solvent??initialAdvancedMethod.solvent}:method;
- const ownedTasks=state.tasks.filter(row=>row.spec.kind==='singlepoint'&&(row.spec.source.ref.documentId===owner||taskOwners.current.get(row.id)===owner));
+  solvationModel:task.spec.options.solvation?.model??'none',solvent:task.spec.options.solvation?.solvent??initialAdvancedMethod.solvent}:xtbDraft;
+ const resultFrameStale=Boolean(result&&resultTask&&context&&confirmationSourceIdentity(context)!==confirmationSourceIdentity(resultTask.spec.source));
+ const energyEntry=(()=>{
+  if(task&&run){
+   const hit=run.results.find(row=>row.status==='completed'&&Number.isFinite(row.energyHartree));
+   if(hit)return{task,run,result:hit};
+   if(busy)return undefined;
+  }
+  if(task||!owner)return undefined;
+  for(let i=ownedTasks.length-1;i>=0;i--){
+   const prevTask=ownedTasks[i];
+   for(let j=prevTask.runs.length-1;j>=0;j--){
+    const prevRun=prevTask.runs[j],hit=prevRun.results.find(row=>row.status==='completed'&&Number.isFinite(row.energyHartree));
+    if(hit)return{task:prevTask,run:prevRun,result:hit};
+   }
+  }
+  return undefined;
+ })();
+ async function exportEnergy(){
+  if(!p.outputBridge||!energyEntry||saving)return;
+  const data=singlepointResultText(energyEntry.task,energyEntry.run,energyEntry.result);
+  setSaving(true);
+  try{
+   const target=await p.outputBridge.chooseAdvancedOutput({mode:'existing-directory',files:[{name:'singlepoint-'+energyEntry.run.id+'.json',text:data}]});
+   if(target.status==='cancelled')return;
+   const receipt=await p.outputBridge.writeAdvancedOutput(target.token);
+   if(receipt.status==='failed'){await p.outputBridge.abandonAdvancedOutput(target.token);throw Error(receipt.error.message);}
+  }finally{setSaving(false);}
+ }
  const configuration=<section className="postprocess-sidebar workflow-panel-content" aria-label="后处理文件与数值" data-testid="xtb-analysis-workspace" data-source-state={!frameReady||selected?.capturing?'reading':context?'ready':'empty'} data-result-state={result?'ready':run?.status??'uncomputed'} data-result-document-id={resultId??''} hidden={!p.active}>
     <InputSettingsLayout className="postprocess-generation-controls xtb-wavefunction-settings advanced-settings-surface"><InputSettingsStack>
-     <InputSettingsSection title="计算设置" sectionKey="xtb-wavefunction-calculation" stack>
+     <InputSettingsSection title="基础设置" sectionKey="xtb-wavefunction-calculation" className="opus-unified-base-settings" stack>
      <InputSettingsRow className="xtb-wavefunction-methods">
-      <GxtbAvailability method={displayedMethod.method}/><InputSettingsField label="计算级别" controlWidth="select"><select aria-label="XTB计算级别" title={displayedMethod.method==='gxtb'?XTB_METHOD_LABELS.gxtb:XTB_METHOD_LABELS.gfn2} value={displayedMethod.method} disabled={locked} onChange={event=>setMethod({...method,method:event.currentTarget.value as 'gfn2'|'gxtb'})}>
-       <option value="gfn2">{XTB_METHOD_LABELS.gfn2}</option><option value="gxtb">{gxtbMethodLabel(gxtbBackend)}</option>
-      </select></InputSettingsField>
-      <ConformerSolventField method={displayedMethod.method} value={displayedMethod} onChange={value=>setMethod({...method,...value})} ariaLabel="XTB溶剂" disabled={locked}/>
+      {!isNet&&<GxtbAvailability method={periodic?'gfn2':displayedMethod.method}/>}
+      <ConformerMethodField ariaLabel={isNet?'单点计算级别':'XTB计算级别'} ownerKey={owner} method={activeNet?.method??(periodic?'gfn2':displayedMethod.method)}
+       xtb={periodic?[['gfn2',XTB_METHOD_LABELS.gfn2]]:[['gfn2',XTB_METHOD_LABELS.gfn2],['gxtb',gxtbMethodLabel(gxtbBackend)]]}
+       net={p.netAvailable?(periodic?NET_PERIODIC_METHODS:NET_MOLECULAR_METHODS):[]} singlepoint periodic={periodic} multiplicity={values?.multiplicity} disabled={locked}
+       device={activeNet?.device??'gpu'}
+       onChange={selected=>{if(!owner||!isPesNetMethod(selected)&&selected!=='gfn2'&&selected!=='gxtb')return;
+        if(project){const current=project.read();project.write({...current,calculationLevel:{...current.calculationLevel,method:selected}});}
+        if(!isPesNetMethod(selected))setMethod({...method,method:selected});}}/>
+      {isNet?<ConformerDeviceField ariaLabel="单点设备" device={activeNet?.device} disabled={locked} onChange={device=>{
+       if(!project)return;const current=project.read();project.write({...current,calculationLevel:{...current.calculationLevel,device}});
+      }}/>:!periodic&&<ConformerSolventField method={displayedMethod.method} value={displayedMethod} onChange={value=>setMethod({...method,...value})} ariaLabel="XTB溶剂" disabled={locked}/>}
      </InputSettingsRow>
      <BaseElectronicStateFields embedded chargeFieldLabel="电荷" chargeLabel="XTB电荷" multiplicityLabel="XTB自旋多重度"
       charge={values?.charge??NaN} multiplicity={values?.multiplicity??NaN} onChargeChange={()=>{}} onMultiplicityChange={()=>{}} disabled={!context} confirmationDisabled={locked||!frameReady}
@@ -337,30 +403,50 @@ export default function XtbAnalysisWorkspace(p:XtbAnalysisWorkspaceProps){
       rawText={visibleDraft?{charge:visibleDraft.chargeText,multiplicity:visibleDraft.multiplicityText}:{charge:'',multiplicity:''}}
       onRawTextChange={changeDraft} onRawTextBlur={field=>changeDraft(field)} onRawTextCommit={commitDraft}
       rawInvalid={{charge:!!visibleDraft&&(!/^[+-]?\d+$/.test(visibleDraft.chargeText)||!Number.isSafeInteger(Number(visibleDraft.chargeText))||!!values&&!!draftError),multiplicity:!!visibleDraft&&(!/^\+?\d+$/.test(visibleDraft.multiplicityText)||!Number.isSafeInteger(Number(visibleDraft.multiplicityText))||Number(visibleDraft.multiplicityText)<1||!!values&&!!draftError)}}
-      onConfirm={()=>act(confirmCurrent)} confirmationLabel="确定" confirmButtonText="确定" confirmed={confirmedCurrent}
+      onConfirm={()=>act(confirmCurrent)} confirmationLabel="确认" confirmButtonText="确认" confirmed={confirmedCurrent}
       error={!busy&&draft&&(draft.touched.charge||draft.touched.multiplicity)?draftError:null}/>
-     <InputSettingsRow variant="actions"><InputSettingsAction variant="primary" disabled={gxtbRunBlocked(gxtbBackend,method.method)||!confirmedCurrent||locked||!frameReady||!!solvationIssue||sccInvalid||!p.computeResources} onClick={()=>act(generate)}>生成波函数</InputSettingsAction>
+     <InputSettingsRow variant="actions"><InputSettingsAction variant="primary" disabled={(!isNet&&!periodic&&gxtbRunBlocked(gxtbBackend,xtbMethod))||!confirmedCurrent||locked||!frameReady||!!solvationIssue||!!netIssue||(!isNet&&sccInvalid)||!p.computeResources} onClick={()=>act(generate)}>{isNet||periodic?'计算单点能':'生成波函数'}</InputSettingsAction>
       {busy&&task&&run&&<InputSettingsAction onClick={()=>act(()=>p.controller.stop(task.id,run.id))}>停止单点</InputSettingsAction>}
      </InputSettingsRow>
-     <InputSettingsSection title="高级设置" sectionKey="xtb-wavefunction-advanced" level="subcard" collapsible stack>
-      <InputSettingsField label="SCC迭代上限"><input className="numeric-input-direct" aria-label="XTB SCC迭代上限" inputMode="numeric" type="text" disabled={locked} aria-invalid={!busy&&sccInvalid||undefined}
+     {!busy&&netIssue&&<DismissibleNotice identity={netIssue}>{netIssue}</DismissibleNotice>}
+     {activeNet&&<NetDispersionFields method={activeNet.method} value={activeNet.dispersion??(busy?{...DEFAULT_NET_DISPERSION,enabled:false}:undefined)} disabled={locked} onChange={dispersion=>{
+       if(!project)return;const current=project.read();project.write({...current,calculationLevel:{...current.calculationLevel,dispersion}});
+      }}/>}
+     {activeNet&&<NetSolvationFields method={activeNet.method} periodic={periodic} value={activeNet.netSolvation} disabled={locked} onChange={netSolvation=>{
+       if(!project)return;const current=project.read();project.write({...current,calculationLevel:{...current.calculationLevel,netSolvation}});
+      }}/>}
+     {!isNet&&<InputSettingsSection title="高级设置" sectionKey="xtb-wavefunction-advanced" level="subcard" collapsible stack>
+      <InputSettingsField label="SCC迭代上限" controlWidth="short"><input className="numeric-input-direct" aria-label="XTB SCC迭代上限" inputMode="numeric" type="text" disabled={locked} aria-invalid={!busy&&sccInvalid||undefined}
        value={busy?String(displayedMethod.sccIterationLimit):sccText} onChange={event=>{const text=event.target.value,number=Number(text);setMethod({...method,sccIterationLimitText:text,...(/^\+?\d+$/.test(text)&&Number.isSafeInteger(number)&&number>0?{sccIterationLimit:number}:{})});}}/></InputSettingsField>
       {!busy&&sccInvalid&&<DismissibleNotice identity={sccText}>SCC迭代上限须为正整数。</DismissibleNotice>}
-     </InputSettingsSection>
+     </InputSettingsSection>}
      </InputSettingsSection>
     </InputSettingsStack></InputSettingsLayout>
-    {ownedTasks.length>0&&<InputSettingsLayout><InputSettingsField label="分析任务"><select aria-label="XTB分析任务" disabled={locked} value={task?.id??''} onChange={event=>chooseTask(event.target.value)}><option value="">当前帧 · 新单点</option>{ownedTasks.map((row,index)=><option key={row.id} value={row.id}>单点 {index+1} · {row.spec.source.label}</option>)}</select></InputSettingsField></InputSettingsLayout>}
     {run&&<><p role="status" className="postprocess-note">{statusLabels[run.status]}</p>{run.error&&<DismissibleNotice identity={run.id}>{run.error}</DismissibleNotice>}</>}
     {p.resourceError&&<DismissibleNotice role="alert" className="postprocess-warning">{p.resourceError}</DismissibleNotice>}
     {selected?.error&&<DismissibleNotice role="alert">{selected.error}</DismissibleNotice>}
+    {energyEntry&&<SinglepointResultCard task={energyEntry.task} run={energyEntry.run} result={energyEntry.result} saving={saving} onExport={p.outputBridge?()=>act(exportEnergy):undefined}/>}
+    {!busy&&resultFrameStale&&<p role="status" className="postprocess-note opus-xtb-stale-frame-cue">当前为旧帧结果，点击「生成波函数」以计算本帧。</p>}
     {resultId&&!result&&<p role="status">{p.documents[resultId]?'来源结构已修改，撤销后可恢复此分析。':'后处理来源已关闭，任务记录保留。'}</p>}
    {result&&<div className="postprocess-generated-result"><PostprocessSourceCard title="Molden 波函数文件" status="ready"><p className="postprocess-source-name">{result.wavefunction?.source.metadata?.name??result.result.source.name}</p></PostprocessSourceCard>
     <PostprocessSourceInformation result={result.result} currentIndex={0} busy={busy} onExtract={()=>p.onExtract(structuredClone(result.result.initialStructure))} onPrepareInput={()=>p.onPrepareInput(structuredClone(result.result.initialStructure))}/></div>}
-   {result&&resultId&&p.renderManagedTaskControls?.({documentId:resultId,document:result,taskId:task?.id,runId:run?.id,running:busy})}
+   {result&&resultId&&p.renderManagedTaskControls?.({documentId:resultId,document:result,taskId:resultTask?.id,runId:resultRun?.id,running:busy})}
  </section>;
  const views=Object.entries(selections).flatMap(([id,selection])=>{
-  const source=selection.context??selection.source;if(!source||p.modelDocumentFor&&!p.modelDocumentFor(id))return[];const savedTask=state.tasks.find(row=>row.id===selection.taskId),savedRun=savedTask?.runs.find(row=>row.id===selection.runId)??savedTask?.runs.at(-1);
-  const documentId=savedTask&&savedRun?p.analysisBindings[`${savedTask.id}:${savedRun.id}`]:undefined,document=analysisFor(documentId,id,savedTask?.id,savedRun?.id);
+  if(p.modelDocumentFor&&!p.modelDocumentFor(id))return[];const savedTask=state.tasks.find(row=>row.id===selection.taskId),savedRun=savedTask?.runs.find(row=>row.id===selection.runId)??savedTask?.runs.at(-1);
+  const retainedFrame=savedRun?.frames.find(frame=>frame.kind==='singlepoint');
+  const source=retainedFrame?.source??selection.context??selection.source;if(!source)return[];
+  let documentId=savedTask&&savedRun?p.analysisBindings[`${savedTask.id}:${savedRun.id}`]:undefined,document=analysisFor(documentId,id,savedTask?.id,savedRun?.id);
+  if(!document){
+   const ownerTasks=state.tasks.filter(row=>row.spec.kind==='singlepoint'&&(row.spec.source.ref.documentId===id||taskOwners.current.get(row.id)===id));
+   for(let i=ownerTasks.length-1;i>=0&&!document;i--){
+    const prevTask=ownerTasks[i];
+    for(let j=prevTask.runs.length-1;j>=0&&!document;j--){
+     const prevRun=prevTask.runs[j],boundId=p.analysisBindings[`${prevTask.id}:${prevRun.id}`],boundDoc=analysisFor(boundId,id,prevTask.id,prevRun.id);
+     if(boundDoc){documentId=boundId;document=boundDoc;}
+    }
+   }
+  }
   // Source attachments live in the workspace owner; this is their one shared
   // result display, confined to the advanced XTB2 entry rather than a new tab.
   return[{id,document:document??previewFor(source),preview:!document}];

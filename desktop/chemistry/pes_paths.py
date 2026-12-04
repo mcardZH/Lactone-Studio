@@ -14,7 +14,7 @@ from scipy import __version__ as scipy_version
 
 from advanced_path import sidpp_tangent
 from pes_coordinates import CoordinateError
-from pes_core import PathRecords, PesCancelled, PesError, frame
+from pes_core import PathRecords, PesCancelled, PesError, frame, path_energy_components
 
 
 EV_PER_ANGSTROM = units.Hartree / units.Bohr
@@ -257,7 +257,8 @@ class _PathResult:
     def make_frames(self, values, phase, series, status):
         frames = []
         for index, (xyz, energy, step, details) in sorted(values.items()):
-            item = frame(self.request, xyz, energy, step, phase, series, status, bead=index + 1, **details)
+            item = frame(self.request, xyz, energy, step, phase, series, status,
+                         path_snapshot=self.recorder is not None, bead=index + 1, **details)
             item['id'] += f':{phase}:{index + 1}'
             frames.append(item)
         return frames
@@ -399,7 +400,8 @@ def _fsm_node(seed, tangent, ctx, node_steps, line_search, box, *, node_id=None,
 def _fsm_evaluate_anchors(ctx, result, reference, indices):
     def keep(index, xyz, identity, observation):
         result.physical[index] = (xyz, observation['energyHartree'], 0,
-            {'role': 'endpoint' if index in (0, len(reference) - 1) else 'keyframe', 'nodeId': identity})
+            {'role': 'endpoint' if index in (0, len(reference) - 1) else 'keyframe', 'nodeId': identity,
+             **path_energy_components(observation)})
 
     if getattr(ctx, 'supports_evaluation_batch', False):
         nodes = [(index, ctx.new_node_id('fsm-endpoint'), reference[index]) for index in indices]
@@ -801,6 +803,7 @@ def _de_gsm_segment(reference, ctx, options, result, *, offset=0, segment_index=
             role = 'endpoint' if index in (0, count - 1) else 'grown-node'
             details = {'role': role, 'stageStep': stage_step, 'nodeId': lot.electronic_node_id,
                        'optimizationScope': metadata['optimizationScope'],
+                       **path_energy_components(observation),
                        **({'energyUnavailable': True} if observation is None else {})}
             if prepared_nodes is None:
                 details.update(segmentIndex=segment_index, segmentFirstBead=offset+1,
@@ -987,7 +990,7 @@ def _de_gsm_complete_string(reference, ctx, options, result, anchors, growth):
             observation = lot.observation if lot.hasRanForCurrentCoords and np.array_equal(xyz, lot.currentCoords) else None
             result.physical[index] = (xyz, observation['energyHartree'] if observation else None, 0,
                                       {'role': 'endpoint' if index in (0, len(reference)-1) else 'keyframe',
-                                       'nodeId': lot.electronic_node_id})
+                                       'nodeId': lot.electronic_node_id, **path_energy_components(observation)})
         for segment_index, ((lo, _), (hi, _)) in enumerate(zip(anchors, anchors[1:])):
             ctx.check_cancelled()
             if hi-lo == 1:
@@ -1005,7 +1008,8 @@ def _de_gsm_complete_string(reference, ctx, options, result, anchors, growth):
             for index, node in nodes.items():
                 observation = node.PES.lot.evaluate(node.xyz)
                 result.physical[index] = (node.xyz.copy(), observation['energyHartree'], 0,
-                                          {'role': 'endpoint', 'nodeId': node.PES.lot.electronic_node_id})
+                                          {'role': 'endpoint', 'nodeId': node.PES.lot.electronic_node_id,
+                                           **path_energy_components(observation)})
             result.remember_band(dict(result.physical), 'de-gsm-growth')
             return 'completed'
         complete_reference = [nodes[index].xyz.copy() for index in range(len(reference))]
@@ -1050,7 +1054,8 @@ def _de_gsm(reference, ctx, options, result, *, anchors=None):
                 try:
                     raw = ctx.evaluate(xyz, node_id=identity)
                     result.physical[index] = (xyz, raw['energyHartree'], metadata['growthRounds'] + metadata['optimizationRounds'],
-                                               {'role': 'endpoint', 'segmentIndex': segment_index, 'nodeId': identity})
+                                               {'role': 'endpoint', 'segmentIndex': segment_index, 'nodeId': identity,
+                                                **path_energy_components(raw)})
                 finally:
                     ctx.release_node(identity)
             result.remember_band(dict(result.physical), f'de-gsm-segment-{segment_index + 1}-anchors')

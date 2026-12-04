@@ -4,7 +4,7 @@ import {nearestScatterPoint, scatterDataSummary, scatterDataText, scatterPointVa
 import {plotFonts,plotPointKey, type PlotNote, type PlotPaneEdits} from '../../results/scientific-plot-editing';
 import {formatResultValue} from '../../results/numeric-format';
 import {validPlotViewport, type ScientificPlotSeries, type ScientificPlotViewport} from '../../results/scientific-plot';
-import type {ScatterColorScaleValue, ScatterScaleSource} from '../../results/scientific-scatter-scale';
+import {scientificScatterScaleAppearance,type ScatterColorScaleValue,type ScatterScaleSource} from '../../results/scientific-scatter-scale';
 import {interpolateColor} from '../../results/zero-centered-color';
 import {useProjectState} from '../../projects/ui-state';
 import {plotClientPoint} from '../../results/optimization-plot-axis';
@@ -21,9 +21,11 @@ import {captureScientificSvgPng} from './optimization-export';
 import {SCATTER_PAPER_FILL, scatterSvgSnapshot, waitForScatterFrame} from './scientific-scatter-export';
 import {useScatterPointLayer} from './useScatterPointLayer';
 import {exportBlob} from './export-image';
-import {ScientificPlotExportMenu} from './ScientificPlotExportMenu';
+import {ScientificPlotExportMenu, readPlotImageExportPrefs, type ScientificPlotImageExportOptions} from './ScientificPlotExportMenu';
 import {ResultsMcpPlotRegistration,type PlotExportFormat} from './results-mcp-context';
 import {ScientificImageCopyButton} from '../ScientificImageCopyButton';
+import NumericInput from '../NumericInput';
+import {getOpusPlotAccent, useOpusVisualEdition} from '../opus-review-edition';
 import {objectSchema} from '../mcp/types';
 import {settingArray,settingBool,settingColor,settingEnum,settingNumber,settingNumberFormat,settingText} from './analysis-mcp-settings';
 import {ANALYSIS_COLORBAR_LIMITS} from './analysis-colorbar-layout';
@@ -103,6 +105,7 @@ export function ScientificScatterPlot({title,xLabel,yLabel,data,colorForX,colorF
     if(presetId===library.builtins[0]?.id) style.line.point={...style.line.point,size:(pointSize??localSize)*.75};
     return style;
   },[family,presetId,appearance.stored,pointSize,localSize]);
+  const plotAccent=getOpusPlotAccent(useOpusVisualEdition());
   const style=figure.style??baseline, size=style.line.point.size*4/3, alpha=style.scatterOpacity??opacity??localOpacity;
   const summary=useMemo(()=>{
     try{return {...scatterDataSummary(data),error:''};}
@@ -136,8 +139,7 @@ export function ScientificScatterPlot({title,xLabel,yLabel,data,colorForX,colorF
   const scale:ScatterColorScaleValue|undefined=colorLegend&&Number.isFinite(colorLegend.min)&&colorLegend.min<colorLegend.max?{
     range:customScaleRange??[colorLegend.min,colorLegend.max],colors:style.scatterColors??palette,zeroCentered:colorLegend.zeroCentered,
     logarithmic:customLogarithmic??colorLegend.logarithmic,direction:colorLegend.direction??'vertical',
-    length:88,thickness:8.5,dx:0,dy:0,font:'Arial',numberPt:8.5,
-    ink:'#000000',decimals:family==='fingerprint'?0:decimals,tickMode:family==='fingerprint'?'automatic':'ends',tickCount:4,tickValues:[],
+    ...scientificScatterScaleAppearance,dx:0,dy:0,decimals:family==='fingerprint'?0:decimals,tickMode:family==='fingerprint'?'automatic':'ends',tickCount:4,tickValues:[],
     ...style.scatterScaleStyle,...scaleEdits,title:{content:note?.content??colorLegend.label??xLabel,visible:note?.hidden===false,
       ...note?.font,dx:note?.position?.x,dy:note?.position?.y},
   }:undefined;
@@ -147,7 +149,7 @@ export function ScientificScatterPlot({title,xLabel,yLabel,data,colorForX,colorF
   const plotWidth=style.canvas.width*96/25.4, plotHeight=style.canvas.height*96/25.4;
   const logicalScale=Math.max(1,220/plotWidth,220/plotHeight);
   const layout=plotGeometry({
-    width:plotWidth*logicalScale,height:height??plotHeight*logicalScale,title:titles.title,yLabel:titles.y,range:range??emptyRange,
+    width:plotWidth*logicalScale,height:height??plotHeight*logicalScale,title:titles.title,xLabel:titles.x,yLabel:titles.y,range:range??emptyRange,
     style,edits:figure,reverseX:false,reverseY:false,editable:true,xStep:axes.x?.step,yStep:axes.y?.step,
     reserveRight:showScale&&scale?.direction==='vertical'?62:0,footer:showScale&&scale?.direction==='horizontal'?74:0,
     wideFrame:scale?.direction!=='horizontal'||!showScale,
@@ -197,19 +199,21 @@ export function ScientificScatterPlot({title,xLabel,yLabel,data,colorForX,colorF
     return()=>{lifetime.abort();exportHandle(null);};
   },[exportHandle,sceneIdentity]);
 
-  const capturePng=(doc:Document,signal:AbortSignal)=>{
+  const capturePng=(doc:Document,signal:AbortSignal,imageOptions?:Partial<ScientificPlotImageExportOptions>)=>{
     const source=svg.current,pixels=canvas.current;
     if(!source?.isConnected||!pixels?.isConnected||source.ownerDocument!==doc||pixels.ownerDocument!==doc)
       throw new Error('当前散点图不可用或已切换窗口。');
     if(!range||paint.painted.current!==paint.identity)throw new Error('散点绘制尚未完成。');
-    return captureScientificSvgPng(source,doc,signal,pixels);
+    const prefs = readPlotImageExportPrefs();
+    return captureScientificSvgPng(source,doc,signal,pixels,{dpi:imageOptions?.dpi??prefs.dpi,transparent:imageOptions?.transparent??prefs.transparent});
   };
-  async function captureExport(kind:PlotExportFormat,signal:AbortSignal) {
+  async function captureExport(kind:PlotExportFormat,signal:AbortSignal,imageOptions?:Partial<ScientificPlotImageExportOptions>) {
+    if(kind==='csv'||kind==='tsv')throw new Error('当前图形没有该格式的导出。');
     const source=svg.current,pixels=canvas.current;
     if(!source||!pixels||!range)throw new Error('散点图尚未准备好。');
     let blob:Blob;
     if(kind==='txt'||kind==='raw')blob=new Blob([scatterDataText(data,{x:xLabel,y:yLabel},kind==='raw'?'raw':decimals)],{type:'text/plain;charset=utf-8'});
-    else if(kind==='png')blob=await capturePng(source.ownerDocument,signal);
+    else if(kind==='png')blob=await capturePng(source.ownerDocument,signal,imageOptions);
     else {
       if(paint.painted.current!==paint.identity)throw new Error('散点绘制尚未完成。');
       blob=new Blob([scatterSvgSnapshot(source,pixels,{...paintOptions,range,raster})],{type:'image/svg+xml;charset=utf-8'});
@@ -218,12 +222,12 @@ export function ScientificScatterPlot({title,xLabel,yLabel,data,colorForX,colorF
     if(kind!=='txt'&&kind!=='raw'&&scene.current!==sceneIdentity)throw new Error('散点图已切换，请重新导出当前图。');
     return {blob,filename:exportFileName+(kind==='raw'?'-raw.txt':'.'+kind)};
   }
-  const exportFigure=async(kind:'svg'|'png'|'txt'|'raw')=>{
+  const exportFigure=async(kind:'svg'|'png'|'txt'|'raw',imageOptions?:Partial<ScientificPlotImageExportOptions>)=>{
     const source=svg.current,pixels=canvas.current;
     if(!source||!pixels||!range||exporting)return;
     const job=new AbortController();controller.current=job;setExporting(true);setMessage('');
     try {
-      const {blob,filename}=await captureExport(kind,job.signal);
+      const {blob,filename}=await captureExport(kind,job.signal,imageOptions);
       exportBlob(blob,filename,source.ownerDocument);
       setMessage('已发起 '+(kind==='raw'?'原始数据 TXT':kind.toUpperCase())+' 下载。');
     } catch(error){if(!job.signal.aborted)setMessage(error instanceof Error?error.message:'散点导出失败。');}
@@ -389,23 +393,39 @@ export function ScientificScatterPlot({title,xLabel,yLabel,data,colorForX,colorF
 
   const renderedHeight=stage.current?.clientHeight??stageHeight, width=stage.current?.clientWidth??sizing.width;
   const box=gesture.box;
-  const actions=<div className="optimization-plot-options scientific-plot-tools scientific-plot-actions" aria-label="图像操作">
-    <button type="button" disabled={!view.canGoBack} onClick={view.back}>返回上一级</button>
-    <button type="button" onClick={()=>view.reset(showAll?{scatterShowAll:false}:undefined)}>恢复视图</button>
-    <button type="button" onClick={resetLayout}>恢复布局</button>
-    <button type="button" onClick={context.insertText}>插入文字</button>
-    {scale&&<label className="plot-edit-check"><input type="checkbox" checked={rulerVisible} onChange={e=>edit({showLegend:e.target.checked})}/>显示色尺</label>}
-    {validPlotViewport(initialViewport)&&!sameRange(initialViewport,summary.viewport)&&
-      <button type="button" disabled={showAll&&!view.zoomed} onClick={()=>view.reset(!showAll?{scatterShowAll:true}:undefined)}>全图</button>}
-    <button type="button" disabled={!record.canUndo} onClick={record.undo}>撤销</button>
-    <button type="button" disabled={!record.canRedo} onClick={record.redo}>重做</button>
-    <ScientificImageCopyButton resetKey={data} disabled={paint.status!=='ready'||paint.painted.current!==paint.identity} capture={capturePng}/>
-    <ScientificPlotExportMenu disabled={exporting} options={[
-      {key:'svg',label:raster?'SVG（嵌入点图）':'SVG',disabled:paint.status!=='ready',run:()=>void exportFigure('svg')},
-      {key:'png',label:'PNG',disabled:paint.status!=='ready',run:()=>void exportFigure('png')},
-      {key:'txt',label:'所见格式 TXT',run:()=>void exportFigure('txt')},{key:'raw',label:'原始数据 TXT',run:()=>void exportFigure('raw')},
-    ]}/>
-    <button type="button" aria-pressed={copyAll} onClick={()=>{setCopyAll(true);host.current?.focus({preventScroll:true});}}>选择全部数据</button>
+  const actions=<div className="optimization-plot-options scientific-plot-tools scientific-plot-actions opus-segmented-plot-bar" aria-label="图像操作">
+    <span className="opus-plot-btn-group">
+      <button type="button" aria-label="返回上一级" disabled={!view.canGoBack} onClick={view.back} title="返回上一缩放视图"><span aria-hidden="true">↩</span><span className="opus-sr-only">返回上一级</span></button>
+      <button type="button" onClick={()=>view.reset(showAll?{scatterShowAll:false}:undefined)}>恢复视图</button>
+      <button type="button" aria-label="恢复布局" onClick={resetLayout} title="恢复画布与标注默认布局"><span aria-hidden="true">布局</span><span className="opus-sr-only">恢复布局</span></button>
+    </span>
+    <span className="opus-plot-btn-group">
+      <button type="button" aria-label="插入文字" onClick={context.insertText} title="在图上插入文字标注"><span aria-hidden="true">＋字</span><span className="opus-sr-only">插入文字</span></button>
+      {scale&&<label className="plot-edit-check"><input type="checkbox" checked={rulerVisible} onChange={e=>edit({showLegend:e.target.checked})}/>显示色尺</label>}
+      {validPlotViewport(initialViewport)&&!sameRange(initialViewport,summary.viewport)&&
+        <button type="button" disabled={showAll&&!view.zoomed} onClick={()=>view.reset(!showAll?{scatterShowAll:true}:undefined)}>全图</button>}
+    </span>
+    <span className="opus-plot-btn-group">
+      <button type="button" disabled={!record.canUndo} onClick={record.undo} aria-label="撤销" title="撤销">↶</button>
+      <button type="button" disabled={!record.canRedo} onClick={record.redo} aria-label="重做" title="重做">↷</button>
+    </span>
+    <span className="opus-plot-btn-group opus-plot-btn-group-end">
+      <ScientificImageCopyButton resetKey={data} disabled={paint.status!=='ready'||paint.painted.current!==paint.identity} capture={capturePng}/>
+      <ScientificPlotExportMenu disabled={exporting}
+        imagePreview={{
+          title: title || '散点图',
+          disabled: paint.status !== 'ready',
+          baseSize: () => ({ width: Math.round(layout.width), height: Math.round(layout.height) }),
+          captureImage: (imageOptions, _owner, signal) => captureExport(imageOptions.format, signal, imageOptions),
+          onExport: (imageOptions) => exportFigure(imageOptions.format, imageOptions),
+        }}
+        options={[
+        {key:'svg',label:raster?'SVG（嵌入点图）':'SVG',disabled:paint.status!=='ready',run:()=>void exportFigure('svg')},
+        {key:'png',label:'PNG',disabled:paint.status!=='ready',run:()=>void exportFigure('png')},
+        {key:'txt',label:'所见格式 TXT',run:()=>void exportFigure('txt')},{key:'raw',label:'原始数据 TXT',run:()=>void exportFigure('raw')},
+      ]}/>
+      <button type="button" aria-pressed={copyAll} onClick={()=>{setCopyAll(true);host.current?.focus({preventScroll:true});}}>选择全部数据</button>
+    </span>
   </div>;
   const graphics=<div className="scientific-plot-viewport"><div ref={connectStage}
     className="scientific-scatter-stage scientific-plot-stage" style={{...sizing.style(stageHeight),backgroundColor:SCATTER_PAPER_FILL}}>
@@ -436,7 +456,7 @@ export function ScientificScatterPlot({title,xLabel,yLabel,data,colorForX,colorF
         onOpenTitle={(pos,editText)=>selectTarget({kind:'text',id:'color-legend'},scaleAt(pos),editText)}
         onDeleteTitle={()=>context.removeText('color-legend')}/>}
       {box&&<rect data-plot-interaction="zoom" x={Math.min(box.start.x,box.end.x)} y={Math.min(box.start.y,box.end.y)}
-        width={Math.abs(box.start.x-box.end.x)} height={Math.abs(box.start.y-box.end.y)} fill="#227e681c" stroke="#227e68" pointerEvents="none"/>}
+        width={Math.abs(box.start.x-box.end.x)} height={Math.abs(box.start.y-box.end.y)} fill={`${plotAccent}1c`} stroke={plotAccent} pointerEvents="none"/>}
     </svg>
     {hover&&<div className="plot-point-readout" style={{left:clampPlot(hover.x+8,4,width-148),top:clampPlot(hover.y-27,4,renderedHeight-52)}}>
       <span>Point {hover.point.index+1}</span><span>X {formatResultValue(hover.point.x,decimals)}</span><span>Y {formatResultValue(hover.point.y,decimals)}</span>
@@ -461,6 +481,29 @@ export function ScientificScatterPlot({title,xLabel,yLabel,data,colorForX,colorF
     {panel==='series'&&scale&&<div className="plot-edit-section"><strong>色尺</strong>
       <ScatterColorScaleFields value={scale} onChange={updateScale} endEdit={record.endGroup}/></div>}
   </>;
+  const inlineScatterControls = !embeddedPresetEditor ? (
+    <>
+      <label className="opus-plot-inline-field">点大小 <NumericInput stepper adaptiveStep={0.2} aria-label="散点大小" min={0.5} max={12} step={0.1} value={Number(size.toFixed(2))} onChange={event => {
+        const nextSize = event.currentTarget.valueAsNumber;
+        if (Number.isFinite(nextSize) && nextSize >= 0.5 && nextSize <= 12) {
+          edit({ style: { ...style, line: { ...style.line, point: { ...style.line.point, size: nextSize * 0.75 } } } }, 'scatter-point-size');
+        }
+      }}/></label>
+      <label className="opus-plot-inline-field">不透明度 <NumericInput stepper adaptiveStep={0.1} aria-label="散点不透明度" min={0.05} max={1} step={0.05} value={Number(alpha.toFixed(2))} onChange={event => {
+        const nextOpacity = event.currentTarget.valueAsNumber;
+        if (Number.isFinite(nextOpacity) && nextOpacity >= 0.05 && nextOpacity <= 1) {
+          edit({ style: { ...style, scatterOpacity: nextOpacity } }, 'scatter-opacity');
+        }
+      }}/></label>
+    </>
+  ) : null;
+  const toolbarData = (children || (scale && colorScaleControls) || inlineScatterControls) ? (
+    <>
+      {children}
+      {scale && colorScaleControls?.(scale, updateScale, !!customScaleRange)}
+      {inlineScatterControls}
+    </>
+  ) : undefined;
   return <div ref={host} className="scientific-plot scientific-scatter-plot interactive-scientific-plot postprocess-plot" tabIndex={0}
     aria-label="可复制散点数据" data-testid={testId} data-copy-all={copyAll||undefined}
     data-point-count={summary.count} data-source-point-count={data.x.length} data-sampled="false" data-paint-state={paint.status}
@@ -468,12 +511,12 @@ export function ScientificScatterPlot({title,xLabel,yLabel,data,colorForX,colorF
       if(!copyAll||editableCopyTarget(e.target))return;
       e.clipboardData.setData('text/plain',scatterDataText(data,{x:xLabel,y:yLabel},decimals));e.preventDefault();e.stopPropagation();
     }} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setCopyAll(false);}}>
-    {mcpPort}{scale&&colorScaleControls?.(scale,updateScale,!!customScaleRange)}
+    {mcpPort}
     {embeddedPresetEditor?<div className="plot-preset-dialog-body">
       <div className="plot-preset-art">{content}</div><aside className="plot-preset-fields">{sidebar}</aside>
     </div>:<>
-      <PlotEditorToolbar data={children} library={library} active={label} style={snapshotStyle} onChoose={choose}
-        onAdvanced={()=>{gesture.hideResizeHandles();setAdvanced(true);}}/>
+      <PlotEditorToolbar library={library} active={label} style={snapshotStyle} onChoose={choose}
+        onAdvanced={()=>{gesture.hideResizeHandles();setAdvanced(true);}}>{toolbarData}</PlotEditorToolbar>
       {advanced?<PlotSettingsWindow category={family==='fingerprint'?'fingerprint':'iri'} ownerDocument={host.current?.ownerDocument}
         onKeyDown={keyboard} onClose={()=>{gesture.hideResizeHandles();setAdvanced(false);}} figure={content} sidebar={sidebar}/>:content}
     </>}

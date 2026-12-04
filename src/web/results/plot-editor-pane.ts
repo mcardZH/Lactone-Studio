@@ -135,7 +135,7 @@ export function editCurrentPlot(change:PlotEdit,context:PlotEditorContext,histor
       const series=context.series.find(item=>item.id===change.seriesId),index=change.pointIndex;
       if(!series||!pointStyleAvailable(context,series))throw new Error('当前系列没有可编辑点样式。');
       if(index!==undefined&&index>=(scatterPointCount??series.points.length))throw new Error('点序号超出当前系列。');
-      setPlotPointStyle(context,series.id,change.patch,index===undefined?undefined:plotPointKey(series.id,index));
+      setPlotPointStyle(context,series.id,change.patch,index===undefined?undefined:plotPointKey(series.id,series.points[index]?.sourceId ?? index));
       break;
     }
     case 'font':{
@@ -185,11 +185,12 @@ export function withPlotGuide(pane: PlotPaneEdits, axisKey: string, guide: PlotG
 }
 
 export function plotEditorPane({pane, style, range, axisKey, mapping, titles, series, peaks, edit, endEdit, onAxisEdit, onTarget, onDismiss,
-  canAnnotate, legacyNames}: {
+  canAnnotate, legacyNames, indexedPoints, autoMultiSeriesLegend = false}: {
   pane: PlotPaneEdits; style: PlotStyle; range: ScientificPlotViewport; axisKey: string; mapping: ReturnType<typeof plotMapping>;
   titles: {title: string; x: string; y: string; secondary?: string}; series: readonly ScientificPlotSeries[]; peaks?: readonly ScientificPlotPoint[];
   edit(change: Partial<PlotPaneEdits>, group?: string): void;
-  endEdit(): void; onAxisEdit?(): void; onTarget(target: PlotTarget): void; onDismiss(target: PlotTarget): void; canAnnotate: boolean; legacyNames?: Record<string, string>;
+  endEdit(): void; onAxisEdit?(): void; onTarget(target: PlotTarget): void; onDismiss(target: PlotTarget): void;
+  canAnnotate: boolean; legacyNames?: Record<string, string>; indexedPoints?: boolean; autoMultiSeriesLegend?: boolean;
 }): PlotEditorContext {
   const coordinates = pane.coordinates?.[axisKey] ?? {}, guides = plotGuides(pane, style, coordinates);
   const textDefaults: PlotEditorContext['textDefaults'] = {
@@ -198,14 +199,14 @@ export function plotEditorPane({pane, style, range, axisKey, mapping, titles, se
     legend: {content: '', role: 'legend', label: '图例'}, annotation: {content: '', role: 'annotation', label: '帧／峰标注'},
     ...(titles.secondary ? {'secondary-y': {content: titles.secondary, role: 'y', label: '右轴名称'}} : {}),
     ...Object.fromEntries(series.map(line => [`legend:${line.id}`, {content: legacyNames?.[line.id] ?? line.label ?? line.id, role: 'legend', label: line.label ?? line.id}])),
-    ...Object.fromEntries(series.flatMap(line => line.points.flatMap((point, row) => {
+    ...(!indexedPoints && Object.fromEntries(series.flatMap(line => line.points.flatMap((point, row) => {
       if (!point.markerLabel && line.kind !== 'stick') return [];
       const id = `peak:${plotPointKey(line.id, row)}`;
       const authored = !point.markerLabel && pane.text?.[id]?.content !== undefined;
       if (!point.markerLabel && !authored) return [];
       const content = point.markerLabel ?? point.label ?? String(point.x);
       return [[id, {content, label: point.markerLabel ?? point.label ?? '峰', role: 'annotation', authored}]];
-    }))),
+    })))),
     ...Object.fromEntries((peaks ?? []).flatMap((point, row) => series[0] && pane.text?.[`peak:${plotPointKey(series[0].id, row)}`]
       ? [[`peak:${plotPointKey(series[0].id, row)}`, {content: point.label ?? String(point.x), label: point.label ?? '峰', role: 'annotation', authored: true}]] : [])),
     ...Object.fromEntries(guides.map(guide => {
@@ -219,9 +220,11 @@ export function plotEditorPane({pane, style, range, axisKey, mapping, titles, se
     if (guide) edit(withPlotGuide(pane, axisKey, {...guide, label: {...guide.label, ...patch}}), group);
     else edit({text: {...pane.text, [id]: {...pane.text?.[id], ...patch}}}, group);
   }
+  const visibleCurves = series.filter(line => line.kind !== 'stick' && !(pane.series?.[line.id]?.hidden ?? style.line.hidden)).length;
+  const defaultLegend = autoMultiSeriesLegend && visibleCurves >= 2 ? true : style.showLegend;
   return {
     pane, style, coordinates, guides, range, series, ...mapping, edit, endEdit, textDefaults, canAnnotate,
-    hasZero: pane.showZero ?? style.showZero, showLegend: pane.showLegend ?? style.showLegend,
+    hasZero: pane.showZero ?? style.showZero, showLegend: pane.showLegend ?? defaultLegend,
     guideFont: () => inheritedPlotFont(pane, style, guides, true),
     setCoordinates(next, group) {
       edit({coordinates: {...pane.coordinates, [axisKey]: next}}, group);

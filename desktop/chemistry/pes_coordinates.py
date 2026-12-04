@@ -395,8 +395,9 @@ class ConstraintSpace:
                 self.equations.append((f'{row["id"]}:{component}', expression, float(target[component])))
         self.definition_ids = tuple(row[0] for row in self.equations)
 
-    def with_equations(self, equations):
-        return ConstraintSpace(self.reference, self.atom_ids, {'frozenAtomIds': [
+    def with_equations(self, equations, *, reuse_point_geometry=False):
+        space = _ScanPointConstraintSpace if reuse_point_geometry else ConstraintSpace
+        return space(self.reference, self.atom_ids, {'frozenAtomIds': [
             atom_id for atom_id, fixed in zip(self.atom_ids, self.frozen) if fixed
         ]}, equations=[*self.equations, *equations], geometry=self.geometry)
 
@@ -435,16 +436,22 @@ class ConstraintSpace:
         threshold = max(jacobian.shape) * np.finfo(float).eps * max(1., singular_values[0])
         return int(np.count_nonzero(singular_values > threshold))
 
+    def _projection_basis(self, positions):
+        return self._row_basis(self.equations_at(positions)[1])
+
+    def _row_basis(self, derivative):
+        jacobian = derivative[:, self.free]
+        _, singular_values, vt = np.linalg.svd(jacobian, full_matrices=False)
+        return vt[:self._rank(jacobian, singular_values)]
+
     def project_vector(self, positions, vector, *, return_dof=False):
         """Project through the small row space without a dense Cartesian basis."""
         vector = np.asarray(vector, dtype=float)
         projected = vector.ravel()[self.free]
         rank = 0
         if self.equations and len(self.free):
-            jacobian = self.equations_at(positions)[1][:, self.free]
-            _, singular_values, vt = np.linalg.svd(jacobian, full_matrices=False)
-            rank = self._rank(jacobian, singular_values)
-            row_basis = vt[:rank]
+            row_basis = self._projection_basis(positions)
+            rank = len(row_basis)
             projected -= row_basis.T @ (row_basis @ projected)
         result = np.zeros(vector.shape, dtype=float)
         result.ravel()[self.free] = projected
@@ -484,6 +491,33 @@ class ConstraintSpace:
         variation = np.linalg.norm(self.project_vector(positions, gradient))
         require(variation > 1e-10 * max(1.0, np.linalg.norm(gradient)),
                 f'Coordinate is fixed by frozen atoms or constraints {self.definition_ids}')
+
+
+class _ScanPointConstraintSpace(ConstraintSpace):
+    """Reuse exact equation data and row space for one geometry in one SCAN point."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._point_positions = self._point_equations = self._point_row_basis = None
+
+    def equations_at(self, positions):
+        current = np.ascontiguousarray(positions)
+        previous = self._point_positions
+        if (previous is None or previous.dtype != current.dtype
+                or not np.array_equal(previous.view(np.uint8), current.view(np.uint8))):
+            equations = super().equations_at(positions)
+            for values in equations:
+                values.flags.writeable = False
+            self._point_positions = current.copy()
+            self._point_equations = equations
+            self._point_row_basis = None
+        return self._point_equations
+
+    def _projection_basis(self, positions):
+        _, derivative = self.equations_at(positions)
+        if self._point_row_basis is None:
+            self._point_row_basis = self._row_basis(derivative)
+        return self._point_row_basis
 
 
 class CentroidComponent:

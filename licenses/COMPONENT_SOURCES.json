@@ -1,6 +1,6 @@
 {
   "schema": "ester-v201-public-component-sources/v1",
-  "version": "2.1.4",
+  "version": "2.2.1",
   "publicDistributionApproved": false,
   "scope": "Exact component source and notice provision; whole-product native clean rebuild and final release identity are separate",
   "native": {
@@ -17,7 +17,7 @@
     "sourceIndex": "../third-party/corresponding-source-index.json",
     "fortranSharedLibraryBuildControls": "../scripts/release/fortran-relative-source/README.md",
     "fortranBuildControlScope": "Six shared-library source build controls and their historical provenance are retained. The actual engine and data identities are bound separately by this release runtime provenance.",
-    "parentRuntimeBuiltForVersion": "2.1.4",
+    "parentRuntimeBuiltForVersion": "1.0.3-dev.10",
     "currentRuntimeIdentityLocation": "Companion portable runtime/provenance/dependencies.json and source-native-identity.json; final build is separately bound",
     "conformerSolvation": {
       "canonicalSource": "../src/data/conformer-solvation.json",
@@ -34,7 +34,7 @@
         "engine": "xtb",
         "kind": "official-release",
         "runtimeVariant": "official",
-        "runtimeManifestSha256": "e64dfa34737c397acf2f4205ae7d73f11a68a3eefa5c63737a5247b0e14bae8f",
+        "runtimeManifestSha256": "478bc78478e4d5cb183673601c507b0553bf702c3eeda808f021211ee91eb38e",
         "compiler": null,
         "toolchainArchiveSha256": null,
         "scientificPinsSha256": null,
@@ -46,14 +46,14 @@
         "sourceReceiptSha256": "e4101f28ae510f49e5298d121149261a7b765bcd614220434254761b66b7d18c",
         "runtimeMemberDigest": "6adc932cad15ab63d6ce9b89ac8b2a4a0af99b34956a026963ee2586547a6592",
         "parameterDigest": "67bce4fa6a9e66cad1f0154524432b48fb4a4745a841ea60bed9b569dd3bdda4",
-        "sha256": "897bb62048e705d7f739021e68c78e719f15078e7fc7708c226cba60a23786bf"
+        "sha256": "0044b880da3806369eedd912d97c4b307dc471653732bd9303f8ceea0117f7e2"
       },
       "gfn0-stack64": {
         "schema": "sciyue-xtb-engine-identity/v1",
         "engine": "xtb",
         "kind": "pe-stack-derivative",
         "runtimeVariant": "gfn0-stack64",
-        "runtimeManifestSha256": "e64dfa34737c397acf2f4205ae7d73f11a68a3eefa5c63737a5247b0e14bae8f",
+        "runtimeManifestSha256": "478bc78478e4d5cb183673601c507b0553bf702c3eeda808f021211ee91eb38e",
         "compiler": null,
         "toolchainArchiveSha256": null,
         "scientificPinsSha256": null,
@@ -67,14 +67,14 @@
         "sourceReceiptSha256": "391cdf82cba8b7035c8685b6cc1cc777dacc537d9b43655152b3c6dbecaa0e4b",
         "runtimeMemberDigest": "43ba5a270f1e3f67c5eefbb729af578c3a8099191d1b45fbc2848310619dd1fc",
         "parameterDigest": "67bce4fa6a9e66cad1f0154524432b48fb4a4745a841ea60bed9b569dd3bdda4",
-        "sha256": "667ec0b176ef61a5d72be5cc7ed1ade75949cc5e01f041a8ef50e4e62778f159"
+        "sha256": "4462ab204bc679fffdd33c097b8039a36881eeb715f2f1257872ce6af251dc4d"
       },
       "fire": {
         "schema": "sciyue-xtb-engine-identity/v1",
         "engine": "xtb",
         "kind": "fire-step-limit-rebuild",
         "runtimeVariant": "fire",
-        "runtimeManifestSha256": "e64dfa34737c397acf2f4205ae7d73f11a68a3eefa5c63737a5247b0e14bae8f",
+        "runtimeManifestSha256": "478bc78478e4d5cb183673601c507b0553bf702c3eeda808f021211ee91eb38e",
         "compiler": {
           "name": "gfortran",
           "version": "13.2.0"
@@ -90,7 +90,7 @@
         "sourceReceiptSha256": "78428bd41ee15a452579651896e1f81739a1a586a1c47631047dcb89126996db",
         "runtimeMemberDigest": "6df29e49f7d3cbc469f614f395d0216444f3a1c27f990869cdcfe80809c3b728",
         "parameterDigest": "67bce4fa6a9e66cad1f0154524432b48fb4a4745a841ea60bed9b569dd3bdda4",
-        "sha256": "3301589a6586150d375654d5ce2bae13897134f265b112596cfded4a520c9eb8"
+        "sha256": "f786e9dba78ee4987bd65badc4b5607a6d2b41c177155002f13a0398d850a14d"
       }
     },
     "notices": "xtb-current/",
@@ -175,8 +175,8 @@
   },
   "correspondingSourceIndex": {
     "path": "../third-party/corresponding-source-index.json",
-    "bytes": 388409,
-    "sha256": "3e399206908a8c7d09602efc32b00c86847f4b1cba22051e5092be3086fa5a66",
+    "bytes": 388410,
+    "sha256": "fd64c9be17a7197412365df0b48699793017297a127dbeac901846458307d490",
     "schema": "sy-corresponding-sources/v2",
     "componentScope": {
       "sourceAcquiredAndIncluded": "completed",
@@ -253,75 +253,16 @@
   "pesCorrespondingSourceIndex": {
     "path": "../third-party/pes-corresponding-source-index.json",
     "bytes": 23156,
-    "sha256": "d77e82c402480c4700e86f453db030e5772d5008cd911797aa03598a00a0259f",
+    "sha256": "453a5cb0868423d214ddc794fe72051080a0e988491aec18c2a3ce39f41a4f70",
     "scope": "PES libraries, static dependencies, exact patches and re-link/build materials",
     "desktopModifiedLibraryAdmission": "pending-actual-candidate-check"
   },
-  "sourceMaterialLocation": "References to ../third-party/ and ../scripts/ resolve in companion Ester-Studio-v2.1.4-source-code.zip.",
-  "terminal": {
-    "npm": [
-      {
-        "name": "node-pty",
-        "version": "1.1.0",
-        "license": "MIT",
-        "sourceArchive": "https://registry.npmjs.org/node-pty/-/node-pty-1.1.0.tgz",
-        "sourceIntegrity": "sha512-20JqtutY6JPXTUnL0ij1uad7Qe1baT46lyolh2sSENDd4sTzKZ4nmAFkeAARDKwmlLjPx6XKRlwRUxwjOy+lUg==",
-        "notice": "mcp/node-pty/LICENSE"
-      },
-      {
-        "name": "node-addon-api",
-        "version": "7.1.1",
-        "license": "MIT",
-        "sourceArchive": "https://registry.npmjs.org/node-addon-api/-/node-addon-api-7.1.1.tgz",
-        "sourceIntegrity": "sha512-5m3bsyrjFWE1xf7nz7YXdN4udnVtXK6/Yfgn5qnahL6bCkf2yKt4k3nuTKAtT4r3IG8JNR2ncsIMdZuAzJjHQQ==",
-        "notice": "mcp/node-addon-api/LICENSE.md"
-      },
-      {
-        "name": "@xterm/xterm",
-        "version": "6.0.0",
-        "license": "MIT",
-        "sourceArchive": "https://registry.npmjs.org/@xterm/xterm/-/xterm-6.0.0.tgz",
-        "sourceIntegrity": "sha512-TQwDdQGtwwDt+2cgKDLn0IRaSxYu1tSUjgKarSDkUM0ZNiSRXFpjxEsvc/Zgc5kq5omJ+V0a8/kIM2WD3sMOYg==",
-        "notice": "mcp/@xterm/xterm/LICENSE"
-      },
-      {
-        "name": "@xterm/addon-fit",
-        "version": "0.11.0",
-        "license": "MIT",
-        "sourceArchive": "https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-0.11.0.tgz",
-        "sourceIntegrity": "sha512-jYcgT6xtVYhnhgxh3QgYDnnNMYTcf8ElbxxFzX0IZo+vabQqSPAjC3c1wJrKB5E19VwQei89QCiZZP86DCPF7g==",
-        "notice": "mcp/@xterm/addon-fit/LICENSE"
-      }
-    ],
-    "winpty": {
-      "upstream": "https://github.com/rprichard/winpty",
-      "sourceDistribution": "The exact locked node-pty 1.1.0 package identified above includes winpty, its Windows x64 prebuilds and original deps/winpty/LICENSE.",
-      "license": "MIT",
-      "notice": "mcp/winpty/LICENSE"
-    },
-    "windowsTerminalConpty": {
-      "version": "1.23.251008001",
-      "upstreamRelease": "https://github.com/microsoft/terminal/releases/tag/v1.23.12811.0",
-      "sourceTree": "https://github.com/microsoft/terminal/tree/v1.23.12811.0",
-      "upstreamBinaryArchive": "https://github.com/microsoft/terminal/releases/download/v1.23.12811.0/Microsoft.Windows.Console.ConPTY.1.23.251008001.nupkg",
-      "upstreamBinaryArchiveSha256": "f7e142a99f5dfee573ace98676b3c7c2fcdb870bc90b238086a4d80a36fcf099",
-      "license": "MIT",
-      "notices": [
-        "mcp/windows-terminal-conpty/LICENSE",
-        "mcp/windows-terminal-conpty/NOTICE.md"
-      ],
-      "windowsX64Members": [
-        {
-          "path": "conpty.dll",
-          "bytes": 109600,
-          "sha256": "7c7430632052ff703540b68371ec43821820aa1335d8e11dfbcd9ff00e9daaed"
-        },
-        {
-          "path": "OpenConsole.exe",
-          "bytes": 1148448,
-          "sha256": "d1fe7faa62f9e955e2ac2371f95d7e5513df4d496255097158f979c94782c5fc"
-        }
-      ]
-    }
+  "sourceMaterialLocation": "Paths referencing ../third-party/ and ../scripts/ resolve in companion Ester-Studio-v2.2.1-source-code.zip.",
+  "netCore": {
+    "component": "NET product adapter and attributed scientific source",
+    "notes": "NET-CORE-ADAPTATIONS.md",
+    "origins": "NET-CORE-UPSTREAM.json",
+    "modelsBundled": false,
+    "environmentsBundled": false
   }
 }

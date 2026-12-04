@@ -1,0 +1,10 @@
+/* ============================================================================
+ * Ester Studio · Portable 5-Layer Frontend Theme Barrel
+ * Drop this single import into src/main.tsx after Codex base stylesheets.
+ * Cascade order is intentionally layered from tokens -> controls -> motion -> modules -> settings.
+ * ============================================================================ */
+@import './01-tokens.css';
+@import './02-controls.css';
+@import './03-motion.css';
+@import './04-modules.css';
+@import './05-settings.css';

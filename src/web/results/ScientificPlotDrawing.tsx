@@ -1,6 +1,6 @@
-import {memo, type SVGProps} from 'react';
+import {memo, type ReactNode, type SVGProps} from 'react';
 import {scientificPlotLayout} from '../../results/scientific-plot-layout';
-import {editedPlotTicks, histogramGradientBase, plotDashArray, plotPointKey, plotSideTicks, spectrumStickColor, type PlotFontRole, type PlotGuide, type PlotNote, type PlotPaneEdits, type PlotPointStyle, type PlotPosition, type PlotStyle, type PlotTickSide} from '../../results/scientific-plot-editing';
+import {editedPlotTicks, histogramGradientBase, plotDashArray, plotPointKey, plotSideTicks, plotSourcePointId, spectrumStickColor, type PlotFontRole, type PlotFontStyle, type PlotGuide, type PlotNote, type PlotPaneEdits, type PlotPointStyle, type PlotPosition, type PlotStyle, type PlotTickSide} from '../../results/scientific-plot-editing';
 import {formatPlotTick, plotDataBounds, plotTicks, scientificPlotPaths, type ScientificPlotPoint, type ScientificPlotSeries, type ScientificPlotViewport} from '../../results/scientific-plot';
 import {decimalEnergyValue, formatResultValue, fullPrecisionValue} from '../../results/numeric-format';
 import {isEnergyUnit} from '../../results/energy';
@@ -16,9 +16,11 @@ export interface PlotGeometry {
   secondaryRange?: [number, number];
   secondaryTicks?: ReturnType<typeof plotTicks>;
   topTickRoom?: number;
+  compactColorScale?: boolean;
+  xCaptionBottom?: number;
 }
 export interface PlotSecondaryAxis {label: string; series: readonly ScientificPlotSeries[]; toPrimaryScale?:number}
-export const plotThemeColors = ['#147d75', '#32658a', '#ad773d', '#607f88', '#627a50', '#a55f4a'] as const;
+export const plotThemeColors = ['#147d75', '#c86d28', '#7c3aed', '#2d8a68', '#b84255', '#32658a'] as const;
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 const tickText = (value: number, step: number, unit: string) => {
   const text = formatPlotTick(value, step);
@@ -48,9 +50,9 @@ function axisCaption(note:PlotNote|undefined,label:string,notation:string){
   if(!notation)return note;
   return {...note,hidden:false,content:note?.hidden?notation:`${note?.content??label} (${notation})`};
 }
-function wrapLabel(label: string, pixels: number, size: number): string[] {
-  const limit = Math.max(4, pixels / Math.max(1, size * .56)), result: string[] = [];
-  const units = (value: string) => Array.from(value).reduce((n, char) => n + (char.codePointAt(0)! > 255 ? 1.6 : 1), 0);
+function wrapLabel(label: string, pixels: number, size: number, measure?: (text: string) => number): string[] {
+  const limit = Math.max(size * 2, pixels), result: string[] = [];
+  const units = measure ?? ((value: string) => Array.from(value).reduce((n, char) => n + (char.codePointAt(0)! > 255 ? .9 : .56) * size, 0));
   for (const paragraph of label.split('\n')) {
     let line = '';
     for (const word of paragraph.trim().split(/\s+/)) {
@@ -71,11 +73,67 @@ function wrapLabel(label: string, pixels: number, size: number): string[] {
   return result;
 }
 
+let fontMeasure: CanvasRenderingContext2D | null | undefined;
+function axisFontMetrics(font: PlotFontStyle) {
+  const size = plotPt(font.size);
+  if (fontMeasure === undefined && typeof document !== 'undefined' && typeof document.createElement === 'function') {
+    fontMeasure = document.createElement('canvas')?.getContext?.('2d') ?? null;
+  }
+  const fontCss = `${font.italic ? 'italic' : 'normal'} ${font.bold ? 700 : 400} ${size}px ${plotFontFamily(font.font)}`;
+  if (fontMeasure) fontMeasure.font = fontCss;
+  const box = fontMeasure?.measureText('Ågj');
+  return {
+    size,
+    ascent: Math.max(size * .75, box?.fontBoundingBoxAscent || 0),
+    descent: Math.max(size * .25, box?.fontBoundingBoxDescent || 0),
+    measure: fontMeasure ? (text: string) => {
+      fontMeasure!.font = fontCss;
+      return fontMeasure!.measureText(text).width;
+    } : undefined,
+  };
+}
+
+function axisCaptionRange(length: number, center: number, fontSize: number) {
+  return Math.max(fontSize * 2, 2 * Math.min(center, length - center) - 12);
+}
+
+// Give typical small nudges a stable baseline. Leave intentionally large
+// offsets literal and grow the reserved gutter only for nearby placements.
+function captionOffsetRoom(length: number, fraction: number) {
+  return length * (.045 + .8 * Math.max(0, Math.min(fraction, .12) - .045));
+}
+
+function yCaptionRoom(width:number,shift:number,compactColorScale?:boolean) {
+  return compactColorScale ? Math.max(0,shift*width) : captionOffsetRoom(width,shift);
+}
+
+function xCaptionLayout({width, height, midX, style, note, label, compact, histogram, showXTicks}: {
+  width: number; height: number; midX: number; style: PlotStyle; note?: PlotNote; label: string;
+  compact: boolean; histogram: boolean; showXTicks: boolean;
+}) {
+  const caption = note?.content ?? label;
+  if (note?.hidden || !caption) return;
+  const font = axisFontMetrics({...style.fonts.x, ...note?.font});
+  const tick = axisFontMetrics(style.fonts.ticks);
+  const marks = plotSideTicks(style.axis, 'bottom');
+  const prints = showXTicks && marks.direction !== 'off' && marks.labels;
+  const gap = 3 + (marks.direction === 'out' || marks.direction === 'both' ? 3 : 0);
+  const tickBottom = prints ? (compact ? tick.size * .9 + gap : 17) + tick.descent : 5;
+  const baselineGap = Math.max(compact ? 0 : histogram ? 28 : 32, tickBottom + font.ascent + 3);
+  const span = axisCaptionRange(width, midX + (note?.position?.x ?? 0) * width, font.size);
+  const rows = wrapLabel(caption, span, font.size, font.measure);
+  const extent = Math.max(0, rows.length - 1) * (font.size + 2) + font.descent;
+  const offsetRoom = compact ? 0 : captionOffsetRoom(height, note?.position?.y ?? 0);
+  return {rows, baselineGap, extent, offsetRoom, maxBaseline: height - extent - offsetRoom - 6};
+}
+
 export function plotGeometry({width, height, title, subtitle, range, reverseX, reverseY, style, edits, secondary, yLabel, xStep, yStep,
-  compact = false, editable, reserveRight=0, footer=0, equalAspect=false, squareFrame=false, wideFrame=false}: {
+  compact = false, compactColorScale=false, editable, reserveRight=0, footer=0, equalAspect=false, squareFrame=false, wideFrame=false,
+  xLabel='', histogram=false, showXTicks=true}: {
   width: number; height?: number; title: string; subtitle?: string; range: ScientificPlotViewport;
   reverseX: boolean; reverseY: boolean; style: PlotStyle; edits: PlotPaneEdits; secondary?: PlotSecondaryAxis;
-  yLabel: string; xStep?: number; yStep?: number; compact?: boolean; editable: boolean;
+  xLabel?: string; yLabel: string; xStep?: number; yStep?: number; compact?: boolean; editable: boolean;
+  histogram?: boolean; showXTicks?: boolean; compactColorScale?: boolean;
   reserveRight?:number; footer?:number; equalAspect?:boolean; squareFrame?:boolean; wideFrame?:boolean;
 }): PlotGeometry {
   const tickSize=plotPt(edits.text?.ticks?.font?.size??style.fonts.ticks.size);
@@ -83,7 +141,7 @@ export function plotGeometry({width, height, title, subtitle, range, reverseX, r
   const xSize=plotPt(edits.text?.x?.font?.size??style.fonts.x.size);
   const base = compact ? {width, height: height!, left: edits.text?.y?.hidden?16:35, right: width - (secondary ? 39 : 12),
     top:compactTitle?19:9,bottom:height!-(edits.text?.x?.hidden?tickSize+8:tickSize+xSize+11)}
-    : wideFrame && height !== undefined ? {width, height, left:Math.max(44,width*.145), right:width-Math.max(12,width*.04),
+    : wideFrame && height !== undefined ? {width, height, left:compactColorScale?Math.max(38,width*.11):Math.max(44,width*.145), right:width-Math.max(12,width*.04),
       top:Math.max(24,height*.075), bottom:height-Math.max(34,height*.11)-footer}
     : scientificPlotLayout(width, title, {height, subtitle: !!subtitle, square: true,footer});
   const spacing=(axis:'x'|'y')=>compact?Math.max(axis==='x'?12:8,tickSize*(axis==='x'?2.35:1.65)):undefined;
@@ -93,8 +151,12 @@ export function plotGeometry({width, height, title, subtitle, range, reverseX, r
   const digits=leftMarks.direction!=='off'&&leftMarks.labels?yText.digits:0;
   const ySize = plotPt(edits.text?.y?.font?.size ?? style.fonts.y.size);
   const yCaption=axisCaption(edits.text?.y,yLabel,digits?yText.note:'');
-  const yRows = compact && yCaption?.hidden ? 0 : wrapLabel(yCaption?.content ?? yLabel, base.bottom-base.top+18, ySize).length;
-  const labelWidth = digits * tickSize * .57 + yRows * (ySize+2) + (compact ? 12 : 20);
+  const yFont = axisFontMetrics({...style.fonts.y,...yCaption?.font});
+  const ySpan = Math.min(base.bottom-base.top+18, axisCaptionRange(height??base.height,
+    (base.top+base.bottom)/2+(yCaption?.position?.y??0)*base.height,ySize));
+  const yRows = yCaption?.hidden ? 0 : wrapLabel(yCaption?.content ?? yLabel, ySpan, ySize, yFont.measure).length;
+  const yOffset = !compact && yRows && !yCaption?.hidden ? yCaptionRoom(width, -(yCaption?.position?.x ?? 0),compactColorScale) : 0;
+  const labelWidth = digits * tickSize * .57 + yRows * (ySize+2) + (compact ? 12 : 20) + yOffset;
   const offset = squareFrame ? style.frame : edits.frame ?? style.frame;
   const secondaryBounds = secondary && plotDataBounds(secondary.series);
   const scale=secondary?.toPrimaryScale??0;
@@ -110,7 +172,17 @@ export function plotGeometry({width, height, title, subtitle, range, reverseX, r
   const minimum = compact ? 18 : 52;
   let right = clamp(Math.min(base.right, base.width - Math.max(gutter,reserveRight)) + offset.right * base.width, margin + minimum, base.width - margin);
   let left = clamp(Math.max(base.left, labelWidth) + offset.left * base.width, margin, right - minimum);
-  let bottom = clamp(base.bottom + offset.bottom * base.height, margin + minimum, base.height - margin);
+  const captionInk = (midX: number, frameWidth: number) => {
+    const ticks = editedPlotTicks(range.x, frameWidth, style.axis, 'x', xStep, spacing('x'));
+    const notation = showXTicks && [plotSideTicks(style.axis, 'top'), plotSideTicks(style.axis, 'bottom')]
+      .some(side => side.direction !== 'off' && side.labels) ? tickLabels(ticks, xLabel, style.axis.tickNumbers?.x==='integer').note : '';
+    return xCaptionLayout({width:base.width, height:base.height, midX, style,
+      note:axisCaption(edits.text?.x, xLabel, notation), label:xLabel, compact, histogram, showXTicks});
+  };
+  const initialCaption = captionInk((left+right)/2, right-left);
+  const captionRoom = initialCaption ? initialCaption.baselineGap + initialCaption.extent + initialCaption.offsetRoom : 0;
+  const bottomRoom = footer ? footer + Math.max(0, captionRoom+8-63) : captionRoom+6;
+  let bottom = clamp(Math.min(base.bottom, base.height - bottomRoom) + offset.bottom * base.height, margin + minimum, base.height - margin);
   const titleSize = plotPt(edits.text?.title?.font?.size ?? style.fonts.title.size);
   const half = Math.min((left + right) / 2, base.width - (left + right) / 2);
   const subtitleHeight = subtitle ? 13 * wrapLabel(subtitle, base.width - 20, 11).length : 0;
@@ -144,11 +216,14 @@ export function plotGeometry({width, height, title, subtitle, range, reverseX, r
     const raw = (pixel - a) / (b - a), fraction = bound ? clamp(raw, 0, 1) : raw;
     return low + (reverse ? 1 - fraction : fraction) * (high - low);
   };
+  const finalCaption = footer && captionInk((left+right)/2, right-left);
+  const xCaptionBottom = finalCaption ? Math.min(bottom + finalCaption.baselineGap, finalCaption.maxBaseline)
+    + finalCaption.extent + (edits.text?.x?.position?.y ?? 0)*base.height : undefined;
   const axisTicks = (axis: 'x' | 'y', pixels: number, step?: number) => editable
     ? editedPlotTicks(range[axis], pixels, style.axis, axis, step,spacing(axis))
     : plotTicks(range[axis], pixels, axis === 'x' ? 76 : 48);
   return {
-    ...base, position, left, right, top, bottom, secondaryRange,topTickRoom,
+    ...base, position, left, right, top, bottom, secondaryRange,topTickRoom,xCaptionBottom,compactColorScale,
     secondaryTicks:secondaryRange?editedPlotTicks(secondaryRange,bottom-top,style.axis,'y',undefined,spacing('y')):undefined,
     x: v => project(v, range.x, left, right, reverseX),
     y: v => project(v, range.y, bottom, top, reverseY),
@@ -159,11 +234,11 @@ export function plotGeometry({width, height, title, subtitle, range, reverseX, r
   };
 }
 
-export function resolvePlotSeriesStyle(line: ScientificPlotSeries, all: readonly ScientificPlotSeries[], style: PlotStyle, edits: PlotPaneEdits, editable: boolean) {
+export function resolvePlotSeriesStyle(line: ScientificPlotSeries, all: readonly ScientificPlotSeries[], style: PlotStyle, edits: PlotPaneEdits, editable: boolean, themeAccent?: string) {
   const index = all.findIndex(item => item.id === line.id);
   const current=edits.series?.[line.id] ?? (index === 0 && edits.style && !line.pointLabels && !line.dashed ? style.line : {
     ...style.line,
-    ...(!editable || index > 0 || line.color ? {color: line.color ?? plotThemeColors[Math.max(0, index) % plotThemeColors.length]} : {}),
+    ...(!editable || index > 0 || line.color ? {color: line.color ?? (index === 0 && themeAccent ? themeAccent : plotThemeColors[Math.max(0, index) % plotThemeColors.length])} : {}),
     ...(line.dashed ? {dash: 'dash' as const, points: false, fill: 'none' as const} : {}),
     ...(index > 0 || line.kind === 'stick' || line.pointLabels ? {fill: 'none' as const} : {}),
     ...(line.kind==='stick'?{width:Math.min(style.line.width,1)}:{}),
@@ -173,6 +248,8 @@ export function resolvePlotSeriesStyle(line: ScientificPlotSeries, all: readonly
 }
 
 export type PlotDrawingMount = {
+  dataLayer?: ReactNode;
+  selectionLabel?: string;
   id: string;
   geometry: PlotGeometry;
   range: ScientificPlotViewport;
@@ -186,6 +263,9 @@ export type PlotDrawingMount = {
   secondary?: PlotSecondaryAxis;
   peaks?: readonly ScientificPlotPoint[];
   selectedIndex?: number;
+  selectedPoint?: ScientificPlotPoint | null;
+  indexedPoints?: boolean;
+  pointById?(series: string, sourceId: string): ScientificPlotPoint | undefined;
   showXTicks?: boolean;
   showLegend: boolean;
   legendLabels?: Record<string, string>;
@@ -198,6 +278,7 @@ export type PlotDrawingMount = {
   part: 'main' | 'inset';
   activeText?: string;
   transparentPaper?: boolean;
+  themeAccent?: string;
   guides: readonly (PlotGuide & {displayValue: number})[];
   onKeyboardPoint?(point: ScientificPlotPoint): void;
 };
@@ -274,13 +355,13 @@ function textAppearance(p: PlotDrawingMount, id: string, role: PlotFontRole, x: 
   };
 }
 
-function TextObject({p, id, role, x, y, rotate = 0, wrap, align = 'center', label, note = p.edits.text?.[id], ...props}: {
-  p: PlotDrawingMount; id: string; role: PlotFontRole; x: number; y: number; rotate?: number; wrap?: number;
+function TextObject({p, id, role, x, y, rotate = 0, wrap, rows, align = 'center', label, note = p.edits.text?.[id], ...props}: {
+  p: PlotDrawingMount; id: string; role: PlotFontRole; x: number; y: number; rotate?: number; wrap?: number; rows?: string[];
   align?: 'start' | 'center' | 'end'; label: string; note?: PlotNote;
 } & Omit<SVGProps<SVGTextElement>, 'x' | 'y' | 'rotate' | 'role'>) {
   if (note?.hidden || !(note?.content ?? label)) return null;
   const ink = textAppearance(p, id, role, x, y, note);
-  const lines = wrap !== undefined ? wrapLabel(note?.content ?? label, wrap, ink.fontSize) : [note?.content ?? label];
+  const lines = rows ?? (wrap !== undefined ? wrapLabel(note?.content ?? label, wrap, ink.fontSize) : [note?.content ?? label]);
   const spacing = ink.fontSize + 2, begin = align === 'start' ? 0 : -(lines.length - 1) * spacing / (align === 'end' ? 1 : 2);
   return <text {...ink} {...props} aria-label={note?.content ?? label} transform={rotate ? `rotate(${rotate} ${ink.x} ${ink.y})` : undefined}>
     {lines.length === 1 ? lines[0] : lines.map((line, index) => <tspan key={index} x={ink.x} y={ink.y + begin + index * spacing}>{line}</tspan>)}
@@ -309,7 +390,7 @@ function pointHit(line: ScientificPlotSeries, point: ScientificPlotPoint, index:
 
 const PlotSeriesInk = memo(function PlotSeriesInk({p, line, index}: {p: PlotDrawingMount; line: ScientificPlotSeries; index: number}) {
   const all = p.secondary ? [...p.series, ...p.secondary.series] : p.series;
-  const style = resolvePlotSeriesStyle(line, all, p.style, p.edits, p.editable);
+  const style = resolvePlotSeriesStyle(line, all, p.style, p.edits, p.editable, p.themeAccent);
   const g = p.geometry, secondary = index >= p.series.length, projectY = secondary ? g.secondaryY : g.y;
   const strokeWidth = plotPt(style.width), dash = plotDashArray(style.dash, strokeWidth);
   const pathHit = p.editable ? {'data-plot-hit': 'line', 'data-plot-key': line.id} : {};
@@ -326,15 +407,24 @@ const PlotSeriesInk = memo(function PlotSeriesInk({p, line, index}: {p: PlotDraw
   if (drawsMarkers) {
     points.forEach((point, row) => {
       if (!validPoint(point)) return;
-      const key = plotPointKey(line.id, row), local = p.edits.points?.[key];
+      const key = plotPointKey(line.id, point.sourceId ?? row), local = p.edits.points?.[key];
       const marker = local ?? markerStyle, path = pathForMarker(marker, g.x(point.x), projectY(point.y));
       if (local) markerOverlays.push({style: marker, path, key});
       else markerPaths.push(path);
     });
+    if (p.pointById && p.edits.points) {
+      const drawn = new Set(markerOverlays.map(marker => marker.key));
+      for (const [key, marker] of Object.entries(p.edits.points)) {
+        if (drawn.has(key)) continue;
+        const id = plotSourcePointId(key, line.id), point = id === undefined ? undefined : p.pointById(line.id, id);
+        if (point && validPoint(point) && point.x >= p.range.x[0] && point.x <= p.range.x[1])
+          markerOverlays.push({style: marker, path: pathForMarker(marker, g.x(point.x), projectY(point.y)), key});
+      }
+    }
   }
   const drawMarker = (marker: PlotPointStyle, path: string, key?: string) =>
     <path key={key} d={path} {...markerInk(marker)} pointerEvents="none"/>;
-  return <g data-series-id={line.id} data-y-axis={secondary ? 'secondary' : 'primary'}>
+  return <g data-series-id={line.id} data-plot-curve="true" data-y-axis={secondary ? 'secondary' : 'primary'}>
     {style.fill === 'gradient' && <defs>{histogram
       ? <BarGradient id={gradId} base={style.barGradient?.base??histogramGradientBase} tip={style.barFillColor??style.color}/>
       : <linearGradient id={gradId} x1="0" x2="0" y1="0" y2="1">
@@ -342,7 +432,8 @@ const PlotSeriesInk = memo(function PlotSeriesInk({p, line, index}: {p: PlotDraw
       <stop offset="1" stopColor={style.color} stopOpacity="0"/>
     </linearGradient>}</defs>}
     {!style.hidden && linePaths.map((path, i) => {
-      const ends = path.match(/-?[\d.]+,-?[\d.]+/g), first = ends?.[0]?.split(',')[0], last = ends?.at(-1)?.split(',')[0];
+      const ends = style.fill === 'none' ? undefined : path.match(/-?[\d.]+,-?[\d.]+/g);
+      const first = ends?.[0]?.split(',')[0], last = ends?.at(-1)?.split(',')[0];
       const y = p.spectrum ? barBaseline : g.bottom;
       const seriesPoint = p.selectionMode === 'series' ? points.find(validPoint) : undefined;
       return <g key={i}>
@@ -368,7 +459,7 @@ const PlotSeriesInk = memo(function PlotSeriesInk({p, line, index}: {p: PlotDraw
     {(markerPaths.length > 0 || markerOverlays.length > 0) && <g data-plot-markers={style.point.hollow ? 'hollow' : 'solid'}
       data-plot-marker-size-pt={markerStyle.size} data-point-count={markerPaths.length + markerOverlays.length}>{markerPaths.length > 0 && drawMarker(markerStyle, markerPaths.join(' '))}
       {markerOverlays.map(entry => drawMarker(entry.style, entry.path, entry.key))}</g>}
-    {line.kind !== 'stick' && line.kind !== 'histogram' && p.selectionMode !== 'series' &&
+    {!p.indexedPoints && line.kind !== 'stick' && line.kind !== 'histogram' && p.selectionMode !== 'series' &&
       points.map((point, row) => validPoint(point) && (style.points || point.index !== undefined || point.readoutId !== undefined || point.tooltip)
         ? <circle key={row} {...pointHit(line, point, row, p)} cx={g.x(point.x)} cy={projectY(point.y)}
           r={Math.max(7, plotPt(style.point.size) / 2 + 2)} fill="transparent" data-plot-interaction="target">
@@ -378,7 +469,14 @@ const PlotSeriesInk = memo(function PlotSeriesInk({p, line, index}: {p: PlotDraw
       ? <text key={i} x={g.x(point.x) + 7} y={projectY(point.y) - 7} fill={style.color}
         fontSize={plotPt(p.style.fonts.legend.size)}>{point.label}</text> : null)}
   </g>;
-});
+}, ({p: a, line: first, index: i}, {p: b, line: second, index: j}) =>
+  first === second && i === j && a.geometry === b.geometry && a.style === b.style &&
+  a.themeAccent === b.themeAccent &&
+  a.series === b.series && a.secondary === b.secondary && a.edits.style === b.edits.style && a.edits.series === b.edits.series &&
+  a.edits.points === b.edits.points && a.id === b.id && a.editable === b.editable &&
+  a.spectrum === b.spectrum && a.selectionMode === b.selectionMode && a.decimals === b.decimals &&
+  a.indexedPoints === b.indexedPoints && a.pointById === b.pointById && a.onKeyboardPoint === b.onKeyboardPoint &&
+  (first.kind !== 'stick' || a.selectedIndex === b.selectedIndex));
 
 export const plotCornerGripSize = 14;
 function plotHandles(geometry: PlotGeometry, scale: number) {
@@ -431,7 +529,17 @@ function AxisTickMarks({plot,side,ticks,project,labels,ink}:{
   </g>;
 }
 
-export function ScientificPlotDrawing(p: PlotDrawingMount) {
+function samePlotGuides(a: PlotDrawingMount['guides'], b: PlotDrawingMount['guides']): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i], y = b[i];
+    if (x.id !== y.id || x.axis !== y.axis || x.displayValue !== y.displayValue || x.stroke !== y.stroke || x.label !== y.label) return false;
+  }
+  return true;
+}
+
+const PlotStaticLayer = memo(function PlotStaticLayer({p}: {p: PlotDrawingMount}) {
   const g = p.geometry, axis = p.style.axis, width = plotPt(axis.width);
   const compact=p.part==='inset';
   const histogram=p.series.some(line=>line.kind==='histogram');
@@ -448,31 +556,33 @@ export function ScientificPlotDrawing(p: PlotDrawingMount) {
   const yCaption=axisCaption(p.edits.text?.y,p.yLabel,prints('left')||!p.secondary&&prints('right')?yTicks.note:'');
   const rightCaption=p.secondary&&axisCaption(p.edits.text?.['secondary-y'],p.secondary.label,prints('right')?rightTicks.note:'');
   const ySize = plotPt(p.edits.text?.y?.font?.size ?? p.style.fonts.y.size);
-  const ySpan = g.bottom-g.top+18;
-  const yRows = wrapLabel(yCaption?.content ?? p.yLabel, ySpan, ySize).length;
+  const yFont = axisFontMetrics({...p.style.fonts.y, ...yCaption?.font});
+  const ySpan = Math.min(g.bottom-g.top+18, axisCaptionRange(g.height,midY+(yCaption?.position?.y ?? 0)*g.height,ySize));
+  const yRows = wrapLabel(yCaption?.content ?? p.yLabel, ySpan, ySize, yFont.measure);
+  const yInset = compact ? 0 : yCaptionRoom(g.width,-(yCaption?.position?.x ?? 0),g.compactColorScale);
+  const xLayout = xCaptionLayout({width:g.width,height:g.height,midX,style:p.style,note:xCaption,label:p.xLabel,
+    compact,histogram,showXTicks:p.showXTicks!==false});
   const tickWidth = (prints('left')?yTicks.digits:0)*tickInk.fontSize*.57;
   const showEdge=(side:PlotTickSide)=>axis.frame==='full'||plotSideTicks(axis,side,!!g.secondaryRange).direction!=='off';
-  const isSelected = (point: ScientificPlotPoint) => point.index === p.selectedIndex && Number.isFinite(point.x);
-  const selected = p.selectedIndex === undefined ? undefined
-    : p.peaks?.find(isSelected) ?? all.flatMap(line => line.points).find(isSelected);
   const guideLabel = (guide: PlotDrawingMount['guides'][number]) => guide.label?.content ??
     `${guide.axis} = ${Number(guide.displayValue.toPrecision(8))}`;
   const fitMark = (point: ScientificPlotPoint, yRange = p.range.y) => validPoint(point) && point.x >= p.range.x[0] && point.x <= p.range.x[1]
     && point.y >= yRange[0] && point.y <= yRange[1];
   const showAnnotation = p.edits.text?.annotation?.hidden === undefined ? p.style.showAnnotation : !p.edits.text.annotation.hidden;
   const reference = p.subtitle ? wrapLabel(p.subtitle, g.width - 20, 11) : [];
-  return <g data-plot-part={p.part}>
+  return <>
     <defs><clipPath id={clip}><rect x={g.left} y={g.top} width={g.right - g.left} height={g.bottom - g.top}/></clipPath></defs>
     {!compact && <rect width={g.width} height={g.height} fill={p.transparentPaper?'transparent':'#fff'} data-plot-hit="paper"/>}
     {compact && <rect x={g.left} y={g.top} width={g.right-g.left} height={g.bottom-g.top} fill="#fff" pointerEvents="none"/>}
     {p.editable && <rect x={g.left} y={g.top} width={g.right-g.left} height={g.bottom-g.top}
       fill="transparent" className="plot-data-paper" data-plot-hit="paper" data-plot-interaction="zoom"/>}
+    {p.dataLayer && <g clipPath={`url(#${clip})`} pointerEvents="none">{p.dataLayer}</g>}
     <TextObject p={p} id="title" role="title" label={p.title} x={midX} wrap={2*Math.min(innerMidX,g.width-innerMidX)-10} align="end"
       y={g.top - (compact?4:8) - (g.topTickRoom??0) - reference.length * 13} textAnchor="middle"/>
     {reference.length > 0 && <text data-plot-reference="true" x={g.width/2+g.position.x} y={g.top - 6} fill="#475569" fontSize={11} textAnchor="middle">
       {reference.map((line,index) => <tspan key={index} x={g.width/2+g.position.x} y={g.top-6-(reference.length-index-1)*13}>{line}</tspan>)}</text>}
-    <TextObject p={p} id="y" role="y" label={p.yLabel} note={yCaption} x={Math.max(g.position.x + ySize + 3, g.left - tickWidth - 17 - (yRows-1)*(ySize+2))}
-      y={midY} rotate={-90} wrap={ySpan} align="start" textAnchor="middle"/>
+    <TextObject p={p} id="y" role="y" label={p.yLabel} note={yCaption} x={Math.max(yFont.ascent + yInset + 4, g.left - tickWidth - 17 - (yRows.length-1)*(ySize+2))}
+      y={midY} rotate={-90} rows={yRows} align="start" textAnchor="middle"/>
     <AxisTickMarks plot={p} side="left" ticks={g.yTicks} project={g.y} labels={yTicks} ink={tickInk}/>
     <AxisTickMarks plot={p} side="bottom" ticks={g.xTicks} project={g.x} labels={xTicks} ink={tickInk}/>
     <AxisTickMarks plot={p} side="top" ticks={g.xTicks} project={g.x} labels={xTicks} ink={tickInk}/>
@@ -503,16 +613,8 @@ export function ScientificPlotDrawing(p: PlotDrawingMount) {
       {p.peaks && p.series[0] && p.peaks.map((point, row) => fitMark(point) && <circle key={row}
         {...pointHit(p.series[0], point, row, p)} cx={g.x(point.x)} cy={g.y(point.y!)}
         r={6} fill="transparent" data-plot-peak-anchor="true" data-plot-interaction="target"/>)}
-      {selected && p.selectionMode !== 'series' && <line data-plot-source-cursor="true" x1={g.x(selected.x)} x2={g.x(selected.x)} y1={g.top} y2={g.bottom} stroke="#ca7b29"
-        strokeDasharray="4 3" pointerEvents="none"/>}
-      {selected && p.selectionMode !== 'series' && !p.spectrum && validPoint(selected) && <>
-        <circle cx={g.x(selected.x)} cy={g.y(selected.y)} r={5} fill="#a87321" pointerEvents="none"/>
-        {showAnnotation && <TextObject p={p} id="annotation" role="annotation" label={`Frame ${selected.readoutId ?? selected.index! + 1}`}
-          x={g.x(selected.x) + (g.x(selected.x) < midX ? 8 : -8)} y={Math.max(g.top + plotPt(p.style.fonts.annotation.size), g.y(selected.y) - 8)}
-          textAnchor={g.x(selected.x) < midX ? 'start' : 'end'} data-plot-selected-label="true"/>}
-      </>}
     </g>
-    {all.flatMap(line => line.points.map((point, row) => (point.markerLabel
+    {!p.indexedPoints && all.flatMap(line => line.points.map((point, row) => (point.markerLabel
       || !p.peaks?.length && p.edits.text?.[`peak:${plotPointKey(line.id, row)}`]?.content) &&
       fitMark(point, p.secondary?.series.includes(line) ? g.secondaryRange : p.range.y) &&
       <TextObject key={plotPointKey(line.id, row)} p={p} id={`peak:${plotPointKey(line.id, row)}`} role="annotation"
@@ -521,9 +623,8 @@ export function ScientificPlotDrawing(p: PlotDrawingMount) {
       <TextObject key={row} p={p} id={`peak:${plotPointKey(p.series[0].id, row)}`} role="annotation"
         label={point.label ?? tickText(point.x, g.xTicks.step, p.xLabel)} x={g.x(point.x)} y={g.y(point.y!) - 9} textAnchor="middle"/>)}
     {p.showLegend && p.selectionMode !== 'series' && <PlotLegend p={p} all={all}/>}
-    <TextObject p={p} id="x" role="x" label={p.xLabel} note={xCaption} x={midX}
-      y={Math.min(g.height + g.position.y - 5, g.bottom + (compact
-        ? tickInk.fontSize + plotPt(p.edits.text?.x?.font?.size ?? p.style.fonts.x.size) + 7 : histogram?28:41))} textAnchor="middle"/>
+    {xLayout && <TextObject p={p} id="x" role="x" label={p.xLabel} note={xCaption} x={midX}
+      y={Math.min(xLayout.maxBaseline, g.bottom+xLayout.baselineGap)} rows={xLayout.rows} align="start" textAnchor="middle"/>}
     {Object.entries(p.edits.text ?? {}).map(([id, note]) => id.startsWith('note:') &&
       <TextObject key={id} p={p} id={id} role="annotation" label="Text" x={midX} y={midY} textAnchor="middle" note={note}/>)}
     {p.editable && <g data-plot-interaction="layout">
@@ -533,6 +634,46 @@ export function ScientificPlotDrawing(p: PlotDrawingMount) {
       {showEdge('right')&&<line data-plot-hit="axis" data-plot-axis="y" x1={g.right} x2={g.right} y1={g.top} y2={g.bottom} stroke="transparent" strokeWidth={9}/>}
       {p.showResizeHandles && plotHandles(g,gripScale).map(([edge, x, y, w, h]) => <rect key={edge} data-plot-hit="resize" data-plot-key={edge}
         x={x - w / 2} y={y - h / 2} width={w} height={h} rx={3.5/gripScale} className="plot-frame-grip" data-plot-resize={edge}/>)}
+    </g>}
+  </>;
+}, ({p: a}, {p: b}) => {
+  const hasStick = a.series.some(line => line.kind === 'stick') || Boolean(a.secondary?.series.some(line => line.kind === 'stick'));
+  return a.id === b.id && a.part === b.part && a.geometry === b.geometry &&
+    a.range.x[0] === b.range.x[0] && a.range.x[1] === b.range.x[1] &&
+    a.range.y[0] === b.range.y[0] && a.range.y[1] === b.range.y[1] &&
+    a.edits === b.edits && a.style === b.style && a.themeAccent === b.themeAccent &&
+    a.title === b.title && a.xLabel === b.xLabel && a.yLabel === b.yLabel && a.subtitle === b.subtitle &&
+    a.series === b.series && a.secondary === b.secondary && a.peaks === b.peaks &&
+    a.dataLayer === b.dataLayer && a.legendLabels === b.legendLabels &&
+    a.indexedPoints === b.indexedPoints && a.pointById === b.pointById &&
+    a.showXTicks === b.showXTicks && a.showLegend === b.showLegend &&
+    a.editable === b.editable && a.selectionMode === b.selectionMode &&
+    a.spectrum === b.spectrum && a.decimals === b.decimals &&
+    a.showResizeHandles === b.showResizeHandles && a.gripScale === b.gripScale &&
+    a.transparentPaper === b.transparentPaper && a.activeText === b.activeText &&
+    a.onKeyboardPoint === b.onKeyboardPoint && samePlotGuides(a.guides, b.guides) &&
+    (!hasStick || a.selectedIndex === b.selectedIndex);
+});
+
+export function ScientificPlotDrawing(p: PlotDrawingMount) {
+  const g = p.geometry, clip = `${p.id}-data`, midX = (g.left + g.right) / 2;
+  const all = p.secondary ? [...p.series, ...p.secondary.series] : p.series;
+  const isSelected = (point: ScientificPlotPoint) => point.index === p.selectedIndex && Number.isFinite(point.x);
+  const selected = p.selectedPoint === undefined
+    ? p.selectedIndex === undefined ? undefined : p.peaks?.find(isSelected) ?? all.find(line => line.points.some(isSelected))?.points.find(isSelected)
+    : p.selectedPoint && p.selectedPoint.x >= p.range.x[0] && p.selectedPoint.x <= p.range.x[1] ? p.selectedPoint : undefined;
+  const showAnnotation = p.edits.text?.annotation?.hidden === undefined ? p.style.showAnnotation : !p.edits.text.annotation.hidden;
+  return <g data-plot-part={p.part}>
+    <PlotStaticLayer p={p}/>
+    {selected && p.selectionMode !== 'series' && <g clipPath={`url(#${clip})`}>
+      <line data-plot-source-cursor="true" x1={g.x(selected.x)} x2={g.x(selected.x)} y1={g.top} y2={g.bottom} stroke="#ca7b29"
+        strokeDasharray="4 3" pointerEvents="none"/>
+      {!p.spectrum && validPoint(selected) && <>
+        <circle cx={g.x(selected.x)} cy={g.y(selected.y)} r={5} fill="#a87321" pointerEvents="none"/>
+        {showAnnotation && <TextObject p={p} id="annotation" role="annotation" label={`${p.selectionLabel ?? 'Frame'} ${selected.readoutId ?? selected.index! + 1}`}
+          x={g.x(selected.x) + (g.x(selected.x) < midX ? 8 : -8)} y={Math.max(g.top + plotPt(p.style.fonts.annotation.size), g.y(selected.y) - 8)}
+          textAnchor={g.x(selected.x) < midX ? 'start' : 'end'} data-plot-selected-label="true"/>}
+      </>}
     </g>}
   </g>;
 }

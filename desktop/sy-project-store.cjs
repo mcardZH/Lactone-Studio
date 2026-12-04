@@ -7,7 +7,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const safe = require('./portable-storage.cjs');
 const { storageOwnerIdentity, ownerState } = require('./storage-owner-identity.cjs');
 const SCHEMA = 'sciyue-project/v1';
-const FORMATS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+const FORMATS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24];
 const isProjectIndexPath = file => typeof file === 'string' && path.extname(file).toLowerCase() === '.es';
 const CATEGORIES = new Set(['models', 'sources', 'trajectories', 'results']);
 // JSON/Buffer runtime limits are reported as real resource/format failures;
@@ -23,10 +23,33 @@ function validateWorkspaceReferences(state, formatVersion, assetIds) {
   const floor = state.requiredProjectFormatVersion;
   if (floor !== undefined && (!FORMATS.includes(floor) || floor > formatVersion))
     fail('SY_SCHEMA_UNSUPPORTED', 'Workspace requires a newer project format.');
-  if (state.pesAsset === undefined && state.pesAssetReferences===undefined && state.historyArchives === undefined) return;
+  if (state.usesNetScientificState !== undefined) {
+    if (state.usesNetScientificState !== true) fail('SY_INVALID_INDEX', 'Invalid NET scientific state declaration.');
+    if ((floor ?? 0) < 23) fail('SY_SCHEMA_UNSUPPORTED', 'NET single-point and D3 state require Ester Studio project format 23 or later.');
+  }
+  if (state.pesAsset === undefined && state.pesAssetReferences===undefined && state.historyArchives === undefined && state.fingertipAssets===undefined) return;
   const available = new Set(assetIds);
   const declared = new Set(Array.isArray(state.assetReferences) ? state.assetReferences : []);
   const assetReference = id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id) && available.has(id) && declared.has(id);
+  if (state.fingertipAssets !== undefined) {
+    if (formatVersion < 20 || !floor || floor < 20)
+      fail('SY_SCHEMA_UNSUPPORTED', 'Fingertip modeling assets require Ester Studio project format 20.');
+    const record = value => value && typeof value === 'object' && !Array.isArray(value);
+    const assetList = value => Array.isArray(value) && value.every(assetReference);
+    if (!record(state.fingertipAssets) || Object.entries(state.fingertipAssets).some(([id,row]) =>
+      !id || !record(row) || !assetReference(row.assetId) ||
+      (row.archivedDrafts !== undefined && !assetList(row.archivedDrafts)) ||
+      (row.hasNextRunDrafts !== undefined && row.hasNextRunDrafts !== true) ||
+      (row.hasStagedLoading !== undefined && row.hasStagedLoading !== true) ||
+      !Array.isArray(row.runs) || row.runs.some(run => !record(run) || typeof run.id !== 'string' || !run.id ||
+        !assetReference(run.assetId) || !assetList(run.frameAssets) || (run.hasStagedLoading !== undefined && run.hasStagedLoading !== true)) ||
+      new Set(row.runs.map(run => run.id)).size !== row.runs.length))
+      fail('SY_INVALID_INDEX', 'Unknown fingertip modeling asset reference.');
+    if (Object.values(state.fingertipAssets).some(row => row.hasNextRunDrafts) && floor < 21)
+      fail('SY_SCHEMA_UNSUPPORTED', 'Fingertip next-run drafts require Ester Studio project format 21.');
+    if (Object.values(state.fingertipAssets).some(row => row.hasStagedLoading || row.runs.some(run => run.hasStagedLoading)) && floor < 22)
+      fail('SY_SCHEMA_UNSUPPORTED', 'Staged fingertip loading requires Ester Studio project format 22.');
+  }
   if (state.pesAsset !== undefined) {
     if (formatVersion < 9 || !floor || floor < 9)
       fail('SY_SCHEMA_UNSUPPORTED', 'PES workspace assets require Ester Studio project format 9 or later.');

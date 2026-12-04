@@ -7,6 +7,7 @@ import {initialAdvancedMethod} from './AdvancedMethodControls';
 import {initialSamplingDraft,type SamplingDraft} from './process-config';
 import type {ConformerOptimizationDraft} from './ConformerOptimizationStages';
 import type {ConformerTorsionDraft} from './ConformerTorsionControls';
+import { checkedNetSolvation } from '../../modeling/pes/net-solvation';
 
 const {maxSteps:_genericOptimizationSteps,...conformerStageMethod}=initialAdvancedMethod;
 export const initialConformerStageMethod:Readonly<ConformerOptimizationDraft['method']>=Object.freeze({
@@ -27,6 +28,8 @@ export function restoreConformerStages(stages:readonly AdvancedOptimizationStage
     if(method.backend==='forcefield')draft.retiredMethod=method.forcefield;
     if(method.backend==='net'){
       draft.device=method.options.device;
+      draft.dispersion=method.options.dispersion;
+      draft.netSolvation=method.options.netSolvation;
       if(method.options.netGpuBatchLimit!==undefined)draft.netGpuBatchLimit=method.options.netGpuBatchLimit;
     }
     if(method.backend==='xtb'){
@@ -52,7 +55,9 @@ export function restoreConformerTaskDraft(spec:AdvancedTaskSpec){
   let torsions:ConformerTorsionDraft[]=[];
   if(spec.kind==='sampling'){
     const saved=spec.sampling;
-    sampling={...sampling,operation:saved.operation,method:saved.method,integrator:saved.integrator,device:saved.device,threads:saved.threads,maxSteps:saved.maxSteps,maxEvaluations:saved.maxEvaluations,maxWallTimeSeconds:saved.maxWallTimeSeconds??sampling.maxWallTimeSeconds,seed:saved.seed??sampling.seed,dtFs:saved.dtFs??.5,frictionPerFs:saved.frictionPerFs??sampling.frictionPerFs,reportEvery:saved.reportEvery??sampling.reportEvery,maxFrames:saved.maxFrames??sampling.maxFrames,shakeHydrogenBonds:saved.shakeHydrogenBonds??(saved.integrator===undefined&&saved.method!=='gfnff'),hydrogenMassAmu:saved.hydrogenMassAmu,memoryBudgetBytes:saved.memoryBudgetBytes,solvationModel:saved.solvation?.model??'none',solvent:saved.solvation?.solvent??'water',coreIds:[...saved.coreProtection?.atomIds??[]],coreForce:saved.coreProtection?.forceConstantEVPerAngstrom2??sampling.coreForce,sphereEnabled:!!saved.sphere,sphere:structuredClone(saved.sphere??sampling.sphere)};
+    const netSolvation=checkedNetSolvation(saved.solvation);
+    const solvation=saved.solvation?.model==='alpb'||saved.solvation?.model==='gbsa'?saved.solvation:undefined;
+    sampling={...sampling,operation:saved.operation,method:saved.method,integrator:saved.integrator,device:saved.device,dispersion:saved.dispersion,netSolvation,threads:saved.threads,maxSteps:saved.maxSteps,maxEvaluations:saved.maxEvaluations,maxWallTimeSeconds:saved.maxWallTimeSeconds??sampling.maxWallTimeSeconds,seed:saved.seed??sampling.seed,dtFs:saved.dtFs??.5,frictionPerFs:saved.frictionPerFs??sampling.frictionPerFs,reportEvery:saved.reportEvery??sampling.reportEvery,maxFrames:saved.maxFrames??sampling.maxFrames,shakeHydrogenBonds:saved.shakeHydrogenBonds??(saved.integrator===undefined&&saved.method!=='gfnff'),hydrogenMassAmu:saved.hydrogenMassAmu,memoryBudgetBytes:saved.memoryBudgetBytes,solvationModel:solvation?.model??'none',solvent:solvation?.solvent??'water',coreIds:[...saved.coreProtection?.atomIds??[]],coreForce:saved.coreProtection?.forceConstantEVPerAngstrom2??sampling.coreForce,sphereEnabled:!!saved.sphere,sphere:structuredClone(saved.sphere??sampling.sphere)};
     sampling.seedMode=saved.seedMode??(saved.seed===undefined?'auto':'explicit');
     sampling.seed=saved.seedDraft??saved.seed??sampling.seed;
     if(saved.nativeProtection?.core)sampling={...sampling,coreIds:[...saved.nativeProtection.core.atomIds],coreForce:saved.nativeProtection.core.forceConstantEVPerAngstrom2};

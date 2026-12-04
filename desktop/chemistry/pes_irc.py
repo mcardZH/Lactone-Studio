@@ -5,27 +5,40 @@ from importlib.metadata import version
 import numpy as np
 
 from pes_coordinates import CentroidComponent, CoordinateError
-from pes_core import BOHR_ANGSTROM, HARTREE_EV, PesCancelled, PesError, atom_numbers, frame, require
+from pes_core import BOHR_ANGSTROM, HARTREE_EV, NET_METHODS, PesCancelled, PesError, atom_numbers, frame, require
 from pes_scan_ts import (
     DIFFERENCE_STEP_BOHR, constraint_valid, convergence, error_details, harmonic_result,
-    hessian_for_optimizer, physical_hessian, positive, recoverable_geometry_error, vibrational_space,
+    hessian_for_optimizer, physical_hessian, positive, prefers_native_hessian, recoverable_geometry_error, run_with_hessian_probes,
+    vibrational_space, xtb_curvature_recipe,
 )
 
 
-def periodic_hessian_subset(ctx, provided, matrix):
+def hessian_subset(ctx, provided, matrix):
     space = ctx.constraints
-    try:
-        space.geometry.assert_same({'cell': provided.get('cell')})
-    except ValueError:
+    cell = provided.get('cell')
+    if cell is not None and not isinstance(cell, dict):
         return None
+    if space.geometry is not None:
+        try:
+            space.geometry.assert_same({'cell': cell})
+        except ValueError:
+            return None
+    elif cell is not None:
+        pbc = cell.get('pbc', ())
+        if not isinstance(pbc, (tuple, list)) or any(pbc):
+            return None
     matrix_space = provided.get('space', {'kind':'cartesian-full'})
     if not isinstance(matrix_space, dict) or matrix_space.get('kind') not in ('cartesian-full','cartesian-active'):
         return None
-    source_indices = (matrix_space.get('activeDofs') if matrix_space['kind'] == 'cartesian-active' else
-                      list(range(space.reference.size)))
+    active_source = matrix_space['kind'] == 'cartesian-active'
+    source_indices = matrix_space.get('activeDofs') if active_source else list(range(space.reference.size))
     if (not isinstance(source_indices, list)
             or any(type(index) is not int or not 0 <= index < space.reference.size for index in source_indices)
-            or len(set(source_indices)) != len(source_indices) or matrix.shape != (len(source_indices),) * 2):
+            or len(set(source_indices)) != len(source_indices)):
+        return None
+    if active_source and not source_indices and matrix.shape == (0,):
+        matrix = matrix.reshape((0, 0))
+    if matrix.shape != (len(source_indices),) * 2:
         return None
     lookup = {column: index for index, column in enumerate(source_indices)}
     if not all(column in lookup for column in space.free):
@@ -34,23 +47,59 @@ def periodic_hessian_subset(ctx, provided, matrix):
     return matrix[np.ix_(subset, subset)]
 
 
+def matching_anysolv_neighbors(evidence, atom_count):
+    if not isinstance(evidence, dict) or evidence.get('correctionDevice') not in ('cpu', 'cuda'):
+        return False
+    if evidence.get('neighborPrecision', 'float32') != 'float32':
+        return False
+    direct_mode = 'cell-list-direct-distance-fp32' if atom_count > 2000 else 'direct-distance-fp32'
+    if 'neighborMode' in evidence:
+        return evidence['neighborMode'] == direct_mode
+    # Keep in sync with the renderer's curvature selector. Legacy cdist
+    # uses GEMM in this middle range on both CPU and CUDA.
+    return atom_count <= 25 or atom_count > 2000
+
+
+def matching_curvature_source(ctx, source):
+    if not isinstance(source, dict) or not {'method', 'charge', 'uhf', 'solvation'} <= source.keys():
+        return False
+    request = ctx.request
+    if any(source.get(key) != request.get(key) for key in ('method', 'charge', 'uhf', 'solvation', 'dispersion') if key in source or key in request):
+        return False
+    if request['method'] not in NET_METHODS:
+        current = xtb_curvature_recipe(ctx)
+        if prefers_native_hessian(ctx):
+            current = xtb_curvature_recipe(ctx, native_hessian=True, prospective=True) or current
+        saved = source.get('xtbCurvature')
+        if current is None or not isinstance(saved, dict) or type(saved.get('accuracy')) not in (int, float):
+            return False
+        temperature = saved.get('electronicTemperatureK')
+        return (temperature is None or type(temperature) in (int, float)) and saved == current
+    if ((request.get('solvation') or {}).get('model') == 'anysolv'
+            and not matching_anysolv_neighbors(source.get('netSolvation'), len(request['structure']['atoms']))):
+        return False
+    dispersion = request.get('dispersion')
+    if dispersion is not None and source.get('dispersionMethod') != dispersion.get('method', 'pbe-d3-bj'):
+        return False
+    evidence = ctx.provenance()
+    weight = evidence.get('weightSha256')
+    return bool(weight and source.get('weightSha256') == weight and
+                source.get('engine') == evidence.get('engine') and source.get('head') == evidence.get('head'))
+
+
 def start_curvature(ctx, positions, parameters, step):
     provided = parameters.get('initialHessian')
-    if isinstance(provided, dict):
+    if isinstance(provided, dict) and matching_curvature_source(ctx, provided.get('source')):
         try:
             matrix = np.asarray(provided.get('matrixHartreePerBohr2'), dtype=float)
         except (TypeError, ValueError):
             matrix = np.empty(0)
         atom_ids = provided.get('atomIds')
         geometry = provided.get('geometryAngstrom')
-        current_order = atom_ids is None or isinstance(atom_ids, (list, tuple)) and tuple(atom_ids) == ctx.atom_ids
-        current_geometry = geometry is None or np.array_equal(geometry, positions)
-        space = getattr(ctx, 'constraints', None)
-        if getattr(space, 'geometry', None) is not None:
-            matrix = periodic_hessian_subset(ctx, provided, matrix) if atom_ids is not None and geometry is not None else None
-        elif matrix.shape != (positions.size,) * 2:
-            matrix = None
-        if current_order and current_geometry and matrix is not None and np.isfinite(matrix).all():
+        current_order = isinstance(atom_ids, (list, tuple)) and tuple(atom_ids) == ctx.atom_ids
+        current_geometry = geometry is not None and np.array_equal(geometry, positions)
+        matrix = hessian_subset(ctx, provided, matrix) if current_order and current_geometry else None
+        if matrix is not None and np.isfinite(matrix).all():
             asymmetry = float(np.max(np.abs(matrix - matrix.T), initial=0.))
             ctx.last_hessian = dict(
                 derivativeMethod='reused-physical-hessian',
@@ -95,6 +144,21 @@ def branch_optimizer(ctx, positions, raw, masses, direction, matrix, radius, end
     from sella import IRC
     from sella.internal import Constraints
 
+    class ConstrainedIRC(IRC):
+        def converged(self, forces=None):
+            if self.first or not self.pes.converged(self.fmax)[0]:
+                return False
+            tangent = self.pes.get_Ufree()
+            if not cell:
+                # In a molecule, rotations about fixed atoms can still be allowed.
+                tangent, _ = vibrational_space(self.atoms.positions, masses, tangent)
+            if tangent.shape[1] == 0:
+                return False
+            # The optimizer's full XYZ Hessian has zero padding on frozen axes.
+            # Use the same constraint-corrected curvature as the Sella step.
+            eigenvalues = self.pes.get_HL_projected(tangent).evals
+            return eigenvalues is not None and bool(eigenvalues[0] > 0)
+
     class PhysicalCalculator(Calculator):
         implemented_properties = ['energy', 'forces']
 
@@ -123,7 +187,10 @@ def branch_optimizer(ctx, positions, raw, masses, direction, matrix, radius, end
                 current = expression.value(positions)
                 target = current + ((target - current + 180.) % 360. - 180.)
             constraints.fix_other(expression.sella_coordinate(), target=target)
-    optimizer = IRC(atoms, logfile=None, dx=radius, constraints=constraints)
+    reduced = matrix.shape != (positions.size,) * 2
+    projected_endpoint = reduced or (cell and (space.frozen.any() or space.equations))
+    solver = ConstrainedIRC if projected_endpoint else IRC
+    optimizer = solver(atoms, logfile=None, dx=radius, constraints=constraints)
     pes = optimizer.pes
     set_x = pes.set_x
 
@@ -221,7 +288,8 @@ def track(request, ctx, points, summary, positions, raw, masses, direction, matr
                 except (PesError, CoordinateError, np.linalg.LinAlgError) as error:
                     summary['hessianRefreshes'].append(dict(
                         step=attempt, acceptedStep=summary['acceptedSteps'], error=error_details(error)))
-                    if isinstance(error, PesError) and not recoverable_geometry_error(error):
+                    if isinstance(error, PesError) and not (
+                            recoverable_geometry_error(error) or error.code == 'PES_NET_HESSIAN_NUMERICAL'):
                         raise
             if reached:
                 summary['status'] = 'converged'
@@ -239,6 +307,10 @@ def track(request, ctx, points, summary, positions, raw, masses, direction, matr
 
 
 def run(request, ctx):
+    return run_with_hessian_probes(request, ctx, run_irc)
+
+
+def run_irc(request, ctx):
     from ase.data import atomic_masses
 
     parameters = request.get('parameters', {})

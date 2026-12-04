@@ -12,7 +12,7 @@ import {setPlotCanvas,setPlotPointStyle,setPlotSeriesStyle} from './plot-editor-
 
 export type PlotTarget =
   | {kind: 'line'; id: string}
-  | {kind: 'point'; id: string; index: number}
+  | {kind: 'point'; id: string; index: number; sourceId?: string}
   | {kind: 'text' | 'guide'; id: string}
   | {kind: 'axis'; id: PlotAxis}
   | {kind: 'inset'};
@@ -144,7 +144,7 @@ function SeriesFields({context, target, focused = false}: {context: PlotEditorCo
   const discrete = !!activeSeries?.pointLabels;
   const line = context.seriesStyle(active);
   const pointTarget = target?.kind === 'point' && !discrete;
-  const selectedPoint = pointTarget ? plotPointKey(target.id, target.index) : undefined;
+  const selectedPoint = pointTarget ? plotPointKey(target.id, target.sourceId ?? target.index) : undefined;
   const point = single && selectedPoint ? context.pane.points?.[selectedPoint] ?? line.point : line.point;
   const setLine = (patch: Partial<PlotSeriesStyle>, group?: string) => setPlotSeriesStyle(context,active,patch,group);
   const setPoint = (patch: Partial<typeof point>, group?: string) => setPlotPointStyle(context,active,patch,single?selectedPoint:undefined,group);
@@ -316,7 +316,7 @@ function TextList({context}: {context: PlotEditorContext}) {
   const entries = [
     ...plotTextRoles.filter(([id]) => id === 'ticks' ? Boolean(context.textDefaults.x || context.textDefaults.y)
       : !!context.textDefaults[id] && (id !== 'annotation' || context.canAnnotate)),
-    ...Object.entries(context.textDefaults).filter(([id]) => id.startsWith('peak:') || id.startsWith('legend:')).map(([id, value]) => [id, value.label] as const),
+    ...Object.entries(context.textDefaults).filter(([id]) => id === 'color-legend' || id.startsWith('peak:') || id.startsWith('legend:')).map(([id, value]) => [id, value.label] as const),
     ...Object.entries(context.pane.text ?? {}).filter(([id]) => id.startsWith('note:')).map(([id, value]) => [id, value.content || '文字'] as const),
     ...context.guides.flatMap(guide => guide.label ? [[`guide:${guide.id}`, `${guide.axis.toUpperCase()} = ${Number(context.displayValue(guide.axis, guide.value).toPrecision(8))} · 标签`] as const] : []),
   ];
@@ -584,10 +584,11 @@ const presetLabels: Record<PlotPresetLibrary['family'], string> = {
   fingerprint: 'Hirshfeld 指纹图预设',
   orbital: '轨道能级图预设',
   contact: 'Hirshfeld 接触贡献图预设',
+  heatmap: '格点热图预设',
 };
 
-export function PlotPresetControls({library, active, onChoose, style, compact = false}: {
-  library: PlotPresetLibrary; active?: string; onChoose(id: string, saved?: PlotStyle): void; style: PlotStyle; compact?: boolean;
+export function PlotPresetControls({library, active, onChoose, onRestore, style, compact = false}: {
+  library: PlotPresetLibrary; active?: string; onChoose(id: string, saved?: PlotStyle): void; onRestore?(): void; style: PlotStyle; compact?: boolean;
 }) {
   const [name, setName] = useState<string>(), [error, setError] = useState('');
   const items = [...library.builtins, ...library.personal];
@@ -602,9 +603,9 @@ export function PlotPresetControls({library, active, onChoose, style, compact = 
       {library.personal.length > 0 && <optgroup label="我的预设">{library.personal.map(preset => <option key={preset.id} value={preset.id}>{preset.label}</option>)}</optgroup>}
       {compact && <option value="save-as">另存为我的预设…</option>}
     </select>
-    {!compact && <><button type="button" onClick={() => setName('')}>另存为我的预设</button>
-      <button type="button" disabled={!chosen} onClick={() => chosen && action(() => library.makeDefault(chosen))}>设为此类图默认</button>
-      <button type="button" onClick={() => onChoose(library.defaultId)}>恢复此类默认</button></>}
+    {!compact && <><button type="button" className="opus-settings-light-tonal-btn" onClick={() => setName('')}>另存为我的预设</button>
+      <button type="button" className="opus-settings-tonal-btn" disabled={!chosen} onClick={() => chosen && action(() => library.makeDefault(chosen))}>设为此类图默认</button>
+      <button type="button" onClick={() => onRestore ? onRestore() : onChoose(library.defaultId)}>恢复此类默认</button></>}
     {name !== undefined && <div className="plot-edit-actions"><input aria-label="预设名称" value={name} onChange={event => setName(event.target.value)}/>
       <button type="button" onClick={() => action(() => { const id = library.save(name, style); onChoose(id, style); setName(undefined); })}>保存</button>
       <button type="button" onClick={() => setName(undefined)}>取消</button></div>}
@@ -612,12 +613,13 @@ export function PlotPresetControls({library, active, onChoose, style, compact = 
   </div>;
 }
 
-export function PlotEditorToolbar({data, library, active, style, onChoose, onAdvanced}: {
-  data?:ReactNode; library:PlotPresetLibrary; active?:string; style:PlotStyle;
+export function PlotEditorToolbar({data, children, library, active, style, onChoose, onAdvanced}: {
+  data?:ReactNode; children?:ReactNode; library:PlotPresetLibrary; active?:string; style:PlotStyle;
   onChoose(id:string, style?:PlotStyle):void; onAdvanced():void;
 }) {
+  const content = data ?? children;
   return <div className="plot-edit-toolbar" aria-label="数据与显示">
-    {data&&<div className="optimization-plot-options scientific-plot-tools scientific-plot-data-controls">{data}</div>}
+    {content&&<div className="optimization-plot-options scientific-plot-tools scientific-plot-data-controls">{content}</div>}
     <div className="plot-edit-toolbar-actions">
       <PlotPresetControls library={library} active={active} style={style} onChoose={onChoose} compact/>
       <button type="button" className="plot-edit-primary" onClick={onAdvanced}>高级绘图设置</button>

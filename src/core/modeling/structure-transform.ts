@@ -38,7 +38,7 @@ const mass = (atom: Atom): number => {
   if (!Number.isFinite(value) || value <= 0) throw new Error(`元素 ${atom.element} 缺少明确原子质量。`);
   return value;
 };
-function centroid(atoms: Atom[], weighted = false): Vector3 {
+function centroid(atoms: readonly Atom[], weighted = false): Vector3 {
   if (!atoms.length) throw new Error('请指定至少一个原子。');
   let total = 0;
   const sum = atoms.reduce<Vector3>((result, atom) => { const w = weighted ? mass(atom) : 1; total += w; return add(result, scale(builderPosition(atom), w)); }, [0, 0, 0]);
@@ -57,12 +57,14 @@ function assertRotation(matrix: Matrix3) {
 /** Jacobi eigenvectors of the real symmetric covariance matrix, sorted by
  * decreasing spread. Degenerate axes remain an orientation choice, not a
  * unique physical direction. The returned frame is always right handed. */
-function principalMatrix(atoms: Atom[], weighted: boolean): Matrix3 {
+export function structurePrincipalFrame(atoms: readonly Atom[], weighted = true) {
   const center = centroid(atoms, weighted), a: Matrix3 = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], v = structuredClone(IDENTITY);
   for (const atom of atoms) { const p = sub(builderPosition(atom), center), w = weighted ? mass(atom) : 1; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) a[i][j] += w * p[i] * p[j]; }
+  const trace = a[0][0]+a[1][1]+a[2][2];
+  const precision = 32 * Number.EPSILON * trace;
   for (let iteration = 0; iteration < 40; iteration++) {
     let p = 0, q = 1; for (const [i, j] of [[0, 2], [1, 2]]) if (Math.abs(a[i][j]) > Math.abs(a[p][q])) { p = i; q = j; }
-    if (Math.abs(a[p][q]) < 1e-12) break;
+    if (Math.abs(a[p][q]) <= precision) break;
     const angle = .5 * Math.atan2(2 * a[p][q], a[q][q] - a[p][p]), c = Math.cos(angle), s = Math.sin(angle);
     const app = a[p][p], aqq = a[q][q], apq = a[p][q];
     for (let k = 0; k < 3; k++) if (k !== p && k !== q) { const akp = a[k][p], akq = a[k][q]; a[k][p] = a[p][k] = c * akp - s * akq; a[k][q] = a[q][k] = s * akp + c * akq; }
@@ -71,7 +73,8 @@ function principalMatrix(atoms: Atom[], weighted: boolean): Matrix3 {
   }
   const order = [0, 1, 2].sort((i, j) => a[j][j] - a[i][i]), matrix = order.map(index => [v[0][index], v[1][index], v[2][index]]) as Matrix3;
   for (const row of matrix) { const dominant = row.reduce((best, value, i) => Math.abs(value) > Math.abs(row[best]) ? i : best, 0); if (row[dominant] < 0) for (let i = 0; i < 3; i++) row[i] *= -1; }
-  matrix[2] = cross(matrix[0], matrix[1]); assertRotation(matrix); return matrix;
+  matrix[2] = cross(matrix[0], matrix[1]); assertRotation(matrix);
+  return {center, axes:matrix, moments:order.map(i=>Math.max(0,trace-a[i][i])) as Vector3};
 }
 function transformAtoms(structure: Structure, ids: Set<string>, fn: (point: Vector3) => Vector3) {
   structure.atoms = structure.atoms.map(atom => { if (!ids.has(atom.id!)) return atom; const p = fn(builderPosition(atom)); checkVector(p); return { ...atom, x: p[0], y: p[1], z: p[2] }; });
@@ -194,7 +197,7 @@ export function prepareStructureTransform(document: ModelDocument, edit: Structu
       const from = builderUnit(checkVector(edit.from)), to = builderUnit(checkVector(edit.to)), cosine = Math.max(-1, Math.min(1, dot(from, to))), axis = cross(from, to);
       if (Math.hypot(...axis) < 1e-10) { if (cosine > 0) fn = point => point; else { const helper: Vector3 = Math.abs(from[0]) < .8 ? [1, 0, 0] : [0, 1, 0], normal = cross(from, helper); fn = point => builderRotate(point, pivot, normal, Math.PI); } }
       else fn = point => builderRotate(point, pivot, axis, Math.acos(cosine));
-    } else if (edit.type === 'principal-axes') { const matrix = principalMatrix(atoms, edit.massWeighted ?? false); fn = point => add(pivot, multiply(matrix, sub(point, pivot))); }
+    } else if (edit.type === 'principal-axes') { const matrix = structurePrincipalFrame(atoms, edit.massWeighted ?? false).axes; fn = point => add(pivot, multiply(matrix, sub(point, pivot))); }
     else if (edit.type === 'mirror') { const normal = builderUnit(checkVector(edit.normal)); fn = point => sub(point, scale(normal, 2 * dot(sub(point, pivot), normal))); }
     else if (edit.type === 'invert') fn = point => sub(scale(pivot, 2), point);
     else if (edit.type === 'scale') { const factors = typeof edit.factors === 'number' ? [edit.factors, edit.factors, edit.factors] as Vector3 : checkVector(edit.factors); if (factors.some(value => !Number.isFinite(value) || value <= 0)) throw new Error('缩放比例必须为正有限值。'); fn = point => add(pivot, sub(point, pivot).map((value, axis) => value * factors[axis]) as Vector3); }

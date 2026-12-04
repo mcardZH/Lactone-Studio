@@ -46,10 +46,12 @@ ES MCP 将本机 Agent 接入正在运行的 Ester Studio 窗口。Agent 可读�
 | 建模和选择 | `model_create`、`model_read`、`model_edit`、`model_select`、`model_constraints`、`model_measure`、`model_stereochemistry`、`model_geometry`、`model_bond_perception`、`model_transform`、`model_derivation`、`model_crystal_inspect`、`history_action` |
 | 片段、结构库和二维 | `structure_source`、`model_fragment`、`model_library`、`model_personal_library`、`model_personal_fragment_place`、`sketch_open`、`sketch_read`、`sketch_edit`、`sketch_history`、`sketch_image`、`sketch_stereochemistry`、`sketch_to_3d` |
 | 视图、轨迹和结果 | `view_style`、`view_camera`、`frames_select`、`frame_read`、`frame_measure`、`frame_extract`、`trajectory_view`、`trajectory_derive`、`trajectory_export`、`result_read` |
+| 格点标签、材料、场和取样 | `grid_context`、`grid_materials`、`grid_fields`、`grid_card`、`grid_result` |
 | 分析、绘图和图像 | `analysis_view`、`analysis_panel`、`analysis_configure`、`analysis_run`、`analysis_control`、`analysis_export`、`vibration_view`、`plot_open`、`plot_read`、`plot_point`、`plot_window`、`plot_edit`、`plot_configure`、`plot_preset`、`plot_export`、`view_export` |
 | 输入和外部作业 | `input_draft`、`input_solvents`、`input_inherit`、`input_bind_endpoints`、`input_scan`、`input_assets`、`input_preview`、`input_generate`、`input_text`、`input_save`、`input_batch`、`job_preview`、`job_submit`、`job_read`、`job_open_snapshot`、`job_operation_plan`、`job_operation_execute` |
-| ES 内部计算 | `es_opt_start`、`es_md_start`、`es_xtb2_generate`、`es_conformer_read`、`es_conformer_configure`、`es_conformer_run`、`es_pes_groups`、`es_pes_parameters`、`es_pes_configure`、`es_pes_run`、`es_pes_mode_read`、`es_ci_neb_batch`、`es_run_list`、`es_run_read`、`es_run_wait`、`es_run_control`、`es_run_frame_read` |
-| 设置、环境与组合 | `settings_access`、`settings_show`、`compute_resources`、`job_environments`、`job_environment_check`、`job_environment_save`、`job_environment_transfer`、`job_site`、`job_library`、`multiwfn_configure`、`gxtb_configure`、`citation_export`、`batch_apply` |
+| ES 内部计算 | `es_singlepoint_start`、`es_opt_start`、`es_md_start`、`es_xtb2_generate`、`es_conformer_read`、`es_conformer_configure`、`es_conformer_run`、`es_pes_groups`、`es_pes_parameters`、`es_pes_configure`、`es_pes_run`、`es_pes_mode_read`、`es_ci_neb_batch`、`es_run_list`、`es_run_read`、`es_run_wait`、`es_run_control`、`es_run_frame_read` |
+| 指尖建模和受控形变 | `es_fingertip_read`、`es_fingertip_configure`、`es_fingertip_run`、`es_fingertip_drag`、`es_fingertip_snapshot`（兼容工具名 `es_fingertip_adopt`） |
+| 设置、环境与组合 | `settings_access`、`settings_show`、`compute_resources`、`job_environments`、`job_environment_check`、`job_environment_save`、`job_environment_transfer`、`job_site`、`job_library`、`multiwfn_configure`、`gxtb_configure`、`net_models`、`net_model_import`、`net_dispersion`、`citation_export`、`batch_apply` |
 
 ### 文件路径和交付
 
@@ -57,14 +59,14 @@ ES MCP 将本机 Agent 接入正在运行的 Ester Studio 窗口。Agent 可读�
 - 文件名未知时，用 `file_list({directory,extension:"out"})` 查用户授权绝对目录的直属普通文件。回执的 `items[].path` 可直接传 `es_import`。多页时用 `nextCursor` 接续。只需读输出中的终止行或核实一份原件时，可对实际文件用 `file_inspect({path,tailBytes:8192})` 或 `file_inspect({path,sha256:true})`。
 - 写临时文本可用 `file_write_text({fileName:"draft.xyz",text})` 放入包内 `harness/work/`，也可传用户指定的绝对 `destination`。用回执实际路径导入。目录不可写时，根据回执改用用户指定的其他位置。
 
-- `es_project` 的 `open`、`recover` 或指定路径保存使用 Windows 绝对 `.es` 路径，例如 `C:/ES-work/demo.es`。`open` 可返回 `queued`、`loading` 或 `already-open` 等状态，以原回执标识的窗口为准。用同一 `path` 调 `es_project({action:"open-status",path})` 查看加载结果。失败或取消后需要再尝试时才使用 `retry:true`。
+- `es_project` 的 `open`、`recover` 或指定路径保存使用 Windows 绝对 `.es` 路径，例如 `G:/ES-work/demo.es`。`open` 可返回 `queued`、`loading` 或 `already-open` 等状态，以原回执标识的窗口为准。用同一 `path` 调 `es_project({action:"open-status",path})` 查看加载结果。失败或取消后需要再尝试时才使用 `retry:true`。
 - 要核对当前项目的保存结果，先 `save`，再 `es_project({action:"reopen"})`。它从已保存的 `.es` 重读，在原窗口保留 Agent 连接。若存在未保存编辑，可以按用户意图明确传 `unsaved:"save"` 或 `"discard"`。`close` 会关闭绑定窗口。
 - `es_project` 的 `action:"recover"` 默认查看恢复点，相当于 `recovery:"inspect"`。从回执的 `points` 核对保存时间和代次，再明确指定 `recovery:"auto"` 或 `"previous"`。收到 `opening_recovery` 后连接回执标识的窗口，通过 `es_context.project.recovered` 核对实际恢复结果。若回报 `project_already_open`，先用该窗口的关闭流程处理当前项目，再按已选恢复点打开。
-- `es_import` 的 `items` 接受一个或多个绝对文件路径。成员可用字符串或 `{"path":"C:/ES-work/input.xyz"}`。单个结构可用 `mode:"structure"`。多帧 XYZ 或已有计算输出需要结果与轨迹时用 `mode:"analysis"`。导入默认跟随，`show:false` 仍可在后台导入。
+- `es_import` 的 `items` 接受一个或多个绝对文件路径。成员可用字符串或 `{"path":"G:/ES-work/input.xyz"}`。单个结构可用 `mode:"structure"`。多帧 XYZ 或已有计算输出需要结果与轨迹时用 `mode:"analysis"`。导入默认跟随，`show:false` 仍可在后台导入。
 - 要直接给坐标时，使用 `es_import({"mode":"structure","items":[{"format":"xyz","name":"helium.xyz","text":"1\nhelium\nHe 0 0 0\n"}]})`。要从结构数据库取得坐标，先按用途搜索或直接从已知记录 ID 调用 `structure_source`。导入回执记录实际来源和产物。
 - `structure_source` 导入时可传绝对文件路径 `destination`，同时保存本次下载的原始字节。已存在的文件会保留。`importStatus` 是模型导入结果，`original` 单独报告原件保存状态、实际路径和 SHA-256。
 - `source_attach` 的 `result` 接受原生 `ownerId`、模型结果引用、文件来源引用或 `es_targets({kind:"file-job"})` 返回的确切作业 `ref`，`asset` 是配套文件的绝对路径。需要替换已占用槽时明确传 `replace:true`。文件级槽的回执为 `scope:"scientific-file"`，并返回实际 `sourceId` 和原生验证的 `boundJobIds`。用作业引用时只有附件取得该作业的唯一科学对应才能提交。波函数配对使用文件当前选定的作业。IRC 配套使用原生识别的作业归属。若希望保留尚未取得作业对应的文件级附件，或替换整个主 OUT，用文件来源的 `ref`。接入本身保留当前显示和文件的选中作业。
-- `file_write_text` 按传入内容写出 UTF-8，并报告实际路径和字节数。例如 `{"destination":"C:/ES-work/input.inp","text":"! HF STO-3G\n* xyzfile 0 1 water.xyz\n"}`。输入和引用的结构文件准备好后，可交 `job_preview` 核对，或用 `es_import` 打开支持的文件。
+- `file_write_text` 按传入内容写出 UTF-8，并报告实际路径和字节数。例如 `{"destination":"G:/ES-work/input.inp","text":"! HF STO-3G\n* xyzfile 0 1 water.xyz\n"}`。输入和引用的结构文件准备好后，可交 `job_preview` 核对，或用 `es_import` 打开支持的文件。
 - `es_export` 用 `destination` 指定一个绝对文件路径。接受 `directory` 的工具会在指定的现有目录内按实际文件名保存。已有同名文件时默认回报冲突。用户决定替换时可传 `onExists:"overwrite"`。结构导出回执中的 `representation` 标明几何用途及省略键表。SDF、MOL 的键数为零，重开时的感知键不代表文件写入了连接。要继续编辑并保留 ES 模型键图，可用 `es_project` 保存项目。其他格式损失仍按 `losses` 回报，核对后可传 `allowLosses:true`。
 
 ### 实窗定位和冲突
@@ -101,7 +103,9 @@ ES MCP 将本机 Agent 接入正在运行的 Ester Studio 窗口。Agent 可读�
 
 - `model_geometry` 接受按顺序排列的 2、3 或 4 个原子 ID 及目标值，分别编辑键长、键角和二面角。距离用 Å，角度用度。例如在 `sides` 中传 `{first:"fixed",last:"branch"}` 可固定第一侧、移动末端分支。`model_bond_perception` 在可编辑模型上使用原生经验成键或 GFN2 成键，可选重建或补充已有键。
 - `model_stereochemistry` 读取原生碳立体中心 CIP 标注。指定 `modelRef` 读取工作结构，或传 `source:"frame"` 和 `model_read` 返回的 `frameKey` 读取当前已准备的结果帧。可根据 `assignments` 与 `status` 核对赋值。需要编辑时，`model_edit` 的 `invert-stereocenter` 反转指定立体中心。`model_crystal_inspect` 可查看对称性和可用的切面终止层，`model_transform` 可据此生成超胞、切面或有限团簇。
-- `model_fragment` 可读取整模型或选中部分的片段，也可提取成新模型。把返回的 `fragment` 交给 `model_edit` 的 `place-copied-fragment` 命令即可放置或连接。用 `model_library` 的 `kind:"personal"` 读取个人库版本，用 `model_personal_library` 的 `expectedVersion` 提交写入。
+- `model_read` 默认读取工作模型，活动结果页已有提交的科学帧时读取该帧。回执的 `source` 标明实际来源。需要当前科学帧时用 `source:"frame"` 取得同一帧的结构和 `frameKey`。用 `source:"working"` 可明确读取工作模型。工作模型回执没有科学帧键。
+- `model_fragment` 可捕获整个模型或按实际原子 ID 取得片段，也可提取成新模型。在结果页捕获或提取时传同一模型读回的 `frameKey`。可选的 `expectedRevision` 如有提供，须匹配该模型的当前修订。已经明确选出科学 `frameRef` 时，可以用 `frame_extract` 直接提取整帧。把捕获回执的 `fragmentRef` 或完整 `fragment` 交给 `model_edit` 的 `place-copied-fragment` 命令，可放置或连接。用 `model_library` 的 `kind:"personal"` 读取个人库版本，用 `model_personal_library` 的 `expectedVersion` 提交写入。
+- `es_fingertip_read({modelRef})` 在 **高级建模 → 指尖建模** 读取当前目标、配置版本及运行。配置、启动和开始拖动沿 `target` 与 `expectedConfigurationRevision`。停止沿确切 `runId`，后续拖动沿同一 `runId` 和手势回执的 `gestureId`。需要采用构型时，用 `sourceFrame` 定向已接收的帧。预设、外载参数及单位见[随包高级建模用法](../skills/ester-studio/references/advanced-modeling.md#指尖建模与受控形变)。
 - 图片打开到二维编辑器后，用 `sketch_image` 核对图片方向、裁剪和 MolVec 可用性。可用方向校正后的像素矩形更新裁剪，再请求识别。有待确认候选时，按当前草稿版本和 `candidateId` 接受或丢弃。
 - `sketch_read` 的 `snapshot.documentKey` 对应写入参数 `draftId`，`snapshot.revision` 对应 `expectedRevision`。`sketch_edit` 提供 `smiles`、`ket` 或 `commands` 中的一项。局部编辑用 `sketch_read({includeGraph:true})` 查当前原子和键。例如传入 `smiles:"CCO"` 可以由原生编辑器布局到同一草稿，再使用最新回执里的 `revision` 进行二维原生撤销或生成三维。用 `sketch_stereochemistry` 查看 R/S 标注，`shown:true` 显示，`shown:false` 隐藏，`retry:true` 重试。
 - `input_draft` 返回草稿版本、当前参数和可写的 `configuration`。写入传当前 `draftVersion` 作为 `expectedDraft`，以及包含 `engine` 和需要修改字段的补丁。可以从回读的 `configuration` 构造补丁。完整 `parameters` 用于读回原生状态。在具有已解析来源的模型输入页，可调用 `input_inherit` 继承计算级别并保留任务类型、冻结和资源选择。`input_preview` 查看原生预检，`input_generate` 生成到编辑器，`input_text` 修改实际正文，`input_save` 保存正文及配套文件。Gaussian 普通输入的 `files.writeCores` 和 `files.writeMemory` 控制资源指令。两者关闭且路线不生成固定资源头时，生成无需确认核数和内存。
@@ -111,7 +115,7 @@ ES MCP 将本机 Agent 接入正在运行的 Ester Studio 窗口。Agent 可读�
 
 构象精修后如阶段已返回 `representativeSelection`，可直接传给 `frames_select`，再加所需的能量排序及数量。需要临时查其他集合时用 `es_targets({kind:"collection"})`。批量按各成员状态读取已完成的产物与失败原因。
 
-`es_opt_start` 省略 `method` 时使用工作台已应用的预优化方法。新建普通优化默认 L-BFGS／XYZ（`optimizer:"lbfgs"`），既有设置沿实际选项。显式传方法将同步到对应的分子或周期设置，手工按钮和空格键随后使用该方法。兼容的显式 `electronic:{charge,multiplicity}` 会同步到所属可编辑模型。从结果帧提交时，电子态随派生运行保存，原帧仍保留原始状态。用启动回执中的请求设置和 `es_run_read` 核对实际方法、原生后端和终态。
+`es_opt_start` 省略 `method` 时使用工作台已应用的预优化方法。非周期新建普通优化默认 TRIC（`optimizer:"tric"`），周期默认 L-BFGS，既有设置沿实际选项。TRIC 无法构建有效步时自动回退 L-BFGS。周期优化和构象批量优化沿各自的现有优化器选项。显式传方法将同步到对应的分子或周期设置，手工按钮和空格键随后使用该方法。兼容的显式 `electronic:{charge,multiplicity}` 会同步到所属可编辑模型。从结果帧提交时，电子态随派生运行保存，原帧仍保留原始状态。用启动回执中的请求设置和 `es_run_read` 核对实际方法、原生后端和终态。
 
 需要保留普通优化轨迹时，在 `es_opt_start` 指定 `retainTrajectory:true`。用实际运行 ID 查看有效终态，通过回执或 `es_targets({kind:"collection",query:runId})` 找到轨迹，再选择、裁剪或导出。已保留的构象运行在 `es_conformer_read.retainedCollections` 和 `es_run_read.collectionRef` 提供可直接传给 `frames_select` 的集合引用。
 
@@ -147,7 +151,7 @@ if (opened.status === "shown") {
   const { plotId } = opened;
   const { revision } = await call("plot_read", { plotId });
   await call("plot_edit", { plotId, revision, operation: "text", role: "title", text: "SCF convergence" });
-  await call("plot_export", { plotId, format: "svg", destination: "C:/ES-work/scf.svg" });
+  await call("plot_export", { plotId, format: "svg", destination: "G:/ES-work/scf.svg" });
 }
 ```
 
@@ -159,11 +163,29 @@ if (opened.status === "shown") {
 
 用 `analysis_control` 读取运行状态，或带上当前 `sourceRevision` 请求停止，再核对是否实际结束。保存分析表或场时，用 `analysis_view` 或 `analysis_control` 的 `assets[].export.arguments` 直接调用 `analysis_export` 并加保存位置。原始 Molden 用 `result_read(part:"assets")` 的资产或面板的 `sourceAssets`。其配套 `assetRevision` 属于结果原件，面板自己的 `sourceRevision` 用于面板资产。Cube 导出保留与主文件校验值关联的有效域配套文件。符合原生准入的纯几何非周期有限簇可用 `analysis_view({targetRef:modelRef,page:"surface"})` 直接进入 Hirshfeld，用其 setup 指定 `targetIds` 并沿可用方法运行。面板已有相互作用散点或 Hirshfeld 指纹数据时，用 `plot_open` 的 `interaction-scatter` 或 `hirshfeld-fingerprint` 打开独立图。
 
-`view_export` 采集已经就绪的实际视口，包含当前科学帧和所选显示选项。显示分离模型视口后同样可用其 `targetRef` 导出，回执记录实际来源和视口。可指定 `format:"png"` 或 `"svg"`、`transparent`、`includeAnnotations` 和尺寸。科学视口还可传归一化的 `crop:{x,y,width,height}`，以左上角为原点。顶层宽高为裁后输出像素。若画面还在准备，可沿回执定位并等待实际场景。
+`view_export` 采集已经就绪的科学视口，回执记录实际来源和帧。分离模型视口也可用其 `targetRef` 导出。科学视口支持 PNG 或 SVG、`transparent`、顶层 `width` 与 `height`。裁剪用 `crop:{x,y,width,height}`，四项以左上角为原点并按视口宽高归一化。顶层宽高指定裁后输出像素。若画面还在准备，可沿回执定位并等待实际场景。
+
+- `includeAnnotations:false` 隐去标注。同时传 `includeExtremaMarkers:true` 可在已有 ESP 极值数据的视口保留极值球。省略极值球开关时，极值球随标注和当前视口的极值显示设置。
+- `includeAxes` 单独控制 XYZ 坐标轴，省略时沿当前视口设置。`includeLegend:false` 隐去图例和色标，省略时保留当前科学图例和色标。
+- PNG 支持 `dpi` 整数 36–2400，写入打印分辨率元数据。像素尺寸由顶层宽高与裁剪决定。`scope:"workbench"` 和 `scope:"analysis-panel"` 沿原生 PNG 尺寸和界面取图。
 
 需要看图时，调用 `view_export({format:"png",preview:true})` 或 `plot_export({plotId,format:"png",preview:true})`。也可在同一次调用提供绝对 `destination`，或用 `save:true` 保存到随包目录。MCP 返回标准图像内容和科学来源回执，PNG 的 `imageSize` 报告实际尺寸。内置助手把图像作为视觉输入交给相应模型。查看器未就绪时遵循实际回执；读取文件名或尺寸只能确认导出结果，视觉判断需要模型实际收到图像。
 
 模型相机按 `modelRef`、`expectedRevision` 和 `frameKey` 定向。已显示的结果或文件作业用 `view_camera({targetRef,action:"read"})`，写入用目标自身回传的 `cameraKey`。例如把结果 A 的原始视角 `view` 应用到结果 B，可切到 B 的实际场景后传 `{targetRef:resultB,action:"set",cameraKey:cameraB.cameraKey,view:cameraA.view}`。缩放用 `action:"zoom"` 和相对倍率，回执给出实际倍率与限位。
+
+### 格点处理
+
+用 `grid_context({action:"read"})` 读取真实项目和专用格点标签身份，用 `action:"open"` 定位。同一请求可传当前回执的 `projectRef`、`tabRef`、`projectGeneration`。切到普通标签后，原运行仍归提交时的格点卡。项目重开后重新读身份，可按原 `cardId` 和 `resultId` 查阅已保存结果。
+
+用 `es_import` 的 `mode:"grid-materials"` 加入用户指定的结构、波函数、作业文件或 CUBE，或用 `grid_materials` 的 `sources` 和 `add` 从同项目标签加入确切来源。材料 ID、选择状态、原件、回收和恢复通过 `grid_materials` 读取及操作。原 `es_import mode:"auto"` 继续接受 `.cub` 和 `.cube`。按原格式确认的坐标单位可用路径成员的 `gridCoordinateUnit`，关联的有效域按原件校验值核对。`grid_fields` 的字段 ID 和 `CUBn` 别名继续可用于现有公式和图卡。
+
+`grid_card` 使用格点页面的同一卡片。用 `create` 或 `update` 设置，再用 `run` 执行运算、取样或准备三维设置。生成卡使用 `generate`，可传材料 ID、原生函数及格点参数，或按实际方法先生成 xTB 波函数。传 `expectedRevision` 核对参数修订。用 `read` 查看实际 `run.executionId`，停止和运行中的卡片回收均使用这个身份。用 `select` 打开卡片，或传 `presentation:"background"` 只更新所选卡片。
+
+「CUB 几何变换」沿用 `kind:"rigid"`。用 `fieldId` 和 `mappingId` 分别指定待移动 CUB 和参考 CUB，用 `grid_materials` 的 `set-visible` 分别勾选两场。用 `grid_card({action:"rigid-transform",cardId,expectedRevision,transform:{kind:"axis-angle",axis:[0,0,1],degrees:90}})` 修改旋转预览。`transform` 也可用 `kind:"translate"` 和 `deltaAngstrom`，或用 `kind:"matrix"` 和 3 × 3 `matrix`。调用 `rigid-fit` 时，`sourceIndices` 和 `targetIndices` 的两列一基序号分别排序后逐项配对。回执给出实际配对、RMSD、最大偏差和预览位姿。用 `run` 生成有独立场 ID 的 CUB。
+
+直线剖面用 `patch.snapMode:"atom"` 开启原子吸附，传 `"off"` 关闭。旧直线的 `"bond"` 和 `"both"` 接续为 `"atom"`。
+
+用 `grid_result` 读取卡片产物。取样结果在 `samples:true` 时返回数值页，续页沿同一 `resultId` 使用 `nextCursor`。卡片编辑后保留的旧结果标为 `stale`。格点单位、场值单位、来源、覆盖率、域外比例和二维实际坐标范围按回执核对。该产物已有原生图时，沿 `next` 用 `plot_read` 接续编辑或导出。图像与 CSV、TSV 等取样表格式以该图实际提供的能力为准。完整参数和示例见随包 [格点处理使用指南](../skills/ester-studio/references/grid-processing.md) 或连接后的 `es_capabilities`。
 
 ### 比较吸收谱和原始跃迁
 
@@ -185,7 +207,7 @@ const electronicState = { charge: 0, multiplicity: 1, confirmed: true };
 const inputs = await call("input_batch", {
   modelRef: templateModelRef,
   expectedDraft: template.draftVersion,
-  directory: "C:/ES-work/inputs",
+  directory: "G:/ES-work/inputs",
   frames: [
     { frameRef: frameRefs[0], stem: "geom-02", electronicState },
     { frameRef: frameRefs[1], stem: "geom-00", electronicState },
@@ -225,9 +247,9 @@ const paths = await call("es_ci_neb_batch", {
 });
 ```
 
-用各成员的 `runId` 查看进展和科学终态。`es_run_read.ciNeb.climbingImage` 描述原生攀爬像及可用的下一步，`ciNeb.finalBand.plot` 指向最终路径图。没有内部势垒时可以交付实际路径，并报告攀爬像不可用的原因。需要单独设定路径任务时，先用 `es_pes_configure` 设置实际计算卡，从 `es_pes_groups` 查看组、卡及结果节点，再用组的 `groupId` 和卡的 `cardId` 调用 `es_pes_run`。
+用各成员的 `runId` 查看进展和科学终态。`es_run_read.ciNeb.climbingImage` 描述原生攀爬像及可用的下一步，`ciNeb.finalBand.plot` 指向最终路径图。没有内部势垒时可以交付实际路径，并报告攀爬像不可用的原因。`device` 适用于支持设备选择的 NET 方法。需要单独设定路径任务时，先用 `es_pes_configure` 设置实际计算卡，从 `es_pes_groups` 查看组、卡及结果节点，再用组的 `groupId` 和卡的 `cardId` 调用 `es_pes_run`。
 
-新建 SCAN 默认 L-BFGS／XYZ（`lbfgs-scan`），新建 CI-NEB 路径优化默认 L-BFGS（`parameters.nebOptimizer` 为 `lbfgs`）。已有任务的实际配置可继续沿用。配置 SCAN 时，用 `target` 从模型或结果建立 PES 组，或用 `groupId` 更新现有组。默认配置会定位到对应任务卡，并回报 `cardId` 和 `presentation`。`axisCoordinates` 显示各轴实际原子顺序和键角顶点。配置和提交可用同一 `nodeId` 指定扫描来源。省略时从提交时的实际显示帧起算。缺可用已就绪帧时按回执定位，再继续提交。运行保留实际坐标及帧来源。双端路径继续使用各自录制的端点。内置扫描的 `es_run_read.scan.readPoints` 返回同次运行的网格记录读取动作，含失败和缺失点。需最低能收敛结构时用其 `lowestConverged` 帧的实际选择参数。
+非周期新建 SCAN 默认 TRIC（`tric-scan`），周期 SCAN 默认 L-BFGS／XYZ（`lbfgs-scan`），新建 CI-NEB 路径优化默认 L-BFGS（`parameters.nebOptimizer` 为 `lbfgs`）。已有任务的实际配置可继续沿用。配置 SCAN 时，用 `target` 从模型或结果建立 PES 组，或用 `groupId` 更新现有组。默认配置会定位到对应任务卡，并回报 `cardId` 和 `presentation`。`axisCoordinates` 显示各轴实际原子顺序和键角顶点。配置和提交可用同一 `nodeId` 指定扫描来源。省略时从提交时的实际显示帧起算。缺可用已就绪帧时按回执定位，再继续提交。运行保留实际坐标及帧来源。双端路径继续使用各自录制的端点。内置扫描的 `es_run_read.scan.readPoints` 返回同次运行的网格记录读取动作，含失败和缺失点。需最低能收敛结构时用其 `lowestConverged` 帧的实际选择参数。
 
 当本组已有原子数不同的完成结果时，`es_pes_run` 返回 `CONFIRMATION_REQUIRED` 及 `data.retry`。收到用户明确同意后，用其中的参数和一次性 `confirmationId` 重提。返回的 `groupId`、`nodeId` 和 `runId` 属于本次新建的组与运行。未获同意时保留当前项目及快照。
 
@@ -265,13 +287,27 @@ const sampling = await call("es_conformer_run", {
 });
 ```
 
-`conformer-search` 卡可指定 `targetCount` 和 `torsions`。每个扭转用四个稳定原子 ID，并可选 `pointCount`。优化级可配置 `stages`，第一级用 `inputStride`，后续级用 `inputClusterCount`。支持原生优化的非周期 xTB 新级默认采用 `native-rf` 和普通收敛（`medium`），最多 500 步。也可显式指定该算法。原生 RF 使用宽松、普通或严格预设。新级使用自定义收敛且省略算法时沿用 L-BFGS。按原级 ID 更新并省略 `optimizer` 时保留该级原选择。用 `es_conformer_read` 的 `stages[].method.optimizer` 核对已保存设置。
+`conformer-search` 卡可指定 `targetCount` 和 `torsions`。每个扭转用四个稳定原子 ID，并可选 `pointCount`。优化级可配置 `stages`，第一级用 `inputStride`，后续级用 `inputClusterCount`。非周期 NET 新级默认 TRIC，可显式选择 L-BFGS。支持原生优化的非周期 xTB 新级默认采用 `native-rf` 和普通收敛（`medium`），最多 500 步。也可显式指定该算法。原生 RF 使用宽松、普通或严格预设。新级使用自定义收敛且省略算法时沿用 L-BFGS。按原级 ID 更新并省略 `optimizer` 时保留该级原选择。用 `es_conformer_read` 的 `stages[].method.optimizer` 核对已保存设置。
 
 运行后用 `es_run_read` 的 `mixedSampling.cards` 和 `mixedSampling.executions` 核对采样卡、执行段和引擎实际采用的设置，后者的 `effective` 在获得原生证据后出现。候选、去重、留存时长和已接管集合各有自己的回执字段。`es_conformer_run` 支持 `sampling-append`、`sampling-restart`、`sampling-reorganize` 以及单级或全部优化级的运行。
 
 内部运行返回的 `runId` 可交给 `es_run_wait({runId,waitMs:5000})`。收到 `observation-timeout` 后沿原 ID 继续读或等待。结束观察只释放等待，不会停止运行。PES 回执中的 `hessian` 带实际 Hessian 所属帧、频率和来源，`irc.branches` 分别给出方向终态与末帧。用各方向的 `endpoint.frameSelection` 直接调 `frames_select`，可获得可用于导出或优化的短帧引用。
 
+指尖建模的 `runId` 标识整条轨迹，提交或续段后用回执中的 `wait.arguments`。参数包含轨迹 `modelRef`、文档身份、`runId` 及该次 `segmentId`。手势可按 `gestureId` 等待，同时传两个 ID 时应是同一次手势。释放指尖后继续等待到松手松弛和原生收尾实际完成。旧段保持自己的状态与末帧，即使同一轨迹已有新段。若末帧仍在可用前缀，回执给 `sourceFrame` 和用于 `frames_select` 的 `next`。该轨迹未保留被撤销的手势段时，回执报告找不到该段，并指向原轨迹。中止观察不会执行原生停止。
+
+松手精修期间从最新已接收帧发起同轨迹新抓取时，新手势有独立的段和手势 ID。它可以先接收目标，等旧段确实停止再启动原生求值。旧段的 `preemptedByGestureId` 指向接替它的手势。若候发手势在原生提交前结束，回执给 `submitted:false`。新建指尖设置默认每次交互松弛最多 5 步，并在有效接受点检查约 40 ms 的软预算。既有明确设置的步数继续使用，松手精修沿其独立设置。
+
+### 单点能
+
+`es_singlepoint_start({target:{frameRef},method,device})` 对当前结构或确切模型／帧提交一次原生单点。`target` 可省略以使用当前结构。分子 xTB 可用 GFN2-xTB、g-xTB 及适用的 ALPB，固定晶胞 xTB 使用气相 GFN2-xTB。NET 用 `net_models` 当前可用的方法 ID，并选择与体系匹配的头。调用可传 `{electronic:{charge,multiplicity}}`。省略方法时，单点面板和 MCP 都使用当前工程计算级别。该级别不适用于此结构的单点时，两边沿来源的 xTB 设置接续。具体提交值从返回的 `request` 读取。
+
+直接调用回执的 `next` 等待，完成后用 `es_run_read({runId})` 核对 `source`、`origin`、实际设置、`energyHartree` 和 `energyUnit`。结果页和 MCP 的数值来自同一运行。`es_run_frame_read` 可按 `frameId` 读该次结果的坐标和能量，`es_run_control({runId,action:"stop"})` 请求原生停止。需要显示旧结果时用 `es_show` 定位同一运行。需要轨道或电荷分析时，若已有波函数沿 `wavefunction` 回执接续，也可用 `es_xtb2_generate` 专门生成波函数。
+
 核实反应模态时，可沿 `es_run_read` 中 `hessian.readMode` 带所选 `mode`，或直接用 `es_pes_mode_read({runId,frameId,mode})`。传原 Hessian 帧号和从 1 开始的原生模态号。可用回执给带符号频率和按原子身份排列的 Å 几何与笛卡尔方向，方向的整体 L2 范数为 1。根据实际目标判断成断键、弯曲或扭转。IRC 可用 `es_pes_parameters({algorithm:"sella-irc"})` 查看原生参数。运行结果若已登记或回执不明，沿原窗口、组、任务或运行标识查询，再决定后续操作。
+
+- `hessian.space.kind:"cartesian-active"` 的 `activeDofs` 是原始原子顺序中从 0 开始的 XYZ 分量索引。活动 Hessian 仍用全体系梯度。数值中心差分对 K 个参与计算的分量通常取 2K 次梯度，无冻结时完整 3N 个分量对应 6N 次。`es_pes_mode_read` 返回所选模态在完整 3N 个笛卡尔分量上的位移方向，每个原子一组三维分量。
+- 本次曲率的位移次数读 `hessian.derivativeEvaluations`。发生复用、原生回退或不同初猜路径时，以实际 `derivativeMethod`、`displacementExecution`、`displacementSeedPolicy` 与已报告的 `displacementSeedFallback` 为准。可用的 `displacementCenterEvaluations` 是独立的平衡几何预热次数。若仅在 `actual` 有中心、位移或配对计数，则它们与 `actual.hessianParallelism` 一样属于整次运行。采用同一平衡态副本时，正负位移各用独立副本。
+- GFN2 普通优化末帧的 WBO 来源见 `actual.finalBondOrders`。原稀疏键级格式沿用 `sourceField:"wbo"`。由常驻结果内存读取时，回执另给 `providerSourceField:"libxtb:xtb_getBondOrders"`。静默 SCC 以真实原生状态及有限的能量和梯度为依据。仅原生报告迭代数时，`actual.lastEvaluation.sccIterations` 才有数值。
 
 CI-NEB 可用 `es_pes_parameters({algorithm:"ci-neb"})` 查看原生参数和默认值。`es_ci_neb_batch` 每个成员用 `parameters.beads` 指定包括两端在内的总珠数，`nebIterations` 和 `recordInterval` 分别控制步数与记录。成员输入错误附原索引和原因，其余成员按实际条件独立执行。`acceptedRuns` 计已正式接收的运行，`observedNativeStarts` 仅计当时已有真实启动证据的运行。
 
@@ -279,12 +315,30 @@ CI-NEB 可用 `es_pes_parameters({algorithm:"ci-neb"})` 查看原生参数和默
 
 提交回执识别任务、运行、操作及有效设置。外部作业用 `job_read`、`job_diagnostics` 和 `job_operation_read` 核对，ES 内部计算用 `es_run_read` 和 `es_run_diagnostics` 核对。实际启动、科学终态、接管和显示以各自回执为准。已有可用结果时继续所需步骤。回执明确正在运行时，沿原 ID 等待。可向 `es_context` 传 `since`、`targetRef:runId`、`kinds:["run"]` 和 `waitMs`，等到内部运行状态变化后再续读。用 `batch_apply` 组合调用时，在各成员的 `result` 内核对工具回执和运行 ID。用批次 `id` 可读取当前窗口保留的批次回执。
 
-### 全局设置和作业环境
+### NET 权重、计算级别与结果
 
-- `settings_show({page:"tools"})` 打开当前窗口的「工具与文件」页，供用户检查 Multiwfn、g-xTB 和文件关联。页面打开后回报 `selected`。
+- `net_models({})` 读当前窗口的原生 NET 目录。计算级别取 `models[].methods[].id`，设置定位取 `assetId`。权重身份取 `sha256`、`version` 与 `status`。对所选设备分别核 `runtimeDevices.cpu` 或 `runtimeDevices.gpu`。AIMNet2-auto 单重态走通用权重，开壳层走该方法行的 `openShellAssetId`。
+- 含 NET 的通用便携包可离线使用已有随包权重。MACE-POLAR-1-M 与 MACE-MH-1 权重由使用方按 ASL 取得。对 `canImport:true` 且已取得的固定版文件，给 `net_model_import` 传返回的 `assetId`、顶层 `version` 作为 `baseVersion`，以及已授权的绝对 `sourcePath`。原生验证字节数及 SHA-256，成功后状态为 `imported`。MACE-MH-1 的同一个资产供 `mace-mh1-omat-pbe` 和 `mace-mh1-oc20` 使用。下载和许可可从设置中的权重详情查看。
+- 现役目录有十个入口、八份 NET 权重。六份权重可通过 ES 按需下载，MACE-POLAR-1-M 与 MACE-MH-1 经发布方渠道取得后导入。AnySolv Compact 是独立溶剂组件。程序、运行环境和权重分别管理。`settings_show({page:"tools",section:"net",assetId})` 打开原生详情，省略 `assetId` 则打开列表。安装、权重下载和临时下载清理由用户在桌面确认。`settings_show({page:"update"})` 打开软件更新，由用户确认应用更新。
+- `es_singlepoint_start`、`es_opt_start`、`es_md_start` 及构象 MD 卡和优化级接受现役模型 ID 和适用配方。实时 MD 使用可编辑模型，NET 用 ASE。构象先用 `es_conformer_read({discover:true})` 查所属结构可用方法、积分器及设备。PES 在 `es_pes_configure` 或 `es_ci_neb_batch` 的 `method:{method,device,dispersion,solvation}` 中按需设置。固定晶胞 PET 支持 SCAN、CI-NEB、FSM、DE-GSM、RS-P-RFO、Improved Dimer、数值 Hessian/Freq 及 IRC。指尖建模和受控形变沿所属工程计算级别。
+- 从 `es_run_read` 核对提交方法和原生 `actual`。运行记录有 NET 证据时，回执给实际权重身份、头、设备和已记录的运行细节。Hessian 保留其帧、导数口径和活动空间。速度按 CPU／GPU、首调／热态、E/G／活动或完整 Hessian／端到端任务分开引用。选模型时也应核对实际体系及训练参考，具体用途见随包 Skill 的「神经网络势」。
+- `net_dispersion({action:"read"})` 查看工程外加色散。`net_dispersion({action:"set",dispersion:{enabled:false}})` 关闭外加色散。可单独修改 `pairCutoffAngstrom` 或 `coordinationCutoffAngstrom`，单位均为 Å。`action:"reset"` 恢复开启及 20/20 Å。任务级 `dispersion` 同时填写这两项，可加 `enabled`。以下四项在新任务中默认开启外加色散，两体与配位数半径均默认 20 Å。ORB-v3 OMat 和 MACE-MH-1 `omat_pbe` 使用 PBE-D3(BJ)，PET-MAD-1.6 XS 使用 r²SCAN-D3(BJ)，MACE-MH-1 `oc20_usemppbe` 使用 RPBE-D3(0)。保留工程设置、只关闭本次请求时可传 `dispersion:{enabled:false,pairCutoffAngstrom:20,coordinationCutoffAngstrom:20}`。选择 GPU 的 OC20 由 GPU 求模型能量与梯度，CPU 求 RPBE-D3(0)。原生运行决定 D3 的实际设备，回执取 `effective.netDispersion.device`（单点）或 `actual.netDispersion.device`（PES）。SevenNet Nano 等退役模型的历史运行仍按原配方读取。
+- `net_models({includeSolvation:true})` 可同时读 AnySolv 的原始 SMD 模板和 Δ-ALPB 溶剂 ID。提交分子 NET 时可用 `solvation:{model:"anysolv",solvent:"water"}`。自定义 ε 时复制模板的七项原值到 `descriptors` 并仅修改第五项。例如水模板改用 ε=30 为 `[1.3328,0.82,0.35,103.62,30,0,0]`。Δ-ALPB 用 `solvation:{model:"delta-alpb",solvent:"water"}`，`device` 为底座 NET 选 CPU 或可用的 GPU，两个 GFN2-xTB 修正在 CPU 求值。目录中 `modelDevices` 为模型设备范围，`correctionDevice` 为修正设备。显式 `solvation:{model:"none"}` 用气相。固定晶胞用气相。单点和 PES 的既有 `netSolvation` 参数仍可接收，与 `solvation` 二选一。
+- `net_solvation({})` 读取工程溶剂。`net_solvation({action:"set",solvation:{model:"anysolv",solvent:"water"}})` 更新同一套工程设置，供采用工程级别的后续任务使用，包括指尖建模。设置工具只修改配置。
+- 用原提交的 `runId` 和回执参数调用 `es_run_wait`、`es_run_read` 及 `es_run_control`。模型实际运行设备取 `netRuntime.device`，色散设备取 `netDispersion.device`，溶剂修正设备取 `netSolvation.correctionDevice`。字段实际存在时再报告模型头、运行模式、描述符及能量分项。旧结果保原有来源和引用。
+- CUDA 加速按本次原生回执解释。`netRuntime.energyGradientMode` 和 `energyPredictionMode` 分别用于 E/G 与纯能量。`netGraphPhase` 可区分首次捕获和图重放，PET 与 AnySolv 也分别提供各自的复用或回退字段。并发区间的 `netSolvationOverlapWallSeconds` 与 `netDispersionTiming.dispersionOverlapWallSeconds` 包含与模型求值重叠的历时。单独组件实际计时见 `netSolvationSeconds`、`netDispersionTiming.dispersionSeconds` 等已报告字段。
+- NET 的 GPU 批宽随本次模型、任务和可用显存变化。`actualGpuBatchWidth` 是最近一次已发布的实际宽度。`actual.netTransport.gradientBatchWidths` 按收到的梯度行统计各实际宽度，`lastGradientBatch` 给最近一次保留的微批证据。成功返回的 E/G 行数取 `actual.netCalls.eg`。`actual.netGradientWorkload.dispatched` 是已发出的行数，`plannedRowsHint` 和 `upperBound` 分别是工作估计与可证明的派发上界，上界为 0 表示未知。验收中的 8 或 12 GiB 指运行时可用显存的占位条件，物理 8 或 12 GiB 显卡须用对应硬件实测。
+- 当 `hessian.derivativeMethod` 实际为 `net-autograd-active`，`derivativeEvaluations:0` 表示本矩阵未使用正负位移求梯度。`hessian.netHessianCalls` 对应本矩阵的原生 NET Hessian 请求。若记录含 `vjp`，以 `widthCounts` 核对实际向量–雅可比积批块，以 `maximumVjpWidth` 核对计划块宽上限。`space.activeDofs` 若存在，是按原子顺序展平的 XYZ 零起点索引。仍从 `es_pes_mode_read` 读取完整逐原子模态。对采用同配方总梯度差分的计算，以实际 `derivativeMethod`、位移数和源帧为准。
+- 路径逐珠分项用 `es_run_frame_read` 按原 `runId`、`recordId` 和必要的 `frameId` 读取。帧上的 `netDispersion`、`netSolvation` 与该珠总能量同源。AnySolv 的 `solventBatchSize` 和帧上的 `netSolvationEvaluationMode` 只在实际记录时返回。Δ-ALPB 用同一节点和几何的湿相减干相加到底座能量。`deltaAlpbWork.completePairs` 与 `reusedPairs` 给实际成对求值和复用次数，`batches.widths` 给各宽度的修正批次数。电子节点计数和湿相来源取实际 `gas`、`alpb` 通道的回执。各节点的能量分项应从所属帧读取。
+- PET 回执若包含 `netRuntime.petEnergyAccumulation:"atomic-float64"`，表示本次将官方逐原子能量输出用 FP64 累加，模型推理沿原有精度。
+- R02 的 AnySolv 记录实际邻接构建及精度。`netSolvation.neighborMode` 为 `direct-distance-fp32` 或 `cell-list-direct-distance-fp32`，`neighborPrecision` 为 `float32`。`edgeCount` 给本次真实邻接边数。带电体系的梯度使用原生 AnySolv FP32。它的图路径报告 `canonicalBackend:"anysolv-general-fp32"`，以及 `canonicalGraphReused` 为 `false`（首次捕获）或 `true`（重放）。原生逐次求值时按 `netSolvationEvaluationMode:"eager"` 和实际 `warpFallback` 读取。串行或双流重叠取 `netRuntime.netSolvationExecutionMode`，分别为 `serial` 或 `overlap`。
+- 已保存的能量、轨迹和频率可按原运行读取和导出。新提交 IRC 时，历史 AnySolv Hessian 只有配方和来源通过相容性检查才会复用。包含 26 至 2000 个原子的旧结果，CPU 和 CUDA 上的旧距离算法都可能影响邻接。若缺少与当前配方相容的直接距离证据，本次 IRC 在起始几何求新的曲率。用 `hessian.derivativeMethod`、`derivativeEvaluations` 和 `hessian.source` 核对真实路径。打开项目和查看旧结果沿已保存记录。
+
+### 作业环境
+
 - `job_environments` 返回执行环境和站点。用 `job_environment_check` 检查选定环境或候选配置，再用 `job_environment_save` 保存。修改已保存的环境时带其 `expectedRevision`。若原生检查发出主机指纹挑战，核对实际主机后，用 `job_trust_host_key` 提交回执的 `challengeId` 和精确 `fingerprint`。
 - `job_environment_transfer` 可导出环境 JSON，或用 `preview-import` 核对绝对 `path` 或实际 `text` 后再 `import`。`job_site` 管理站点，`job_environment_delete` 删除环境配置时保留既有运行的冻结快照。用 `job_library` 查看和管理任务库，迁移和回收站清理按原生影响回执确认。
-- `compute_resources` 查看实际资源偏好。写入时带读取的 `baseVersion` 和完整设置，可分别设置 Multiwfn 线程、xTB 单任务线程模式及线程数、xTB 批量并行数。Multiwfn 或 g-xTB 运行时按需用 `multiwfn_configure` 或 `gxtb_configure` 查看和配置。
+- `compute_resources` 查看实际资源偏好，写入时带读取的 `baseVersion` 和完整设置。Multiwfn 或 g-xTB 运行时按需用 `multiwfn_configure` 或 `gxtb_configure` 查看和配置。
 
 ### 外部作业提交、续读和接管
 

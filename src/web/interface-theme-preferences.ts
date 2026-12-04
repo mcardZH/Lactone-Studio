@@ -5,7 +5,7 @@ export const INTERFACE_THEMES=['mixed','mint','clear','slate','ivory','graphite'
 export type InterfaceTheme=(typeof INTERFACE_THEMES)[number];
 export const INTERFACE_THEME_KEY='sciyue.interface-theme';
 export const INTERFACE_THEME_VERSION_KEY=`${INTERFACE_THEME_KEY}.version`;
-export const DEFAULT_INTERFACE_THEME:InterfaceTheme='mixed';
+export const DEFAULT_INTERFACE_THEME:InterfaceTheme='mint';
 const CHANGE_EVENT='sciyue:interface-theme';
 let current:InterfaceTheme|undefined;
 let unsavedSessionChoice=false;
@@ -14,8 +14,7 @@ function currentDocument():Document|undefined{return typeof document==='undefine
 function readStoredTheme():InterfaceTheme {
   try{
     const storage=window.localStorage;
-    return storage.getItem(INTERFACE_THEME_VERSION_KEY)===applicationVersion.displayVersion
-      ?validTheme(storage.getItem(INTERFACE_THEME_KEY)):DEFAULT_INTERFACE_THEME;
+    return validTheme(storage.getItem(INTERFACE_THEME_KEY));
   }
   catch{return current??DEFAULT_INTERFACE_THEME;}
 }

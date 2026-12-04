@@ -14,7 +14,7 @@ type Side = 'bottom' | 'right';
 type Layout = { side: Side; width: number; height: number; expanded: boolean; tab: Tab };
 type Gesture = { mode: 'dock' | 'resize'; side: Side; startX: number; startY: number; size: number; preferredSize: number; moved: boolean };
 
-const defaults: Layout = { side: 'right', width: 350, height: 252, expanded: true, tab: 'terminal' };
+const defaults: Layout = { side: 'right', width: 350, height: 252, expanded: false, tab: 'terminal' };
 const opposite = (side: Side): Side => side === 'right' ? 'bottom' : 'right';
 const dockName = (side: Side) => side === 'right' ? '停靠右侧' : '停靠底部';
 const inset = 72;
@@ -30,7 +30,7 @@ function savedLayout(value?: Partial<Layout>): Layout {
     side: value?.side === 'bottom' || value?.side === 'right' ? value.side : defaults.side,
     width: Number.isFinite(value?.width) ? Math.max(288, value!.width!) : defaults.width,
     height: Number.isFinite(value?.height) ? Math.max(196, value!.height!) : defaults.height,
-    expanded: value?.expanded !== false,
+    expanded: typeof value?.expanded === 'boolean' ? value.expanded : defaults.expanded,
     tab: value?.tab === 'assistant' || value?.tab === 'connections' ? value.tab : 'terminal',
   };
 }

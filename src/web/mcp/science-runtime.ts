@@ -4,18 +4,22 @@ import { coordinatesFingerprint, graphFingerprint } from '../../core/modeling/gr
 import type { ModelDocument, ModelSelection, ModelStore } from '../../modeling/contracts';
 import type { DynamicsConfig } from '../../modeling/dynamics/controller';
 import type { XtbSolvation } from '../../modeling/xtb/contracts';
+import type { NetSolvation } from '../../modeling/pes/net-solvation';
+import type { NetDispersionSettings } from '../../modeling/pes/dispersion';
 import type { GeometryLimits, OptimizationScope, OrdinaryOptimizer } from '../modeling/tool-session';
-import { isPesNetMethod, type PesConvergencePreset, type PesFrame, type PesRequest, type PesRun, type PesRunIdentity } from '../../modeling/pes/contracts';
+import { isPesNetMethod, type PesConvergencePreset, type PesFrame, type PesFrameIndex, type PesRequest, type PesRun, type PesRunIdentity } from '../../modeling/pes/contracts';
 import { OPT_CONVERGENCE_PRESETS } from '../../modeling/pes/defaults';
 import type { AnalysisCanvas } from '../results/analysis-canvas';
 import type { WorkspaceSpaceOptimizationRequest } from '../results/analysis-canvas';
 import { captureScientificModelDocument } from '../modeling/scientific-frame-source';
 import { presentationMode, toolError, type McCall, type McpPresentationMode } from './types';
+import { pesFrameNetEvidence } from './pes-evidence';
 
 export interface ScienceOptOptions {
   method?: string;
   electronic?: BaseElectronicStateValues;
   scope?: OptimizationScope;
+  device?: 'cpu' | 'gpu';
   optimizer?: OrdinaryOptimizer;
   convergencePreset?: PesConvergencePreset;
   convergenceLimits?: GeometryLimits;
@@ -24,6 +28,8 @@ export interface ScienceOptOptions {
   resourceOverrides?: Pick<import('../../modeling/resource-preferences').XtbResourceOverrides,'xtbSingleTaskThreads'>;
   rebuildBonds?: boolean;
   solvation?: XtbSolvation | null;
+  netSolvation?: NetSolvation | null;
+  dispersion?: NetDispersionSettings;
   /** Explicit MCP request; ordinary interactive optimization keeps its fast default. */
   retainTrajectory?: boolean;
   presentation?: McpPresentationMode;
@@ -39,7 +45,10 @@ export type RetainedOrdinaryOptimizationRequest = WorkspaceSpaceOptimizationRequ
 };
 export type RetainedOrdinaryOptimization = (request: RetainedOrdinaryOptimizationRequest) => Promise<PesRun | void>;
 
-export type ScienceMdOptions = Omit<DynamicsConfig, 'solvation'> & { solvation?: XtbSolvation | null };
+export type ScienceMdOptions = Omit<DynamicsConfig, 'solvation' | 'netSolvation'> & {
+  solvation?: XtbSolvation | null;
+  netSolvation?: NetSolvation | null;
+};
 
 export interface ScienceRuntimeRun {
   kind: 'md' | 'opt';
@@ -154,8 +163,10 @@ export function pesRequestEvidence({ structure, parameters, ...request }: PesReq
       ...(Array.isArray(keyframes) ? { keyframeCount: keyframes.length } : {}) } };
 }
 
-export function pesFrameEvidence({ positions, bondOrders, ...frame }: PesFrame) {
-  return { ...frame, atomCount: positions.length, coordinateUnit: 'angstrom', energyUnit: 'hartree' };
+export function pesFrameEvidence(value: PesFrame | PesFrameIndex) {
+  const { positions, bondOrders, netDispersion, netSolvation, netSolvationEvaluationMode, netSolvationExecutionMode, ...frame } = value;
+  return { ...frame, ...pesFrameNetEvidence(value), ...(Array.isArray(positions) && { atomCount: positions.length }),
+    coordinateUnit: 'angstrom', energyUnit: 'hartree' };
 }
 
 const presentations = new WeakMap<ModelStore, Set<ScienceModelRuntime>>();

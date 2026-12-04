@@ -23,4 +23,6 @@
 
 内部任务保留 `runId`，按需用 `es_run_read`、`es_run_wait` 或 `es_run_diagnostics`。等待超时后沿原 ID 查询。停止观察和停止计算分别由助手和原任务控制。提交回执中断或批量部分成功时，先查同一项目、任务或批次中的已接收成员，明确未提交后再补。原生回执给出精确的恢复工具、输入字段或待确认影响时，优先沿该路接续。
 
-需要查看 Multiwfn 或 g-xTB 时，用 `multiwfn_configure` 或 `gxtb_configure` 查询当前配置。资源从 `compute_resources` 读取，沿现有任务的实际限制执行。
+需要等单点、优化或路径结束时，用原运行的 `es_run_wait`，取该次已接管的结果。受控 MD、步进优化和指尖松手后的松弛沿提交回执的 `wait.arguments`，它固定了轨迹及此次运行段或手势。待运行时浏览其他标签不改归属。接续时使用这次回执的 `sourceFrame` 或继续入口，从同一帧出图、取结构或做下一项计算。只查进度时读一次即可，ES 工作台会继续显示原生进展。
+
+所选方法缺组件时，沿回执定位设置。神经网络势的权重、模型头与离线导入见[神经网络势](neural-potentials.md)。需要查看 Multiwfn 或 g-xTB 时，用 `multiwfn_configure` 或 `gxtb_configure` 查询当前配置。资源从 `compute_resources` 读取，沿现有任务的实际限制执行。

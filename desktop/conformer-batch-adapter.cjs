@@ -14,7 +14,7 @@ function sharedConformerDiagnosticCode(...diagnostics) {
     return 'PES_SHARED_MEMORY';
   if (/\b(?:PES_SHARED_STORAGE|STORAGE_UNAVAILABLE|ENOSPC|EDQUOT|EACCES|EPERM|EROFS|EIO|permission denied|access (?:is )?denied|no space left|disk full|read-only file system|i\/o error|input\/output error)\b/i.test(detail))
     return 'PES_SHARED_STORAGE';
-  if (/\b(?:PES_SHARED_RUNTIME|XTB_RUNTIME_[A-Z_]+|error while loading shared libraries|missing (?:parameter(?:s| file)?|dynamic librar(?:y|ies))|0xC0000135)\b|Trusted PES worker runtime|required xTB parameters|version does not match the trusted runtime|Native xTB version mismatch|native RF (?:preset or accuracy|terminal settings mismatch)|\bxTB 运行[库组][件]?不可用|需要可信的 xTB 命令行运行组件/i.test(detail))
+  if (/\b(?:PES_SHARED_RUNTIME|XTB_RUNTIME_[A-Z_]+|PES_NET_RUNTIME|error while loading shared libraries|missing (?:parameter(?:s| file)?|dynamic librar(?:y|ies))|0xC0000135)\b|Trusted PES worker runtime|required xTB parameters|version does not match the trusted runtime|Native xTB version mismatch|native RF (?:preset or accuracy|terminal settings mismatch)|\bxTB 运行[库组][件]?不可用|需要可信的 xTB 命令行运行组件/i.test(detail))
     return 'PES_SHARED_RUNTIME';
 }
 
@@ -70,7 +70,7 @@ function createConformerBatchAdapter({ pes, xtb, assertCurrent = () => {}, creat
       });
       void closing.catch(error=>terminal.reject(Object.assign(error,{nativeStarted})));
     }
-    assert(method.backend === 'xtb' && method.optimizer,'Shared optimization batch settings are required');
+    assert(['xtb', 'net'].includes(method.backend)&&method.optimizer,'Shared optimization batch settings are required');
     const request=structuredClone(input.request?.request);
     assert(input.request?.backend===method.backend&&request&&request.calculation==='optimize'&&request.method===method.options.method
       &&request.maxSteps===method.options.maxSteps&&request.optimizationStepPolicy===method.options.optimizationStepPolicy
@@ -81,11 +81,14 @@ function createConformerBatchAdapter({ pes, xtb, assertCurrent = () => {}, creat
       &&same(request.structure.cell,input.source.structure.cell)&&same(request.structure.periodicSource,input.source.structure.periodicSource),
       'Batch optimization input/source/method identity mismatch');
     assert(same(request.solvation,method.options.solvation)&&request.charge===input.source.structure.charge
+      &&same(request.netSolvation,method.backend==='net'?method.options.netSolvation:undefined)
+      &&request.netRecipeVersion===(method.backend==='net'?method.options.netRecipeVersion:undefined)
       &&same(request.resourceOverrides,method.options.resourceOverrides)
-      &&request.netGpuBatchLimit===undefined
+      &&same(request.dispersion,method.backend==='net'?method.options.dispersion:undefined)
+      &&request.netGpuBatchLimit===method.options.netGpuBatchLimit
       &&request.structure.multiplicity===input.source.structure.multiplicity
       &&request.maxSccIterations===method.options.maxSccIterations
-      &&request.device===undefined
+      &&request.device===(method.backend==='net'?method.options.device:undefined)
       &&(!request.structure.cell?.pbc.some(Boolean)||request.method!=='gfnff'||request.ffModel),
       'Shared optimization electronics or solvation changed');
     const sourceConstraints = input.source.constraints;
@@ -162,7 +165,7 @@ function createConformerBatchAdapter({ pes, xtb, assertCurrent = () => {}, creat
           const code = event.error?.code ?? event.result?.error?.code;
           const sharedCode = wholeBatchFailure(code,event.error?.detail,event.error?.message,candidateFailure?.message);
           const eligible = nativeStarted && candidateFailure && !sharedCode && (!code
-            || code === candidateFailure.code);
+            || code === candidateFailure.code || code === 'PES_NET_GEOMETRY');
           if (eligible) terminal.resolve({status:'discarded',reason:{code:candidateFailure.code,message:message(candidateFailure)},...warning,preserveDiagnostics:true});
           else if(method.backend==='xtb'&&!sharedCode){
             terminal.resolve({status:'discarded',reason:{code:code??'XTB_CANDIDATE_FAILED',
@@ -177,7 +180,7 @@ function createConformerBatchAdapter({ pes, xtb, assertCurrent = () => {}, creat
     };
     try {
       sharedRequest=conformerPesRequest(request,method.optimizer,sessionId);
-      observeStart(pes.startCandidate(owner,sharedRequest,request,beforeStart,onTerminal,args.capturedRuntime));
+      observeStart(pes.startCandidate(owner,sharedRequest,request,beforeStart,onTerminal,args.capturedRuntime,args.onNetBatch));
     }catch(error){observeStart(Promise.reject(error));}
     return{promise:terminal.promise,stop:async()=>{if(!settled)await pes.stop(owner,sharedRequest.runIdentity);else await closing;},release};
   };

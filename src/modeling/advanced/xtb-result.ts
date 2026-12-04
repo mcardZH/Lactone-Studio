@@ -25,6 +25,7 @@ export function advancedXtbCoordinates(request: XtbRequest, coordinates: readonl
 export function validateAdvancedXtbResult(request: XtbRequest, coordinates: readonly XtbCoordinate[], metadata: XtbMetadata,
   effectiveResources?: XtbResourceGrant): Structure {
   const grant = metadata?.resourceGrant;
+  const periodicSinglepoint = request.calculation === 'singlepoint' && request.structure.cell?.pbc.every(Boolean);
   if (grant || effectiveResources || request.memoryBudgetBytes !== undefined) {
     const positive = (n: unknown) => Number.isSafeInteger(n) && (n as number) > 0;
     requireValue(grant && (!effectiveResources || same(grant, effectiveResources))
@@ -38,11 +39,11 @@ export function validateAdvancedXtbResult(request: XtbRequest, coordinates: read
       && metadata.threads === grant.threads, '高级任务缺少匹配的受管全局资源授权回执。');
   }
   requireValue((metadata?.converged === true || metadata?.converged === false && metadata.convergenceStatus==='step-limit' && request.calculation==='optimize')
-    && metadata.engine === 'xtb' && metadata.method === request.method
+    && metadata.engine === (periodicSinglepoint ? 'tblite' : 'xtb') && metadata.method === request.method
     && metadata.calculation === request.calculation && metadata.charge === request.charge
     && metadata.uhf === (request.method === 'gfnff' ? null : request.uhf ?? 0)
     && metadata.energyUnit === 'hartree' && metadata.coordinateUnit === 'angstrom' && Number.isFinite(metadata.energyHartree)
-    && typeof metadata.version === 'string' && metadata.version.length > 0 && metadata.periodic === undefined
+    && typeof metadata.version === 'string' && metadata.version.length > 0 && (periodicSinglepoint ? metadata.periodic?.fixedCell && same(metadata.periodic.sourceCell, request.structure.cell) : metadata.periodic === undefined)
     && metadata.threads === (grant?.threads ?? request.threads)
     && (request.calculation === 'singlepoint' || (request.optimizationStepPolicy === 'native-default'
       ? request.maxSteps === undefined && metadata.maxSteps !== undefined && Number.isSafeInteger(metadata.maxSteps) && metadata.maxSteps > 0
@@ -67,7 +68,9 @@ export function validateAdvancedXtbResult(request: XtbRequest, coordinates: read
   requireValue(same([...metadata.frozenAtomIds].sort(), [...request.frozenAtomIds].sort())
     && metadata.internalConstraintMode === (request.constraints.length ? 'native-harmonic' : 'none')
     && metadata.internalConstraints.length === request.constraints.length, '高级任务冻结回执库存不匹配。');
-  if (request.calculation === 'singlepoint') {
+  if (periodicSinglepoint) {
+    requireValue(metadata.bondOrders?.sourceField === 'tblite:bond-orders', '固定晶胞单点缺少原生原子对键级。');
+  } else if (request.calculation === 'singlepoint') {
     requireValue(Number.isSafeInteger(metadata.sccIterations) && metadata.sccIterations! >= 1
       && metadata.sccIterations! <= (request.maxSccIterations??250) && metadata.sccIterationLimit === (request.maxSccIterations??250), '高级单点缺少真实SCC完成回执。');
   } else requireValue(validXtbOptimizationTerminal(request, metadata), '高级优化缺少有效完成迭代回执。');

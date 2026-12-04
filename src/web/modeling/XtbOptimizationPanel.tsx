@@ -1,3 +1,7 @@
+import type {NetDispersionSettings} from '../../modeling/pes/dispersion';
+import {NetDispersionFields} from './NetDispersionFields';
+import {NetSolvationFields} from './NetSolvationFields';
+import type {NetSolvation} from '../../modeling/pes/net-solvation';
 import {DismissibleNotice} from '../DismissibleNotice';
 import {GxtbAvailability,useGxtbBackend,gxtbMethodLabel,gxtbRunBlocked} from '../results/GxtbPathControl';
 import NumericInput from '../NumericInput';
@@ -6,6 +10,7 @@ import {electronicStateIntegerInput} from '../BaseElectronicStateFields';
 import ConformerSolventField from '../advanced/ConformerSolventField';
 import {InputSettingsField} from '../InputSettingsFields';
 import {InputSettingsLayout} from '../InputSettingsLayout';
+import OpusInfoBadge from '../OpusInfoBadge';
 import { useRef, type ReactNode } from 'react';
 import type { XtbMetadata, XtbOptimizationScope } from '../../modeling/xtb/contracts';
 import { XTB_METHOD_IDS, XTB_METHOD_LABELS, usesXtbSccIterations, xtbSolvents, type XtbNativeMethod } from '../../core/xtb-capabilities';
@@ -15,7 +20,9 @@ import {OPT_CONVERGENCE_PRESETS} from '../../modeling/pes/defaults';
 import {isPesNetMethod,isPesTrainedStateNetMethod} from '../../modeling/pes/contracts';
 import {validXtbResourceOverride,type XtbResourceOverrides} from '../../modeling/resource-preferences';
 import {XtbResourceOverrideField} from '../TaskResourceFields';
-import {availableOrdinaryOptimizer,netMethods,ordinaryOptimizers,ORDINARY_OPTIMIZATION_DEFAULT_MAX_STEPS,ORDINARY_OPTIMIZATION_DEFAULT_OPTIMIZER,resolveOrdinaryOptimizer,validCustomOptimizationLimits,workspaceOptimizationMethodAvailable,type GeometryLimits,type OptimizationSettings,type OrdinaryOptimizer} from './tool-session';
+import {availableOrdinaryOptimizer,molecularNetMethods,ordinaryOptimizers,ORDINARY_OPTIMIZATION_DEFAULT_MAX_STEPS,periodicNetMethods,resolveOrdinaryOptimizer,validCustomOptimizationLimits,workspaceOptimizationMethodAvailable,type GeometryLimits,type OptimizationSettings,type OrdinaryOptimizer} from './tool-session';
+import {NET_PICKER_LABEL,NET_PICKER_OPTION,useNetModelPicker} from './NetModelPicker';
+import { useNetPrewarm } from './net-prewarm';
 import './xtb-optimization.css';
 
 export { xtbPreoptimizationSolvationIssue };
@@ -39,10 +46,17 @@ export interface OrdinaryRunSettings extends OptimizationSettings {
 interface XtbOptimizationPanelProps extends Pick<XtbChargeMultiplicityProps,'charge'|'multiplicity'|'electronicRawText'|
   'onElectronicRawTextChange'|'onElectronicRawTextCommit'|'electronicDisabled'|'electronicWarning'|'onElectronicStateChange'> {
   documentKey: string;
+  documentRevision?: number;
   method: string;
   onMethodChange(method:string): void;
   scope: XtbOptimizationScope;
   onScopeChange(scope:XtbOptimizationScope): void;
+  device?: 'gpu'|'cpu';
+  netSolvation?: NetSolvation;
+  onNetSolvationChange?(value?: NetSolvation): void;
+  onDeviceChange(device:'gpu'|'cpu'): void;
+  dispersion?: NetDispersionSettings;
+  onDispersionChange?(dispersion: NetDispersionSettings): void;
   solvation?: XtbPreoptimizationSolvation;
   onSolvationChange(solvation:XtbPreoptimizationSolvation|undefined): void;
   rebuildBonds: boolean;
@@ -60,12 +74,14 @@ interface XtbOptimizationPanelProps extends Pick<XtbChargeMultiplicityProps,'cha
   canOptimize: boolean;
   status?: string;
   error?: string;
+  gpuFailure?: boolean;
   outcomeIdentity?: string;
   metadata?: XtbMetadata | null;
   ordinaryEvidence?: ReactNode;
   atomLabels?: Readonly<Record<string, string | number>>;
   onOptimize(): void | Promise<void>;
   onStop(): void | Promise<void>;
+  curveMonitor?: ReactNode;
   footer?: ReactNode;
 }
 const shown = (value: number | undefined) => value!==undefined&&Number.isFinite(value) ? value : '';
@@ -170,23 +186,30 @@ export function ordinaryRunSettingsValid(method:string,settings:OrdinaryRunSetti
 
 export default function XtbOptimizationPanel(props:XtbOptimizationPanelProps) {
   const {method, scope, periodic, disabled, running, canOptimize, status, error, metadata, runtimeSettings:settings}=props;
-  const trainedState=isPesTrainedStateNetMethod(method);
+  const trainedState=isPesTrainedStateNetMethod(method,periodic);
+  useNetPrewarm(method, props.device, props.multiplicity, !disabled && isPesNetMethod(method));
   const optimizer=resolveOrdinaryOptimizer(method,periodic,settings.optimizer);
   const backend=useGxtbBackend();
   const root=useRef<HTMLElement>(null);
   const inactive=()=>disabled||Boolean(root.current?.closest('[hidden], [aria-hidden="true"]'));
   const block=disabled||running;
   const methods=XTB_METHOD_IDS.filter(value=>workspaceOptimizationMethodAvailable(value,periodic));
-  const methodAvailable=workspaceOptimizationMethodAvailable(method,periodic);
+  const net=Object.entries(periodic?periodicNetMethods:molecularNetMethods).filter(([value])=>workspaceOptimizationMethodAvailable(value,periodic));
+  const picker=useNetModelPicker({ownerKey:JSON.stringify([props.documentKey,props.documentRevision,props.device,scope,props.charge,props.multiplicity]),
+    periodic,method,multiplicity:props.multiplicity,device:props.device,disabled:block,allowed:net.map(([id])=>id),onApply:props.onMethodChange});
+  const activeMethod=net.find(([id])=>id===method);
   const hasScc=usesScc(method);
-  const submissionBlocked=block||!canOptimize||!methodAvailable||gxtbRunBlocked(backend,method);
+  const submissionBlocked=block||!canOptimize||gxtbRunBlocked(backend,method);
   const finiteNumber=(value:number)=>Number.isFinite(value)?String(Number(value.toPrecision(12))):'未知';
   return <section ref={root} className="model-simulation-card xtb-optimization-panel" aria-label="预优化" data-testid="preoptimization-panel" data-running={running}>
     <header className="optimization-panel-header model-simulation-heading"><strong>预优化</strong></header>
     <div className="optimization-primary-row">
-      <label className="xtb-optimization-method"><span>方法</span><select aria-label="预优化方法" value={method} disabled={block} onChange={event=>props.onMethodChange(event.target.value)}>
+      <label className="xtb-optimization-method"><span>方法</span><select aria-label="预优化方法" title={activeMethod?.[1]} value={method} disabled={block} onChange={event=>{
+        if(event.target.value===NET_PICKER_OPTION)void picker.open();else props.onMethodChange(event.target.value);
+      }}>
         <optgroup label="xTB">{methods.map(value=><option key={value} value={value}>{value==='gxtb'?gxtbMethodLabel(backend):XTB_METHOD_LABELS[value]}</option>)}</optgroup>
-        {!methodAvailable&&<option value={method} disabled>{netMethods[method as keyof typeof netMethods]??method}（请改选可用方法）</option>}
+        {net.length>0&&(picker.available?<>{activeMethod&&<option value={activeMethod[0]}>{activeMethod[1]}</option>}
+          <option value={NET_PICKER_OPTION}>{NET_PICKER_LABEL}</option></>:<optgroup label="NET">{net.map(([value,label])=><option key={value} value={value}>{label}</option>)}</optgroup>)}
       </select></label>
       <label><span>范围</span><select aria-label="预优化范围" value={scope} disabled={block}
         onChange={event=>props.onScopeChange(event.target.value as XtbOptimizationScope)}>
@@ -198,39 +221,46 @@ export default function XtbOptimizationPanel(props:XtbOptimizationPanelProps) {
         <button type="button" className="optimization-stop" disabled={disabled||!running} onClick={()=>{if(!inactive()&&running)void props.onStop();}}>停止</button>
       </div>
     </div>
+    {picker.issue&&<DismissibleNotice identity={picker.issue}>{picker.issue}</DismissibleNotice>}
     <GxtbAvailability method={method}/>
     <InputSettingsLayout className="xtb-electronic-fields">
       <div className="model-electronic-pair"><XtbChargeMultiplicityFields {...props} prefix="预优化" disabled={block} multiplicityLabel="自旋多重度"
         electronicWarning={trainedState?undefined:props.electronicWarning}/></div>
+      {props.device&&<label><span>设备</span><select aria-label="NET设备" value={props.device} disabled={block}
+        onChange={event=>props.onDeviceChange(event.target.value as 'gpu'|'cpu')}><option value="gpu">GPU</option><option value="cpu">CPU</option></select></label>}
       {xtbSolvents(method,'alpb',periodic).length>0&&<XtbSolvationField prefix="预优化" method={method} periodic={periodic}
         solvation={props.solvation} disabled={block} onSolvationChange={props.onSolvationChange}/>}
+      {trainedState&&<OpusInfoBadge label="模型电子态说明" items={['模型使用训练态，电荷和多重度用于记录结构来源。']} align="right"/>}
     </InputSettingsLayout>
-    {trainedState&&<small className="muted-note">模型使用训练态，电荷和多重度用于记录结构来源。</small>}
+    {props.onNetSolvationChange&&<NetSolvationFields method={method} periodic={periodic} value={props.netSolvation}
+      disabled={block} onChange={props.onNetSolvationChange}/>}
     <div className="xtb-optimization-actions">
       <label className="xtb-rebuild-bonds" title={method==='gfn2'?'优化正常结束后优先使用最后有效帧的 MBO 更新成键':'优化收敛后用最后有效帧的坐标按经验距离更新'}>
-        <input type="checkbox" aria-label="优化后更新成键" checked={props.rebuildBonds} disabled={block||!methodAvailable} onChange={event=>props.onRebuildBondsChange(event.target.checked)}/>
+        <input type="checkbox" aria-label="优化后更新成键" checked={props.rebuildBonds} disabled={block} onChange={event=>props.onRebuildBondsChange(event.target.checked)}/>
         <span>优化后更新成键</span>
       </label>
-      {error?<DismissibleNotice identity={`${props.documentKey}:${props.outcomeIdentity??method}:${error}`} className="xtb-optimization-error">
-        {error}
+      {error?<DismissibleNotice identity={`${props.documentKey}:${props.outcomeIdentity??method}:${error}`} className={props.gpuFailure?'net-device-warning':'xtb-optimization-error'}>
+        {props.gpuFailure?'⚠ ':''}{error}{props.gpuFailure&&' 可手动选择 CPU 后重新提交。'}
       </DismissibleNotice>:status&&<p className="xtb-optimization-status" role="status">{status}</p>}
     </div>
+    {props.curveMonitor}
     {metadata?.trajectoryWarning&&<details className="xtb-constraint-results"><summary aria-label="轨迹提示" title="轨迹提示">⚠</summary>
       <DismissibleNotice identity={`${props.documentKey}:${metadata.trajectoryWarning.code}`}>{metadata.trajectoryWarning.message}</DismissibleNotice>
     </details>}
     <details className="xtb-constraint-results xtb-run-settings"><summary>运行设置 · {ordinaryOptimizers[optimizer]}</summary>
       <div className="xtb-run-settings-fields">
-        <OptimizerField value={optimizer} disabled={block||!methodAvailable} available={value=>availableOrdinaryOptimizer(method,periodic,value)} onChange={optimizer=>props.onRuntimeSettingsChange({optimizer})}/>
+        <OptimizerField value={optimizer} disabled={block} available={value=>availableOrdinaryOptimizer(method,periodic,value)} onChange={optimizer=>props.onRuntimeSettingsChange({optimizer})}/>
       </div>
       <div className="xtb-run-settings-fields optimization-limit-row">
-        <ConvergenceField settings={settings} disabled={block||!methodAvailable} onChange={props.onRuntimeSettingsChange}/>
+        <ConvergenceField settings={settings} disabled={block} onChange={props.onRuntimeSettingsChange}/>
         <label><span>最大优化步数</span><NumericInput aria-label="最大优化步数" aria-invalid={!validStepSetting(settings.maxSteps)||undefined}
-          min="1" step="1" stepper value={shown(settings.maxSteps??ORDINARY_OPTIMIZATION_DEFAULT_MAX_STEPS)} disabled={block||!methodAvailable} onChange={event=>props.onRuntimeSettingsChange({maxSteps:edited(event.target.value)})}/></label>
+          min="1" step="1" stepper value={shown(settings.maxSteps??ORDINARY_OPTIMIZATION_DEFAULT_MAX_STEPS)} disabled={block} onChange={event=>props.onRuntimeSettingsChange({maxSteps:edited(event.target.value)})}/></label>
         {!isPesNetMethod(method)&&props.onXtbSingleTaskThreadsChange&&<XtbResourceOverrideField label="本任务 xTB 线程"
-          disabled={block||!methodAvailable} value={props.xtbSingleTaskThreads} onChange={props.onXtbSingleTaskThreadsChange}/>}
+          disabled={block} value={props.xtbSingleTaskThreads} onChange={props.onXtbSingleTaskThreadsChange}/>}
         {hasScc&&<label><span>SCC迭代上限</span><NumericInput aria-label="SCC迭代上限" aria-invalid={!validStepSetting(settings.maxSccIterations)||undefined}
           min="1" step="1" stepper value={shown(settings.maxSccIterations??250)} disabled={block} onChange={event=>props.onRuntimeSettingsChange({maxSccIterations:edited(event.target.value)})}/></label>}
       </div>
+      {props.onDispersionChange&&<NetDispersionFields method={method} value={props.dispersion} disabled={block} onChange={props.onDispersionChange}/>}
       <CustomConvergenceFields settings={settings} disabled={block} onChange={props.onRuntimeSettingsChange}/>
       {!ordinaryRunSettingsValid(method,settings)&&<DismissibleNotice identity={`${props.documentKey}:runtime-settings`}>请填写正整数步数及适用的 SCC 上限，收敛限度须为正数。</DismissibleNotice>}
     </details>
@@ -257,6 +287,6 @@ export default function XtbOptimizationPanel(props:XtbOptimizationPanelProps) {
 }
 
 const usesScc=usesXtbSccIterations;
-const supportsXtbPanelOptimization=(method:XtbPanelMethod,periodic:boolean,optimizer:OrdinaryOptimizer=ORDINARY_OPTIMIZATION_DEFAULT_OPTIMIZER)=>
+const supportsXtbPanelOptimization=(method:XtbPanelMethod,periodic:boolean,optimizer:OrdinaryOptimizer=resolveOrdinaryOptimizer(method,periodic))=>
   method!=='mcgfnff'&&workspaceOptimizationMethodAvailable(method,periodic)&&availableOrdinaryOptimizer(method,periodic,optimizer);
 const validStepSetting=(value:number|undefined)=>value===undefined||Number.isSafeInteger(value)&&value>0;

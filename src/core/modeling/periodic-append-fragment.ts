@@ -18,6 +18,14 @@ export interface PeriodicAppendExtraction {
   omittedImageMetadata: { kind: 'deleted-bond' | 'perception-issue'; atomIds: [string, string]; image: Vector3 }[];
 }
 const zero = (): Vector3 => [0, 0, 0];
+
+/** Selected atoms in the same lattice keep their Cartesian sites and bond images. */
+export function retainsSelectedLattice(source: Structure, target: PeriodicCell): boolean {
+  const cell = source.cell;
+  return Boolean(cell && source.notes.some(note => note.startsWith('Ester Studio periodic selection: ')) &&
+    JSON.stringify([cell.vectors,cell.pbc,cell.origin ?? zero()]) ===
+    JSON.stringify([target.vectors,target.pbc,target.origin ?? zero()]));
+}
 const sourceConnection = (structure: Structure, bond: Bond): SourceConnection => {
   const { a, b, ...properties } = bond;
   return { ...clone(properties), atomIds: [structure.atoms[a].id!, structure.atoms[b].id!] };

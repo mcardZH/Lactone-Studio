@@ -189,14 +189,111 @@ static void finish_cache_close(CacheClose *c,DWORD pid,DWORD code){
 done:
   free_members(members);if(haveRequest&&strcmp(status,"cleaned"))cache_receipt(c,pid,status,files,bytes,NULL);if(exclusive!=INVALID_HANDLE_VALUE)CloseHandle(exclusive);free_guards(guards);ReleaseMutex(c->mutex);CloseHandle(c->mutex);
 }
+/* The original entry remains executable throughout an update. Its shared
+ * handle excludes program switching for the lifetime of each launched host. */
+typedef struct UpdateGatePaths {
+  wchar_t runtime[CLEAN_PATH], state[CLEAN_PATH], guard[CLEAN_PATH], marker[CLEAN_PATH];
+  wchar_t txn[CLEAN_PATH], runner[CLEAN_PATH], executable[CLEAN_PATH], script[CLEAN_PATH], command[CLEAN_PATH];
+} UpdateGatePaths;
+static int prepare_update_gate(const wchar_t *root, int argc, wchar_t **argv, HANDLE *lease) {
+  UpdateGatePaths *paths = HeapAlloc(GetProcessHeap(), 0, sizeof(*paths));
+  wchar_t token[33], trial[64], txnName[64];
+  char raw[36], phase[10];
+  unsigned i;
+  DWORD count, error;
+  size_t length = 0;
+  Guard *directories = NULL;
+  BY_HANDLE_FILE_INFORMATION info;
+  STARTUPINFOW start = {0};
+  PROCESS_INFORMATION helper = {0};
+  int result = 0;
+  *lease = INVALID_HANDLE_VALUE;
+  if (!paths) return 0;
+  if (!joined(paths->runtime, root, L"runtime") || !hold_chain(paths->runtime, &directories)
+      || !joined(paths->state, paths->runtime, L"state")) goto done;
+  if (!CreateDirectoryW(paths->state, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) goto done;
+  if (!hold_chain(paths->state, &directories) || !joined(paths->guard, paths->state, L".es-update.guard")
+      || !joined(paths->marker, paths->state, L".es-update.pending")) goto done;
+  *lease = CreateFileW(paths->guard, GENERIC_READ, FILE_SHARE_READ|FILE_SHARE_WRITE, NULL,
+                       OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+  if (*lease == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(*lease, &info)
+      || (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))
+      || info.nNumberOfLinks != 1) goto done;
+  if (GetFileAttributesW(paths->marker) == INVALID_FILE_ATTRIBUTES) {
+    error = GetLastError();
+    if (error == ERROR_FILE_NOT_FOUND) result = 1;
+    goto done;
+  }
+  if (!small_read(paths->marker, raw, sizeof(raw), &count, &info) || count != 32) goto done;
+  for (i = 0; i < count; i++) {
+    if (!((raw[i] >= '0' && raw[i] <= '9') || (raw[i] >= 'a' && raw[i] <= 'f'))) goto done;
+    token[i] = (wchar_t)raw[i];
+  }
+  token[count] = 0;
+  swprintf(trial, 64, L"--es-update=%ls", token);
+  swprintf(txnName, 64, L".es-update-%ls", token);
+  wcscpy(paths->txn, root);
+  { wchar_t *tail = wcsrchr(paths->txn, L'\\');
+    if (tail == NULL || (size_t)(tail - paths->txn) + wcslen(txnName) + 2 >= CLEAN_PATH) goto done;
+    wcscpy(tail + 1, txnName);
+  }
+  if (!hold_chain(paths->txn, &directories)) goto done;
+  if (argc > 1 && !wcscmp(argv[1], trial)) {
+    if (joined(paths->marker, paths->txn, L"phase") && small_read(paths->marker, phase, sizeof(phase), &count, &info)
+        && count == 5 && !memcmp(phase, "trial", 5)) result = 1;
+    goto done;
+  }
+  if (!joined(paths->runner, paths->txn, L"runner") || !hold_chain(paths->runner, &directories)
+      || !joined(paths->executable, paths->runner, L"python.exe") || !joined(paths->script, paths->runner, L"update_switch.py")) goto done;
+  for (i = 0; i < 2; ++i) {
+    HANDLE file = checked_file(i == 0 ? paths->executable : paths->script, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, &info);
+    if (file == INVALID_HANDLE_VALUE) goto done;
+    CloseHandle(file);
+  }
+  if (!quote(paths->command, CLEAN_PATH, &length, paths->executable)
+      || !append(paths->command, CLEAN_PATH, &length, L' ') || !quote(paths->command, CLEAN_PATH, &length, L"-B")
+      || !append(paths->command, CLEAN_PATH, &length, L' ') || !quote(paths->command, CLEAN_PATH, &length, paths->script)
+      || !append(paths->command, CLEAN_PATH, &length, L' ') || !quote(paths->command, CLEAN_PATH, &length, L"recover")) goto done;
+  for (i = 1; i < (unsigned)argc; ++i) {
+    if (!append(paths->command, CLEAN_PATH, &length, L' ') || !quote(paths->command, CLEAN_PATH, &length, argv[i])) goto done;
+  }
+  CloseHandle(*lease);
+  *lease = INVALID_HANDLE_VALUE;
+  start.cb = sizeof(start);
+  start.dwFlags = STARTF_USESHOWWINDOW;
+  start.wShowWindow = SW_HIDE;
+  if (CreateProcessW(paths->executable, paths->command, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &start, &helper)) {
+    CloseHandle(helper.hThread);
+    CloseHandle(helper.hProcess);
+    result = 2;
+  }
+done:
+  if (result != 1 && *lease != INVALID_HANDLE_VALUE) {
+    CloseHandle(*lease);
+    *lease = INVALID_HANDLE_VALUE;
+  }
+  free_guards(directories);
+  HeapFree(GetProcessHeap(), 0, paths);
+  return result;
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int show) {
   wchar_t module[32768], host[32768], command[32768], *slash;
-  DWORD count, code = 1; int argc, i; size_t length = 0;
+  DWORD count, code = 1; int argc, i, update; size_t length = 0;
   wchar_t **argv; STARTUPINFOW start = {0}; PROCESS_INFORMATION child = {0};CacheClose *cacheClose;
+  HANDLE updateLease = INVALID_HANDLE_VALUE;
   (void)instance; (void)previous; (void)commandLine; (void)show;
   count = GetModuleFileNameW(NULL, module, 32768);
   if (!count || count >= 32768 || !(slash = wcsrchr(module, L'\\'))) { fail(L"无法确定 Ester Studio 便携程序位置。"); return 1; }
   *slash = 0;
+  argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+  if (!argv) { fail(L"无法读取 Ester Studio 启动参数。"); return 1; }
+  update = prepare_update_gate(module, argc, argv, &updateLease);
+  if (update != 1) {
+    LocalFree(argv);
+    if (!update) fail(L"Ester Studio 更新未结束或程序目录不可用。请保留目录，稍后重试。");
+    return update == 2 ? 0 : 1;
+  }
   if (wcslen(module) + wcslen(L"\\runtime\\Ester-Studio-host.exe") >= 32768) { fail(L"Ester Studio 程序路径过长。"); return 1; }
   wcscpy(host, module); wcscat(host, L"\\runtime");
   { DWORD attributes = GetFileAttributesW(host); if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY) || (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) { fail(L"Ester Studio 需要同目录下完整且独立的 runtime 文件夹。"); return 1; } }
@@ -209,8 +306,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, 
     }
   }
   { DWORD attributes = GetFileAttributesW(host); if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) { fail(L"缺少 Ester Studio 内部程序。请保留 Ester-Studio.exe 与完整 runtime 目录。"); return 1; } }
-  argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-  if (!argv) { fail(L"无法读取 Ester Studio 启动参数。"); return 1; }
   if (!quote(command, 32768, &length, host)) { LocalFree(argv); return 1; }
   for (i = 1; i < argc; i++) if (!append(command, 32768, &length, L' ') || !quote(command, 32768, &length, argv[i])) { LocalFree(argv); fail(L"Ester Studio 启动参数过长。"); return 1; }
   LocalFree(argv); start.cb = sizeof(start);
@@ -220,5 +315,5 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, 
   CloseHandle(child.hThread);
   if (WaitForSingleObject(child.hProcess, INFINITE) == WAIT_OBJECT_0) {GetExitCodeProcess(child.hProcess, &code);finish_cache_close(cacheClose,child.dwProcessId,code);}
   else if(cacheClose->enabled){CloseHandle(cacheClose->lease);CloseHandle(cacheClose->mutex);}
-  HeapFree(GetProcessHeap(),0,cacheClose);CloseHandle(child.hProcess); return (int)code;
+  HeapFree(GetProcessHeap(),0,cacheClose);CloseHandle(child.hProcess);CloseHandle(updateLease);return (int)code;
 }

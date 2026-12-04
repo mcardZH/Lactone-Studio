@@ -5,6 +5,7 @@ import type {RenderWork} from './render-work';
 import {createSignedSurfaceMeshesWork,createSurfaceMeshWork,type BoundaryVertex,type SurfaceMesh,type SurfaceMeshAdmission,type SurfaceMeshSlab,type SurfaceMeshTopology} from './surface-mesh';
 import type {MeshPreparation} from './surface-mesh-preparation';
 import type {PackedChunk} from './surface-mesh-transfer';
+import {accumulateGridSurfaceStatistics,emptyGridSurfaceStatistics,type GridSurfaceCoverage} from './grid-surface-statistics';
 
 type Sample = (point:Vector3,cell:Vector3)=>number|null;
 type DisplaySlab={mesh:SurfaceMesh;world:Float64Array;normals:Float64Array;gradient:Uint8Array;boundary:Map<string,number>};
@@ -53,15 +54,17 @@ function* displaySlab(mesh:SurfaceMesh,request:MeshPreparation,sign:number,norma
   return{mesh,world,normals,gradient,boundary};
 }
 
-function meshChunkWriter(sign:number,request:MeshPreparation) {
+function meshChunkWriter(sign:number,request:MeshPreparation,covered?:GridSurfaceCoverage) {
   const chunks:PackedChunk[]=[], indices=new Map<string,number>();
   let vertices=new Float64Array(96),normals=new Float64Array(96), faces=new Uint16Array(192),faceCount=0;
   let samples=request.kind==='surface'&&request.mapping?new Float64Array(32):undefined;
+  let sampleCoverage=samples&&covered?new Uint8Array(32):undefined;
   let sourcePositions=samples&&request.kind==='surface'&&request.positions?new Float64Array(96):undefined;
   function flush() {
     const count=indices.size;
     if(count)chunks.push({sign,vertices:vertices.slice(0,count*3),normals:normals.slice(0,count*3),faces:faces.slice(0,faceCount),
-      ...(samples?{samples:samples.slice(0,count)}:{}),...(sourcePositions?{sourcePositions:sourcePositions.slice(0,count*3)}:{})});
+      ...(samples?{samples:samples.slice(0,count)}:{}),...(sampleCoverage?{sampleCoverage:sampleCoverage.slice(0,count)}:{}),
+      ...(sourcePositions?{sourcePositions:sourcePositions.slice(0,count*3)}:{})});
     indices.clear();faceCount=0;
   }
   function grow(values:Float64Array,n:number) {
@@ -82,6 +85,7 @@ function meshChunkWriter(sign:number,request:MeshPreparation) {
             if(index*3===vertices.length){
               vertices=grow(vertices,Math.min(63003*3,vertices.length*2));normals=grow(normals,vertices.length);
               if(samples)samples=grow(samples,vertices.length/3);
+              if(sampleCoverage){const next=new Uint8Array(vertices.length/3);next.set(sampleCoverage);sampleCoverage=next;}
               if(sourcePositions)sourcePositions=grow(sourcePositions,vertices.length);
             }
             const offset=index*3,source=ordinal*3;
@@ -90,6 +94,7 @@ function meshChunkWriter(sign:number,request:MeshPreparation) {
             const length=gradient[ordinal]?1:Math.hypot(x,y,z);
             normals[offset]=length?x/length:x;normals[offset+1]=length?y/length:y;normals[offset+2]=length?z/length:z;
             if(samples)samples[index]=mesh.values![ordinal];
+            if(sampleCoverage)sampleCoverage[index]=Number(covered!(mesh.values![ordinal],point));
             if(sourcePositions){sourcePositions[offset]=point[0]*request.factor;sourcePositions[offset+1]=point[1]*request.factor;sourcePositions[offset+2]=point[2]*request.factor;}
           }
           faces[faceCount++]=index;
@@ -108,10 +113,12 @@ function meshChunkWriter(sign:number,request:MeshPreparation) {
  * Indeterminate gradients use the original world-space face-area sums. Hold
  * the prior slab until its shared frontier vertices receive the next slab's
  * contributions in global order, then emit with the completed seam normals. */
-export function* packSurfaceSlabs(request:MeshPreparation,topology:SurfaceMeshTopology,sample?:Sample,admission?:SurfaceMeshAdmission):RenderWork<PackedChunk[]|null>{
+export function* packSurfaceSlabs(request:MeshPreparation,topology:SurfaceMeshTopology,sample?:Sample,admission?:SurfaceMeshAdmission,
+  covered?:GridSurfaceCoverage):RenderWork<PackedChunk[]|null>{
   const {shape,isovalue}=request,[nx,ny,nz]=shape.grid.dimensions;
+  const statistics=request.kind==='surface'&&request.cube&&request.mapping?emptyGridSurfaceStatistics():null;
   const signs=request.kind==='surface'?[1]:request.phase==='negative'?[-1]:request.phase==='positive'?[1]:[1,-1];
-  const writers=signs.map(sign=>({sign,write:meshChunkWriter(sign,request),prior:new Map<string,BoundaryVertex>(),previous:undefined as DisplaySlab|undefined}));
+  const writers=signs.map(sign=>({sign,write:meshChunkWriter(sign,request,covered),prior:new Map<string,BoundaryVertex>(),previous:undefined as DisplaySlab|undefined}));
   const slabDepth=Math.max(1,Math.floor(65536/Math.max(1,(ny-1)*(nz-1))));
   for(let first=0;first<nx-1;first+=slabDepth){
     const end=Math.min(first+slabDepth,nx-1),slabs=writers.map(phase=>({first,end,prior:phase.prior,next:new Map<string,BoundaryVertex>()}));
@@ -123,11 +130,14 @@ export function* packSurfaceSlabs(request:MeshPreparation,topology:SurfaceMeshTo
     for(let i=0;i<writers.length;i++){
       const writer=writers[i],slab=yield* displaySlab(meshes[i].mesh,request,writer.sign,normalAt,slabs[i].next,writer.previous);
       if(!slab)return null;
+      if(statistics)yield* accumulateGridSurfaceStatistics(statistics,slab.mesh,request.factor,covered);
       if(writer.previous)yield* writer.write.append(writer.previous);
       writer.prior=slabs[i].next;writer.previous=slab;
     }
     yield;
   }
   for(const writer of writers)if(writer.previous)yield* writer.write.append(writer.previous);
-  return writers.flatMap(row=>row.write.finish());
+  const chunks=writers.flatMap(row=>row.write.finish());
+  if(statistics&&chunks.length)chunks[0].gridStatistics=statistics;
+  return chunks;
 }

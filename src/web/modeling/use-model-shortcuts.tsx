@@ -36,7 +36,7 @@ export function validateHoldKeys(bindings: ModelHoldKeyBindings): ModelHoldKeyBi
   return result;
 }
 export function useModelShortcuts() {
-  const api = window.sciyueDesktop as unknown as Partial<HoldKeyAPI> | undefined;
+  const api = globalThis.window?.sciyueDesktop as unknown as Partial<HoldKeyAPI> | undefined;
   const [snapshot, setSnapshot] = useState<HoldKeySnapshot>({ version: 'browser-session', bindings: DEFAULT_HOLD_KEYS, writable: !api });
   const [errorNotice,setErrorNotice]=useState({text:'',revision:0}), pending = useRef(false), alive = useRef(true), receiptEpoch = useRef(0);
   const setError=(text:string)=>setErrorNotice(previous=>({text,revision:previous.revision+1}));

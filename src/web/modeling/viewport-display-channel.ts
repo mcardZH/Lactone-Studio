@@ -1,5 +1,6 @@
 import { validateCalculationRange } from '../../results/calculation-range';
 import type { ModelDocument } from '../../modeling/contracts';
+import type { Vector3 } from '../../core/types';
 import { CUBE_READ_LIMITS } from '../../results/cube-reader';
 import type { SurfaceScalarField } from '../../results/surface-contracts';
 import { validateSurfaceScalarField } from '../../results/surface-field';
@@ -24,8 +25,22 @@ import { validateStructureLibraryProvenance } from '../../core/structure-library
 import { displayHiddenAtomIds } from './render/trajectory-layer';
 import {projectStructureExportDocument} from '../../modeling/application/structure-export-snapshot';
 import {checkedFrameBondEditing,type FrameBondEditingState,type FrameBondTarget} from './workspace-viewport';
+import type { FingertipCanvasOptions, FingertipReadonlyProjection } from './fingertip/CanvasGeometry';
 
-type DisplayProperties = Pick<ModelViewportProps,'surfaceLayer'|'surfaceLayers'|'surfaceExtrema'|'orbitalLayer'|'ntoLayer'|'vibrationVectors'|'dipoleVector'|'atomScalarValues'|'atomScalarColor'|'atomScalarLabels'|'viewTransform'|'fixedCellView'|'hiddenAtomIds'|'multiframeDisplay'|'samplingSphere'|'calculationRanges'|'resultAtomLabels'|'resultBondValues'|'resultBondLabels'|'resultBondColor'|'resultHighlights'|'resultColorbar'|'resultColorbarOwnerKey'|'renderIdentity'>;
+type DisplayProperties = Pick<ModelViewportProps,'surfaceLayer'|'surfaceLayers'|'surfaceExtrema'|'orbitalLayer'|'ntoLayer'|'vibrationVectors'|'dipoleVector'|'atomScalarValues'|'atomScalarColor'|'atomScalarLabels'|'viewTransform'|'fixedCellView'|'hiddenAtomIds'|'multiframeDisplay'|'samplingSphere'|'calculationRanges'|'resultAtomLabels'|'resultBondValues'|'resultBondLabels'|'resultBondColor'|'resultHighlights'|'resultColorbar'|'resultColorbarOwnerKey'|'renderIdentity'|'fingertipProjection'|'displayFrozenAtomIds'|'stateMarkers'>;
+
+export function readonlyFingertipProjection(options: FingertipCanvasOptions | undefined): FingertipReadonlyProjection | undefined {
+  if (!options) return;
+  const { groups, arrows, walls, springs, measurements } = options;
+  function actualRows<T extends { scene?: 'frame' | 'next'; observedLabel?: string; label: string }>(rows: readonly T[] | undefined) {
+    return rows?.flatMap(row => {
+      if (row.scene !== 'next') return [row];
+      const { observedLabel, ...data } = row;
+      return observedLabel ? [{ ...data, scene: 'frame', label: observedLabel } as T] : [];
+    });
+  }
+  return { groups, arrows, walls: actualRows(walls), springs: actualRows(springs), measurements };
+}
 /** Undefined observation fields mask a detached base view only while an explicit
  * transform is projected. No base observation state or camera is serialized. */
 export type ProjectedDisplayProperties = DisplayProperties & Partial<Pick<ModelViewportProps,'observationReference'|'observationEpoch'|'observationFrame'|'observationFixedFrame'|'observationAnchorAtomIds'|'observationTransform'>> & {displayDocument?:ReadonlyViewportDisplayDocument;exportDocument?:ModelDocument;exportSourceIdentity?:string;projectionSerial?:number;frameBondEditing?:FrameBondEditingState;frameBondTarget?:FrameBondTarget;cipGraph?:CipGraph|null};
@@ -35,16 +50,20 @@ export interface ViewportDisplayProjection { documentId:string; revision:number;
 export interface ViewportDisplayDescriptor { documentId:string; revision:number; sourceId:string; sourceRevision:string; sourceKey:string; projectionSerial:number;exportSourceIdentity?:string;frameBondEditing?:FrameBondEditingState;renderIdentity?:ViewportRenderIdentity }
 export interface ViewportDisplayPort { onmessage:((event:{data:any})=>void)|null; postMessage(message:unknown):void; close():void }
 interface SharedImageIdentity {documentRevision:number;projectionSerial?:number;sourceKey?:string}
-interface SharedImageOptions {format:'png'|'svg';includeAnnotations:boolean;transparent?:boolean;width?:number;height?:number}
+interface SharedImageOptions {format:'png'|'svg';includeAnnotations:boolean;includeExtremaMarkers?:boolean;includeAxes?:boolean;includeLegend?:boolean;dpi?:number;transparent?:boolean;width?:number;height?:number}
 interface SharedImageCapture {blob:Blob;provenance:Record<string,unknown>}
 function sharedImageOptions(value:unknown):SharedImageOptions{
   const input=value as Partial<SharedImageOptions>|null;
   if(!input||!['png','svg'].includes(String(input.format))||typeof input.includeAnnotations!=='boolean'
+    ||input.includeExtremaMarkers!==undefined&&typeof input.includeExtremaMarkers!=='boolean'
+    ||input.includeAxes!==undefined&&typeof input.includeAxes!=='boolean'
+    ||input.includeLegend!==undefined&&typeof input.includeLegend!=='boolean'
+    ||input.dpi!==undefined&&(!Number.isSafeInteger(input.dpi)||input.dpi<36||input.dpi>2400)
     ||input.transparent!==undefined&&typeof input.transparent!=='boolean'
     ||[input.width,input.height].some(size=>size!==undefined&&(!Number.isSafeInteger(size)||size<1)))
     throw new Error('独立视口图像选项无效。');
-  const {format,includeAnnotations,transparent,width,height}=input;
-  return {format:format!,includeAnnotations,transparent,width,height};
+  const {format,includeAnnotations,includeExtremaMarkers,includeAxes,includeLegend,dpi,transparent,width,height}=input;
+  return {format:format!,includeAnnotations,...(includeExtremaMarkers!==undefined?{includeExtremaMarkers}:{}),...(includeAxes!==undefined?{includeAxes}:{}),...(includeLegend!==undefined?{includeLegend}:{}),...(dpi!==undefined?{dpi}:{}),transparent,width,height};
 }
 type SurfaceReference={layer:Omit<ViewportSurfaceLayer,'pair'>;pair:Record<string,unknown>;shapeKey:string;mappingKey:string|null};
 type AmplitudeReference<T>={layer:Omit<T,'field'>;fieldKey:string};
@@ -137,7 +156,16 @@ function displayFields({surfaceLayer,surfaceLayers,orbitalLayer,ntoLayer}:Displa
   if(amplitude)fields.set(fieldKey(amplitude.field),amplitude.field);
   return fields;
 }
-export function viewportDisplaySignature(projection:ViewportDisplayProjection):string{return JSON.stringify([projection.documentId,projection.revision,projection.sourceId,projection.sourceRevision,projection.sourceKey,metadata(projection)]);}
+const observedFingertipProjections = new WeakSet<ViewportDisplayProjection>();
+export function viewportDisplaySignature(projection:ViewportDisplayProjection):string {
+  const { documentId, revision, sourceId, sourceRevision, sourceKey } = projection;
+  if (observedFingertipProjections.has(projection)) {
+    const { renderIdentity, ...settings } = projection.viewport;
+    return JSON.stringify([documentId, revision, sourceId, sourceRevision, sourceKey, renderIdentity,
+      settings, projection.exportSourceIdentity, projection.frameBondEditing, projection.cipGraph]);
+  }
+  return JSON.stringify([documentId, revision, sourceId, sourceRevision, sourceKey, metadata(projection)]);
+}
 function viewportDisplayProjection(document:ModelDocument,viewport:Partial<ModelViewportProps>,observedDocument?:ModelDocument,trusted=false,exportSource?:ModelDocument,exportSourceIdentity?:string,frameBondEditing?:FrameBondEditingState):ViewportDisplayProjection|null{
   let displayDocument:ReadonlyViewportDisplayDocument|undefined;
   if(observedDocument){
@@ -175,13 +203,17 @@ function viewportDisplayProjection(document:ModelDocument,viewport:Partial<Model
     multiframeDisplay:viewport.multiframeDisplay,samplingSphere:viewport.samplingSphere,calculationRanges:viewport.calculationRanges,
     vibrationVectors:viewport.vibrationVectors,dipoleVector:viewport.dipoleVector,atomScalarValues:viewport.atomScalarValues,atomScalarColor:viewport.atomScalarColor,atomScalarLabels:viewport.atomScalarLabels,
     resultAtomLabels:viewport.resultAtomLabels,resultBondValues:viewport.resultBondValues,resultBondLabels:viewport.resultBondLabels,resultBondColor:viewport.resultBondColor,
-    resultHighlights:viewport.resultHighlights,resultColorbar:viewport.resultColorbar,resultColorbarOwnerKey:viewport.resultColorbarOwnerKey,renderIdentity:viewport.renderIdentity?.requestId?viewport.renderIdentity:undefined};
+    resultHighlights:viewport.resultHighlights,resultColorbar:viewport.resultColorbar,resultColorbarOwnerKey:viewport.resultColorbarOwnerKey,renderIdentity:viewport.renderIdentity?.requestId?viewport.renderIdentity:undefined,
+    ...(viewport.fingertipProjection
+      ? {fingertipProjection:viewport.fingertipProjection,displayFrozenAtomIds:viewport.displayFrozenAtomIds??[],stateMarkers:viewport.stateMarkers??[]} : {})};
   if(!Object.values(display).some(value=>value!==undefined)&&!displayDocument&&!exportDocument&&cipGraph===undefined)return null;
   const context=(surfaceLayer??surfaceLayers?.[0])?.pair.shape.context??ntoLayer?.field.context;
   const projection:ViewportDisplayProjection={documentId:document.id,revision:document.revision,sourceId:context?.sourceId??displayDocument?.sourceDocumentId??document.id,
     sourceRevision:context?.sourceRevision??orbitalLayer?.field.sourceRevision??String(displayDocument?.sourceRevision??document.revision),
     sourceKey:JSON.stringify([context??['display',document.id,document.revision,displayDocument?.sourceDocumentId,displayDocument?.sourceRevision],[...displayFields(display).keys()],viewport.resultColorbarOwnerKey??null,viewport.multiframeDisplay?.key,viewport.multiframeDisplay?.activeFrameKey,fixedCellView,viewport.samplingSphere,viewport.calculationRanges]),
     displayDocument,exportDocument,exportSourceIdentity,cipGraph,frameBondEditing:frameBondEditing?checkedFrameBondEditing(frameBondEditing):undefined,viewport:display};
+  if (trusted && display.fingertipProjection && display.renderIdentity && displayDocument && !displayFields(display).size && !display.multiframeDisplay)
+    observedFingertipProjections.add(projection);
   if(viewport.onSceneSubmitted&&projection.viewport.renderIdentity)sceneObservers.set(projection,viewport.onSceneSubmitted);
   if(viewport.onResultColorbarLayoutChange&&viewport.resultColorbarOwnerKey)colorbarSetters.set(projection,viewport.onResultColorbarLayoutChange);
   if(viewport.onSurfaceMeshStates&&surfaceLayers?.length)surfaceObservers.set(projection,viewport.onSurfaceMeshStates);
@@ -261,6 +293,28 @@ export function projectedCipStructure(document:ModelDocument,cipGraph:CipGraph|n
   const {bonds,bondSource,bondPerceptionIssues}=cipGraph;
   return {...base,bonds,bondSource,bondPerceptionIssues};
 }
+function checkFingertipFrameDisplay(display: DisplayProperties, structure: ModelDocument['draft']['structure']) {
+  const shown = display.fingertipProjection;
+  const atomIds = new Set(structure.atoms.map(atom => atom.id));
+  const vector = (value: unknown) => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
+  const validAtomIds = (ids: readonly string[]) => Array.isArray(ids) && ids.every(id => typeof id === 'string' && atomIds.has(id));
+  const members = (row: { atomIds: readonly string[]; images?: readonly Vector3[] }) => validAtomIds(row.atomIds) &&
+    (row.images === undefined || (Array.isArray(row.images) && row.images.length === row.atomIds.length && row.images.every(vector)));
+  const finiteIfPresent = (value: unknown) => value === undefined || Number.isFinite(value);
+  const vectorIfPresent = (value: unknown) => value === undefined || vector(value);
+  function rows<T extends { id: string }>(items: readonly T[] | undefined, valid: (item: T) => boolean) {
+    return items === undefined || Array.isArray(items) && items.every(row => row && typeof row.id === 'string' && valid(row));
+  }
+  if (!rows(shown?.groups, row => members(row) && vectorIfPresent(row.centroid)) ||
+      !rows(shown?.arrows, row => vector(row.direction) && vectorIfPresent(row.centroid) && finiteIfPresent(row.travelAngstrom)) ||
+      !rows(shown?.walls, row => ['plane','sphere','cylinder'].includes(row.shape) && vector(row.center) && vector(row.direction) &&
+        finiteIfPresent(row.radiusAngstrom) && finiteIfPresent(row.halfLengthAngstrom) && finiteIfPresent(row.spacingAngstrom)) ||
+      !rows(shown?.springs, row => members(row) && (row.mode === undefined || row.mode === 'centroid' || row.mode === 'per-atom') &&
+        (row.mode === 'per-atom' ? vectorIfPresent(row.anchor) : vector(row.anchor)) && vectorIfPresent(row.centroid)) ||
+      !rows(shown?.measurements, row => members(row) && ['B','A','D'].includes(row.type)) ||
+      !validAtomIds(display.displayFrozenAtomIds ?? []) || !rows(display.stateMarkers, row => validAtomIds(row.atomIds)))
+    fail('指尖独立视口的对象或冻结状态与当前结构不一致。');
+}
 function checkedMetadata(raw:Metadata,descriptor:ViewportDisplayDescriptor):Metadata{
   const value=normalizeViewportDisplayMetadataJSON(raw);
   if(value.frameBondEditing)checkedFrameBondEditing(value.frameBondEditing);
@@ -294,6 +348,11 @@ function checkedMetadata(raw:Metadata,descriptor:ViewportDisplayDescriptor):Meta
       (identity.generation!==undefined&&!Number.isSafeInteger(identity.generation))||typeof identity.requestId!=='string'||!identity.requestId))
     fail('独立显示轨迹请求身份无效。');
   displayHiddenAtomIds(value.display.hiddenAtomIds,value.displayDocument?.document.draft.structure);
+  if (value.display.fingertipProjection) {
+    if (!identity || !value.displayDocument || !sameViewportRenderIdentity(identity,descriptor.renderIdentity))
+      return fail('指尖独立视口缺少匹配的轨迹帧身份。');
+    checkFingertipFrameDisplay(value.display,value.displayDocument.document.draft.structure);
+  }
   return value;
 }
 const matches=(a:ViewportDisplayDescriptor,b:ViewportDisplayDescriptor)=>a.documentId===b.documentId&&a.revision===b.revision&&a.sourceId===b.sourceId&&a.sourceRevision===b.sourceRevision&&a.sourceKey===b.sourceKey&&a.exportSourceIdentity===b.exportSourceIdentity;

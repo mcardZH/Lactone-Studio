@@ -59,7 +59,7 @@ export function copyWorkspaceCommandJSON(value, kind = 'command') {
 /** Validated clones may share equal scientific blocks, only at these declared
  * paths. This is in-memory aliasing; there are no caller supplied ref tokens,
  * strings to parse, recursion into another envelope or mutable global cache. */
-export function copyWorkspaceSnapshotJSON(value, kind = 'snapshot') {
+export function copyWorkspaceSnapshotJSON(value, kind = 'snapshot', isAuthoredGetter) {
   assert(Object.hasOwn(roots, kind), 'Unknown workspace snapshot codec kind');
   const structures = new Set(roots[kind].flatMap(root => ['draft/structure', 'draft/baseStructure', 'cellCheckpoint/structure'].map(path => at(root, path))));
   const scientificPaths = new Set(roots[kind].flatMap(root => ['draft/assignments', 'draft/baseAssignments', 'draft/baseAtomIds', 'draft/selectedIds', 'draft/touchedIds', 'draft/createdFrom', 'selection', 'auxiliaryRelations', 'deletedBonds', 'internalCoordinates', 'sharedConstraints', 'coordinateObjects', 'gaussianBoundCoordinates', 'attachmentPorts', 'bondOrderObservation'].map(path => at(root, path))));
@@ -72,10 +72,13 @@ export function copyWorkspaceSnapshotJSON(value, kind = 'snapshot') {
   // Complete authored snapshots have no aggregate byte/node ceiling. Only the
   // declared small scientific records below retain a record-complexity guard.
   const envelopeBudget = { nodes: 0 };
-  function property(item, key) {
+  function property(item, key, path) {
     const descriptor = Object.getOwnPropertyDescriptor(item, key);
-    assert(descriptor && 'value' in descriptor, '共享文档不能传输访问器。');
-    return descriptor.value;
+    if (descriptor && 'value' in descriptor) return descriptor.value;
+    const location = join(path, key);
+    assert(descriptor?.get && isAuthoredGetter?.(item, key), '共享文档不能传输访问器：' + location);
+    try { return descriptor.get.call(item); }
+    catch (error) { throw new Error('共享文档读取失败：' + location, { cause: error }); }
   }
   function visit(item, path, depth, budget, scientific = false, inArray = false) {
     if (!scientific && scientificPaths.has(path)) { scientific = true; budget = { nodes: 0 }; }
@@ -92,13 +95,13 @@ export function copyWorkspaceSnapshotJSON(value, kind = 'snapshot') {
       // call must neither admit a deeper occurrence nor trust another input.
       const known = byIdentity.get(item);
       if (known?.depth === depth) return known.copy;
-      const atoms = property(item, 'atoms');
+      const atoms = property(item, 'atoms', path);
       assert(Array.isArray(atoms), '共享科学结构原子必须为数组。');
       const result = {};
       stack.add(item);
       for (const key of Object.keys(item)) {
         assert(!FORBIDDEN.has(key), '共享文档包含不安全 JSON 字段。');
-        const entry = property(item, key);
+        const entry = key === 'atoms' ? atoms : property(item, key, path);
         if (scientificArrays.has(key) && entry !== undefined) {
           assert(Array.isArray(entry), `共享科学结构 ${key} 必须为数组。`);
           const keys = Object.keys(entry);
@@ -106,15 +109,15 @@ export function copyWorkspaceSnapshotJSON(value, kind = 'snapshot') {
           assert(!stack.has(entry), '共享文档不能传输循环引用。'); stack.add(entry);
           // Each atom/bond/contact record has its own small JSON allowance;
           // a large record cannot borrow the budgets of thousands of atoms.
-          result[key] = keys.map(index => visit(property(entry, index), '', depth + 2, { nodes: 0, maximum: 64 }, true, true));
+          result[key] = keys.map(index => visit(property(entry, index, join(path, key)), join(join(path,key),index), depth + 2, { nodes: 0, maximum: 64 }, true, true));
           stack.delete(entry);
         } else if (key === 'layout2D' && entry !== undefined) {
           assert(plain(entry), '共享二维布局必须为普通对象。');
           const layout = {}; stack.add(entry);
-          for (const id of Object.keys(entry)) { assert(!FORBIDDEN.has(id), '共享文档包含不安全 JSON 字段。'); layout[id] = visit(property(entry, id), '', depth + 2, { nodes: 0, maximum: 64 }, true); }
+          for (const id of Object.keys(entry)) { assert(!FORBIDDEN.has(id), '共享文档包含不安全 JSON 字段。'); layout[id] = visit(property(entry, id, join(path, key)), join(join(path,key),id), depth + 2, { nodes: 0, maximum: 64 }, true); }
           stack.delete(entry); result[key] = layout;
         } else {
-          const copied = visit(entry, '', depth + 1, envelopeBudget, true);
+          const copied = visit(entry, join(path,key), depth + 1, envelopeBudget, true);
           if (copied !== undefined) result[key] = copied;
         }
       }
@@ -129,7 +132,7 @@ export function copyWorkspaceSnapshotJSON(value, kind = 'snapshot') {
     stack.add(item);
     for (const key of keys) {
       assert(!FORBIDDEN.has(key), '共享文档包含不安全 JSON 字段。');
-      const copied = visit(property(item, key), scientific ? '' : join(path, key), depth + 1, budget, scientific, array);
+      const copied = visit(property(item, key, path), join(path, key), depth + 1, budget, scientific, array);
       if (array || copied !== undefined) result[key] = copied;
     }
     stack.delete(item); return result;

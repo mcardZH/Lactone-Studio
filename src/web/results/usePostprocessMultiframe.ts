@@ -16,6 +16,15 @@ export function usePostprocessMultiframe(p:Options){
  // An explicit canonical collection may concatenate independent native runs.
  // Their local ordinals are not unique identities for an unused fallback.
  const collection=useMemo(()=>p.collection??createPlaybackCollection(p.result,{ownerId:p.documentId,stageId:p.stageId,revision:p.sourceRevision}),[p.collection,p.result,p.documentId,p.stageId,p.sourceRevision]),key=playbackCollectionKey(collection);
+ const frameLookup=useMemo(()=>{
+  const byId=new Map<string,PlaybackCollection['frames'][number]>();
+  const bySourceIndex=new Map<number,PlaybackCollection['frames'][number]>();
+  for(const frame of collection.frames){
+   byId.set(frame.frameId,frame);
+   if(frame.sourceFrameIndex!==undefined&&!bySourceIndex.has(frame.sourceFrameIndex))bySourceIndex.set(frame.sourceFrameIndex,frame);
+  }
+  return {byId,bySourceIndex};
+ },[collection]);
  const [saved,writeSaved]=useProjectState<{collectionKey:string;state:PlaybackOverlayState}>('playback.overlay.v1',()=>({collectionKey:key,state:{schema:1,enabled:false,fitAtoms:'heavy',reference:{kind:'first'}}}),key);
  const setSaved=useCallback((state:PlaybackOverlayState)=>writeSaved({collectionKey:key,state}),[key,writeSaved]);
  let selected=restorePlaybackOverlay(saved?.collectionKey===key?saved.state:undefined,collection);
@@ -25,13 +34,13 @@ export function usePostprocessMultiframe(p:Options){
  const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[center,setCenter]=useState<{key:string;busy:boolean;progress?:CenterProgress;error?:string}|null>(null);
  const centerRequest=useRef(0),centerRead=useRef<AbortController|null>(null),mounted=useRef(true);
  const centerOwner=useMemo(()=>new TrajectoryCenterOwner(),[key]);
- const latest=useRef({collection,selected,selectionKey,currentIndex:p.currentIndex,fixedCellView:p.fixedCellView});latest.current={collection,selected,selectionKey,currentIndex:p.currentIndex,fixedCellView:p.fixedCellView};
+ const latest=useRef({collection,frameLookup,selected,selectionKey,currentIndex:p.currentIndex,fixedCellView:p.fixedCellView});latest.current={collection,frameLookup,selected,selectionKey,currentIndex:p.currentIndex,fixedCellView:p.fixedCellView};
  const resourceIdentity=trajectoryCenterCollectionIdentity(collection);
  const defaultResources=useMemo(()=>createTrajectoryCenterResourcePort({collection,prepared:p.prepared,documentId:p.documentId,isCurrent:()=>mounted.current&&latest.current.collection.fixed&&trajectoryCenterCollectionIdentity(latest.current.collection)===resourceIdentity}),[resourceIdentity,p.prepared,p.documentId]);
  const resources=p.centerResources??defaultResources;
  const initial=collection.initialReference,reference=selected.reference;
  const referenceFrameId=reference.kind==='first'?collection.frames[0]?.frameId:reference.kind==='initial'?undefined:reference.frameId;
- const referenceFrame=collection.frames.find(frame=>frame.frameId===referenceFrameId),referenceIndex=referenceFrame?.sourceFrameIndex??0;
+ const referenceFrame=referenceFrameId?frameLookup.byId.get(referenceFrameId):undefined,referenceIndex=referenceFrame?.sourceFrameIndex??0;
  const restriction=useMemo(()=>playbackCollectionRestriction(collection),[collection]);
  const complete=playbackCollectionComplete(collection)&&p.prepared.snapshot().completed===p.prepared.indices.length;
  const centerReason=restriction??(!collection.fixed?'增长中的集合不能寻找自动中心帧。':!complete?'全部帧载入并校验完成后可寻找自动中心帧。':!resources&&collection.frames.length>1?'当前宿主尚未提供后台分析资源。':undefined);
@@ -52,13 +61,13 @@ export function usePostprocessMultiframe(p:Options){
     fit=p.projectDisplayFrame?{kind:'raw'}:reference.kind==='initial'?{kind:'core',reference:{key:initial!.identity,structure:ref,identity:{sourceId:collection.identity.sourceId,sourceRevision:collection.identity.revision,collectionId:collection.identity.collectionId,frameId:initial!.identity}},atomIds}:{kind:'proper',referenceFrameKey:referenceFrameId!,atomIds};
    }
    const value=await acquirePinnedMultiframeDisplay({owner:p.prepared.owner,indices,signal:abort.signal,generation:collection.identity.sourceGeneration,transformRevision:selectionKey,
-    activeFrameKey:collection.frames.find(frame=>frame.sourceFrameIndex===p.currentIndex)?.frameId??collection.frames[0].frameId,fit,
+    activeFrameKey:frameLookup.bySourceIndex.get(p.currentIndex)?.frameId??collection.frames[0].frameId,fit,
     frame:(sourceIndex,structure)=>{const frame=bySource.get(sourceIndex)!;return{key:frame.frameId,structure:p.projectDisplayFrame?.(frame.sourceFrameIndex!,structure)??structure,identity:{sourceId:collection.identity.sourceId,sourceRevision:collection.identity.revision,collectionId:collection.identity.collectionId,stageId:collection.identity.stageId,documentId:p.documentId,frameId:frame.frameId,sourceFrameIndex:sourceIndex}};}});
    if(abort.signal.aborted){value.dispose();return;}release=value.dispose;setSnapshot({key:selectionKey,busy:false,plan:value.plan});
   })().catch(error=>{if(!abort.signal.aborted)setSnapshot({key:selectionKey,busy:false,error:error instanceof Error?error.message:String(error)});});
   return()=>{abort.abort();release?.();};
  },[p.prepared,selectionKey,restriction,p.projectDisplayFrame,p.fixedCellView]);
- const live=snapshot?.key===selectionKey?snapshot:null,currentKey=collection.frames.find(frame=>frame.sourceFrameIndex===p.currentIndex)?.frameId;
+ const live=snapshot?.key===selectionKey?snapshot:null,currentKey=frameLookup.bySourceIndex.get(p.currentIndex)?.frameId;
  const plan=useMemo(()=>p.active&&selected.enabled&&live?.plan&&currentKey?activateMultiframeDisplay(live.plan,currentKey):undefined,[p.active,selected.enabled,live?.plan,currentKey]);
  const update=useCallback((patch:Partial<PlaybackOverlayState>)=>{void cancelCenter();setCenter(null);setSaved({...latest.current.selected,...patch});},[cancelCenter,setSaved]);
  const requestCenter=useCallback(async(fitAtoms=latest.current.selected.fitAtoms)=>{
@@ -84,9 +93,9 @@ export function usePostprocessMultiframe(p:Options){
  },[cancelCenter,centerOwner,p.prepared,resources,setSaved]);
  const onFitAtoms=useCallback((fitAtoms:'heavy'|'all')=>{if(latest.current.fixedCellView)return;if(latest.current.selected.reference.kind==='center')void requestCenter(fitAtoms);else update({fitAtoms});},[requestCenter,update]);
  const onToggle=useCallback(()=>update({enabled:!latest.current.selected.enabled}),[update]);
- const onReference=useCallback((kind:string)=>{const own=latest.current;if(own.fixedCellView)return;const c=own.collection,initial=c.initialReference,current=c.frames.find(frame=>frame.sourceFrameIndex===own.currentIndex);if(kind==='center'){void requestCenter();return;}if(kind==='first')update({reference:{kind:'first'}});else if(kind==='initial'&&initial)update({reference:{kind:'initial',sourceIdentity:initial.identity}});else if(kind==='specified'&&current)update({reference:{kind:'frame',frameId:current.frameId}});},[requestCenter,update]);
+ const onReference=useCallback((kind:string)=>{const own=latest.current;if(own.fixedCellView)return;const c=own.collection,initial=c.initialReference,current=own.frameLookup.bySourceIndex.get(own.currentIndex);if(kind==='center'){void requestCenter();return;}if(kind==='first')update({reference:{kind:'first'}});else if(kind==='initial'&&initial)update({reference:{kind:'initial',sourceIdentity:initial.identity}});else if(kind==='specified'&&current)update({reference:{kind:'frame',frameId:current.frameId}});},[requestCenter,update]);
  const onReferenceIndex=useCallback((index:number)=>{if(latest.current.fixedCellView)return;const frame=latest.current.collection.frames[index];if(frame&&!frame.unavailableReason)update({reference:{kind:'frame',frameId:frame.frameId}});},[update]);
- const onCurrentReference=useCallback(()=>{const own=latest.current;if(own.fixedCellView)return;const frame=own.collection.frames.find(frame=>frame.sourceFrameIndex===own.currentIndex);if(frame)update({reference:{kind:'frame',frameId:frame.frameId}});},[update]);
+ const onCurrentReference=useCallback(()=>{const own=latest.current;if(own.fixedCellView)return;const frame=own.frameLookup.bySourceIndex.get(own.currentIndex);if(frame)update({reference:{kind:'frame',frameId:frame.frameId}});},[update]);
  const onCancelCenter=useCallback(()=>{void cancelCenter();setCenter(null);},[cancelCenter]);
  const referenceKind=reference.kind==='frame'?'specified':reference.kind;
  return{enabled:selected.enabled,fixedCellView:p.fixedCellView,busy:!!live?.busy,plan,displayedFrameCount:live?.plan?.frameCount,atomInstances:live?.plan?.atomInstances,

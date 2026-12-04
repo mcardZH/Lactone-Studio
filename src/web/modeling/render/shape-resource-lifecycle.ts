@@ -1,3 +1,6 @@
+import type { Vector3 } from '../../../core/types';
+import type { RigidTransform } from './alignment';
+
 /** Compatibility ownership for locked 3Dmol 2.5.5 owned presentation children.
  * GLShape/GLModel removegl remove roots, not their children's resources;
  * Renderer.unrollBufferMaterial also replaces depth/shaded clones each render.
@@ -33,6 +36,66 @@ function restore(target: any, key: string, wrapper: any, descriptor: PropertyDes
   if (descriptor) Object.defineProperty(target, key, descriptor); else delete target[key];
 }
 
+interface RetainedShapePose {
+  hidden: boolean;
+  priorVisibility: WeakMap<object, boolean>;
+  offset?: Vector3;
+  rigid?: Pick<RigidTransform, 'rotation' | 'translation'>;
+}
+const retainedShapePoses = new WeakMap<object, RetainedShapePose>();
+export const supportsRetainedNativeShape = (shape: object) => retainedShapePoses.has(shape);
+
+function shapePoseRoot(shape: any, pose: RetainedShapePose) {
+  const root = shape.renderedShapeObj;
+  if (!root) return false;
+  // Locked WebGL flattening checks each renderable child independently.
+  if (pose.hidden) visit(root, node => {
+    if (!pose.priorVisibility.has(node)) pose.priorVisibility.set(node, node.visible);
+    node.visible = false;
+  });
+  else visit(root, node => {
+    if (!pose.priorVisibility.has(node)) return;
+    node.visible = pose.priorVisibility.get(node);
+    pose.priorVisibility.delete(node);
+  });
+  if (pose.rigid && typeof root.matrix?.set === 'function') {
+    const {rotation: [a,b,c], translation: [x,y,z]} = pose.rigid;
+    root.matrixAutoUpdate = false;
+    root.matrix.set(a[0],a[1],a[2],x,b[0],b[1],b[2],y,c[0],c[1],c[2],z,0,0,0,1);
+    root.matrixWorldNeedsUpdate = true;
+  } else if (pose.offset && typeof root.position?.set === 'function' && typeof root.updateMatrix === 'function') {
+    root.position.set(...pose.offset);
+    root.updateMatrix();
+  }
+  return true;
+}
+
+/** Hide an owned root without removing its GPU resources from the scene. */
+export function setRetainedNativeShapeVisible(shape: object, visible: boolean) {
+  const pose = retainedShapePoses.get(shape);
+  if (!pose || pose.hidden === !visible) return false;
+  pose.hidden = !visible;
+  shapePoseRoot(shape, pose);
+  return true;
+}
+
+/** An offset is measured from the originally submitted, fixed vertex data. */
+export function setRetainedNativeShapeOffset(shape: any, offset: Vector3) {
+  const pose = retainedShapePoses.get(shape), root = shape?.renderedShapeObj;
+  if (!pose || typeof root?.position?.set !== 'function' || typeof root.updateMatrix !== 'function') return false;
+  pose.offset = offset;
+  return shapePoseRoot(shape, pose);
+}
+
+/** Apply a display pose to raw vertices after GPU upload. Handles may receive
+ * their first pose before 3Dmol creates the root in its next globj call. */
+export function setRetainedNativeShapeTransform(shape: object, transform: Pick<RigidTransform, 'rotation' | 'translation'>) {
+  const pose = retainedShapePoses.get(shape);
+  if (!pose) return;
+  pose.rigid = transform;
+  shapePoseRoot(shape, pose);
+}
+
 export function registerOwnedShape(viewer: object, shape: any) { owners.get(viewer)?.keep(shape); }
 export function retireOwnedShape(viewer: object, shape: any, remove: () => unknown) {
   const owner = owners.get(viewer);
@@ -50,7 +113,10 @@ export function withOwnedShapeRetirementBatch(viewer: object, remove: () => void
  * meshes attached and defer genuine style/context changes to native globj. */
 export function retainNativeShapeRoot(shape: any) {
   if (typeof shape?.globj !== 'function' || typeof shape.geo?.initTypedArrays !== 'function') return;
+  if (retainedShapePoses.has(shape)) return;
   const globj = shape.globj, updateStyle = shape.updateStyle;
+  const pose: RetainedShapePose = { hidden: false, priorVisibility: new WeakMap() };
+  retainedShapePoses.set(shape, pose);
   let styleChanged = false;
   if (typeof updateStyle === 'function') shape.updateStyle = function(this: any, ...args: any[]) {
     styleChanged = true;
@@ -61,6 +127,7 @@ export function retainNativeShapeRoot(shape: any) {
     if (!root || styleChanged || this.hidden || options?.regen) {
       const result = globj.call(this, group, options);
       styleChanged = false;
+      if (pose.hidden || pose.offset || pose.rigid) shapePoseRoot(this, pose);
       return result;
     }
     if (root.parent !== group && !(group.children ?? []).includes(root)) group.add(root);

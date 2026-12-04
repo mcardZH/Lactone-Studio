@@ -9,6 +9,7 @@ import InteractiveSelectionField,{SelectionAddButton,SelectionGroupHeader,Select
 import {InputSettingsCard,InputSettingsStack} from '../InputSettingsFields';
 import {InputSettingsAction} from '../InputSettingsLayout';
 import {DismissibleNotice} from '../DismissibleNotice';
+import {formatGeometryDisplay} from '../geometry-number-format';
 import {useProjectState} from '../../projects/ui-state';
 import './conformer-constraint-settings.css';
 
@@ -120,7 +121,7 @@ export default function ConformerConstraintSettings(p:ConformerConstraintSetting
    actions={<SelectionAddButton label="添加内坐标" disabled={!p.coordinatesEditable||!!currentDraft||busy} onClick={addDraft}/>}>
    {p.coordinates.map((row,index)=><InputSettingsStack key={row.id??`${row.type}:${row.atomIds.join(':')}`} className="advanced-coordinate-definition">
     {field(row.atomIds,`conformer:coordinate:${row.id??index}`,`冻结内坐标${index+1}`,{type:row.type,atomIds:[...row.atomIds],...(row.images?{images:row.images}:{})})}
-    {p.renderCoordinateDetails?p.renderCoordinateDetails(row,index):row.value!==undefined&&<output className="advanced-coordinate-readout">冻结目标 {row.value} {row.type==='B'?'Å':'°'}</output>}
+    {p.renderCoordinateDetails?p.renderCoordinateDetails(row,index):row.value!==undefined&&<output className="advanced-coordinate-readout">冻结目标 {formatGeometryDisplay(row.value, { decimals: 4, zeroEpsilon: 1e-5 })} {row.type==='B'?'Å':'°'}</output>}
    </InputSettingsStack>)}
    {currentDraft&&<div data-testid="conformer-coordinate-pending" data-draft-id={currentDraft.id} data-submitting={busy||undefined}>
     <p role="status">冻结坐标 {p.coordinates.length+1} · {currentDraft.picking?'点选中':'待确认'}{busy?' · 正在确认':''}</p>

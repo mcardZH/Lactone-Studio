@@ -10,11 +10,10 @@ import {effectiveBackgroundColor,effectiveBondStyle,effectiveCellStyle,effective
 import ElementColorControls from './ElementColorControls';
 import {displayScale,DISPLAY_SCALE_LIMITS} from './structure-display';
 
-let customExpanded=false;
 const Card=({title,children}:{title:string;children:ReactNode})=><div className="sy-settings-card"><h3>{title}</h3><div className="sy-settings-fields">{children}</div></div>;
 function NumberControl({label,value,min,max,step=.01,onChange,mixed=false}:{label:string;value:number;min:number;max:number;step?:number;mixed?:boolean;onChange(value:number):void}){
   const update=(value:number)=>{if(Number.isFinite(value)&&value>=min&&value<=max)onChange(value);};
-  return <label className="settings-number-control"><span>{label}</span><input type="range" aria-label={`${label}滑杆`} aria-valuetext={mixed?'混合':undefined} min={min} max={max} step={step} value={value} onChange={event=>update(event.currentTarget.valueAsNumber)}/><NumericInput aria-label={label} aria-valuetext={mixed?'混合':undefined} placeholder={mixed?'混合':undefined} min={min} max={max} step={step} value={mixed?'':value} onChange={event=>update(event.currentTarget.valueAsNumber)}/></label>;
+  return <label className="settings-number-control"><span>{label}</span><input type="range" aria-label={`${label}滑杆`} aria-valuetext={mixed?'混合':undefined} min={min} max={max} step={step} value={value} onChange={event=>update(event.currentTarget.valueAsNumber)}/><NumericInput aria-label={label} aria-valuetext={mixed?'混合':undefined} placeholder={mixed?'混合':undefined} min={min} max={max} step={step} stepper value={mixed?'':value} onChange={event=>update(event.currentTarget.valueAsNumber)}/></label>;
 }
 type Flag=keyof Pick<DisplaySettings,'atomNumbers'|'elementNames'|'stereochemistry'|'legend'|'regionHighlights'|'regionLabels'|'frozenMarks'|'scanMarks'|'measurementMarks'|'cell'>;
 /** Compose field edits synchronously while the runtime acknowledges whole
@@ -63,19 +62,24 @@ export function RotationSpeedInput({value,onChange}:{value:number;onChange(value
     if(next===null)return;
     dirty.current=false;setDraft(String(next));if(next!==value)onChange(next);
   };
-  return <div className="settings-rotation-speed"><div className="sy-settings-fields"><label><strong>旋转速度</strong><input type="text" inputMode="decimal" aria-label="旋转速度" aria-invalid={invalid||undefined} aria-describedby={invalid&&message?'settings-rotation-speed-error':undefined} required value={draft}
+  const nudge=(delta:number)=>{
+    const base=parseRotationSpeedDraft(draft)??value;
+    const next=Math.max(5,Math.round((base+delta)*100)/100);
+    dirty.current=false;setDraft(String(next));setInvalid(false);setMessage(false);if(next!==value)onChange(next);
+  };
+  return <div className="settings-rotation-speed"><div className="sy-settings-fields"><label><strong>旋转速度</strong><span className="numeric-adaptive"><input type="text" inputMode="decimal" className="numeric-input-direct" data-numeric-stepper="enabled" aria-label="旋转速度" aria-invalid={invalid||undefined} aria-describedby={invalid&&message?'settings-rotation-speed-error':undefined} required value={draft}
     onFocus={()=>{editing.current=true;}} onChange={event=>{dirty.current=true;setDraft(event.currentTarget.value);if(invalid&&parseRotationSpeedDraft(event.currentTarget.value)!==null){setInvalid(false);setMessage(false);}}}
-    onBlur={event=>{editing.current=false;commit(event.currentTarget);}} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();commit(event.currentTarget);}}}/><span>%</span></label><button type="button" aria-label="恢复旋转速度" onClick={()=>{dirty.current=false;setDraft('100');setInvalid(false);setMessage(false);onChange(100);}}>恢复</button></div>
+    onBlur={event=>{editing.current=false;commit(event.currentTarget);}} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();commit(event.currentTarget);}}}/><span className="numeric-adaptive-arrows"><button type="button" tabIndex={-1} aria-label="增大旋转速度" onPointerDown={e=>{e.preventDefault();e.stopPropagation();}} onClick={e=>{e.stopPropagation();nudge(10);}}><span className="numeric-stepper-chevron is-up" aria-hidden="true"/></button><button type="button" tabIndex={-1} aria-label="减小旋转速度" onPointerDown={e=>{e.preventDefault();e.stopPropagation();}} onClick={e=>{e.stopPropagation();nudge(-10);}}><span className="numeric-stepper-chevron is-down" aria-hidden="true"/></button></span></span><span>%</span></label><button type="button" className="opus-settings-reset-pill" aria-label="恢复旋转速度" onClick={()=>{dirty.current=false;setDraft('100');setInvalid(false);setMessage(false);onChange(100);}}>恢复</button></div>
     {invalid&&message&&<span id="settings-rotation-speed-error" role="alert">请输入正的有限数值。<button type="button" aria-label="关闭旋转速度错误" onClick={()=>setMessage(false)}>×</button></span>}</div>;
 }
 export default function WorkspaceDisplay({display,onChange,atoms=[],page='display',active=true,showAxes,onShowAxesChange,defaultBackgroundColor,managePresets=true}:{display:DisplaySettings;onChange(display:DisplaySettings):void;atoms?:readonly Atom[];page?:'display'|'labels';active?:boolean;showAxes?:boolean;onShowAxesChange?(value:boolean):void;defaultBackgroundColor?:string;managePresets?:boolean}){
-  const [expanded,setExpanded]=useState(customExpanded);
+  const [expanded,setExpanded]=useState(false);
   const edits=useRef<ReturnType<typeof createDisplayEditSequence>|null>(null);edits.current??=createDisplayEditSequence(display);edits.current.receive(display);
   const set=<K extends keyof DisplaySettings>(key:K,value:DisplaySettings[K])=>onChange(edits.current!.change(key,value));
   const appearance=(next:DisplaySettings)=>onChange({...next,structurePreset:'custom'});
   const flag=(key:Flag,label:string)=><label key={key}><input type="checkbox" checked={!!display[key]} onChange={event=>set(key,event.currentTarget.checked)}/>{label}</label>;
   const mixed=mixedStructureLighting(display),finish=effectiveStructureFinish(display),sizing=effectiveStructureSizing(display),periodic=periodicDisplaySettings(display),cell=effectiveCellStyle(display),axis=effectiveAxisDisplay(display),bond=effectiveBondStyle(display);
-  if(page==='labels')return <>
+  if(page==='labels')return <div className="settings-labels-grid">
     <section className="sy-settings-card settings-labels" aria-label="标注">
       <h3>标注</h3>
       <div className="settings-field-line" role="group" aria-label="原子与测量">
@@ -105,9 +109,9 @@ export default function WorkspaceDisplay({display,onChange,atoms=[],page='displa
         {flag('legend','显示图例')}
       </div>
     </section>
-  </>;
+  </div>;
   return <SettingsStructureAppearance display={display} onChange={onChange} active={active} showAxes={showAxes}
-    customOpen={expanded} onToggleCustom={()=>{customExpanded=!expanded;setExpanded(!expanded);}}
+    customOpen={expanded} onToggleCustom={()=>setExpanded(current=>!current)}
     defaultBackgroundColor={defaultBackgroundColor} managePresets={managePresets}>
     <div hidden={!expanded}>
       <Card title="整体显示"><label>模型表示<select aria-label="模型样式" value={display.representation} onChange={event=>appearance({...display,representation:event.currentTarget.value as DisplaySettings['representation']})}><option value="ball-stick">CPK</option><option value="stick">Licorice</option><option value="vdw">VDW</option></select></label><label>画布背景<input type="color" aria-label="画布背景颜色" value={display.backgroundColor??defaultBackgroundColor??effectiveBackgroundColor(display)} onChange={event=>appearance({...display,backgroundColor:event.currentTarget.value})}/></label><NumberControl label="深度渐淡" value={display.depthFade??0} min={0} max={1} step={.05} onChange={value=>appearance({...display,depthFade:value})}/></Card>

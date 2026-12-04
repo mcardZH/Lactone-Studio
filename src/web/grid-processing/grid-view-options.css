@@ -1,0 +1,110 @@
+.grid-view-options {
+  display:grid;
+  min-inline-size:0;
+  gap:10px;
+  container-type:inline-size;
+}
+.grid-view-options .grid-view-fields {
+  display:grid;
+  min-inline-size:0;
+  gap:6px;
+}
+.grid-workbench .input-settings-layout .grid-view-options .grid-view-fields > .shared-input-field {
+  display:grid;
+  grid-template-columns: 5.3em minmax(0,1fr);
+  align-items:center;
+  inline-size:100%;
+  min-inline-size:0;
+  gap:7px;
+}
+.grid-view-options .grid-view-fields > .shared-input-field > .shared-input-field-control {
+  min-inline-size:0;
+  max-inline-size:100%;
+}
+.grid-workbench .input-settings-layout .grid-view-options .grid-view-fields > .shared-input-field .shared-input-field-control > select {
+  min-inline-size:0;
+  inline-size:100%;
+  max-inline-size:100%;
+  text-overflow:ellipsis;
+}
+.grid-view-options .grid-view-number { inline-size:100%; min-inline-size:0; }
+.grid-view-options .grid-view-number .shared-input-field-control {
+  display:flex;
+  flex-wrap:wrap;
+  min-inline-size:0;
+}
+.grid-view-options .grid-view-number input[type=range] { flex:1 1 78px; min-inline-size:70px; }
+.grid-view-options .grid-view-number .numeric-adaptive { flex:0 1 75px; min-inline-size:65px; }
+.grid-view-options .shared-input-field-unit {
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+.grid-view-options .grid-view-surface-colors {gap:7px 16px}
+.grid-view-options .grid-view-color-control {
+  display:inline-flex;
+  position:relative;
+  align-items:center;
+  gap:6px;
+  min-block-size:27px;
+  inline-size:max-content;
+  padding-inline:5px;
+  border:1px solid var(--ui-control-border);
+  border-radius:6px;
+  background:var(--ui-control-bg);
+  color:var(--ui-control-ink);
+}
+.grid-view-options .grid-view-color-control:hover {border-color:var(--ui-control-accent);}
+.grid-view-options .grid-view-color-control:focus-within {
+  outline:2px solid var(--ui-control-focus);
+  outline-offset:2px;
+}
+.grid-view-options .grid-view-color-chip {
+  display:block;
+  flex:none;
+  inline-size:22px;
+  block-size:17px;
+  border-radius:3px;
+}
+.grid-view-options .grid-view-color-value {font:11px/1.2 ui-monospace,Cascadia Mono,monospace}
+.grid-view-options input.grid-view-color-picker[type=color] {
+  position:absolute !important;
+  inset:0 !important;
+  inline-size:100% !important;
+  min-inline-size:0 !important;
+  max-inline-size:100% !important;
+  block-size:100% !important;
+  min-block-size:0 !important;
+  margin:0 !important;
+  padding:0 !important;
+  opacity:0;
+  cursor:pointer;
+}
+.grid-view-options .grid-view-separation {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:4px 7px;
+  min-inline-size:0;
+  color:var(--ui-control-muted);
+}
+.grid-view-options .grid-view-palette {
+  display:grid;
+  grid-template-columns:max-content minmax(22px,1fr) max-content;
+  gap:6px;
+  align-items:center;
+  font-variant-numeric:tabular-nums;
+  color:var(--ui-control-muted);
+}
+.grid-view-options .grid-view-palette-strip {
+  display:block;
+  block-size:9px;
+  border:1px solid var(--ui-control-border);
+  border-radius:3px;
+}
+.grid-view-options .grid-view-palette-options {gap:6px 15px}
+@container (max-width: 220px) {
+  .grid-workbench .input-settings-layout .grid-view-options .grid-view-fields > .shared-input-field {
+    grid-template-columns:minmax(0,1fr);
+    gap:4px;
+  }
+}

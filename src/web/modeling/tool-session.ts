@@ -1,34 +1,35 @@
+import {checkedNetDispersion,type NetDispersionSettings} from '../../modeling/pes/dispersion';
 import type { ClipboardPayload, MeasurementSession, MeasurementState } from '../../modeling/contracts';
 import { isXtbMethod, supportsXtbOperation, XTB_ALPB_PRESETS, xtbSolvents, type XtbNativeMethod } from '../../core/xtb-capabilities';
 import type { XtbPreoptimizationSolvation } from '../../modeling/xtb/accept-result';
 import type { ActiveStructurePreviewSource } from './active-structure-preview';
 import { emptyMeasurementSession, setMeasurementMode } from './measurement-state';
-import {isPesNetMethod,type PesConvergencePreset,type PesGeometryLimits,type PesMethodDraft} from '../../modeling/pes/contracts';
+import {isPesNetMethod,PES_NET_METHODS,PES_PERIODIC_NET_METHODS,type PesNetMethod,type PesConvergencePreset,type PesGeometryLimits,type PesMethodDraft} from '../../modeling/pes/contracts';
 import {periodicPesOperationAvailable} from '../../modeling/pes/periodic-capabilities';
+import {netModelChoiceLabel} from './net-model-picker-data';
 
 export type PersistentModelTool = 'hydrogen' | 'delete' | 'fragment';
 export type FreezeModelTool = 'point' | 'box' | 'remove';
 export type ObservationModelTool = 'rotate' | 'pan' | 'select' | 'box';
 
 /** Workspace UI preferences contain no model identity or electronic state. */
-export const ordinaryOptimizers = { lbfgs: 'L-BFGS / XYZ', 'precon-exp': 'L-BFGS / Exp', fire2: 'FIRE2 / XYZ', 'sella-xyz': 'Sella-XYZ', 'sella-ric': 'Sella-RIC' } as const;
-export const ORDINARY_OPTIMIZATION_DEFAULT_OPTIMIZER = 'lbfgs';
+export const ordinaryOptimizers = { lbfgs: 'L-BFGS / XYZ', tric: 'TRIC / 内坐标', 'precon-exp': 'L-BFGS / Exp', fire2: 'FIRE2 / XYZ', 'sella-xyz': 'Sella-XYZ', 'sella-ric': 'Sella-RIC' } as const;
+export const ORDINARY_OPTIMIZATION_DEFAULT_OPTIMIZER = 'tric';
 export const ORDINARY_OPTIMIZATION_DEFAULT_MAX_STEPS = 500;
-export const molecularNetMethods = { 'aimnet2-auto': 'AIMNet2-auto', 'aimnet2-rxn': 'AIMNet2-rxn', 'orbmol-v2': 'OrbMol-v2' } as const;
-export const periodicNetMethods = {
-  'orb-v3-omat':'ORB-v3-OMat','mace-polar-1-m':'MACE-POLAR-1 M','mace-mh1-omat-pbe':'MACE-MH-1 / OMat-PBE','mace-mh1-oc20':'MACE-MH-1 / OC20',
-} as const;
+const labelsFor = <Id extends PesNetMethod>(ids: readonly Id[]) => Object.fromEntries(ids.map(id => [id, netModelChoiceLabel(id)])) as Record<Id, string>;
+export const molecularNetMethods = labelsFor(PES_NET_METHODS);
+export const periodicNetMethods = labelsFor(PES_PERIODIC_NET_METHODS);
 export const netMethods = {...molecularNetMethods,...periodicNetMethods};
 export type OrdinaryOptimizer = keyof typeof ordinaryOptimizers;
-export type NetMethod = keyof typeof netMethods;
-export const netMethodScopeNotes:Readonly<Record<keyof typeof molecularNetMethods,string>>={
+export type NetMethod = PesNetMethod;
+export const netMethodScopeNotes:Readonly<Partial<Record<PesNetMethod,string>>>={
   'aimnet2-auto':'H、B、C、N、O、F、Si、P、S、Cl、As、Se、Br、I。闭壳层使用通用权重，开壳层使用 NSE。',
   'aimnet2-rxn':'H、C、N、O 的中性闭壳层分子。',
   'orbmol-v2':'按本次提交的电荷和自旋多重度计算非周期气相分子。',
 };
 export function isNetGpuFailure(method:string,device:unknown,error:string|undefined,code?:string):boolean {
   if (!error || (device ?? 'gpu') !== 'gpu' || !isPesNetMethod(method)) return false;
-  if (code) return code === 'PES_NET_DEVICE';
+  if (code) return code === 'PES_NET_DEVICE' || code === 'PES_NET_DEVICE_LOST';
   // Older project errors have text only. A device name alone also appears in their generic errors.
   return /\b(?:CUDA (?:error:|out of memory\b|driver\b|initialization\b|illegal memory access\b|(?:is )?unavailable\b)|CUBLAS_STATUS_\w+|CUDNN_STATUS_\w+|(?:found )?no (?:NVIDIA driver|CUDA (?:GPUs?|devices?))\b)|NVIDIA GPU 或兼容的 CUDA 驱动不可用|显存不足|没有足够的显存/i.test(error);
 }
@@ -43,6 +44,7 @@ export interface OptimizationSettings {
 export interface NetOptimizationPreferences extends OptimizationSettings {
   method: NetMethod;
   device: 'gpu'|'cpu';
+  dispersion?: NetDispersionSettings;
   rebuildBonds?: boolean;
 }
 export const defaultNetOptimizationPreferences: Readonly<NetOptimizationPreferences> = {method:'aimnet2-auto',device:'gpu',rebuildBonds:true};
@@ -50,14 +52,16 @@ export function workspaceNetSettings(preferences:WorkspaceOptimizationPreference
   const saved=periodic?preferences.periodicNet:preferences.net;
   const level=preferences.calculationLevel;
   if(level&&isPesNetMethod(level.method))return {...defaultNetOptimizationPreferences,...saved,method:level.method,device:level.device??'gpu'};
-  const method=periodic?'orb-v3-omat':defaultNetOptimizationPreferences.method;
-  return {...defaultNetOptimizationPreferences,method,...saved};
+  if(!periodic)return {...defaultNetOptimizationPreferences,...saved};
+  const available=(Object.keys(periodicNetMethods) as NetMethod[]).find(method=>periodicPesOperationAvailable(method,'opt'));
+  const method=saved&&periodicPesOperationAvailable(saved.method,'opt')?saved.method:available??'orb-v3-omat';
+  return {...defaultNetOptimizationPreferences,...saved,method};
 }
 export function availableOrdinaryOptimizer(method:string,periodic:boolean,optimizer:OrdinaryOptimizer):boolean {
   return periodic?periodicPesOperationAvailable(method,'opt',optimizer):optimizer!=='precon-exp';
 }
 export function resolveOrdinaryOptimizer(method:string,periodic:boolean,optimizer?:OrdinaryOptimizer):OrdinaryOptimizer {
-  return optimizer&&availableOrdinaryOptimizer(method,periodic,optimizer)?optimizer:ORDINARY_OPTIMIZATION_DEFAULT_OPTIMIZER;
+  return optimizer&&availableOrdinaryOptimizer(method,periodic,optimizer)?optimizer:periodic?'lbfgs':ORDINARY_OPTIMIZATION_DEFAULT_OPTIMIZER;
 }
 export function validCustomOptimizationLimits(limits:GeometryLimits|undefined):limits is GeometryLimits {
   return !!limits&&Number.isFinite(limits.energyDifferenceHartree)&&limits.energyDifferenceHartree>0
@@ -93,15 +97,19 @@ export function workspaceOptimizationKind(preferences:WorkspaceOptimizationPrefe
   return periodic?preferences.periodicKind??preferences.defaultKind:preferences.defaultKind;
 }
 export function workspaceOptimizationMethodAvailable(method:string,periodic:boolean):boolean {
-  if (!isXtbMethod(method)) return false;
-  return periodic ? periodicPesOperationAvailable(method, 'opt') : supportsXtbOperation(method, 'optimize');
+  if(periodic)return periodicPesOperationAvailable(method,'opt');
+  return Object.hasOwn(molecularNetMethods,method)||isXtbMethod(method)&&supportsXtbOperation(method,'optimize');
 }
 export function selectWorkspaceOptimizationMethod(preferences:WorkspaceOptimizationPreferences,periodic:boolean,method:string):WorkspaceOptimizationPreferences {
-  if(!isXtbMethod(method)||!workspaceOptimizationMethodAvailable(method,periodic))return preferences;
-  if(preferences.calculationLevel)return {...preferences,calculationLevel:{...preferences.calculationLevel,method,device:undefined}};
-  if(periodic)return {...preferences,periodicKind:'xtb',periodicXtbMethod:method};
+  if(!workspaceOptimizationMethodAvailable(method,periodic))return preferences;
+  if(preferences.calculationLevel&&(isXtbMethod(method)||isPesNetMethod(method)))return {...preferences,calculationLevel:{...preferences.calculationLevel,method}};
+  if(periodic){
+    if(isXtbMethod(method))return {...preferences,periodicKind:'xtb',periodicXtbMethod:method};
+    return {...preferences,periodicKind:'net',periodicNet:{...workspaceNetSettings(preferences,true),method:method as NetMethod}};
+  }
   const previousPeriodic={periodicKind:workspaceOptimizationKind(preferences,true),periodicXtbMethod:workspaceXtbSettings(preferences,true).method};
-  return {...preferences,...previousPeriodic,defaultKind:'xtb',xtb:{...preferences.xtb,method}};
+  if(isXtbMethod(method))return {...preferences,...previousPeriodic,defaultKind:'xtb',xtb:{...preferences.xtb,method}};
+  return {...preferences,...previousPeriodic,defaultKind:'net',net:{...workspaceNetSettings(preferences,false),method:method as NetMethod}};
 }
 export function workspaceOptimizationSolvation(method:string,periodic:boolean,saved?:XtbPreoptimizationSolvation) {
   return saved?.model==='alpb'&&xtbSolvents(method,'alpb',periodic).includes(saved.solvent)?saved:undefined;
@@ -143,10 +151,12 @@ function checkedOptimizationPreferences(value: unknown): WorkspaceOptimizationPr
     || !validOptimizationScope(row.scope??row.xtb?.scope??'all')
     || (solvation!==undefined&&!(solvation?.model==='alpb'&&XTB_ALPB_PRESETS.some(preset=>preset.id===solvation.solvent)
       ||solvation?.model==='gbsa'&&['gfn1','gfn2'].some(method=>xtbSolvents(method,'gbsa').includes(solvation.solvent))))) return null;
-  const checkedNet=(net:StoredOptimizationPreferences['net'],periodic:boolean)=>
-    net&&Object.hasOwn(periodic?periodicNetMethods:molecularNetMethods,net.method)&&['gpu','cpu'].includes(net.device)
+  const checkedNet=(net:StoredOptimizationPreferences['net'],periodic:boolean)=>{
+    const dispersion=checkedNetDispersion(net?.dispersion);
+    return net&&Object.hasOwn(periodic?periodicNetMethods:molecularNetMethods,net.method)&&['gpu','cpu'].includes(net.device)
       ? {...checkedOptimizationSettings(net),method:net.method,device:net.device,
-        ...(typeof net.rebuildBonds==='boolean'?{rebuildBonds:net.rebuildBonds}:{})} : undefined;
+        ...(typeof net.rebuildBonds==='boolean'?{rebuildBonds:net.rebuildBonds}:{}),...(dispersion&&{dispersion})} : undefined;
+  };
   const net=checkedNet(row.net,false),periodicNet=checkedNet(row.periodicNet,true);
   const xtb=row.defaultKind==='forcefield'?defaultWorkspaceOptimizationPreferences().xtb
     : {...checkedOptimizationSettings(row.xtb!),method:row.xtb!.method,rebuildBonds:row.xtb!.rebuildBonds,maxSccIterations:row.xtb!.maxSccIterations??250,

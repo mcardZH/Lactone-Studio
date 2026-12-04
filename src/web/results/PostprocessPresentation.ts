@@ -96,11 +96,15 @@ export function postprocessSolventLabel(solvent: string | number | undefined, mo
   return solventLabel(solvent,typeof model==='string'?model:undefined,Number.isFinite(value)?`ε=${epsilon}（来源）`:'ε=未收录');
 }
 
+export function isPotentialEnergyFrame(result: TrajectoryResult | null | undefined, frameIndex: number): boolean {
+  const frame = result?.frames[frameIndex];
+  return frame?.energyQuantity === 'potential' || (result?.role === 'md-trajectory' && frame?.energyQuantity !== 'electronic');
+}
 /** Collapse aliases of the evaluated electronic energy, never equal-valued corrections. */
 export function postprocessEnergyFields(result: TrajectoryResult, frameIndex: number): ScientificField[] {
   const potentialFrame=result.frames[frameIndex];
-  if(potentialFrame?.energyQuantity==='potential'){
-    const energy=potentialFrame.energy;if(!energy||!Number.isFinite(energy.value))return [];
+  if(isPotentialEnergyFrame(result, frameIndex)){
+    const energy=potentialFrame?.energy;if(!energy||!Number.isFinite(energy.value))return [];
     // The source reader already admitted this frame's E_Pot. Its printed token
     // may only come from the same XYZ/comment observation, never SCF or Etot.
     const observation=potentialFrame.energyObservations?.find(item=>item.kind==='xyz-comment'&&item.quantity==='potential'&&!item.placeholder&&!item.relative
@@ -119,7 +123,8 @@ export function postprocessEnergyFields(result: TrajectoryResult, frameIndex: nu
   // an arbitrary SCF reference must not become a correlated/excited target.
   const savedMethod=preferred?.key==='SCF Energy'?postprocessFields(result).find(field=>field.key==='method'&&field.frameIndex===frameIndex
     &&(field.sourceId??result.source.id)===(preferred.sourceId??result.source.id))?.value:undefined;
-  const savedScfTarget=typeof savedMethod==='string'&&/^(?:[ru]?hf|rohf|[ru]?(?:b3lyp|b3pw91|blyp|bp86|pbe0|pbe1pbe|pbepbe|pbe|m062x|m06-2x|m06|m06l|m052x|m05-2x|tpss|tpssh|camb3lyp|cam-b3lyp|wb97xd|wb97x-d|r2scan|scan))$/i.test(savedMethod.trim())
+  const conflictingSavedLevel=result.initialStructure.gaussianSource?.issues.some(issue=>issue.code==='fchk-header-route-conflict');
+  const savedScfTarget=!conflictingSavedLevel&&typeof savedMethod==='string'&&/^(?:[ru]?hf|rohf|[ru]?(?:b3lyp|b3pw91|blyp|bp86|pbe0|pbe1pbe|pbepbe|pbe|m062x|m06-2x|m06|m06l|m052x|m05-2x|tpss|tpssh|camb3lyp|cam-b3lyp|wb97xd|wb97x-d|r2scan|scan))$/i.test(savedMethod.trim())
     &&preferred?.frameIndex===frameIndex&&!/\b(?:td|tda|cis|zindo|oniom|external|casscf|caspt2|ccsd|cisd|qcisd|mp[2345]|b2plyp|doublehybrid|eom|nevpt2)\b/i.test(result.scientific?.route??'');
   const value = target?.value ?? (preferred&&/^(?:scf-energy|SCF Energy)$/.test(preferred.key)&&!savedScfTarget?undefined:preferred?.value), unit = target?.unit ?? preferred?.unit;
   const isScfTarget = Boolean(all.some(field => field.key === 'scf-energy' && field.sourceLine === preferred?.sourceLine && field.sourceId === preferred?.sourceId))

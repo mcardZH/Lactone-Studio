@@ -44,7 +44,8 @@ export function WorkspaceTabNameEditor({label,name,onFinish}:{label:string;name:
 }
 
 export interface WorkspaceTabMenuAnchor { owner:Document; x:number; y:number; returnTo:HTMLElement }
-export function WorkspaceTabMenu({anchor,onRename,onClose}:{anchor:WorkspaceTabMenuAnchor;onRename():void;onClose():void}){
+export interface WorkspaceTabMenuItem { id:string; label:string; disabled?:boolean; danger?:boolean; dividerBefore?:boolean; onSelect():void }
+export function WorkspaceTabMenu({anchor,onRename,onClose,extraItems}:{anchor:WorkspaceTabMenuAnchor;onRename():void;onClose():void;extraItems?:readonly WorkspaceTabMenuItem[]}){
   const menu=useRef<HTMLDivElement>(null);
   const close=useRef(onClose);close.current=onClose;
   useEffect(()=>{
@@ -53,7 +54,7 @@ export function WorkspaceTabMenu({anchor,onRename,onClose}:{anchor:WorkspaceTabM
     const viewport=anchor.owner.documentElement,box=element.getBoundingClientRect();
     element.style.left=`${Math.max(0,Math.min(anchor.x,viewport.clientWidth-box.width))}px`;
     element.style.top=`${Math.max(0,Math.min(anchor.y,viewport.clientHeight-box.height))}px`;
-    element.querySelector('button')?.focus();
+    element.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
     const dismiss=(event:PointerEvent)=>{if(!element.contains(event.target as Node))close.current();};
     const key=(event:KeyboardEvent)=>{
       if(event.key==='Escape'){event.stopPropagation();close.current();anchor.returnTo.focus();}
@@ -63,5 +64,8 @@ export function WorkspaceTabMenu({anchor,onRename,onClose}:{anchor:WorkspaceTabM
   },[anchor]);
   return createPortal(<div ref={menu} className="workspace-tab-context-menu" role="menu" aria-label="标签操作">
     <button type="button" role="menuitem" onClick={onRename}>重命名</button>
+    {extraItems?.map(item=><div key={item.id} className="workspace-tab-context-menu-entry" data-divider-before={item.dividerBefore?'true':undefined}>
+      <button type="button" role="menuitem" disabled={item.disabled} data-danger={item.danger?'true':undefined} onClick={item.onSelect}>{item.label}</button>
+    </div>)}
   </div>,anchor.owner.body);
 }

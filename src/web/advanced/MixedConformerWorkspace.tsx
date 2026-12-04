@@ -810,7 +810,7 @@ export default function MixedConformerWorkspace(p: AdvancedWorkspaceProps) {
 	const batchLocked=Boolean(currentBatch?.sealed||samplingImpact?.sealed);
  const samplingNewBlocked=gxtbSamplingRunBlocked(gxtbBackend,draft.cards);
  const samplingContinueBlocked=gxtbSamplingRunBlocked(gxtbBackend,draft.cards,samplingImpact?.pendingCardIds);
-	const renderCardProgress=(card:AdvancedSamplingCardState,configuration:AdvancedMixedSamplingCard,index:number)=><ConformerSamplingCardProgress card={card} configuration={configuration} index={index} batchRunning={running(samplingRun)} configurationChanged={samplingImpact?.affectedCardIds.includes(card.id)} timeProgress={card.id===currentCard?.id?timeProgress:null} generationProgress={conformerGenerationProgressForCard(samplingRun,task?.id,currentBatch?.id,card.id)}/>;
+	const renderCardProgress=(card:AdvancedSamplingCardState,configuration:AdvancedMixedSamplingCard,index:number,cardRunning:boolean)=><ConformerSamplingCardProgress card={card} configuration={configuration} index={index} batchRunning={running(samplingRun)} cardRunning={cardRunning} configurationChanged={samplingImpact?.affectedCardIds.includes(card.id)} timeProgress={cardRunning?timeProgress:null} generationProgress={cardRunning?conformerGenerationProgressForCard(samplingRun,task?.id,currentBatch?.id,card.id):undefined}/>;
 	const currentCard=mix?.definition.cards[mix.currentCardIndex];
 	const timeProgress=p.active?conformerSamplingTimeProgress(samplingRun,state.activeNative,currentBatch?.id):null;
 	const upstreamStages=useMemo(()=>draft.stages.map((stage,index)=>conformerUpstreamSummary(task,index,stage.inputClusterCount??10)),[task,draft.stages]);
@@ -855,7 +855,7 @@ export default function MixedConformerWorkspace(p: AdvancedWorkspaceProps) {
 				<InputSettingsLayout variant="standard" className="conformer-configuration-surface advanced-settings-surface"><InputSettingsStack kind="cards">
 				{!resources&&<output role="status" aria-label="构象搜索资源状态">{RESOURCES_WAITING}</output>}
 				{requiresNewSearch&&<InputSettingsAction disabled={busy||capturing||!resources} onClick={()=>act(capture)}>以当前帧建立新搜索</InputSettingsAction>}
-				<InputSettingsCard title="基础设置" stack><BaseElectronicStateFields embedded preserveNumericDraft chargeFieldLabel="电荷" confirmButtonText="确定"
+				<InputSettingsCard title="基础设置" className="opus-unified-base-settings" stack><BaseElectronicStateFields embedded preserveNumericDraft chargeFieldLabel="电荷" confirmButtonText="确认"
                     disabled={!source} confirmationDisabled={!task||busy||capturing||requiresNewSearch}
                     charge={electronic.charge} multiplicity={electronic.multiplicity}
                     confirmed={electronicConfirmed} error={electronicError} warning={source?electronicStateWarning(source.structure.atoms,electronic.charge,electronic.multiplicity):null}
@@ -866,8 +866,8 @@ export default function MixedConformerWorkspace(p: AdvancedWorkspaceProps) {
                     onMultiplicityChange={multiplicity=>act(()=>changeElectronic({multiplicity}))}
                     onConfirm={()=>act(commitElectronic)}
                 >
-					<p className="conformer-current-source" data-initial-guess-id={selectedInitial?.id}>{source?`初猜：${selectedInitial?.label??`帧 ${(source.ref.sourceFrameIndex??0)+1}`} · ${molecularFormula(source.structure.atoms)} · ${source.structure.atoms.length} 原子${periodic?' · 固定晶胞':''}`:'尚无当前帧'}</p>
-                    {task&&!frameSelected&&<p role="status">{requiresNewSearch?'当前体系与原搜索不兼容，请以当前帧建立新搜索；原搜索及结果保留。':'初始结构已修改，请确认电荷与自旋多重度。'}</p>}
+					<p className="conformer-current-source opus-sr-only" data-initial-guess-id={selectedInitial?.id}>{source?`初猜：${selectedInitial?.label??`帧 ${(source.ref.sourceFrameIndex??0)+1}`} · ${molecularFormula(source.structure.atoms)} · ${source.structure.atoms.length} 原子${periodic?' · 固定晶胞':''}`:'尚无当前帧'}</p>
+                    {task&&!frameSelected&&requiresNewSearch&&<p role="status">当前体系与原搜索不兼容，请以当前帧建立新搜索；原搜索及结果保留。</p>}
 				</BaseElectronicStateFields></InputSettingsCard>
 				<InputSettingsSection title="高级采样设置" collapsible stack sectionKey="conformer-advanced-sampling">
 					<fieldset disabled={!source} className="conformer-advanced-groups"><InputSettingsStack>
@@ -878,11 +878,28 @@ export default function MixedConformerWorkspace(p: AdvancedWorkspaceProps) {
 						{!periodic&&<InputSettingsEnableCard className="conformer-advanced-card" level="subcard" title="球内限制" stack switchLabel="将体系限制在一个球内" testId="conformer-sphere-protection-card" enabled={draft.shared.sphereEnabled} disabled={busy||!source} onEnabledChange={sphereEnabled=>setDraft(value=>({...value,shared:{...value.shared,sphereEnabled}}))}><SamplingSphereEditor draft={sphere} disabled={busy} onInvalidChange={setSphereInputInvalid} onChange={acceptSphere} onRefit={()=>source&&acceptSphere(createSamplingSphereDraft(source.ref.documentId,source.ref.revision,source.structure.atoms.map(atom=>[atom.x,atom.y,atom.z]),draft.shared.spherePaddingAngstrom))}/></InputSettingsEnableCard>}
 					</InputSettingsStack></fieldset>
 				</InputSettingsSection>
-				<InputSettingsCard title="混合采样" testId="mixed-sampling-settings" stack actions={<InputSettingsAction variant="primary" ariaLabel="添加采样方式" disabled={busy||!source} onClick={()=>setAdding(value=>!value)}>添加采样方式</InputSettingsAction>}>
+				<InputSettingsCard title="混合采样" testId="mixed-sampling-settings" stack className={running(samplingRun) ? 'is-parent-compute-running' : undefined} actions={<InputSettingsAction variant="surface" ariaLabel="添加采样方式" disabled={busy||!source} onClick={()=>setAdding(value=>!value)}>+ 添加采样方式</InputSettingsAction>}>
 					{adding&&<InputSettingsRow>{MIXED_SAMPLING_CHOICES.filter(choice=>!periodic||choice.id==='md').map(choice=><InputSettingsAction key={choice.id} disabled={busy||!source}
 						ariaLabel={`添加${choice.label}`} onClick={()=>addCard(choice.id)}>{choice.label}</InputSettingsAction>)}</InputSettingsRow>}
-						{draft.cards.map((card, index) => (
-							<div key={card.id} className="conformer-sampling-card">
+						{draft.cards.map((card, index) => {
+							const batchCard = currentBatch?.cards.find(value => value.id === card.id);
+							const isBatchLive = running(samplingRun);
+							const bgPhase = samplingRun?.backgroundProgress?.phase;
+							const inCardPhase = !bgPhase || bgPhase === 'generate';
+							const isCurrentLiveCard = isBatchLive && inCardPhase && batchCard?.status !== 'completed' && (currentCard ? currentCard.id === card.id : index === 0);
+							const cardComputeState = isCurrentLiveCard
+								? 'running'
+								: batchCard?.status === 'completed'
+									? 'completed'
+									: isBatchLive && batchCard?.status !== 'failed' && batchCard?.status !== 'stopped'
+										? 'queued'
+										: batchCard?.status === 'failed'
+											? 'failed'
+											: batchCard?.status === 'stopped'
+												? 'stopped'
+												: undefined;
+							return (
+							<div key={card.id} className="conformer-sampling-card" data-compute-state={cardComputeState}>
 							<details
 								className="shared-input-card shared-input-subcard mixed-sampling-card"
 								open={card.expanded}
@@ -896,6 +913,19 @@ export default function MixedConformerWorkspace(p: AdvancedWorkspaceProps) {
 									<span className="shared-input-section-label">
 										采样{index + 1} ·{" "}
 										{MIXED_SAMPLING_CHOICES.find((value) => value.id === card.kind)?.label}
+										{cardComputeState && (
+											<span className="opus-compute-state-pill" data-state={cardComputeState} aria-hidden="true">
+												{cardComputeState === 'running'
+													? '● 计算中'
+													: cardComputeState === 'completed'
+														? '✓ 已完成'
+														: cardComputeState === 'queued'
+															? '⏳ 等待中'
+															: cardComputeState === 'failed'
+																? '✕ 失败'
+																: '已停止'}
+											</span>
+										)}
 									</span>
 									<span className="mixed-sampling-card-actions">
 										{[-1, 1].map((delta) => (
@@ -1029,9 +1059,10 @@ export default function MixedConformerWorkspace(p: AdvancedWorkspaceProps) {
 								)}
 								</InputSettingsStack></fieldset>
 							</details>
-							{currentBatch?.cards.find(value=>value.id===card.id)&&renderCardProgress(currentBatch.cards.find(value=>value.id===card.id)!,definition?.cards.find(value=>value.id===card.id)??currentBatch.cards.find(value=>value.id===card.id)!.configuration,index)}
+							{batchCard&&renderCardProgress(batchCard,definition?.cards.find(value=>value.id===card.id)??batchCard.configuration,index,isCurrentLiveCard)}
 							</div>
-						))}
+							);
+						})}
 						<fieldset disabled={busy||!source||!resources} className="conformer-deduplication"><InputSettingsStack><InputSettingsRow>
 						<InputSettingsCheckbox label="去重" ariaLabel="采样末尾去重" checked={draft.deduplicationEnabled!==false} onChange={deduplicationEnabled=>act(()=>changeDeduplication({deduplicationEnabled}))}/>
 						<InputSettingsField label="RMSD" unit="Å" controlWidth="number">

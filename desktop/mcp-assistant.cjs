@@ -160,7 +160,8 @@ async function retainMessageImages(turn) {
 
 const durableEffects = new Set(['file_write_text', 'es_export', 'plot_export', 'view_export', 'citation_export',
   'input_generate', 'input_save', 'input_batch', 'job_submit', 'job_continue', 'job_recover', 'job_archive', 'job_file_export', 'export_cube',
-  'trajectory_derive', 'batch_apply', 'es_opt_start', 'es_md_start', 'es_xtb2_generate', 'es_conformer_run', 'es_pes_run', 'es_ci_neb_batch', 'analysis_export', 'trajectory_export']);
+  'trajectory_derive', 'batch_apply', 'es_opt_start', 'es_md_start', 'es_xtb2_generate', 'es_conformer_run', 'es_pes_run', 'es_ci_neb_batch',
+  'es_fingertip_configure', 'es_fingertip_run', 'es_fingertip_drag', 'es_fingertip_snapshot', 'es_fingertip_adopt', 'analysis_export', 'trajectory_export']);
 function sortedJson(value) {
   if (Array.isArray(value)) return value.map(sortedJson);
   if (isObject(value)) return Object.fromEntries(Object.keys(value).sort().map(key => [key, sortedJson(value[key])]));
@@ -460,7 +461,8 @@ function createAssistantHost({ userDataPath, safeStorage, fetchImpl = fetch, ski
       try{parameters=JSON.parse(args);}catch{throw Object.assign(new Error('工具参数不是完整的 JSON 对象。'),{code:'invalid_tool_json'});}
       if (!isObject(parameters)) throw Object.assign(new Error('工具参数必须是 JSON 对象。'),{code:'invalid_tool_json'});
       const previewOnly = (liveVisual || name === 'trajectory_export') && parameters.destination === undefined && parameters.directory === undefined && parameters.save !== true;
-      if (durableEffects.has(name) && !previewOnly && !(name === 'batch_apply' && parameters.id)) {
+      const liveDragTarget = name === 'es_fingertip_drag' && parameters.action === 'target';
+      if (durableEffects.has(name) && !previewOnly && !liveDragTarget && !(name === 'batch_apply' && parameters.id)) {
         effect = JSON.stringify([name, sortedJson(parameters)]);
         const retained = turn.ledger.get(effect);
         if (retained && (!liveVisual || turn.replaying || retained.uncertain)) {

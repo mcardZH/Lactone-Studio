@@ -36,18 +36,31 @@ export function StructureLibraryThumbnail({ structure, display }: { structure: S
   return <LibraryModelThumbnail structure={preview.structure} label={`${structure.name}真实结构缩略图`} sourceAtomCount={preview.sourceAtomCount}
     cellPresentation={preview.cellPresentation} elementColors={display?.elementColors}/>;
 }
+function formatFormulaNodes(formula: string) {
+  const parts = formula.split(/(\d+(?:\.\d+)?)/g);
+  return parts.map((part, idx) =>
+    /^\d+(?:\.\d+)?$/.test(part) && idx > 0 && /[A-Za-z)\]]$/.test(parts[idx - 1])
+      ? <sub key={idx}>{part}</sub>
+      : <Fragment key={idx}>{part}</Fragment>,
+  );
+}
 function LibraryCard({ entry, selected, client, display, onSelect }: { entry: StructureLibraryEntry; selected: boolean; client: StructureLibraryClient; display?: DisplaySettings; onSelect(): void }) {
   const { ref, visible } = useLibraryThumbnail<HTMLButtonElement>();
   const snapshot = useLibrarySnapshot(visible ? entry : undefined, client, true);
+  const srcLabel = cleanSourceRecordLabel(entry);
   return <button ref={ref} type="button" className="structure-library-card" data-library-entry={entry.id} aria-pressed={selected} onClick={onSelect}>
     <span className="structure-library-thumb">{snapshot.structure ? <StructureLibraryThumbnail structure={snapshot.structure} display={display}/> : <span className="structure-library-thumb-state">{snapshot.error ? '预览不可用' : visible ? '读取结构…' : ''}</span>}</span>
-    <span className="structure-library-card-copy"><strong>{entry.name}</strong><span>{entry.formula} · {entry.source.structureKind === 'derived' && entry.category === 'two-dimensional' ? '派生单层' : entry.phase}</span><span className="structure-library-card-source" title={sourceRecordLabel(entry)}>{sourceRecordLabel(entry)}</span></span>
+    <span className="structure-library-card-copy"><strong>{entry.name}</strong><span className="opus-lib-formula-row"><span className="opus-lib-formula">{formatFormulaNodes(entry.formula)}</span> · {entry.source.structureKind === 'derived' && entry.category === 'two-dimensional' ? '派生单层' : entry.phase}</span><span className="structure-library-card-source" title={srcLabel}>{srcLabel}</span></span>
   </button>;
 }
 const sourceKindLabels = { experimental: '实验结构', computed: '计算结构', curated: '整理结构', derived: '派生结构' };
-function sourceRecordLabel(entry: StructureLibraryEntry) {
+function cleanSourceRecordLabel(entry: StructureLibraryEntry) {
   const name = entry.source.name === 'Crystallography Open Database (COD)' ? 'COD' : entry.source.name === 'NOMAD Repository' ? 'NOMAD' : entry.source.name;
-  return `${name} ${entry.source.recordId}`;
+  const id = entry.source.recordId.trim();
+  if (id.toUpperCase().startsWith(`${name.toUpperCase()}:`) || id.toUpperCase().startsWith(`${name.toUpperCase()} `)) {
+    return id.replace(':', ' ');
+  }
+  return `${name} ${id}`;
 }
 export function StructureLibraryDetails({ entry, structure, previewStructure, previewError = '', error = '', pending = false, display, onLoad }: { entry: StructureLibraryEntry; structure: Structure | null; previewStructure?: Structure | null; previewError?: string; error?: string; pending?: boolean; display?: DisplaySettings; onLoad(): void }) {
   const cell = structure ? structureLibraryCellLabel(structure) : null;
@@ -55,8 +68,8 @@ export function StructureLibraryDetails({ entry, structure, previewStructure, pr
   const preview = useMemo(() => drawing ? structureLibraryPreviewSnapshot(drawing) : null, [drawing]);
   const derived = entry.source.structureKind === 'derived';
   return <aside className="structure-library-detail" data-testid="structure-library-detail" data-entry-id={entry.id} data-preview-bond-count={preview?.structure.bonds?.length ?? 0} data-source-atom-count={structure?.atoms.length ?? 0} data-preview-atom-count={preview?.displayAtomCount ?? 0} aria-label="结构详情">
-    <header><h3>{entry.name}</h3><span>{entry.nameEn} · {entry.formula}</span></header>
-    <p className="structure-library-source-line" data-testid="structure-library-source">{derived && <span>{entry.category === 'two-dimensional' ? '派生单层' : '派生结构'} · 母体 </span>}<a href={entry.source.url} target="_blank" rel="noreferrer">{sourceRecordLabel(entry)}</a>{entry.source.doi && <> · <a href={`https://doi.org/${entry.source.doi}`} target="_blank" rel="noreferrer" title={entry.source.doi}>DOI</a></>}</p>
+    <header><h3>{entry.name}</h3><span>{entry.nameEn} · {formatFormulaNodes(entry.formula)}</span></header>
+    <p className="structure-library-source-line" data-testid="structure-library-source">{derived && <span>{entry.category === 'two-dimensional' ? '派生单层' : '派生结构'} · 母体 </span>}<a href={entry.source.url} target="_blank" rel="noreferrer">{cleanSourceRecordLabel(entry)}</a>{entry.source.doi && <> · <a href={`https://doi.org/${entry.source.doi}`} target="_blank" rel="noreferrer" title={entry.source.doi}>DOI</a></>}</p>
     <div className="structure-library-preview">{preview ? <Fragment3DPreview snapshot={preview.structure} sourceKey={`library:${entry.id}`} kind="crystal" cellPresentation={preview.cellPresentation} display={display} height={218} summary={structureLibraryPreviewSummary(preview)}/> : <p role={error || previewError ? 'alert' : 'status'}>{error || previewError || '读取结构…'}</p>}</div>
     <dl className="structure-library-properties"><dt>结构版本</dt><dd>{entry.phase}</dd><dt>空间群</dt><dd>{entry.spaceGroup ? `${entry.spaceGroup.symbol}${entry.spaceGroup.number === undefined ? '' : `（${entry.spaceGroup.number}）`}` : '—'}</dd><dt>晶体点群</dt><dd>{entry.pointGroup ?? '—'}</dd><dt>a / b / c</dt><dd>{cell?.lengths ?? '—'}</dd><dt>α / β / γ</dt><dd>{cell?.angles ?? '—'}</dd><dt>周期方向</dt><dd>{structure ? structure.cell?.pbc.map((periodic, axis) => periodic ? ['a', 'b', 'c'][axis] : null).filter(Boolean).join(' / ') || '无' : '—'}</dd></dl>
     <details className="structure-library-reference"><summary>参考物性</summary><dl className="structure-library-properties"><dt>带隙</dt><dd>{entry.bandGap ? <>{entry.bandGap.value} eV<br/><span>{entry.bandGap.method}</span><br/><a href={entry.bandGap.source.url} target="_blank" rel="noreferrer">{entry.bandGap.source.name}</a></> : '—'}</dd></dl></details>

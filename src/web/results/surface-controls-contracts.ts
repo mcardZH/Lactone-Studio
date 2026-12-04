@@ -7,17 +7,19 @@ import type { MeshFinishSettings } from '../../results/mesh-appearance';
 import type { AnalysisColorbarLayout } from './analysis-colorbar-layout';
 import type { LocalAppearanceId } from './SurfaceAppearanceControls';
 
+import type { SurfaceMaterialIds } from '../../projects/surface-project-materials';
+
 /** UI invocation data only. The enclosing analysis owner supplies a real backend
  * session and implements these ports through the bounded desktop bridge. */
 export interface SurfaceAnalysisInvocation {
   context: SurfaceContext; requestId: string; function: SurfaceFunction; isovalue: number; quantitativeGrid: SurfaceQuantitativeGrid;
-  input: { kind: 'wavefunction' } | { kind: 'cubes'; pair: SurfaceFieldPair };
+  input: { kind: 'wavefunction' } | { kind: 'cubes'; pair: SurfaceFieldPair } | { kind: 'project-material'; pair: SurfaceFieldPair; materialIds: SurfaceMaterialIds };
 }
 /** Backend preflight and a verified session may have different capabilities.
  * Only an exact current scientific input may reuse session-specific evidence. */
 export interface SurfaceCapabilityRequest {
   context: SurfaceContext; function: SurfaceFunction; isovalue: number; quantitativeGrid: SurfaceQuantitativeGrid;
-  input: { kind: 'wavefunction' } | { kind: 'cubes'; pair: SurfaceFieldPair | null };
+  input: { kind: 'wavefunction' } | { kind: 'cubes'; pair: SurfaceFieldPair | null } | { kind: 'project-material'; pair: SurfaceFieldPair | null; materialIds: SurfaceMaterialIds };
 }
 export interface SurfaceRegionInvocation { analysis: SurfaceAnalysisResult; selection: SurfaceRegionSelection; requestId: string }
 export interface SurfaceDistributionInvocation {

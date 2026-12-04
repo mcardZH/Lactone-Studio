@@ -11,14 +11,14 @@ function pngBuffer(bytes) {
     throw new Error('剪贴板 PNG 内容不完整。');
   const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
   if (!width || !height || !Number.isSafeInteger(width * height * 4)) throw new Error('剪贴板 PNG 尺寸无效。');
-  return { png, width, height };
+  return { png: Buffer.from(png), width, height };
 }
 
-/** Main owns the latest image intent across all renderers. The actual write is
- * synchronous, so a newer intent cannot interleave between validation and commit. */
+/** Main serializes native image writes across all renderers. */
 function createImageClipboard({ writePng, onSuperseded }) {
   let counter = 0;
   let latest = null;
+  let previousWrite = Promise.resolve();
   return {
     begin(owner) {
       const previous = latest;
@@ -26,12 +26,25 @@ function createImageClipboard({ writePng, onSuperseded }) {
       if (previous) onSuperseded?.(previous.owner, previous.token);
       return latest.token;
     },
-    write(owner, token, bytes) {
-      if (!latest || latest.owner !== owner || latest.token !== token) return false;
-      latest = null;
-      const { png, width, height } = pngBuffer(bytes);
-      writePng(png, { width, height });
-      return true;
+    async write(owner, token, bytes) {
+      const intent = latest;
+      if (!intent || intent.owner !== owner || intent.token !== token || intent.claimed) return false;
+      intent.claimed = true;
+      let image;
+      try { image = pngBuffer(bytes); }
+      catch (error) { latest = null; throw error; }
+      const commit = previousWrite.then(async () => {
+        if (latest !== intent) return false;
+        const { png, width, height } = image;
+        try {
+          await writePng(png, { width, height });
+          return latest === intent;
+        } finally {
+          if (latest === intent) latest = null;
+        }
+      });
+      previousWrite = commit.then(() => {}, () => {});
+      return commit;
     },
     cancel(owner, token) {
       if (latest?.owner === owner && (token === undefined || latest.token === token)) latest = null;

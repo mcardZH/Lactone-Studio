@@ -14,7 +14,7 @@ function validateOptimizationPool(request) {
 const candidateStageKey = (owner, identity) => JSON.stringify([owner, identity.taskId, identity.runId, identity.stageId]);
 
 function candidatePoolCapacity(snapshot, { workerLimit, availableBytes, minimumWorkerMemoryBytes = 256 * 1024 ** 2,
-  parallelism = snapshot.xtbBatchParallelism ?? (snapshot.configured ?? snapshot).threads }) {
+  parallelism = snapshot.netBatchParallelism ?? snapshot.xtbBatchParallelism ?? (snapshot.configured ?? snapshot).threads }) {
   const schedulingBytes = Math.max(0, availableBytes - (snapshot.retainedMemoryEstimateBytes ?? 0));
   assert(Number.isSafeInteger(parallelism) && parallelism > 0 && Number.isSafeInteger(workerLimit) && workerLimit > 0,
     'Native candidate worker slots unavailable');
@@ -40,9 +40,11 @@ function createCandidatePoolAdmission({ scheduler, resolveResources, assertCurre
       try {
         assertCurrent(group.owner, entry.request);
         const configured = group.snapshot.configured ?? group.snapshot;
+        const net = group.snapshot.netBatchParallelism !== undefined;
         const resources = { ...group.snapshot, configured: { threads: configured.threads, memoryBudgetBytes: configured.memoryBudgetBytes,
           ...(configured.outputBudgetBytes === undefined ? {} : { outputBudgetBytes: configured.outputBudgetBytes }) },
-          threads: 1, threadLimitReason: '受管候选优化池：每候选1线程',
+          threads: net ? group.snapshot.threads : 1,
+          ...(!net ? { threadLimitReason: '受管候选优化池：每候选1线程' } : {}),
           requested: { threads: entry.request.threads ?? 1, memoryBudgetBytes: entry.request.memoryBudgetBytes ?? configured.memoryBudgetBytes } };
         let released = false;
         const release = () => { if (released) return; released = true; group.active--; drain(group); releaseIdle(group); };

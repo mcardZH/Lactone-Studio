@@ -6,9 +6,9 @@
 }
 .plot-surface-presets {
   display:grid;
-  grid-template-columns:minmax(180px,1fr) minmax(0,1.3fr);
+  grid-template-columns:minmax(260px,1.08fr) minmax(0,1.12fr);
   align-items:start;
-  gap:10px;
+  gap:12px;
 }
 .plot-appearance-model .settings-display-pages {
   grid-template-columns:minmax(0,1.45fr) minmax(220px,1fr);

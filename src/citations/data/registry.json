@@ -2,6 +2,252 @@
   "schemaVersion": 1,
   "records": [
     {
+      "id": "dori-desilva-corminboeuf-2014",
+      "kind": "article",
+      "title": "Simultaneous Visualization of Covalent and Noncovalent Interactions Using Regions of Density Overlap",
+      "authors": [
+        { "family": "de Silva", "given": "Piotr" },
+        { "family": "Corminboeuf", "given": "Clémence" }
+      ],
+      "year": 2014,
+      "journal": "Journal of Chemical Theory and Computation",
+      "journalAbbreviation": "J. Chem. Theory Comput.",
+      "volume": "10",
+      "issue": "9",
+      "pages": "3745-3756",
+      "doi": "10.1021/ct500490b",
+      "url": "https://pubs.acs.org/doi/abs/10.1021/ct500490b",
+      "publisher": "American Chemical Society",
+      "status": "verified",
+      "evidence": [
+        { "kind": "publisher", "url": "https://pubs.acs.org/doi/abs/10.1021/ct500490b", "checkedAt": "2026-12-01" }
+      ],
+      "methodSummaryZh": "密度重叠区指标 DORI。"
+    },
+    {
+      "id": "simple-dftd3-ehlert-2024",
+      "kind": "article",
+      "title": "Simple DFT-D3: Library first implementation of the D3 dispersion correction",
+      "authors": [
+        {
+          "family": "Ehlert",
+          "given": "Sebastian"
+        }
+      ],
+      "year": 2024,
+      "journal": "Journal of Open Source Software",
+      "journalAbbreviation": "J. Open Source Softw.",
+      "volume": "9",
+      "issue": "103",
+      "articleNumber": "7169",
+      "doi": "10.21105/joss.07169",
+      "url": "https://joss.theoj.org/papers/10.21105/joss.07169",
+      "publisher": "Open Journals",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "publisher",
+          "url": "https://joss.theoj.org/papers/10.21105/joss.07169",
+          "checkedAt": "2026-12-01"
+        }
+      ],
+      "methodSummaryZh": "Simple DFT-D3 的程序实现。"
+    },
+    {
+      "id": "elf-becke-edgecombe-1990",
+      "kind": "article",
+      "title": "A simple measure of electron localization in atomic and molecular systems",
+      "authors": [
+        {
+          "family": "Becke",
+          "given": "Axel D."
+        },
+        {
+          "family": "Edgecombe",
+          "given": "Kenneth E."
+        }
+      ],
+      "year": 1990,
+      "journal": "The Journal of Chemical Physics",
+      "journalAbbreviation": "J. Chem. Phys.",
+      "volume": "92",
+      "issue": "9",
+      "pages": "5397-5403",
+      "doi": "10.1063/1.458517",
+      "url": "https://doi.org/10.1063/1.458517",
+      "publisher": "AIP Publishing",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "publisher",
+          "url": "https://doi.org/10.1063/1.458517",
+          "checkedAt": "2026-12-01"
+        }
+      ],
+      "methodSummaryZh": "电子定域函数 ELF。"
+    },
+    {
+      "id": "lol-schmider-becke-2000",
+      "kind": "article",
+      "title": "Chemical content of the kinetic energy density",
+      "authors": [
+        {
+          "family": "Schmider",
+          "given": "H. L."
+        },
+        {
+          "family": "Becke",
+          "given": "A. D."
+        }
+      ],
+      "year": 2000,
+      "journal": "Journal of Molecular Structure: THEOCHEM",
+      "journalAbbreviation": "J. Mol. Struct. THEOCHEM",
+      "volume": "527",
+      "issue": "1-3",
+      "pages": "51-61",
+      "doi": "10.1016/S0166-1280(00)00477-2",
+      "url": "https://www.sciencedirect.com/science/article/abs/pii/S0166128000004772",
+      "publisher": "Elsevier",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "publisher",
+          "url": "https://www.sciencedirect.com/science/article/abs/pii/S0166128000004772",
+          "checkedAt": "2026-12-01"
+        }
+      ],
+      "methodSummaryZh": "定域轨道指标 LOL。"
+    },
+    {
+      "id": "bussi-velocity-rescaling-2007",
+      "kind": "article",
+      "title": "Canonical sampling through velocity rescaling",
+      "authors": [
+        {
+          "family": "Bussi",
+          "given": "Giovanni"
+        },
+        {
+          "family": "Donadio",
+          "given": "Davide"
+        },
+        {
+          "family": "Parrinello",
+          "given": "Michele"
+        }
+      ],
+      "year": 2007,
+      "journal": "The Journal of Chemical Physics",
+      "journalAbbreviation": "J. Chem. Phys.",
+      "volume": "126",
+      "issue": "1",
+      "articleNumber": "014101",
+      "doi": "10.1063/1.2408420",
+      "url": "https://doi.org/10.1063/1.2408420",
+      "publisher": "AIP Publishing",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "publisher",
+          "url": "https://doi.org/10.1063/1.2408420",
+          "checkedAt": "2026-12-01"
+        }
+      ],
+      "methodSummaryZh": "Bussi–Donadio–Parrinello 随机速度重标定温控。"
+    },
+    {
+      "id": "nvalchemi-toolkit-ops-0-3-1",
+      "kind": "software",
+      "title": "NVIDIA ALCHEMI Toolkit-Ops",
+      "authors": [
+        {
+          "literal": "nvalchemiops Team"
+        }
+      ],
+      "year": 2026,
+      "version": "0.3.1",
+      "publisher": "NVIDIA",
+      "identity": "https://github.com/NVIDIA/nvalchemi-toolkit-ops",
+      "url": "https://github.com/NVIDIA/nvalchemi-toolkit-ops/releases/tag/v0.3.1",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "official",
+          "url": "https://github.com/NVIDIA/nvalchemi-toolkit-ops/releases/tag/v0.3.1",
+          "checkedAt": "2026-12-01"
+        },
+        {
+          "kind": "official",
+          "url": "https://pypi.org/pypi/nvalchemi-toolkit-ops/0.3.1/json",
+          "checkedAt": "2026-12-01"
+        }
+      ],
+      "methodSummaryZh": "实际核对到版本的 GPU 原子模拟算子库。"
+    },
+    {
+      "id": "nvalchemi-toolkit-ops-0-4-1",
+      "kind": "software",
+      "title": "NVIDIA ALCHEMI Toolkit-Ops",
+      "authors": [{ "literal": "nvalchemiops Team" }],
+      "year": 2026,
+      "version": "0.4.1",
+      "publisher": "NVIDIA",
+      "identity": "https://github.com/NVIDIA/nvalchemi-toolkit-ops",
+      "url": "https://github.com/NVIDIA/nvalchemi-toolkit-ops/releases/tag/v0.4.1",
+      "status": "verified",
+      "evidence": [
+        { "kind": "official", "url": "https://github.com/NVIDIA/nvalchemi-toolkit-ops/releases/tag/v0.4.1", "checkedAt": "2026-12-02" }
+      ],
+      "methodSummaryZh": "实际核对到版本的 GPU 原子模拟算子库。"
+    },
+    {
+      "id": "nvalchemi-toolkit-ops-0-5-0",
+      "kind": "software",
+      "title": "NVIDIA ALCHEMI Toolkit-Ops",
+      "authors": [
+        {
+          "literal": "nvalchemiops Team"
+        }
+      ],
+      "year": 2026,
+      "version": "0.5.0",
+      "publisher": "NVIDIA",
+      "identity": "https://github.com/NVIDIA/nvalchemi-toolkit-ops",
+      "url": "https://github.com/NVIDIA/nvalchemi-toolkit-ops/releases/tag/v0.5.0",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "official",
+          "url": "https://github.com/NVIDIA/nvalchemi-toolkit-ops/releases/tag/v0.5.0",
+          "checkedAt": "2026-12-01"
+        },
+        {
+          "kind": "official",
+          "url": "https://pypi.org/pypi/nvalchemi-toolkit-ops/0.5.0/json",
+          "checkedAt": "2026-12-01"
+        }
+      ],
+      "methodSummaryZh": "实际核对到版本的 GPU 原子模拟算子库。"
+    },
+    {
+      "id": "nvidia-warp-1-19-0",
+      "kind": "software",
+      "title": "NVIDIA Warp",
+      "authors": [{ "literal": "NVIDIA Warp developers" }],
+      "year": 2026,
+      "version": "1.19.0",
+      "publisher": "NVIDIA",
+      "identity": "https://github.com/NVIDIA/warp",
+      "url": "https://github.com/NVIDIA/warp/releases/tag/v1.19.0",
+      "status": "verified",
+      "evidence": [
+        { "kind": "official", "url": "https://github.com/NVIDIA/warp/releases/tag/v1.19.0", "checkedAt": "2026-12-02" },
+        { "kind": "official", "url": "https://pypi.org/project/warp-lang/1.19.0/", "checkedAt": "2026-12-02" }
+      ],
+      "methodSummaryZh": "用于实际 GPU 求值的 NVIDIA Warp 可微运算库。"
+    },
+    {
       "id": "net-model-aimnet2",
       "kind": "software",
       "title": "AIMNet2 (ωB97M-D3)",
@@ -78,6 +324,884 @@
           "kind": "official",
           "url": "https://huggingface.co/Orbital-Materials/orbmol-v2",
           "checkedAt": "2026-11-16"
+        }
+      ]
+    },
+    {
+      "id": "aimnet2-paper",
+      "kind": "article",
+      "title": "AIMNet2: a neural network potential to meet your neutral, charged, organic, and elemental-organic needs",
+      "authors": [
+        {
+          "family": "Anstine",
+          "given": "Dylan M."
+        },
+        {
+          "family": "Zubatyuk",
+          "given": "Roman"
+        },
+        {
+          "family": "Isayev",
+          "given": "Olexandr"
+        }
+      ],
+      "year": 2025,
+      "journal": "Chemical Science",
+      "volume": "16",
+      "issue": "23",
+      "pages": "10228-10244",
+      "doi": "10.1039/D4SC08572H",
+      "url": "https://pubs.rsc.org/en/content/articlehtml/2025/sc/d4sc08572h",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "publisher",
+          "url": "https://pubs.rsc.org/en/content/articlehtml/2025/sc/d4sc08572h",
+          "checkedAt": "2026-11-28"
+        }
+      ]
+    },
+    {
+      "id": "aimnet2-nse-paper",
+      "kind": "article",
+      "title": "AIMNet2-NSE: A Transferable Reactive Neural Network Potential for Open-Shell Chemistry",
+      "authors": [
+        {
+          "family": "Kalita",
+          "given": "Bhupalee"
+        },
+        {
+          "family": "Zubatyuk",
+          "given": "Roman"
+        },
+        {
+          "family": "Anstine",
+          "given": "Dylan M."
+        },
+        {
+          "family": "Bergeler",
+          "given": "Maike"
+        },
+        {
+          "family": "Settels",
+          "given": "Volker"
+        },
+        {
+          "family": "Stork",
+          "given": "Conrad"
+        },
+        {
+          "family": "Spicher",
+          "given": "Sebastian"
+        },
+        {
+          "family": "Isayev",
+          "given": "Olexandr"
+        }
+      ],
+      "year": 2026,
+      "journal": "Angewandte Chemie International Edition",
+      "volume": "65",
+      "issue": "5",
+      "articleNumber": "e16763",
+      "doi": "10.1002/anie.202516763",
+      "url": "https://onlinelibrary.wiley.com/doi/abs/10.1002/anie.202516763",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "publisher",
+          "url": "https://onlinelibrary.wiley.com/doi/abs/10.1002/anie.202516763",
+          "checkedAt": "2026-11-28"
+        }
+      ]
+    },
+    {
+      "id": "aimnet2-rxn-paper",
+      "kind": "article",
+      "title": "AIMNet2-rxn: A machine-learned potential for generalized reaction modeling on a millions-of-pathways scale",
+      "authors": [
+        {
+          "family": "Anstine",
+          "given": "Dylan M."
+        },
+        {
+          "family": "Zhao",
+          "given": "Qiyuan"
+        },
+        {
+          "family": "Zubatyuk",
+          "given": "Roman"
+        },
+        {
+          "family": "Zhang",
+          "given": "Shuhao"
+        },
+        {
+          "family": "Singla",
+          "given": "Veerupaksh"
+        },
+        {
+          "family": "Nikitin",
+          "given": "Filipp"
+        },
+        {
+          "family": "Savoie",
+          "given": "Brett M."
+        },
+        {
+          "family": "Isayev",
+          "given": "Olexandr"
+        }
+      ],
+      "year": 2026,
+      "journal": "Science Advances",
+      "volume": "12",
+      "issue": "41",
+      "articleNumber": "eaea1557",
+      "doi": "10.1126/sciadv.aea1557",
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13644750/",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "publisher",
+          "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13644750/",
+          "checkedAt": "2026-11-28"
+        }
+      ]
+    },
+    {
+      "id": "aimnet2-pd-paper",
+      "kind": "preprint",
+      "title": "Transferable Machine Learning Interatomic Potential for Pd-Catalyzed Cross-Coupling Reactions",
+      "authors": [
+        {
+          "family": "Anstine",
+          "given": "Dylan M."
+        },
+        {
+          "family": "Zubatyuk",
+          "given": "Roman"
+        },
+        {
+          "family": "Gallegos",
+          "given": "Liliana C."
+        },
+        {
+          "family": "Paton",
+          "given": "Robert S."
+        },
+        {
+          "family": "Wiest",
+          "given": "Olaf"
+        },
+        {
+          "family": "Nebgen",
+          "given": "Benjamin"
+        },
+        {
+          "family": "Jones",
+          "given": "Travis"
+        },
+        {
+          "family": "Gomes",
+          "given": "Gabe"
+        },
+        {
+          "family": "Tretiak",
+          "given": "Sergei"
+        },
+        {
+          "family": "Isayev",
+          "given": "Olexandr"
+        }
+      ],
+      "year": 2025,
+      "publisher": "ChemRxiv",
+      "doi": "10.26434/chemrxiv-2025-n36r6",
+      "url": "https://doi.org/10.26434/chemrxiv-2025-n36r6",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "publisher",
+          "url": "https://doi.org/10.26434/chemrxiv-2025-n36r6",
+          "checkedAt": "2026-11-28"
+        },
+        {
+          "kind": "official",
+          "url": "https://isayevlab.github.io/aimnetcentral/models/aimnet2pd/",
+          "checkedAt": "2026-11-28"
+        }
+      ]
+    },
+    {
+      "id": "qcof-paper",
+      "kind": "preprint",
+      "title": "Data-Driven Thermal and Mechanical Modeling of Defective Covalent Organic Frameworks",
+      "authors": [
+        {
+          "family": "Szewczyk",
+          "given": "Aleksander"
+        },
+        {
+          "family": "Medrano Sandonas",
+          "given": "Leonardo"
+        },
+        {
+          "family": "Bodesheim",
+          "given": "David"
+        },
+        {
+          "family": "Mortazavi",
+          "given": "Bohayra"
+        },
+        {
+          "family": "Cuniberti",
+          "given": "Gianaurelio"
+        }
+      ],
+      "year": 2026,
+      "publisher": "arXiv",
+      "doi": "10.48550/arXiv.2604.21494",
+      "url": "https://arxiv.org/abs/2604.21494",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "publisher",
+          "url": "https://arxiv.org/abs/2604.21494",
+          "checkedAt": "2026-11-28"
+        }
+      ]
+    },
+    {
+      "id": "mof0-paper",
+      "kind": "article",
+      "title": "Machine learned potential for high-throughput phonon calculations of metal–organic frameworks",
+      "authors": [
+        {
+          "family": "Elena",
+          "given": "Alin Marin"
+        },
+        {
+          "family": "Kamath",
+          "given": "Prathami Divakar"
+        },
+        {
+          "family": "Inizan",
+          "given": "Théo Jaffrelot"
+        },
+        {
+          "family": "Rosen",
+          "given": "Andrew S."
+        },
+        {
+          "family": "Zanca",
+          "given": "Federica"
+        },
+        {
+          "family": "Persson",
+          "given": "Kristin A."
+        }
+      ],
+      "year": 2025,
+      "journal": "npj Computational Materials",
+      "volume": "11",
+      "articleNumber": "125",
+      "doi": "10.1038/s41524-025-01611-8",
+      "url": "https://www.nature.com/articles/s41524-025-01611-8",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "publisher",
+          "url": "https://www.nature.com/articles/s41524-025-01611-8",
+          "checkedAt": "2026-11-28"
+        }
+      ]
+    },
+    {
+      "id": "sevennet-nano-paper",
+      "kind": "article",
+      "title": "A Lightweight Universal Machine-Learning Interatomic Potential via Knowledge Distillation for Scalable Atomistic Simulations",
+      "authors": [
+        {
+          "family": "Oh",
+          "given": "Sangmin"
+        },
+        {
+          "family": "You",
+          "given": "Jinmu"
+        },
+        {
+          "family": "Kim",
+          "given": "Jaesun"
+        },
+        {
+          "family": "Lee",
+          "given": "Jiho"
+        },
+        {
+          "family": "An",
+          "given": "Hyungmin"
+        },
+        {
+          "family": "Han",
+          "given": "Seungwu"
+        },
+        {
+          "family": "Kang",
+          "given": "Youngho"
+        }
+      ],
+      "year": 2026,
+      "journal": "Journal of Chemical Information and Modeling",
+      "volume": "66",
+      "issue": "15",
+      "pages": "8875-8892",
+      "doi": "10.1021/acs.jcim.6c01103",
+      "url": "https://pubs.acs.org/doi/10.1021/acs.jcim.6c01103",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "publisher",
+          "url": "https://pubs.acs.org/doi/10.1021/acs.jcim.6c01103",
+          "checkedAt": "2026-11-28"
+        }
+      ]
+    },
+    {
+      "id": "dpa3-paper",
+      "kind": "preprint",
+      "title": "A Graph Neural Network for the Era of Large Atomistic Models",
+      "authors": [
+        {
+          "family": "Zhang",
+          "given": "Duo"
+        },
+        {
+          "family": "Peng",
+          "given": "Anyang"
+        },
+        {
+          "family": "Cai",
+          "given": "Chun"
+        },
+        {
+          "family": "Li",
+          "given": "Wentao"
+        },
+        {
+          "family": "Zhou",
+          "given": "Yuanchang"
+        },
+        {
+          "family": "Zeng",
+          "given": "Jinzhe"
+        },
+        {
+          "family": "Guo",
+          "given": "Mingyu"
+        },
+        {
+          "family": "Zhang",
+          "given": "Chengqian"
+        },
+        {
+          "family": "Li",
+          "given": "Bowen"
+        },
+        {
+          "family": "Jiang",
+          "given": "Hong"
+        },
+        {
+          "family": "Zhu",
+          "given": "Tong"
+        },
+        {
+          "family": "Jia",
+          "given": "Weile"
+        },
+        {
+          "family": "Zhang",
+          "given": "Linfeng"
+        },
+        {
+          "family": "Wang",
+          "given": "Han"
+        }
+      ],
+      "year": 2025,
+      "publisher": "arXiv",
+      "doi": "10.48550/arXiv.2506.01686",
+      "url": "https://arxiv.org/abs/2506.01686",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "publisher",
+          "url": "https://arxiv.org/abs/2506.01686",
+          "checkedAt": "2026-11-28"
+        },
+        {
+          "kind": "official",
+          "url": "https://huggingface.co/deepmodelingcommunity/DPA-3.2-5M",
+          "checkedAt": "2026-11-28"
+        }
+      ]
+    },
+    {
+      "id": "orb-v3-paper",
+      "kind": "preprint",
+      "title": "Orb-v3: atomistic simulation at scale",
+      "authors": [
+        {
+          "family": "Rhodes",
+          "given": "Benjamin"
+        },
+        {
+          "family": "Vandenhaute",
+          "given": "Sander"
+        },
+        {
+          "family": "Šimkus",
+          "given": "Vaidotas"
+        },
+        {
+          "family": "Gin",
+          "given": "James"
+        },
+        {
+          "family": "Godwin",
+          "given": "Jonathan"
+        },
+        {
+          "family": "Duignan",
+          "given": "Tim"
+        },
+        {
+          "family": "Neumann",
+          "given": "Mark"
+        }
+      ],
+      "year": 2025,
+      "publisher": "arXiv",
+      "doi": "10.48550/arXiv.2504.06231",
+      "url": "https://arxiv.org/abs/2504.06231",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "publisher",
+          "url": "https://arxiv.org/abs/2504.06231",
+          "checkedAt": "2026-11-28"
+        }
+      ]
+    },
+    {
+      "id": "mace-polar-paper",
+      "kind": "preprint",
+      "title": "MACE-POLAR-1: A Polarisable Electrostatic Foundation Model for Molecular Chemistry",
+      "authors": [
+        {
+          "family": "Batatia",
+          "given": "Ilyes"
+        },
+        {
+          "family": "Baldwin",
+          "given": "William J."
+        },
+        {
+          "family": "Kuryla",
+          "given": "Domantas"
+        },
+        {
+          "family": "Hart",
+          "given": "Joseph"
+        },
+        {
+          "family": "Kasoar",
+          "given": "Elliott"
+        },
+        {
+          "family": "Elena",
+          "given": "Alin M."
+        },
+        {
+          "family": "Moore",
+          "given": "Harry"
+        },
+        {
+          "family": "Gawkowski",
+          "given": "Mikołaj J."
+        },
+        {
+          "family": "Shi",
+          "given": "Benjamin X."
+        },
+        {
+          "family": "Kapil",
+          "given": "Venkat"
+        },
+        {
+          "family": "Kourtis",
+          "given": "Panagiotis"
+        },
+        {
+          "family": "Magdău",
+          "given": "Ioan-Bogdan"
+        },
+        {
+          "family": "Csányi",
+          "given": "Gábor"
+        }
+      ],
+      "year": 2026,
+      "publisher": "arXiv",
+      "doi": "10.48550/arXiv.2602.19411",
+      "url": "https://arxiv.org/abs/2602.19411",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "publisher",
+          "url": "https://arxiv.org/abs/2602.19411",
+          "checkedAt": "2026-11-28"
+        }
+      ]
+    },
+    {
+      "id": "mace-mh1-paper",
+      "kind": "preprint",
+      "title": "Cross Learning between Electronic Structure Theories for Unifying Molecular, Surface, and Inorganic Crystal Foundation Force Fields",
+      "authors": [
+        {
+          "family": "Batatia",
+          "given": "Ilyes"
+        },
+        {
+          "family": "Lin",
+          "given": "Chen"
+        },
+        {
+          "family": "Hart",
+          "given": "Joseph"
+        },
+        {
+          "family": "Kasoar",
+          "given": "Elliott"
+        },
+        {
+          "family": "Elena",
+          "given": "Alin M."
+        },
+        {
+          "family": "Norwood",
+          "given": "Sam Walton"
+        },
+        {
+          "family": "Wolf",
+          "given": "Thomas"
+        },
+        {
+          "family": "Csányi",
+          "given": "Gábor"
+        }
+      ],
+      "year": 2025,
+      "publisher": "arXiv",
+      "doi": "10.48550/arXiv.2510.25380",
+      "url": "https://arxiv.org/abs/2510.25380",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "publisher",
+          "url": "https://arxiv.org/abs/2510.25380",
+          "checkedAt": "2026-11-28"
+        }
+      ]
+    },
+    {
+      "id": "mace-architecture-paper",
+      "kind": "chapter",
+      "title": "MACE: Higher Order Equivariant Message Passing Neural Networks for Fast and Accurate Force Fields",
+      "authors": [
+        {
+          "family": "Batatia",
+          "given": "Ilyes"
+        },
+        {
+          "family": "Kovács",
+          "given": "Dávid Péter"
+        },
+        {
+          "family": "Simm",
+          "given": "Gregor N. C."
+        },
+        {
+          "family": "Ortner",
+          "given": "Christoph"
+        },
+        {
+          "family": "Csányi",
+          "given": "Gábor"
+        }
+      ],
+      "year": 2022,
+      "bookTitle": "Advances in Neural Information Processing Systems 35",
+      "publisher": "Curran Associates, Inc.",
+      "pages": "11423-11436",
+      "doi": "10.52202/068431-0830",
+      "url": "https://proceedings.neurips.cc/paper_files/paper/2022/hash/4a36c3c51af11ed9f34615b81edb5bbc-Abstract-Conference.html",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "publisher",
+          "url": "https://proceedings.neurips.cc/paper_files/paper/2022/hash/4a36c3c51af11ed9f34615b81edb5bbc-Abstract-Conference.html",
+          "checkedAt": "2026-11-28"
+        }
+      ]
+    },
+    {
+      "id": "net-model-aimnet2-pd",
+      "kind": "software",
+      "title": "AIMNet2-Pd",
+      "authors": [
+        {
+          "literal": "Isayev Lab"
+        }
+      ],
+      "version": "aimnet2-pd_0",
+      "identity": "https://storage.googleapis.com/aimnetcentral/aimnet2v2/AIMNet2Pd/aimnet2-pd_0.pt",
+      "url": "https://storage.googleapis.com/aimnetcentral/aimnet2v2/AIMNet2Pd/aimnet2-pd_0.pt",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "official",
+          "url": "https://storage.googleapis.com/aimnetcentral/aimnet2v2/AIMNet2Pd/aimnet2-pd_0.pt",
+          "checkedAt": "2026-11-28"
+        },
+        {
+          "kind": "official",
+          "url": "https://isayevlab.github.io/aimnetcentral/models/aimnet2pd/",
+          "checkedAt": "2026-11-28"
+        }
+      ]
+    },
+    {
+      "id": "net-model-qcof",
+      "kind": "software",
+      "title": "QCOF (base checkpoint)",
+      "authors": [
+        {
+          "literal": "QCOF contributors"
+        }
+      ],
+      "version": "c70b19c89a6cf44e37db22dcdb989c9805031315",
+      "identity": "https://github.com/Alo-koder/QCOF/blob/c70b19c89a6cf44e37db22dcdb989c9805031315/model-weights/QCOF.model",
+      "url": "https://github.com/Alo-koder/QCOF/blob/c70b19c89a6cf44e37db22dcdb989c9805031315/model-weights/QCOF.model",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "official",
+          "url": "https://github.com/Alo-koder/QCOF/blob/c70b19c89a6cf44e37db22dcdb989c9805031315/model-weights/QCOF.model",
+          "checkedAt": "2026-11-28"
+        },
+        {
+          "kind": "official",
+          "url": "https://github.com/Alo-koder/QCOF/blob/c70b19c89a6cf44e37db22dcdb989c9805031315/README.md",
+          "checkedAt": "2026-11-28"
+        }
+      ]
+    },
+    {
+      "id": "net-model-mof0-v2",
+      "kind": "software",
+      "title": "MACE-MP-MOF0-v2",
+      "authors": [
+        {
+          "literal": "ddmms"
+        }
+      ],
+      "version": "mof0-v2-b470513d",
+      "identity": "https://github.com/ddmms/data/blob/b470513db93f5fe852f75b27141ad98cf20535ec/mace-mof-0/v2/mofs_v2.model",
+      "url": "https://github.com/ddmms/data/blob/b470513db93f5fe852f75b27141ad98cf20535ec/mace-mof-0/v2/mofs_v2.model",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "official",
+          "url": "https://github.com/ddmms/data/blob/b470513db93f5fe852f75b27141ad98cf20535ec/mace-mof-0/v2/mofs_v2.model",
+          "checkedAt": "2026-11-28"
+        },
+        {
+          "kind": "official",
+          "url": "https://raw.githubusercontent.com/ddmms/data/b470513db93f5fe852f75b27141ad98cf20535ec/mace-mof-0/LICENSE",
+          "checkedAt": "2026-11-28"
+        }
+      ]
+    },
+    {
+      "id": "net-model-sevennet-nano-6",
+      "kind": "software",
+      "title": "SevenNet-Nano (6.0 Å checkpoint)",
+      "authors": [
+        {
+          "literal": "MDIL-SNU"
+        }
+      ],
+      "version": "v0.13.1.cp",
+      "identity": "https://github.com/MDIL-SNU/SevenNet/releases/download/v0.13.1.cp/checkpoint_7net_nano_6.0.pth",
+      "url": "https://github.com/MDIL-SNU/SevenNet/releases/download/v0.13.1.cp/checkpoint_7net_nano_6.0.pth",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "official",
+          "url": "https://github.com/MDIL-SNU/SevenNet/releases/download/v0.13.1.cp/checkpoint_7net_nano_6.0.pth",
+          "checkedAt": "2026-11-28"
+        },
+        {
+          "kind": "official",
+          "url": "https://github.com/MDIL-SNU/SevenNet/releases/expanded_assets/v0.13.1.cp",
+          "checkedAt": "2026-11-28"
+        }
+      ]
+    },
+    {
+      "id": "net-model-dpa32-cluster",
+      "kind": "software",
+      "title": "DPA-3.2-5M",
+      "authors": [
+        {
+          "literal": "DeepModeling Community"
+        }
+      ],
+      "version": "d948cf25158122ed8639b04791f252eec0ea8428",
+      "identity": "https://huggingface.co/deepmodelingcommunity/DPA-3.2-5M/blob/d948cf25158122ed8639b04791f252eec0ea8428/DPA-3.2-5M.pt",
+      "url": "https://huggingface.co/deepmodelingcommunity/DPA-3.2-5M/blob/d948cf25158122ed8639b04791f252eec0ea8428/DPA-3.2-5M.pt",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "official",
+          "url": "https://huggingface.co/deepmodelingcommunity/DPA-3.2-5M/blob/d948cf25158122ed8639b04791f252eec0ea8428/DPA-3.2-5M.pt",
+          "checkedAt": "2026-11-28"
+        },
+        {
+          "kind": "official",
+          "url": "https://huggingface.co/deepmodelingcommunity/DPA-3.2-5M",
+          "checkedAt": "2026-11-28"
+        }
+      ]
+    },
+    {
+      "id": "net-model-pet-mad-1.6",
+      "kind": "preprint",
+      "title": "High-quality, high-information datasets for universal atomistic machine learning",
+      "authors": [
+        { "family": "Malosso", "given": "Cesare" },
+        { "family": "Bigi", "given": "Filippo" },
+        { "family": "Pegolo", "given": "Paolo" },
+        { "family": "Abbott", "given": "Joseph W." },
+        { "family": "Loche", "given": "Philip" },
+        { "family": "Rossi", "given": "Mariana" },
+        { "family": "Goncalves", "given": "Tiago J." },
+        { "family": "De", "given": "Sandip" },
+        { "family": "Ceriotti", "given": "Michele" },
+        { "family": "Mazitov", "given": "Arslan" }
+      ],
+      "year": 2026,
+      "doi": "10.48550/arXiv.2603.02089",
+      "url": "https://arxiv.org/abs/2603.02089v3",
+      "publisher": "arXiv",
+      "status": "verified",
+      "evidence": [{ "kind": "official", "url": "https://arxiv.org/abs/2603.02089v3", "checkedAt": "2026-12-01" }]
+    },
+    {
+      "id": "anysolv-ni-lee-2026",
+      "kind": "preprint",
+      "title": "Solvating machine-learning interatomic potentials for solution-phase chemistry",
+      "authors": [{ "family": "Ni", "given": "Anton Z." }, { "family": "Lee", "given": "Joonho" }],
+      "year": 2026,
+      "doi": "10.48550/arXiv.2610.17226",
+      "url": "https://arxiv.org/abs/2610.17226",
+      "publisher": "arXiv",
+      "status": "verified",
+      "evidence": [{ "kind": "official", "url": "https://arxiv.org/abs/2610.17226", "checkedAt": "2026-12-01" }]
+    },
+    {
+      "id": "d3-r2scan-ehlert-2021",
+      "kind": "article",
+      "title": "r2SCAN-D4: Dispersion corrected meta-generalized gradient approximation for general chemical applications",
+      "authors": [
+        { "family": "Ehlert", "given": "Sebastian" }, { "family": "Huniar", "given": "Uwe" },
+        { "family": "Ning", "given": "Jinliang" }, { "family": "Furness", "given": "James W." },
+        { "family": "Sun", "given": "Jianwei" }, { "family": "Kaplan", "given": "Aaron D." },
+        { "family": "Perdew", "given": "John P." }, { "family": "Brandenburg", "given": "Jan Gerit" }
+      ],
+      "year": 2021,
+      "journal": "The Journal of Chemical Physics",
+      "volume": "154",
+      "issue": "6",
+      "pages": "061101",
+      "doi": "10.1063/5.0041008",
+      "url": "https://arxiv.org/abs/2012.09249",
+      "status": "verified",
+      "evidence": [{ "kind": "official", "url": "https://raw.githubusercontent.com/dftd3/simple-dftd3/v1.4.0/assets/parameters.toml", "checkedAt": "2026-12-01" }]
+    },
+    {
+      "id": "net-model-orb-v3-omat",
+      "kind": "software",
+      "title": "Orb-v3 Conservative inf-OMat",
+      "authors": [
+        {
+          "literal": "Orbital Materials"
+        }
+      ],
+      "version": "orb-v3-conservative-inf-omat",
+      "identity": "https://github.com/orbital-materials/orb-models/blob/main/MODELS.md",
+      "url": "https://github.com/orbital-materials/orb-models/blob/main/MODELS.md",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "official",
+          "url": "https://github.com/orbital-materials/orb-models/blob/main/MODELS.md",
+          "checkedAt": "2026-11-28"
+        }
+      ]
+    },
+    {
+      "id": "net-model-mace-polar-1-m",
+      "kind": "software",
+      "title": "MACE-POLAR-1-M",
+      "authors": [
+        {
+          "literal": "ACEsuit"
+        }
+      ],
+      "version": "mace_polar_1",
+      "identity": "https://github.com/ACEsuit/mace-foundations/releases/tag/mace_polar_1",
+      "url": "https://github.com/ACEsuit/mace-foundations/releases/tag/mace_polar_1",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "official",
+          "url": "https://github.com/ACEsuit/mace-foundations/releases/tag/mace_polar_1",
+          "checkedAt": "2026-11-28"
+        }
+      ]
+    },
+    {
+      "id": "net-model-mace-mh1",
+      "kind": "software",
+      "title": "MACE-MH-1",
+      "authors": [
+        {
+          "literal": "ACEsuit"
+        }
+      ],
+      "version": "mace_mh_1",
+      "identity": "https://github.com/ACEsuit/mace-foundations/releases/tag/mace_mh_1",
+      "url": "https://github.com/ACEsuit/mace-foundations/releases/tag/mace_mh_1",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "official",
+          "url": "https://github.com/ACEsuit/mace-foundations/releases/tag/mace_mh_1",
+          "checkedAt": "2026-11-28"
         }
       ]
     },
@@ -5934,6 +7058,41 @@
       ]
     },
     {
+      "id": "pes-tric-2016",
+      "kind": "article",
+      "title": "Geometry optimization made simple with translation and rotation coordinates",
+      "authors": [{ "family": "Wang", "given": "Lee-Ping" }, { "family": "Song", "given": "Chenchen" }],
+      "journal": "The Journal of Chemical Physics",
+      "year": 2016,
+      "volume": "144",
+      "issue": "21",
+      "pages": "214108",
+      "doi": "10.1063/1.4952956",
+      "status": "verified",
+      "evidence": [{ "kind": "doi", "url": "https://pubs.aip.org/aip/jcp/article/144/21/214108/313176/Geometry-optimization-made-simple-with-translation", "checkedAt": "2026-12-03" }],
+      "methodSummaryZh": "TRIC 分子平移、旋转和内部坐标的原始方法。Ester Studio 使用自己的稀疏度量与步进驱动。"
+    },
+    {
+      "id": "pes-exp-preconditioner-2016",
+      "kind": "article",
+      "title": "A universal preconditioner for simulating condensed phase materials",
+      "authors": [
+        { "family": "Packwood", "given": "David" }, { "family": "Kermode", "given": "James R." },
+        { "family": "Mones", "given": "Letif" }, { "family": "Bernstein", "given": "Noam" },
+        { "family": "Woolley", "given": "John" }, { "family": "Gould", "given": "Nicholas" },
+        { "family": "Ortner", "given": "Christoph" }, { "family": "Csányi", "given": "Gábor" }
+      ],
+      "journal": "The Journal of Chemical Physics",
+      "year": 2016,
+      "volume": "144",
+      "issue": "16",
+      "pages": "164109",
+      "doi": "10.1063/1.4947024",
+      "status": "verified",
+      "evidence": [{ "kind": "doi", "url": "https://doi.org/10.1063/1.4947024", "checkedAt": "2026-12-03" }],
+      "methodSummaryZh": "ASE Exp 指数预条件所依据的稀疏几何优化方法。"
+    },
+    {
       "id": "pysisyphus-2021",
       "kind": "article",
       "title": "pysisyphus: Exploring potential energy surfaces in ground and excited states",
@@ -6305,11 +7464,178 @@
   ],
   "mappings": [
     {
+      "id": "cube-dori",
+      "feature": "analysis",
+      "method": "dori",
+      "citationIds": ["dori-desilva-corminboeuf-2014"],
+      "role": "scientific",
+      "reasonZh": "实际生成的密度重叠区指标格点。"
+    },
+    {
+      "id": "net-outer-d3bj",
+      "feature": "net-dispersion",
+      "method": "pbe-d3-bj",
+      "citationIds": [
+        "d3-grimme-2010",
+        "d3bj-grimme-2011"
+      ],
+      "role": "scientific",
+      "reasonZh": "原生回执确认 NET 求值实际外加采用 PBE 参数的 D3(BJ)。"
+    },
+    {
+      "id": "net-outer-rpbe-d3-zero",
+      "feature": "net-dispersion",
+      "method": "rpbe-d3-zero",
+      "citationIds": [
+        "d3-grimme-2010"
+      ],
+      "role": "scientific",
+      "reasonZh": "原生回执确认 OC20 求值实际外加 RPBE-D3(0)。"
+    },
+    {
+      "id": "net-outer-r2scan-d3-bj",
+      "feature": "net-dispersion",
+      "method": "r2scan-d3-bj",
+      "citationIds": ["d3-grimme-2010", "d3bj-grimme-2011", "d3-r2scan-ehlert-2021"],
+      "role": "scientific",
+      "reasonZh": "PET 原生回执确认实际外加 r²SCAN 参数的 D3(BJ)。"
+    },
+    {
+      "id": "solvation-net-anysolv",
+      "feature": "solvation",
+      "method": "anysolv",
+      "citationIds": ["anysolv-ni-lee-2026"],
+      "role": "scientific",
+      "reasonZh": "原生回执确认使用了 AnySolv Compact 溶剂增量。"
+    },
+    {
+      "id": "solvation-net-delta-alpb",
+      "feature": "solvation",
+      "method": "delta-alpb",
+      "citationIds": ["gfn2", "xtb-solvation"],
+      "role": "scientific",
+      "reasonZh": "原生回执确认使用了 GFN2-xTB 的 ALPB 与气相差值。"
+    },
+    {
+      "id": "pes-net-pet-mad-1.6-xs",
+      "feature": "method",
+      "method": "pet-mad-1.6-xs",
+      "citationIds": ["net-model-pet-mad-1.6"],
+      "role": "scientific",
+      "reasonZh": "原生求值实际使用 PET-MAD-1.6 XS 权重。"
+    },
+    {
+      "id": "net-outer-d3-cpu",
+      "feature": "runtime-dependency",
+      "method": "Simple DFT-D3",
+      "citationIds": [
+        "simple-dftd3-ehlert-2024"
+      ],
+      "role": "runtime",
+      "reasonZh": "外加色散实际在 CPU 上调用 Simple DFT-D3。",
+      "software": "Simple DFT-D3"
+    },
+    {
+      "id": "net-outer-d3-cuda-0-3-1",
+      "feature": "runtime-dependency",
+      "method": "NVIDIA ALCHEMI Toolkit-Ops",
+      "citationIds": [
+        "nvalchemi-toolkit-ops-0-3-1"
+      ],
+      "role": "runtime",
+      "reasonZh": "CUDA 求值实际调用此版本的 NVIDIA ALCHEMI 算子。",
+      "software": "NVIDIA ALCHEMI Toolkit-Ops",
+      "versionPrefix": "0.3.1"
+    },
+    {
+      "id": "net-outer-d3-cuda-0-4-1",
+      "feature": "runtime-dependency",
+      "method": "NVIDIA ALCHEMI Toolkit-Ops",
+      "citationIds": ["nvalchemi-toolkit-ops-0-4-1"],
+      "role": "runtime",
+      "reasonZh": "保留结果的 CUDA 色散回执确认实际调用了此版本的 NVIDIA ALCHEMI 算子。",
+      "software": "NVIDIA ALCHEMI Toolkit-Ops",
+      "versionPrefix": "0.4.1"
+    },
+    {
+      "id": "net-outer-d3-cuda-0-5-0",
+      "feature": "runtime-dependency",
+      "method": "NVIDIA ALCHEMI Toolkit-Ops",
+      "citationIds": [
+        "nvalchemi-toolkit-ops-0-5-0"
+      ],
+      "role": "runtime",
+      "reasonZh": "CUDA 求值实际调用此版本的 NVIDIA ALCHEMI 算子。",
+      "software": "NVIDIA ALCHEMI Toolkit-Ops",
+      "versionPrefix": "0.5.0"
+    },
+    {
+      "id": "net-anysolv-warp-1-19-0",
+      "feature": "runtime-dependency",
+      "method": "NVIDIA Warp",
+      "citationIds": ["nvidia-warp-1-19-0"],
+      "role": "runtime",
+      "reasonZh": "AnySolv 回执确认此版本的 Warp CUDA 算子参与了实际求值。",
+      "software": "NVIDIA Warp",
+      "versionPrefix": "1.19.0"
+    },
+    {
+      "id": "cube-elf",
+      "feature": "analysis",
+      "method": "elf",
+      "citationIds": [
+        "elf-becke-edgecombe-1990"
+      ],
+      "role": "scientific",
+      "reasonZh": "实际生成的电子定域函数格点。"
+    },
+    {
+      "id": "cube-lol",
+      "feature": "analysis",
+      "method": "lol",
+      "citationIds": [
+        "lol-schmider-becke-2000"
+      ],
+      "role": "scientific",
+      "reasonZh": "实际生成的定域轨道指标格点。"
+    },
+    {
+      "id": "cube-esp",
+      "feature": "cube-analysis",
+      "method": "esp",
+      "citationIds": [
+        "esp-evaluation"
+      ],
+      "role": "scientific",
+      "reasonZh": "实际生成的全静电势格点。"
+    },
+    {
+      "id": "cube-igm",
+      "feature": "cube-analysis",
+      "method": "igm",
+      "citationIds": [
+        "igm"
+      ],
+      "role": "scientific",
+      "reasonZh": "实际由 IGM 原子密度定义生成的格点。"
+    },
+    {
+      "id": "fingertip-bussi-thermostat",
+      "feature": "analysis",
+      "method": "bussi-thermostat",
+      "citationIds": [
+        "bussi-velocity-rescaling-2007"
+      ],
+      "role": "scientific",
+      "reasonZh": "有保留时间推进帧的受控 MD 采用随机速度重标定温控。"
+    },
+    {
       "id": "pes-net-aimnet2",
       "feature": "method",
       "method": "aimnet2",
       "citationIds": [
-        "net-model-aimnet2"
+        "net-model-aimnet2",
+        "aimnet2-paper"
       ],
       "role": "scientific",
       "reasonZh": "本次实际求值使用的神经网络势权重。"
@@ -6319,7 +7645,8 @@
       "feature": "method",
       "method": "aimnet2-nse",
       "citationIds": [
-        "net-model-aimnet2-nse"
+        "net-model-aimnet2-nse",
+        "aimnet2-nse-paper"
       ],
       "role": "scientific",
       "reasonZh": "本次实际求值使用的神经网络势权重。"
@@ -6329,7 +7656,8 @@
       "feature": "method",
       "method": "aimnet2-rxn",
       "citationIds": [
-        "net-model-aimnet2-rxn"
+        "net-model-aimnet2-rxn",
+        "aimnet2-rxn-paper"
       ],
       "role": "scientific",
       "reasonZh": "本次实际求值使用的神经网络势权重。"
@@ -6343,6 +7671,110 @@
       ],
       "role": "scientific",
       "reasonZh": "本次实际求值使用的神经网络势权重。"
+    },
+    {
+      "id": "pes-net-aimnet2-pd",
+      "feature": "method",
+      "method": "aimnet2-pd",
+      "citationIds": [
+        "net-model-aimnet2-pd",
+        "aimnet2-pd-paper"
+      ],
+      "role": "scientific",
+      "reasonZh": "本次实际求值使用的神经网络势权重及相应方法来源。"
+    },
+    {
+      "id": "pes-net-qcof",
+      "feature": "method",
+      "method": "qcof",
+      "citationIds": [
+        "net-model-qcof",
+        "qcof-paper",
+        "mace-architecture-paper"
+      ],
+      "role": "scientific",
+      "reasonZh": "本次实际求值使用的神经网络势权重及相应方法来源。"
+    },
+    {
+      "id": "pes-net-mof0-v2",
+      "feature": "method",
+      "method": "mof0-v2",
+      "citationIds": [
+        "net-model-mof0-v2",
+        "mof0-paper",
+        "mace-architecture-paper"
+      ],
+      "role": "scientific",
+      "reasonZh": "本次实际求值使用的神经网络势权重及相应方法来源。"
+    },
+    {
+      "id": "pes-net-sevennet-nano-6",
+      "feature": "method",
+      "method": "sevennet-nano-6",
+      "citationIds": [
+        "net-model-sevennet-nano-6",
+        "sevennet-nano-paper"
+      ],
+      "role": "scientific",
+      "reasonZh": "本次实际求值使用的神经网络势权重及相应方法来源。"
+    },
+    {
+      "id": "pes-net-dpa32-cluster",
+      "feature": "method",
+      "method": "dpa32-cluster",
+      "citationIds": [
+        "net-model-dpa32-cluster",
+        "dpa3-paper"
+      ],
+      "role": "scientific",
+      "reasonZh": "本次实际求值使用的神经网络势权重及相应方法来源。"
+    },
+    {
+      "id": "pes-net-orb-v3-omat",
+      "feature": "method",
+      "method": "orb-v3-omat",
+      "citationIds": [
+        "net-model-orb-v3-omat",
+        "orb-v3-paper"
+      ],
+      "role": "scientific",
+      "reasonZh": "本次实际求值使用的神经网络势权重及相应方法来源。"
+    },
+    {
+      "id": "pes-net-mace-polar-1-m",
+      "feature": "method",
+      "method": "mace-polar-1-m",
+      "citationIds": [
+        "net-model-mace-polar-1-m",
+        "mace-polar-paper",
+        "mace-architecture-paper"
+      ],
+      "role": "scientific",
+      "reasonZh": "本次实际求值使用的神经网络势权重及相应方法来源。"
+    },
+    {
+      "id": "pes-net-mace-mh1-omat-pbe",
+      "feature": "method",
+      "method": "mace-mh1-omat-pbe",
+      "citationIds": [
+        "net-model-mace-mh1",
+        "mace-mh1-paper",
+        "mace-architecture-paper"
+      ],
+      "role": "scientific",
+      "reasonZh": "本次实际求值使用的神经网络势权重及相应方法来源。"
+    },
+    {
+      "id": "pes-net-mace-mh1-oc20",
+      "feature": "method",
+      "method": "mace-mh1-oc20",
+      "citationIds": [
+        "net-model-mace-mh1",
+        "mace-mh1-paper",
+        "mace-architecture-paper"
+      ],
+      "role": "scientific",
+      "reasonZh": "本次实际求值使用的神经网络势权重及相应方法来源。"
     },
     {
       "id": "conformer-horn-quaternion-fit",
@@ -7939,6 +9371,22 @@
       ],
       "role": "scientific",
       "reasonZh": "实际 AFIR 人工力和物理能量评估，引用 AFIR 方法原文。"
+    },
+    {
+      "id": "pes-method-tric",
+      "feature": "pes-method",
+      "method": "tric",
+      "citationIds": ["pes-tric-2016"],
+      "role": "scientific",
+      "reasonZh": "本次真实优化接受了使用平移、旋转与内部坐标度量给出的几何步。"
+    },
+    {
+      "id": "pes-method-precon-exp",
+      "feature": "pes-method",
+      "method": "precon-exp",
+      "citationIds": ["pes-exp-preconditioner-2016"],
+      "role": "scientific",
+      "reasonZh": "本次真实优化接受了指数预条件给出的几何步。"
     },
     {
       "id": "pes-runtime-sella",

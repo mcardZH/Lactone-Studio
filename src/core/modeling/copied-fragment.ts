@@ -11,7 +11,7 @@ import { emptySharedConstraints, validateSharedConstraints, validateGaussianBoun
 import { newModelId } from './hydrogen-policy';
 import { isInputLayerDraft } from '../input-layer-capability';
 import { migrateCanonicalFreezes } from '../../modeling/application/canonical-freezes';
-import { preparePeriodicAppendFragment, periodicAppendNote, type PeriodicAppendExtraction } from './periodic-append-fragment';
+import { retainsSelectedLattice, preparePeriodicAppendFragment, periodicAppendNote, type PeriodicAppendExtraction } from './periodic-append-fragment';
 
 export type CopiedFragmentRotation = [Vector3, Vector3, Vector3];
 export interface CopiedFragmentSeed {
@@ -114,7 +114,7 @@ export function placeCopiedFragment(targetInput:FragmentSnapshot,seedInput:Copie
   if(!['independent','graft'].includes(options.mode)||!finite(options.position))throw new Error('复制片段模式或放置坐标无效。');
   let r=rotation(options.rotation);
   let source=incoming.fragment;let extraction:PeriodicAppendExtraction|undefined;
-  if(options.mode==='independent'&&target.structure.atoms.length&&target.structure.cell?.pbc.some(Boolean)&&options.cell===undefined){
+  if(options.mode==='independent'&&target.structure.atoms.length&&target.structure.cell?.pbc.some(Boolean)&&options.cell===undefined&&!retainsSelectedLattice(source.structure,target.structure.cell)){
     const normalized=preparePeriodicAppendFragment(source,incoming.sourceDocumentId,target.structure.cell);source=normalized.fragment;extraction=normalized.extraction;
   }
   const s=source.structure,active=s.atoms[incoming.activeIndex];

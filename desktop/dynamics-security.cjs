@@ -3,6 +3,9 @@ const { isDeepStrictEqual } = require('node:util');
 const { sameSourceStamp } = require('./native-source-stamp.cjs');
 const { assert, plain, string, boundedJSON, validateStampedChemistryModel, validateStructure, validateAttachmentPorts } = require('./security.cjs');
 const { isXtbMethod, supportsXtbOperation, supportsXtbAlpb, XTB_METHOD_LABELS } = require('./xtb-capabilities.cjs');
+const { METHODS: NET_METHODS } = require('./net-model-registry.cjs');
+const { validateNetDispersion, matchesNetDispersionDevice } = require('./net-dispersion.cjs');
+const { validateNetSolvation } = require('./pes-security.cjs');
 
 const MAX_EVENT_BYTES = 16 * 1024 * 1024;
 const EVENTS = new Set(['ready', 'started', 'heartbeat', 'frame', 'paused', 'resumed', 'temperature', 'stopped', 'completed', 'error']);
@@ -63,13 +66,22 @@ function sessionIdentity(value) {
   assert(string(value, 100) && /^[a-zA-Z0-9_-]+$/.test(value), 'Invalid dynamics session identity');
   return value;
 }
+function validateNetMdMethod(method, periodic, device, charge, multiplicity) {
+  const entry = NET_METHODS.get(method);
+  assert(entry?.sampling && !entry.retired
+    && (entry.scope === 'both' || entry.scope === (periodic ? 'periodic' : 'molecule'))
+    && ['cpu','gpu'].includes(device), 'NET MD requires ASE, a matching model, and a specified device');
+  if (method === 'pet-mad-1.6-xs' && !periodic)
+    assert(charge === 0 && multiplicity === 1, 'Isolated PET-MAD MD requires a neutral closed-shell structure');
+}
 function validateStart(value) {
   boundedJSON(value);
   assert(plain(value), 'Invalid dynamics request');
-  const allowed = new Set(['stamp', 'operation', 'structure', 'movableAtomIds', 'constraints', 'method', 'integrator', 'shakeHydrogenBonds', 'hydrogenMassAmu', 'untilStopped', 'protectedAtomIds', 'solvation', 'maxSteps', 'maxWallTimeSeconds', 'temperatureK', 'seed', 'frictionPerFs', 'dtFs', 'reportEvery', 'attachmentPorts']);
+  const allowed = new Set(['stamp', 'operation', 'structure', 'movableAtomIds', 'constraints', 'method', 'integrator', 'device', 'dispersion', 'shakeHydrogenBonds', 'hydrogenMassAmu', 'untilStopped', 'protectedAtomIds', 'solvation', 'maxSteps', 'maxWallTimeSeconds', 'temperatureK', 'seed', 'frictionPerFs', 'dtFs', 'reportEvery', 'attachmentPorts']);
   assert(Object.keys(value).every(key => allowed.has(key)), 'Unknown dynamics request field');
   assert(value.operation === 'md', 'Invalid dynamics operation');
-  assert(value.untilStopped === true && isXtbMethod(value.method), 'Invalid native MD method');
+  const net = NET_METHODS.get(value.method);
+  assert(value.untilStopped === true && (isXtbMethod(value.method) || net?.sampling && !net.retired), 'Invalid MD method');
   assert(value.integrator === undefined || ['ase','xtb'].includes(value.integrator), 'Invalid MD integrator');
   let hydrogen;
   if (value.integrator === undefined) assert(value.shakeHydrogenBonds === undefined && value.hydrogenMassAmu === undefined, 'Explicit MD hydrogen settings require an integrator');
@@ -112,7 +124,15 @@ function validateStart(value) {
     assert(value.constraints.every(row=>row.action==='freeze'&&Number.isFinite(row.value)
       && (ase||!row.images?.some(image=>image.some(Boolean)))),'MD B/A/D constraints require finite freeze targets and a compatible integrator');
   }
-  if(value.solvation!==undefined)assert(plain(value.solvation)&&Object.keys(value.solvation).length===2&&value.solvation.model==='alpb'&&supportsXtbAlpb(value.method,value.solvation.solvent,periodic),'Invalid native MD solvation');
+  if (net) {
+    assert(ase, 'NET MD requires the ASE integrator');
+    validateNetMdMethod(value.method, periodic, value.device, value.structure.charge ?? 0, value.structure.multiplicity ?? 1);
+    validateNetDispersion(value.method, value.dispersion);
+    if (value.solvation !== undefined) validateNetSolvation(value.method, value.solvation, value.structure);
+  } else {
+    assert(value.device === undefined && value.dispersion === undefined, 'Only NET MD accepts device or external dispersion settings');
+    if(value.solvation!==undefined)assert(plain(value.solvation)&&Object.keys(value.solvation).length===2&&value.solvation.model==='alpb'&&supportsXtbAlpb(value.method,value.solvation.solvent,periodic),'Invalid native MD solvation');
+  }
   assert(value.dtFs === undefined || value.dtFs === 2, 'Dynamics timestep differs from selected driver');
   assert(value.reportEvery === undefined || value.reportEvery === 10, 'Dynamics report interval must be 10 steps');
   const maxSteps = value.maxSteps ?? 100000;
@@ -133,10 +153,54 @@ function validateCommand(value) {
   else assert(value.temperatureK === undefined, 'Temperature requires set-temperature command');
   return value;
 }
+function validateAseNetCalculator(calculator, request, physicalEnergyEV, context) {
+  const identity = calculator?.identity;
+  const entry = NET_METHODS.get(request.method);
+  const multiplicity = request.structure.multiplicity ?? (request.uhf ?? 0) + 1;
+  const model = context?.net?.model ?? (request.method === 'aimnet2-auto'
+    ? (multiplicity > 1 ? 'aimnet2-nse' : 'aimnet2') : entry?.scope === 'molecule' ? entry.asset.assetId : request.method);
+  assert(plain(identity) && calculator.engine === 'net' && calculator.method === request.method
+    && identity.engine === model && identity.device === request.device && /^[a-f0-9]{64}$/.test(identity.weightSha256)
+    && Number.isSafeInteger(calculator.evaluations) && calculator.evaluations > 0,
+  'ASE NET method, device or weight evidence differs');
+  if (context?.net) {
+    const net = context.net;
+    assert(identity.version === net.version && calculator.version === net.version
+      && identity.assetId === net.assetId && identity.weightSha256 === net.weightSha256
+      && (identity.head ?? null) === (net.head ?? null) && calculator.threads === context.threads
+      && calculator.memoryBudgetBytes === context.memoryBudgetBytes,
+    'ASE NET runtime or granted resources differ');
+  }
+  const energy = calculator.energyHartree;
+  const near = (left, right) => Number.isFinite(left) && Number.isFinite(right)
+    && Math.abs(left - right) <= 1e-10 + 16 * Number.EPSILON * Math.max(Math.abs(left), Math.abs(right));
+  assert(near(physicalEnergyEV, energy * 27.211386024367243), 'ASE NET total energy and frame energy differ');
+  const medium = identity.netSolvation;
+  if (request.solvation) {
+    const correctionDevice = request.solvation.model === 'delta-alpb' || request.device === 'cpu' ? 'cpu' : 'cuda';
+    assert(plain(medium) && medium.method === request.solvation.model && medium.solvent === request.solvation.solvent
+      && medium.correctionDevice === correctionDevice && near(medium.baseEnergyHartree + medium.correctionEnergyHartree, energy),
+    'ASE NET solvation identity or energy components differ');
+    if (request.solvation.model === 'anysolv' && request.solvation.descriptors !== undefined)
+      assert(isDeepStrictEqual(medium.descriptors, request.solvation.descriptors), 'ASE NET AnySolv template descriptors differ');
+    if (request.solvation.model === 'delta-alpb')
+      assert(near(medium.alpbEnergyHartree - medium.gasEnergyHartree, medium.correctionEnergyHartree), 'ASE NET Δ-ALPB component energies differ');
+  } else assert(medium === undefined, 'Unexpected ASE NET solvation');
+  const dispersion = identity.netDispersion;
+  if (request.dispersion) {
+    assert(plain(dispersion) && dispersion.method === (request.dispersion.method ?? 'pbe-d3-bj')
+      && matchesNetDispersionDevice(request.dispersion, request.device, dispersion.device)
+      && dispersion.pairCutoffAngstrom === request.dispersion.pairCutoffAngstrom
+      && dispersion.coordinationCutoffAngstrom === request.dispersion.coordinationCutoffAngstrom
+      && near(dispersion.modelEnergyHartree + dispersion.dispersionEnergyHartree, medium?.baseEnergyHartree ?? energy),
+    'ASE NET dispersion identity or energy components differ');
+  } else assert(dispersion === undefined, 'Unexpected ASE NET dispersion');
+}
+
 function validateAseEvidence(value, session) {
   const r = session.request, m = value.aseMD;
   const frozen = r.structure.atoms.filter(atom=>!session.movable.has(atom.id)).map(atom=>atom.id);
-  assert(!value.nativeMD&&plain(m)&&m.driver==='ase-bussi'&&m.method===r.method&&['libxtb','tblite'].includes(m.backend)
+  assert(!value.nativeMD&&plain(m)&&m.driver==='ase-bussi'&&m.method===r.method&&(NET_METHODS.has(r.method)?m.backend==='net':['libxtb','tblite'].includes(m.backend))
     && (session.aseBackend===undefined||m.backend===session.aseBackend)&&string(m.aseVersion,100)
     && m.dtFs===2&&m.thermostat==='Bussi'&&m.thermostatTimeConstantFs===500
     && m.hydrogenMassAmu===r.hydrogenMassAmu&&m.shakeHydrogenBonds===r.shakeHydrogenBonds
@@ -168,6 +232,7 @@ function validateAseEvidence(value, session) {
     && (shake.enabled||shake.hydrogenBondCount===0), 'ASE MD hydrogen bond constraint evidence differs');
   assert(plain(m.calculatorEvidence)&&Number.isFinite(m.physicalEnergyEV)&&value.energyEV===m.physicalEnergyEV,
   'ASE MD calculator or physical energy evidence differs');
+  if (m.backend === 'net') validateAseNetCalculator(m.calculatorEvidence, r, m.physicalEnergyEV, session.aseContext);
 }
 function validateEvent(value, session) {
   assert(plain(value) && value.schema === 1 && value.sessionId === session.sessionId && EVENTS.has(value.event), 'Invalid dynamics event identity');
@@ -218,4 +283,4 @@ function validateEvent(value, session) {
   if (value.error !== undefined) assert(plain(value.error) && string(value.error.code, 100) && string(value.error.message, 8192), 'Invalid dynamics error');
   return value;
 }
-module.exports = { MAX_EVENT_BYTES, TERMINAL_EVENTS, canonical, graph, sessionIdentity, validateStart, validateCommand, validateEvent };
+module.exports = { MAX_EVENT_BYTES, TERMINAL_EVENTS, canonical, graph, sessionIdentity, validateStart, validateCommand, validateEvent, validateNetMdMethod, validateAseNetCalculator };

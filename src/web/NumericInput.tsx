@@ -45,7 +45,14 @@ const NumericInput = forwardRef<HTMLInputElement, NumericInputProps>(function Nu
     Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype,'value')?.set?.call(input,next);
     input.dispatchEvent(new win.Event('input',{bubbles:true}));
   };
-  const control=<input {...props} ref={ref} type="number" data-numeric-stepper={stepper ? 'enabled' : 'disabled'}
+  const { style, ...inputProps } = props;
+  const wrapperStyle = style?.width !== undefined || style?.minWidth !== undefined || style?.maxWidth !== undefined
+    ? { width: style.width, minWidth: style.minWidth, maxWidth: style.maxWidth }
+    : undefined;
+  const innerStyle = wrapperStyle
+    ? { ...style, width: undefined, minWidth: undefined, maxWidth: undefined }
+    : style;
+  const control=<input {...inputProps} style={innerStyle} ref={ref} type="number" data-numeric-stepper={stepper ? 'enabled' : 'disabled'}
     step={adaptive?'any':props.step}
     className={[className, 'numeric-input-direct'].filter(Boolean).join(' ')}
     onKeyDown={event => {
@@ -54,7 +61,7 @@ const NumericInput = forwardRef<HTMLInputElement, NumericInputProps>(function Nu
       if (!stepper && !event.nativeEvent.isComposing && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) event.preventDefault();
     }}/>;
   if(!stepper)return control;
-  return <span className="numeric-adaptive">{control}<span className="numeric-adaptive-arrows"><button type="button" tabIndex={-1} aria-label={`增大${props['aria-label']??'数值'}`} disabled={props.disabled||props.readOnly} onPointerDown={event=>{event.preventDefault();event.stopPropagation();}} onClick={event=>{event.stopPropagation();increment(1);}}>▴</button><button type="button" tabIndex={-1} aria-label={`减小${props['aria-label']??'数值'}`} disabled={props.disabled||props.readOnly} onPointerDown={event=>{event.preventDefault();event.stopPropagation();}} onClick={event=>{event.stopPropagation();increment(-1);}}>▾</button></span></span>;
+  return <span className="numeric-adaptive" style={wrapperStyle}>{control}<span className="numeric-adaptive-arrows"><button type="button" tabIndex={-1} aria-label={`增大${props['aria-label']??'数值'}`} disabled={props.disabled||props.readOnly} onPointerDown={event=>{event.preventDefault();event.stopPropagation();}} onClick={event=>{event.stopPropagation();increment(1);}}><span className="numeric-stepper-chevron is-up" aria-hidden="true"/></button><button type="button" tabIndex={-1} aria-label={`减小${props['aria-label']??'数值'}`} disabled={props.disabled||props.readOnly} onPointerDown={event=>{event.preventDefault();event.stopPropagation();}} onClick={event=>{event.stopPropagation();increment(-1);}}><span className="numeric-stepper-chevron is-down" aria-hidden="true"/></button></span></span>;
 });
 
 export default NumericInput;

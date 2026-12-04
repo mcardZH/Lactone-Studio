@@ -1,3 +1,5 @@
+import { dispersionForNewNetRun } from '../pes/dispersion';
+import { appliedNetSolvation, checkedNetSolvation, netMethodSupportsSolvation } from '../pes/net-solvation';
 import type { Structure } from '../../core/types';
 import { sha256Utf8 } from '../../core/file-identity';
 import { captureAdvancedProjectSnapshot, isImmutableAdvancedProjectStructure, restoreAdvancedProjectSnapshot, type AdvancedProjectSnapshot } from '../../projects/advanced-snapshot';
@@ -5,8 +7,9 @@ import { effectiveSharedFreezes } from '../constraints';
 import type { DocumentStamp } from '../../core/modeling/contracts';
 import { isPeriodic } from '../../core/periodic';
 import { createPesFfModel } from '../pes/ff-model';
-import { isPesNetMethod } from '../pes/contracts';
-import { NET_METHOD_SCOPE } from '../pes/net-model-settings';
+import { PES_SCHEMA, isPesNetMethod } from '../pes/contracts';
+import { readNetSinglepointEvidence, startNetSinglepointSession, type NetSinglepointRequest } from './singlepoint';
+import { NET_PERIODIC_SAMPLING_METHODS, NET_SAMPLING_METHODS, netMethodMatchesScope, netMethodOffered } from '../pes/net-model-settings';
 import { builderCoordinateValue } from '../../core/builder-geometry';
 import { assertBuilderStereoPreserved } from '../../core/builder-stereo';
 import { automaticStem } from '../../core/naming';
@@ -28,7 +31,7 @@ import { captureMixedInitial } from './mixed-sampling';
 import { applyNativeTemperatureObservations } from './native-temperature-observations';
 import { assertConformerGeometryProtected } from '../conformers/geometry';
 import { advancedXtbCoordinates, validateAdvancedXtbResult } from './xtb-result';
-import { conformerCoordinateImages, conformerOptimizerAvailable, LEGACY_CONFORMER_CONVERGENCE, normalizeConformerOptimizationMethod, usesNativeConformerOptimizer, validConformerOptimizer, type ConformerOptimizationRequest } from './conformer-shared-optimization';
+import { conformerCoordinateImages, conformerOptimizerAvailable, LEGACY_CONFORMER_CONVERGENCE, matchesCurrentConformerNetModel, normalizeConformerOptimizationMethod, usesNativeConformerOptimizer, validConformerOptimizer, type ConformerOptimizationRequest } from './conformer-shared-optimization';
 import type { ConformerBatchIdentity, ConformerBatchInput, ConformerBatchProgress } from './batch-contracts';
 import { ConformerBatchIntegrityError, isAdoptedConformerCandidateDiscard, isConformerBatchTerminal, isHistoricalConformerCandidateFault, isRetainedNativeFixedAtomRejection,
   matchesConformerBatch, readConformerBatch, savedConformerEvidenceSession, uncommittedConformerBatchRecord, validateConformerBatchEntry } from './batch-adoption';
@@ -407,7 +410,17 @@ export class AdvancedController {
     if (options.solvation && !['none', 'gas', '', options.solvation.solvent, `${options.solvation.model}:${options.solvation.solvent}`].includes(options.solvent)) throw new Error('溶剂名称与显式模型配置冲突。');
   }
   private validateMethod(method: AdvancedOptimizationMethod, conformer = false, periodic = false) {
-    if (method.backend === 'net') throw Error('此版本提供 xTB 优化，请重新选择构象优化方法。');
+    if (method.backend === 'net') {
+      const { method: selected, device, threads, maxSteps, internalConstraintsConfirmed, netSolvation } = method.options;
+      if (!conformer || !isPesNetMethod(selected) || !netMethodOffered(selected) || !['cpu', 'gpu'].includes(device)
+        || !Number.isSafeInteger(threads) || threads < 1 || !Number.isSafeInteger(maxSteps) || maxSteps < 1
+        || (internalConstraintsConfirmed !== undefined && typeof internalConstraintsConfirmed !== 'boolean')
+        || !method.optimizer || !validConformerOptimizer(method.optimizer)
+        || !conformerOptimizerAvailable(selected, periodic, method.optimizer.algorithm)) throw new Error('构象 NET 方法、设备或优化设置无效。');
+      if (netSolvation && !netMethodSupportsSolvation(selected, periodic)) throw new Error('当前构象优化方法或周期条件不支持该NET溶剂。');
+      appliedNetSolvation(netSolvation);
+      return;
+    }
     if (method.backend !== 'xtb') throw new Error('此优化方法已停用；可查看已有结果或另选计算级别。');
     if (method.optimizer && (!conformer || !validConformerOptimizer(method.optimizer)
       || !conformerOptimizerAvailable(method.options.method, periodic, method.optimizer.algorithm)
@@ -422,18 +435,28 @@ export class AdvancedController {
       ({...stage,method:normalizeConformerOptimizationMethod(stage.method)})))}};
     if (this.disposed) throw new Error('高级任务控制器已关闭。');
     this.deps.currentSourceGuard?.(spec.source);
-    const periodic = spec.kind === 'sampling' && isPeriodic(spec.source.structure);
+    const isSinglepoint = spec.kind === 'singlepoint';
+    const periodic = (spec.kind === 'sampling' || isSinglepoint) && isPeriodic(spec.source.structure);
     if (periodic) assertFixedCellConformerSource(spec.source);
     else assertAdvancedIsolated(spec.source);
-    const normalizedConstraints = { ...structuredClone(spec.source.constraints), coordinates: spec.source.constraints.coordinates.map(row => ({
+    const normalizedConstraints = isSinglepoint ? structuredClone(spec.source.constraints) : { ...structuredClone(spec.source.constraints), coordinates: spec.source.constraints.coordinates.map(row => ({
       ...structuredClone(row), ...(spec.source.constraints.enabled===false?{}:{value: row.value ?? builderCoordinateValue(spec.source.structure, row.type, row.atomIds, conformerCoordinateImages(spec.source.structure, row))}),
     })) };
     if (spec.kind !== 'singlepoint' && effectiveSharedFreezes(normalizedConstraints).coordinates.some(row => row.action !== 'freeze')) throw new Error('高级优化不能将扫描定义当成冻结。');
-    if (!periodic && effectiveSharedFreezes(normalizedConstraints).coordinates.some(row => row.images?.some(image => image.some(Boolean)))) throw new Error('孤立高级任务不能解释带非零晶胞图像的冻结坐标。');
+    if (!isSinglepoint && !periodic && effectiveSharedFreezes(normalizedConstraints).coordinates.some(row => row.images?.some(image => image.some(Boolean)))) throw new Error('孤立高级任务不能解释带非零晶胞图像的冻结坐标。');
     const source = captureAdvancedFrame(spec.source.structure, spec.source.ref, spec.source.stamp, spec.source.label, normalizedConstraints);
     const budget = this.workflowCapacity(spec, this.budget(spec.kind === 'path' ? { maxCandidates: 128, ...spec.budget } : spec.budget)), id = this.id('task');
     if (this.tasks.has(id)) throw new Error('高级任务身份重复。');
-    if (spec.kind === 'singlepoint') { this.validateOptions(spec.options,false,true); if (!['gfn2','gxtb'].includes(spec.options.method)) throw new Error('电子来源单点要求 GFN2-xTB 或 g-xTB。'); }
+    if (spec.kind === 'singlepoint') {
+      if (spec.backend === 'net') {
+        if (!isPesNetMethod(spec.options.method) || !netMethodMatchesScope(spec.options.method, periodic)
+            || !['cpu', 'gpu'].includes(spec.options.device)) throw new Error('所选 NET 或设备不适用于当前结构。');
+      } else {
+        this.validateOptions(spec.options, false, true);
+        if (!['gfn2', 'gxtb'].includes(spec.options.method) || periodic && (spec.options.method !== 'gfn2' || spec.options.solvation))
+          throw new Error('固定晶胞使用气相 GFN2-xTB，孤立体系支持 GFN2-xTB 与 g-xTB。');
+      }
+    }
     else if (spec.kind === 'optimization') this.validateMethod(spec.method);
     else if (spec.kind === 'path') {
       this.validateRouteOptions(spec.path);
@@ -505,6 +528,10 @@ export class AdvancedController {
     task.guesses = guesses; task.guessFrames.push(...frames); this.setCandidateSet(task, frames); this.publish();
   }
   private preflight(task: AdvancedTaskRecord, methodsOverride?: AdvancedOptimizationMethod[], skipRoute = false, currentSource = task.spec.source) {
+    if (task.spec.kind === 'singlepoint' && task.spec.backend === 'net') {
+      if (!this.deps.netSinglepointBridge) throw new Error('当前没有受管 NET 单点执行入口。');
+      return;
+    }
     if (task.spec.kind === 'path') { if (!this.deps.pathBridge) throw new Error('当前没有受管路径执行入口。'); return; }
     if (!skipRoute && task.spec.kind === 'sampling' && !this.deps.samplingBridge
       && (!task.mixedSampling || task.mixedSampling.draft.cards.some(card => card.kind === 'sampling'))) throw new Error('当前没有受管构象采样入口。');
@@ -513,7 +540,6 @@ export class AdvancedController {
       : task.spec.kind === 'optimization' ? [task.spec.method] : task.spec.kind === 'sampling' || task.spec.kind === 'docking' ? task.spec.optimizationStages.map(s => s.method) : task.spec.search.stages.map(s => s.method));
     for (const method of methods) {
       if (method.backend === 'forcefield') throw new Error('此优化方法已停用；可查看已有结果或另选计算级别。');
-      if (method.backend === 'net') throw Error('此版本提供 xTB 优化，请重新选择构象优化方法。');
       if (method.backend === 'xtb' && !method.options.solvation && !['none', 'gas', ''].includes(method.options.solvent)) throw new Error('请显式提供含模型与规范名称的溶剂配置，未猜测溶剂。');
       if (method.optimizer && (task.spec.kind !== 'sampling' && task.spec.kind !== 'conformer-search' || !this.deps.conformerBatchBridge))
         throw new Error('当前没有受管构象共用优化入口。');
@@ -521,7 +547,7 @@ export class AdvancedController {
       const constraints = task.spec.kind === 'docking' && task.spec.fragments ? [] : effectiveSharedFreezes(currentSource.constraints).coordinates;
       if (task.spec.kind !== 'singlepoint' && constraints.length && !method.options.internalConstraintsConfirmed) throw new Error('请明确确认本次 B/A/D 冻结。');
     }
-    if (task.spec.kind === 'singlepoint' && (!this.deps.bridge?.readXtbElectronicArtifacts
+    if (task.spec.kind === 'singlepoint' && !isPeriodic(task.spec.source.structure) && (!this.deps.bridge?.readXtbElectronicArtifacts
       || !this.deps.bridge.releaseXtbElectronicArtifacts || !this.deps.onElectronicResult)) throw new Error('xTB 单点尚缺受管电子来源交接入口。');
   }
   private conformerTask(taskId: string) {
@@ -540,6 +566,8 @@ export class AdvancedController {
     return method.backend==='xtb'?{backend:'xtb',method:method.options.method,solvent:method.options.solvent,solvation:method.options.solvation,internalConstraintsConfirmed:method.options.internalConstraintsConfirmed,
       ...(method.optimizer?{optimizer:method.optimizer,maxSteps:method.options.maxSteps,maxSccIterations:method.options.maxSccIterations??250}:{})}
       : method.backend === 'net' ? { backend: method.backend, method: method.options.method, device: method.options.device,
+        ...(method.options.dispersion && { dispersion: method.options.dispersion }),
+        ...(method.options.netSolvation && { netSolvation: checkedNetSolvation(method.options.netSolvation) }),
         maxSteps: method.options.maxSteps, internalConstraintsConfirmed: method.options.internalConstraintsConfirmed, optimizer: method.optimizer }
       : {backend:'forcefield',forcefield:method.forcefield,solvent:method.solvent};
   }
@@ -607,14 +635,13 @@ export class AdvancedController {
     const task = this.conformerTask(taskId);
     if(task.conformerWorkflow?.inputSemantics===2)configs=normalizeConformerStageConfigs(configs);
     if (configs.length > task.budget.maxStages || new Set(configs.map(config => config.id)).size !== configs.length) throw new Error('优化级数或级次身份无效。');
-    const old = this.stageConfigs(task);
+    const old = this.rawStageConfigs(task);
     const normalized = configs.map((config,index) => {
       const proposed=structuredClone(config.method), previous=old.find(stage=>stage.id===config.id)?.method;
       const fallback=previous&&(previous.backend!=='forcefield'&&previous.optimizer?.convergencePreset!==undefined?previous.optimizer:
         {algorithm:'lbfgs' as const,convergencePreset:LEGACY_CONFORMER_CONVERGENCE});
       const method = task.spec.kind === 'docking' ? proposed : normalizeConformerOptimizationMethod(proposed,fallback,isPeriodic(task.spec.source.structure));
-      if(previous?.backend!=='net'||!same(method,previous))
-        this.validateMethod(method, task.spec.kind !== 'docking', isPeriodic(task.spec.source.structure));
+      this.validateMethod(method, task.spec.kind !== 'docking', isPeriodic(task.spec.source.structure));
       const count=task.conformerWorkflow?.inputSemantics===2?index?config.inputClusterCount:1:config.advanceCount;
       if (!config.id || !Number.isSafeInteger(count) || count! < 1) throw new Error('选取上一级簇数须为正整数。');
       if(!Number.isSafeInteger(config.inputStride??1)||(config.inputStride??1)<1)throw Error('抽帧间隔须为正整数。');
@@ -665,8 +692,20 @@ export class AdvancedController {
     resolveConformerProtection(source,definition);
     return {initialId:selected.id,source};
   }
+  private mixedDispersion(definition: AdvancedMixedSamplingDefinition, batch?: AdvancedSamplingBatch): AdvancedMixedSamplingDefinition {
+    const settings = this.deps.projectNetDispersion?.();
+    return { ...definition, cards: definition.cards.map(card => {
+      if (card.kind !== 'sampling') return card;
+      const prior = batch?.cards.find(row => row.id === card.id)?.configuration;
+      const { dispersion: draftDispersion, ...sampling } = card.sampling;
+      const dispersion = draftDispersion !== undefined ? dispersionForNewNetRun(sampling.method, draftDispersion)
+        : prior?.kind === 'sampling' && prior.sampling.method === sampling.method
+          ? prior.sampling.dispersion : dispersionForNewNetRun(sampling.method, settings);
+      return { ...card, sampling: { ...sampling, ...(dispersion && { dispersion }) } };
+    }) };
+  }
   private newSamplingBatch(task:AdvancedTaskRecord):AdvancedSamplingBatch {
-    const state=task.mixedSampling!,batches=this.ensureSamplingBatches(task),definition=sharedFreezeRunDefinition(state.draft),selected=this.selectedMixedSource(task,definition);
+    const state=task.mixedSampling!,batches=this.ensureSamplingBatches(task),definition=this.mixedDispersion(sharedFreezeRunDefinition(state.draft)),selected=this.selectedMixedSource(task,definition);
     state.batchSerial=(state.batchSerial??batches.length)+1;
     const batch:AdvancedSamplingBatch={id:`${task.id}-batch-${state.batchSerial}`,initialGuessId:selected.initialId,source:selected.source,definition:structuredClone(definition),createdAt:this.now(),sealed:false,cards:[],mergedFrameIds:[]};
     batch.cards=batch.definition.cards.map(card=>makeSamplingCardState(card,batch.definition,batch.source));batches.push(batch);state.currentBatchId=batch.id;return batch;
@@ -677,6 +716,7 @@ export class AdvancedController {
   previewMixedConfiguration(taskId:string,definition:AdvancedMixedSamplingDefinition) {
     const task=this.task(taskId);this.validateMixedDefinition(task,definition);const batches=task.mixedSampling?.batches??[],batch=batches.find(batch=>batch.id===task.mixedSampling?.currentBatchId);
     const source=task.mixedSampling?this.selectedMixedSource(task,definition).source:task.spec.source;
+    definition=this.mixedDispersion(definition,batch);
     const affected=batch&&!batch.sealed?batch.cards.filter(card=>card.frameIds.length&&(!definition.cards.some(next=>next.id===card.id)||definition.cards.some(next=>next.id===card.id&&mixedCardScienceKey(next,definition,source)!==card.scienceKey))):[];
     const sealed=batch?.sealed??Boolean(!task.mixedSampling?.batches&&task.runs.some(run=>run.mixedSampling));
     const pendingCardIds=definition.cards.filter(configuration=>{const old=batch?.cards.find(card=>card.id===configuration.id);return!old||old.scienceKey!==mixedCardScienceKey(configuration,definition,source)||samplingCardNeedsWork({...old,configuration});}).map(card=>card.id);
@@ -708,10 +748,9 @@ export class AdvancedController {
       }
       if(batch?.sealed)throw new Error('本批采样已封存；请追加新批次，不能继续或回改旧批。');
       if(!batch)batch=this.newSamplingBatch(task);
-      else syncSamplingBatch(batch,definition,this.selectedMixedSource(task,definition).source,batch.initialGuessId);
+      else syncSamplingBatch(batch,this.mixedDispersion(definition,batch),this.selectedMixedSource(task,definition).source,batch.initialGuessId);
       return this.enqueue(task, 'start', { stageIndex: 0, intent: 'sampling', samplingMode: mode,batchId:batch.id });
     }
-    if(task.spec.kind==='sampling'&&isPesNetMethod(task.spec.sampling.method))throw Error('此版本提供 xTB 计算，请重新选择采样方法。');
     if (mode === 'replace') this.clearWorkflowResults(task);
     return this.enqueue(task, 'start', { stageIndex: 0, intent: 'sampling' });
   }
@@ -1174,7 +1213,7 @@ export class AdvancedController {
       ...(task.spec.kind === 'sampling' ? { samplingFromRunId: runId } : task.spec.kind === 'docking' ? { dockingFromRunId: runId } : {}) }, runId);
   }
   private enqueue(task: AdvancedTaskRecord, mode: AdvancedTaskRun['mode'], plan: RunPlan, fromRunId?: string) {
-    plan={...plan,configurations:structuredClone(this.stageConfigs(task)), ...(plan.inputs ? {inputs:this.snapshotCandidateInputs(plan.inputs)} : {})};
+    plan={...plan,configurations:structuredClone(plan.configurations ?? this.submittedStageConfigs(task, plan, fromRunId)), ...(plan.inputs ? {inputs:this.snapshotCandidateInputs(plan.inputs)} : {})};
     if(plan.intent!=='sampling')for(const config of plan.configurations!.slice(plan.stageIndex,plan.endStageIndex===undefined?undefined:plan.endStageIndex+1)){
       if(!Number.isSafeInteger(config.inputStride??1)||(config.inputStride??1)<1)throw Error('抽帧间隔须为正整数。');
       if(config.clustering?.rmsdMatching!==undefined&&!['fixed','symmetry'].includes(config.clustering.rmsdMatching))throw Error('此优化级的RMSD匹配方式不受支持，原结果保留；未启动运行。');
@@ -1186,12 +1225,16 @@ export class AdvancedController {
     if (!plan.reclusterOnly&&task.usage.nativeJobs >= task.budget.maxNativeJobs) throw new Error('本任务累计原生子作业容量已耗尽。');
     const id = this.id('run');
     if ([...this.tasks.values()].some(t => t.runs.some(r => r.id === id))) throw new Error('高级运行身份重复。');
-    const sourceConfiguration: AdvancedSamplingConfiguration | undefined = task.spec.kind === 'sampling' && !task.mixedSampling ? { kind: 'sampling', sampling: structuredClone(task.spec.sampling) }
+    const samplingSpec = task.spec.kind === 'sampling' && !task.mixedSampling ? task.spec.sampling : undefined;
+    const samplingDispersion = samplingSpec && dispersionForNewNetRun(samplingSpec.method,
+      samplingSpec.dispersion ?? this.deps.projectNetDispersion?.());
+    const sourceConfiguration: AdvancedSamplingConfiguration | undefined = samplingSpec
+      ? { kind: 'sampling', sampling: structuredClone({ ...samplingSpec, dispersion: samplingDispersion }) }
       : task.spec.kind === 'conformer-search' ? { kind: 'conformer-search', search: { torsions: structuredClone(task.spec.search.torsions), quantity: structuredClone(task.spec.search.quantity), samplingLimits: structuredClone(task.spec.search.samplingLimits), clashPolicy: structuredClone(task.spec.search.clashPolicy) } }
       : task.spec.kind === 'docking' && task.spec.fragments ? { kind: 'docking', fragments: structuredClone(task.spec.fragments), docking: structuredClone(task.spec.docking) } : undefined;
     const run: AdvancedTaskRun = { id, taskId: task.id, mode, fromRunId, status: 'queued', createdAt: this.now(),
       ...(plan.protection?{protection:structuredClone(plan.protection)}:{}),
-      stages: plan.intent === 'stage' || plan.intent === 'batch' ? this.stageConfigs(task).flatMap((config, index) => index < plan.stageIndex || index > (plan.endStageIndex ?? Infinity) ? [] : [{
+      stages: plan.intent === 'stage' || plan.intent === 'batch' ? plan.configurations!.flatMap((config, index) => index < plan.stageIndex || index > (plan.endStageIndex ?? Infinity) ? [] : [{
         id: `${id}-stage-${index + 1}`, index, status: 'pending' as const, configurationId: config.id, configuration: structuredClone(config),
         inputs:index===plan.stageIndex?plan.inputs:undefined,inputSelection:index===plan.stageIndex?plan.inputSelection:undefined,inputCollectionRevision:index===plan.stageIndex?plan.inputCollectionRevision:undefined,inputCollectionId: index === plan.stageIndex ? plan.inputCollectionId : undefined, inputCandidateIds: index === plan.stageIndex ? (plan.inputs?.map(input => input.candidateId) ?? []) : [], results: [], promotedCandidateIds: [],
       }]) : [], frames: [], results: [], subjobCount: 0, elapsedMs: 0,
@@ -1262,10 +1305,37 @@ export class AdvancedController {
   private checkRun(task: AdvancedTaskRecord, run: AdvancedTaskRun) {
     if (run.status === 'stopping' || this.disposed) throw new RunStopped('高级任务已停止；完整中间帧已保留。');
   }
+  private submittedStageConfigs(task: AdvancedTaskRecord, plan: RunPlan, fromRunId?: string): AdvancedOptimizationStageConfig[] {
+    const settings = this.deps.projectNetDispersion?.();
+    return this.rawStageConfigs(task).map((config, index) => {
+      if (config.method.backend !== 'net') return config;
+      const draftDispersion = config.method.options.dispersion;
+      const prior = plan.forceRecalculate || draftDispersion !== undefined ? undefined : this.matchingStageRecipe(task, config, index, fromRunId);
+      const dispersion = prior?.backend === 'net' ? prior.options.dispersion
+        : dispersionForNewNetRun(config.method.options.method, draftDispersion ?? settings);
+      const { dispersion: _ignored, netRecipeVersion: _draftVersion, netSolvation, ...options } = config.method.options;
+      const medium = appliedNetSolvation(netSolvation);
+      const netRecipeVersion = prior?.backend === 'net' ? prior.options.netRecipeVersion : 1;
+      return { ...config, method: { ...config.method, options: { ...options, ...(dispersion && { dispersion }),
+        ...(medium && { netSolvation: medium }), ...(netRecipeVersion && { netRecipeVersion }) } } };
+    });
+  }
+  private matchingStageRecipe(task: AdvancedTaskRecord, config: AdvancedOptimizationStageConfig, index: number, fromRunId?: string) {
+    const effective = (method: AdvancedOptimizationMethod) => method.backend === 'net'
+      ? this.calculationMethodKey({ ...method, options: { ...method.options, dispersion: undefined } })
+      : this.calculationMethodKey(method);
+    const target = effective(config.method);
+    const runs = fromRunId ? task.runs.filter(run => run.id === fromRunId) : [...task.runs].reverse();
+    return runs.flatMap(run => run.stages).find(stage => stage.index === index && stage.configurationId === config.id &&
+      stage.configuration && effective(stage.configuration.method) === target)?.configuration?.method;
+  }
   private stageConfigs(task: AdvancedTaskRecord): AdvancedOptimizationStageConfig[] {
+    return this.submittedStageConfigs(task, { stageIndex: 0 });
+  }
+  private rawStageConfigs(task: AdvancedTaskRecord): AdvancedOptimizationStageConfig[] {
     if (task.spec.kind === 'conformer-search') return task.spec.search.stages;
     if (task.spec.kind === 'sampling' || task.spec.kind === 'docking') return task.spec.optimizationStages;
-    if (task.spec.kind === 'path') return [];
+    if (task.spec.kind === 'path' || task.spec.kind === 'singlepoint' && task.spec.backend === 'net') return [];
     return [{ id: task.spec.kind, method: task.spec.kind === 'singlepoint' ? { backend: 'xtb', options: task.spec.options } : task.spec.method,
       advanceCount: 1, checkpointAfter: false }];
   }
@@ -1274,7 +1344,8 @@ export class AdvancedController {
       if (stage.configurationId !== config.id || !stage.configuration || this.calculationMethodKey(stage.configuration.method) !== this.calculationMethodKey(config.method)) continue;
       const result = stage.results.find(row => (!stage.adoptionError || this.hasProjectResultContinuation(task,stage)&&stage.projectResultContinuation!.completedCandidateIds.includes(row.candidateId)) && row.candidateId === input.candidateId && row.status === 'completed' && row.frameId
         && this.findFrame(task, row.frameId) && this.sameInput({candidateId:row.candidateId,source:row.originalInput??row.input},input));
-      if (result) return { result, runId: prior.id };
+      if (result && (config.method.backend !== 'net' || matchesCurrentConformerNetModel(config.method.options.method,
+        input.source.structure.multiplicity!, result.sharedOptimization?.provenance))) return { result, runId: prior.id };
     }
   }
   private interruptedCalculation(task:AdvancedTaskRecord,config:AdvancedOptimizationStageConfig,input:CandidateInput,excludeRunId:string) {
@@ -1391,7 +1462,6 @@ export class AdvancedController {
       const firstFrame=run.frames.length;let segment:AdvancedSamplingSegment|undefined,execution:AdvancedMixedSamplingExecution|undefined;
       try{
         if(card.kind==='sampling'){
-          if(isPesNetMethod(card.sampling.method))throw Error('此版本提供 xTB 计算，请重新选择采样方法。');
           const options=this.mixedCardOptions(card.sampling,batch.definition,batch.source),remaining=mixedCardTargetTimeFs(card)-state.completedTimeFs,dt=options.dtFs??2;
           const previous=state.segments.at(-1),last=previous?.frameIds.at(-1),start=last?this.findFrame(task,last)?.source:undefined;
           segment={id:`${run.id}-card-${index+1}-segment-${state.segments.length+1}`,runId:run.id,source:start??batch.source,targetTimeFs:remaining,completedTimeFs:0,completedTimeBeforeFs:state.completedTimeFs,frameIds:[],candidateFrameIds:[],status:'running'};
@@ -1478,6 +1548,7 @@ export class AdvancedController {
       else await this.executeMixedSampling(task, run);return;
     }
     if (task.spec.kind === 'path') { await this.executePath(task, run); return; }
+    if (task.spec.kind === 'singlepoint' && task.spec.backend === 'net') { await this.executeNetSinglepoint(task, run, task.spec.options); return; }
     if (plan.electronic) {
       const result = structuredClone(plan.electronic.result); result.reusedFromRunId = run.fromRunId; result.error = undefined;
       const stage: AdvancedStageRun = { id: `${run.id}-stage-1`, index: 0, status: 'running', inputCandidateIds: [result.candidateId], results: [], promotedCandidateIds: [] };
@@ -1509,7 +1580,7 @@ export class AdvancedController {
         run.sampling = { ...structuredClone(origin.sampling), reusedFromRunId: origin.id };
         inputs ??= this.sampledInputs(task, origin);
       } else {
-        try { inputs = await this.executeSampling(task, run); }
+        try { inputs = await this.executeSampling(task, run, task.spec.source, run.sourceConfiguration?.kind === 'sampling' ? run.sourceConfiguration.sampling : undefined); }
         catch (error) {
           const prefix = (run.sampling?.candidateFrameIds ?? []).map(id => this.findFrame(task, id)!).filter(Boolean);
           if (prefix.length) this.setCandidateSet(task, prefix, run.id);
@@ -1763,10 +1834,11 @@ export class AdvancedController {
     const resources = { threads: 1, ...(memoryBudgetBytes === undefined ? {} : { memoryBudgetBytes }) };
     const runPool = { stageId: stage.id, candidateId: input.candidateId };
     if (method.backend === 'net') {
-      const { device, ...netOptions } = method.options;
+      const { device, dispersion, netSolvation, netRecipeVersion, ...netOptions } = method.options;
       const request = this.request(task, run, input, { ...netOptions, ...resources, solvent: 'none',
         internalConstraintsConfirmed: !!method.options.internalConstraintsConfirmed }, true);
-      return { backend: 'net', request: { ...request, optimizationPool: runPool, device,
+      return { backend: 'net', request: { ...request, optimizationPool: runPool, device, ...(dispersion && { dispersion }),
+        ...(netRecipeVersion ? { netRecipeVersion } : {}), ...(netSolvation ? { netSolvation: appliedNetSolvation(netSolvation) } : {}),
         ...(netOptions.netGpuBatchLimit === undefined ? {} : { netGpuBatchLimit: netOptions.netGpuBatchLimit }) } };
     }
     const request = this.request(task, run, input, { ...method.options, ...resources }, true);
@@ -2080,12 +2152,18 @@ export class AdvancedController {
     const capability = getConformerSamplingCapability({ ...options, periodic });
     const { method } = options;
     const net = isPesNetMethod(method);
-    if ((net ? (NET_METHOD_SCOPE[method] === 'periodic') !== periodic || !['cpu', 'gpu'].includes(options.device ?? '')
+    const netMethods: readonly string[] = periodic ? NET_PERIODIC_SAMPLING_METHODS : NET_SAMPLING_METHODS;
+    if ((net ? !netMethods.includes(method) || options.operation !== 'md' || !['cpu', 'gpu'].includes(options.device ?? '')
       : options.device !== undefined)
       || options.integrator !== undefined && options.integrator !== capability.integrator
       || !net && !CONFORMER_SAMPLING_CAPABILITIES.implementedMethods.includes(method)
       || capability.driver !== 'native-xtb-md' && capability.driver !== 'ase-bussi')
       throw new Error('当前构象采样方法或驱动不可用。');
+    if (net && options.solvation) {
+      const medium = checkedNetSolvation(options.solvation);
+      if (!medium || !netMethodSupportsSolvation(method, periodic)) throw new Error('当前构象采样方法或周期条件不支持该NET溶剂。');
+      appliedNetSolvation(medium);
+    }
     if (capability.driver === 'ase-bussi' && (options.nativeProtection || options.coreProtection
       || options.method === 'gxtb' || options.dtFs !== undefined && options.dtFs !== 2))
       throw new Error('ASE 普通 MD 需要可用的计算方法、2 fs 步长和精确冻结定义。');
@@ -2201,6 +2279,38 @@ export class AdvancedController {
       catch (error) { run.error = `aISS姿态已保留，显示交接失败：${message(error)}`; }
       this.checkRun(task, run); return this.dockedInputs(task, run);
     } finally { this.activeRoute = undefined; this.publish(); }
+  }
+  private async executeNetSinglepoint(task: AdvancedTaskRecord, run: AdvancedTaskRun,
+    options: import('./singlepoint').AdvancedNetSinglepointOptions) {
+    const source = task.spec.source, structure = advancedFrameWorkingCopy(source);
+    const stageId = 'singlepoint', candidateId = 'source';
+    const { sessionId } = this.reserveRoute(task, run);
+    const request: NetSinglepointRequest = {
+      schema: PES_SCHEMA, id: sessionId, runIdentity: { groupId: sessionId, taskId: task.id, runId: run.id },
+      operation: 'singlepoint', algorithm: 'energy', method: options.method,
+      sourceDocumentId: source.ref.documentId, structure, charge: structure.charge!, uhf: structure.multiplicity! - 1,
+      parameters: { device: options.device }, constraints: { frozenAtomIds: [], coordinates: [] }, coordinates: [],
+      ...(options.dispersion ? { dispersion: structuredClone(options.dispersion) } : {}),
+      ...(options.netSolvation ? { solvation: structuredClone(options.netSolvation) } : {}),
+    };
+    const session = startNetSinglepointSession(this.deps.netSinglepointBridge!, request);
+    this.activeRoute = { info: { taskId: task.id, runId: run.id, sessionId, stageId, candidateId }, stop: session.stop };
+    this.publish();
+    try {
+      const { event, resourceGrant } = await session.terminal;
+      this.checkRun(task, run);
+      if (event.status === 'stopped') throw new RunStopped('NET 单点已停止。');
+      const netSinglepoint = readNetSinglepointEvidence(request, options, event, resourceGrant);
+      const { energyHartree } = netSinglepoint;
+      const frame = this.makeFrame(task, run, stageId, candidateId, structure, 'singlepoint', source, sessionId, undefined, energyHartree);
+      run.frames.push(frame);
+      run.results.push({ candidateId, stageId, status: 'completed', input: source, sessionId, frameId: frame.id, energyHartree, netSinglepoint });
+      try { await this.deps.onFrameResult?.(structuredClone(frame), { taskId: task.id, runId: run.id, activate: false }); }
+      catch (error) { run.error = `单点结果已保留，显示交接失败：${message(error)}`; }
+    } finally {
+      this.activeRoute = undefined;
+      this.publish();
+    }
   }
   private async executePath(task: AdvancedTaskRecord, run: AdvancedTaskRun) {
     if (task.spec.kind !== 'path') throw new Error('路径任务身份不符。');
@@ -2322,7 +2432,6 @@ export class AdvancedController {
     options?: AdvancedSamplingTaskOptions, execution?: AdvancedMixedSamplingExecution): Promise<CandidateInput[]> {
     if (task.spec.kind !== 'sampling') throw new Error('采样任务身份不符。');
     const sampling = options ?? task.spec.sampling;
-    if(isPesNetMethod(sampling.method))throw Error('此版本提供 xTB 计算，请重新选择采样方法。');
     const shared = effectiveSharedFreezes(source.constraints);
     this.validateSamplingRoute(sampling, source);
     const periodic = isPeriodic(source.structure);
@@ -2353,7 +2462,8 @@ export class AdvancedController {
     if (!run.protection) run.protection = resolveConformerProtection(source, nativeMD
       ? { nativeProtection: sampling.nativeProtection, coreProtection: sampling.coreProtection } : { protectionMode: 'shared-freeze' });
     const resources = this.captureResources(run, 'sampling', 'source');
-    const request = { ...integration,
+    const netSolvation = isPesNetMethod(sampling.method) ? appliedNetSolvation(checkedNetSolvation(sampling.solvation)) : undefined;
+    const request = { ...integration, ...(netSolvation ? { solvation: netSolvation } : {}),
       ...(nativeMD ? {} : { integrator: 'ase', driver, driverReason: reason }),
       ...(explicitMd ? { shakeHydrogenBonds, hydrogenMassAmu: sampling.hydrogenMassAmu ?? (shakeHydrogenBonds ? 1 : 4), dtFs: bounds.dtFs } : {}),
       ...(seed===undefined?{}:{seed}), schema: 1, stamp: structuredClone(source.stamp), runIdentity: { taskId: task.id, runId: run.id },
@@ -2524,7 +2634,7 @@ export class AdvancedController {
     const stamp: DocumentStamp = { ...structuredClone(input.source.stamp), ...fingerprints,
       constraintsFingerprint: JSON.stringify({ frozenAtomIds, coordinates: constraints }) };
     return { stamp, structure, method: options.method, calculation: singlepoint ? 'singlepoint' : 'optimize',
-      runIdentity: { taskId: task.id, runId: run.id }, electronicProperties: singlepoint,
+      runIdentity: { taskId: task.id, runId: run.id }, electronicProperties: singlepoint && !isPeriodic(structure),
       ...(options.solvation ? { solvation: structuredClone(options.solvation) } : {}),
       ...(options.memoryBudgetBytes !== undefined ? { memoryBudgetBytes: options.memoryBudgetBytes } : {}),
       charge: structure.charge!, ...(options.method === 'gfnff' || options.method==='gxtb'&&structure.multiplicity===1 ? {} : { uhf: structure.multiplicity! - 1 }),
@@ -2576,7 +2686,7 @@ export class AdvancedController {
           charge: request.charge, multiplicity: structure.multiplicity!, settingsKey: JSON.stringify({ constraints: request.constraints, frozenAtomIds: request.frozenAtomIds, runtime:event.metadata!.engineIdentity }) } };
       if (job.observedFrames > 1 && !diagnosticDirectory?.trim() && !result.metadata!.trajectoryWarning)
         result.metadata!.trajectoryWarning = { code:'XTB_OPTIMIZATION_CACHE_UNAVAILABLE', message:'已保留最终结构和能量，未取得完整原生优化轨迹。' };
-      if (request.calculation === 'singlepoint') {
+      if (request.electronicProperties) {
         if (!event.electronicArtifacts) { result.error = 'xTB 单点未返回受管电子来源回执。'; result.electronic = undefined; return { ...result, status: 'failed' }; }
         const pending = { receipt: event.electronicArtifacts, request, sessionId, result };
         this.electronicPending.set(run.id, pending);

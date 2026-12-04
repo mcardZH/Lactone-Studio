@@ -23,7 +23,7 @@
   --ui-popover-blur: blur(16px) saturate(1.22);
 }
 :root[data-interface-paradigm=studio] .workspace-module-rail {
-  backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--ui-workspace-rail-bg, var(--ui-sidebar-bg)) 96%, transparent);
 }
 :root[data-interface-paradigm=studio] .model-workspace-heading .model-view-toolbar {
   border-radius: 99px;
@@ -35,7 +35,7 @@
 }
 :root[data-interface-paradigm=studio] .es-agent-dock .es-agent-header,
 :root[data-interface-paradigm=studio] .es-agent-dock .es-agent-tabs {
-  backdrop-filter: blur(10px);
+  background: color-mix(in srgb, var(--ui-surface-bg) 95%, transparent);
 }
 :root[data-interface-paradigm=studio] .es-agent-entry {
   border-radius: 11px;
@@ -170,25 +170,37 @@
   --ui-control-hover-bg: #3b362f;
   --ui-surface-border: #3c362f;
   --ui-control-border: #4a4339;
-  --ui-section-ink: #85d6b8;
-  --ui-action-primary-bg: #2c7c64;
-  --ui-action-primary-hover: #359478;
+  --ui-section-ink: #e89b7a;
+  --ui-control-accent: #df8766;
+  --ui-control-focus: #ea9d7f;
+  --ui-action-primary-bg: #c66d4c;
+  --ui-action-primary-hover: #d77c5a;
+  --ui-action-tonal-bg: #2e241f;
+  --ui-action-tonal-hover: #3b2d26;
+  --ui-action-tonal-ink: #f0b398;
+  --ui-action-tonal-border: #5a4236;
+  --teal: #c66d4c;
+  --teal-dark: #d77c5a;
+  --teal-light: #2e241f;
 }
 :root[data-interface-paradigm=dark-studio][data-interface-theme=graphite],
 [data-interface-paradigm=dark-studio][data-interface-theme=graphite] {
-  --ui-section-ink: #b9c7da;
-  --ui-control-accent: #7f95b0;
-  --ui-control-focus: #9ab0ca;
-  --ui-tool-selected-border: #6e839e;
-  --ui-control-selected-bg: #252e3a;
-  --ui-control-selected-ink: #dbe6f4;
-  --ui-workspace-active-tab-line: #8fa4be;
-  --ui-action-primary-bg: #4c5f78;
-  --ui-action-primary-hover: #5b718f;
-  --ui-action-tonal-bg: #242c37;
-  --ui-action-tonal-hover: #2d3745;
-  --ui-action-tonal-ink: #d0dceb;
-  --ui-action-tonal-border: #414f63;
+  --ui-section-ink: #a5b4fc;
+  --ui-control-accent: #7482f6;
+  --ui-control-focus: #93a0ff;
+  --ui-tool-selected-border: #6876e5;
+  --ui-control-selected-bg: #222742;
+  --ui-control-selected-ink: #c7d0ff;
+  --ui-workspace-active-tab-line: #7482f6;
+  --ui-action-primary-bg: #5a68e2;
+  --ui-action-primary-hover: #6e7cf2;
+  --ui-action-tonal-bg: #1e2338;
+  --ui-action-tonal-hover: #272e49;
+  --ui-action-tonal-ink: #c2cbff;
+  --ui-action-tonal-border: #3c4670;
+  --teal: #5a68e2;
+  --teal-dark: #6e7cf2;
+  --teal-light: #1e2338;
 }
 
 /* 3D Viewport backdrop override (allows pure white paper canvas in Night Mode, or dark canvas in Day Mode) */

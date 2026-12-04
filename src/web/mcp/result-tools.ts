@@ -122,7 +122,7 @@ const identifier={type:'string',minLength:1};
 const index={type:'integer',minimum:0};
 const bool={type:'boolean'};
 const pages=Object.keys(ANALYSIS_TITLES) as AnalysisPage[];
-const formats=['svg','png','txt','raw'] as const;
+const formats=['svg','png','txt','raw','csv','tsv'] as const;
 const plotEdits=['text','font','insert-text','edit-text','remove-text','move-figure','axis-range','axis-step','axes-style',
   'series-style','point-style','legend','add-guide','edit-guide','remove-guide','undo','redo'] as const;
 const plotKinds=['scf','levels','file-path','scan-energy','uv-vis','pes-path-energy','interaction-scatter','hirshfeld-fingerprint','surface-distribution','conformer-energy'] as const;
@@ -1164,7 +1164,7 @@ export function resultTools(ctx:ResultToolsContext,showCollection?:(ref:string,c
         flushSync(()=>action==='make-default'?port.defaultPreset!(presetId):port.preset(presetId));
         return plotSummary(id);
       }},
-    {name:'plot_export',description:'Export a named native figure as an image or scientific text. If a scan requests its native coordinate, wait for that coordinate before capture. Set destination, directory or save=true to write. For independent UV-vis transition tables, use result_read(part=transitions) then the returned analysis_export recipe.',
+    {name:'plot_export',description:'Export a named native figure in one of the formats advertised by plot_read, including CSV or TSV where supported. If a scan requests its native coordinate, wait for that coordinate before capture. Set destination, directory or save=true to write. For independent UV-vis transition tables, use result_read(part=transitions) then the returned analysis_export recipe.',
       inputSchema:objectSchema({plotId:identifier,format:oneOf(formats),waitMs:{...index,maximum:60000},...delivery},['plotId','format']),call:async(args,call)=>{
         const plotId=field(args,'plotId'),format:PlotExportFormat=choice(args.format,formats,'format');
         let entry=plot(plotId);
@@ -1193,17 +1193,22 @@ export function resultTools(ctx:ResultToolsContext,showCollection?:(ref:string,c
           collectionId:entry.collectionId,runId:entry.runId,stageId:entry.stageId,scanAxis:scanAxisState(entry.port),
           ...await deliverAsset(blob,filename,args,call)};
       }},
-    {name:'view_export',description:'Capture the ready scientific viewport (default, PNG or SVG), the currently visible connected workbench (scope=workbench, PNG), or a visible docked native analysis panel (scope=analysis-panel, PNG, targetRef and panelId from analysis_view). Set destination, directory or save=true to write it. PNG preview returns the rendered image.',
+    {name:'view_export',description:'Capture the ready scientific viewport (default, PNG or SVG), the currently visible connected workbench (scope=workbench, PNG), or a visible docked native analysis panel (scope=analysis-panel, PNG, targetRef and panelId from analysis_view). Scientific viewport captures also accept includeExtremaMarkers, includeAxes, includeLegend, and PNG dpi. Set destination, directory or save=true to write it. PNG preview returns the rendered image.',
       inputSchema:objectSchema({scope:oneOf(['viewport','workbench','analysis-panel']),targetRef:identifier,panelId:identifier,
         resultId:{...identifier,description:'Optional exact displayed result/stage from result_read.displayedFrame.'},
         frameIndex:{...index,description:'Optional zero-based frame from the named displayed result/stage.'},
-        format:oneOf(['png','svg']),includeAnnotations:bool,transparent:bool,width:{...index,minimum:1},height:{...index,minimum:1},
+        format:oneOf(['png','svg']),includeAnnotations:bool,
+        includeExtremaMarkers:{...bool,description:'Scientific viewport only. Override available 3D ESP extrema spheres independently of text annotations. If omitted, follows live marker visibility when annotations are included. Set true with includeAnnotations=false to keep spheres while hiding labels.'},
+        includeAxes:{...bool,description:'Scientific viewport only. Optional override for the XYZ coordinate axes overlay (defaults to live viewport setting when omitted).'},
+        includeLegend:{...bool,description:'Scientific viewport only. Set false to hide scientific legends and colorbars. Defaults to including available overlays.'},
+        dpi:{...index,minimum:36,maximum:2400,description:'Scientific viewport PNG only. Optional print DPI written to PNG pHYs chunk metadata (e.g. 150, 300, 600).'},
+        transparent:bool,width:{...index,minimum:1},height:{...index,minimum:1},
         crop:{...viewportCrop,description:'Scientific viewport only. Fractional x/y/width/height from the top-left. Must remain within the viewport. width/height outside crop specify output dimensions.'},...delivery}),call:async(args,call)=>{
         const scope=choice(args.scope??'viewport',['viewport','workbench','analysis-panel'] as const,'scope');
         const format=choice(args.format??'png',['png','svg'] as const,'format');
         checkImagePreview(args,format);
         if(scope!=='viewport'){
-          if(format!=='png'||['includeAnnotations','transparent','width','height','crop','resultId','frameIndex'].some(key=>args[key]!==undefined))
+          if(format!=='png'||['includeAnnotations','includeExtremaMarkers','includeAxes','includeLegend','dpi','transparent','width','height','crop','resultId','frameIndex'].some(key=>args[key]!==undefined))
             throw toolError('invalid_arguments','Workbench and docked-panel captures use native PNG size and presentation.');
           if(scope==='workbench'&&(args.targetRef!==undefined||args.panelId!==undefined))
             throw toolError('invalid_arguments','Workbench capture selects the already bound window. Use analysis-panel to select a panel.');
@@ -1240,11 +1245,19 @@ export function resultTools(ctx:ResultToolsContext,showCollection?:(ref:string,c
         const {target,view}=targetView(args);
         const requestedResult=args.resultId===undefined?undefined:field(args,'resultId');
         const requestedFrame=args.frameIndex===undefined?undefined:integer(args,'frameIndex');
-        for(const key of ['transparent','includeAnnotations'])if(args[key]!==undefined&&typeof args[key]!=='boolean')throw toolError('invalid_arguments',`${key} must be a boolean.`);
+        for(const key of ['transparent','includeAnnotations','includeExtremaMarkers','includeAxes','includeLegend'])if(args[key]!==undefined&&typeof args[key]!=='boolean')throw toolError('invalid_arguments',`${key} must be a boolean.`);
+        const dpi=args.dpi===undefined?undefined:integer(args,'dpi',undefined,36);
+        if(dpi!==undefined&&dpi>2400)throw toolError('invalid_arguments','dpi must be an integer between 36 and 2400.');
+        if(dpi!==undefined&&format!=='png')throw toolError('invalid_arguments','dpi applies only to PNG exports.');
         const crop=args.crop===undefined?undefined:validatedPatch<{x:number;y:number;width:number;height:number}>(args.crop,viewportCrop);
         if(crop&&(crop.x+crop.width>1||crop.y+crop.height>1))
           throw toolError('invalid_capture_region','The crop must fit the current scientific viewport.');
-        const signal=call?.signal??new AbortController().signal,options:ViewportImageExportOptions={format,includeAnnotations:args.includeAnnotations!==false,transparent:args.transparent===true,
+        const signal=call?.signal??new AbortController().signal,options:ViewportImageExportOptions={format,includeAnnotations:args.includeAnnotations!==false,
+          ...(args.includeExtremaMarkers!==undefined?{includeExtremaMarkers:args.includeExtremaMarkers as boolean}:{}),
+          ...(args.includeAxes!==undefined?{includeAxes:args.includeAxes as boolean}:{}),
+          ...(args.includeLegend!==undefined?{includeLegend:args.includeLegend as boolean}:{}),
+          ...(dpi!==undefined?{dpi}:{}),
+          transparent:args.transparent===true,
           width:args.width===undefined?undefined:integer(args,'width',undefined,1),height:args.height===undefined?undefined:integer(args,'height',undefined,1),...(crop?{crop}:{})};
         const targetRef=target.navigationRef??target.ownerId;
         const receipt=viewReceipt(view);

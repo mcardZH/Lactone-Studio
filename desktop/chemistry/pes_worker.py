@@ -22,11 +22,12 @@ from native_stdin import control_blocks, replace_native_output_descriptors, rout
 SCHEMA = 'es-pes/v1'
 RESIDENT_SCHEMA = 'es-pes-resident/v1'
 OPERATIONS = {
-    'scan': ('pes_scan_ts', {'slsqp', 'sella-scan', 'lbfgs-scan', 'fire2-scan'}),
+    'singlepoint': ('pes_core', {'energy'}),
+    'scan': ('pes_scan_ts', {'slsqp', 'sella-scan', 'lbfgs-scan', 'fire2-scan', 'tric-scan'}),
     'ts': ('pes_scan_ts', {'prfo', 'rfo', 'qn', 'dimer', 'climb'}),
     'hessian': ('pes_scan_ts', {'numeric'}),
     'path': ('pes_paths', {'ci-neb', 'de-gsm', 'fsm'}),
-    'opt': ('pes_opt', {'lbfgs', 'precon-exp', 'fire2', 'sella-xyz', 'sella-ric'}),
+    'opt': ('pes_opt', {'lbfgs', 'precon-exp', 'tric', 'fire2', 'sella-xyz', 'sella-ric'}),
     'irc': ('pes_irc', {'sella-irc'}),
 }
 STATUSES = {'completed', 'partial', 'not-converged', 'stopped', 'failed'}
@@ -53,10 +54,11 @@ def load_line(raw):
     return json.loads(raw.decode('utf-8'), parse_constant=nonfinite)
 
 
-def read_request(fd):
+def read_request(fd, pending=b''):
+    """Read one NDJSON envelope and preserve bytes already read after its delimiter."""
     incoming = bytearray()
     while True:
-        block = os.read(fd, 65536)
+        block, pending = pending or os.read(fd, 65536), b''
         if not block:
             raise ValueError('PES start packet was truncated')
         line, separator, remaining = block.partition(b'\n')
@@ -124,13 +126,15 @@ def json_value(value):
 
 
 class Events:
-    def __init__(self, protocol, request, *, compact_terminal_frames=False, numeric_directory=None):
+    def __init__(self, protocol, request, *, compact_terminal_frames=False, opt_preview_only=False, numeric_directory=None):
         self.protocol = protocol
         self.request = request
         self.seq = 0
         self.frames = {}
         self.compact_terminal_frames = compact_terminal_frames
-        self.emitted_frame_hashes = {}
+        self.opt_preview_only = compact_terminal_frames and opt_preview_only
+        self.emitted_frame_receipts = {}
+        self.last_opt_preview_time = float('-inf')
         self.numeric_directory = numeric_directory
         self.path_records = {}
         self.scan_points = {}
@@ -138,6 +142,10 @@ class Events:
         self.completed = None
         self.stage_started = None
         self.evaluation_started = False
+        self.progress_key = None
+        self.progress_count = None
+        self.last_progress_time = 0.
+        self.pending_progress = None
 
     def emit(self, event, **fields):
         packet = dict(schema=SCHEMA, runIdentity=self.request['runIdentity'], seq=self.seq, event=event, **fields)
@@ -154,22 +162,40 @@ class Events:
                 fields['completed'] = payload['acceptedSteps']
             if fields.get('total') == 0:
                 del fields['total']
+            now = time.monotonic()
             if stage in ('scan', 'hessian', 'initial-hessian', 'recalculate-hessian', 'final-frequency') and 'total' in fields and 'completed' in fields:
                 key = (stage, fields['total'])
                 completed = fields['completed']
                 if self.timed_stage != key or completed < self.completed:
-                    self.stage_started = time.monotonic() if completed == 0 else None
+                    self.stage_started = now if completed == 0 else None
                 elif completed == self.completed:
                     return
                 self.timed_stage, self.completed = key, completed
                 if self.stage_started is not None:
-                    fields.setdefault('elapsedSeconds', time.monotonic() - self.stage_started)
+                    fields.setdefault('elapsedSeconds', now - self.stage_started)
             else:
                 self.timed_stage = None
-            self.emit('progress', stage=stage, **fields)
+            key = (stage, fields.get('total'))
+            count = fields.get('completed')
+            restart = (count is not None and self.progress_count is not None and count < self.progress_count)
+            boundary = key != self.progress_key or restart
+            if boundary:
+                self.flush_progress()
+            self.progress_key, self.progress_count = key, count
+            self.pending_progress = dict(stage=stage, **fields)
+            if boundary or count is not None and count == fields.get('total') or now - self.last_progress_time >= .075:
+                self.flush_progress()
+                self.last_progress_time = now
         elif kind == 'frame':
             if payload['id'] in self.frames:
                 raise ValueError('PES algorithm repeated a live frame identity')
+            if self.opt_preview_only:
+                now = time.monotonic()
+                if now - self.last_opt_preview_time < .040:
+                    # Keep even unpublished accepted frames for stop/failure recovery.
+                    self.frames[payload['id']] = payload
+                    return
+                self.last_opt_preview_time = now
             if self.compact_terminal_frames:
                 frame = json.dumps(payload, ensure_ascii=True, allow_nan=False,
                                    separators=(',', ':'), default=json_value).encode('ascii')
@@ -178,7 +204,9 @@ class Events:
                 self.protocol.write(context[:-1] + b',"frame":' + frame + b'}\n')
                 self.protocol.flush()
                 self.seq += 1
-                self.emitted_frame_hashes[payload['id']] = hashlib.sha256(frame).digest()
+                # The preview already has a wire snapshot for exact terminal
+                # comparison. Archived live frames keep their existing hashes.
+                self.emitted_frame_receipts[payload['id']] = frame if self.opt_preview_only else hashlib.sha256(frame).digest()
             else:
                 self.emit('frame', frame=payload)
             self.frames[payload['id']] = payload
@@ -199,11 +227,27 @@ class Events:
                 self.emit('evaluation-started', **payload)
         elif kind == 'optimization-timing':
             self.emit(kind, timing=payload)
-
+        elif kind == 'net-batch':
+            from pes_net_protocol import MAX_BATCH_EG
+            size = payload.get('size')
+            sequence = payload.get('batchSequence')
+            memory_limited = payload.get('memoryLimited')
+            if (type(size) is not int or not 1 <= size <= MAX_BATCH_EG
+                    or sequence is not None and (type(sequence) is not int or sequence < 0)
+                    or memory_limited is not None and memory_limited is not True):
+                raise ValueError('Invalid physical NET batch width')
+            self.emit(kind, size=size, **({} if sequence is None else dict(batchSequence=sequence)),
+                      **({'memoryLimited': True} if memory_limited else {}))
         else:
             raise ValueError(f'Unknown PES progress kind {kind}')
 
+    def flush_progress(self):
+        if self.pending_progress is not None:
+            self.emit('progress', **self.pending_progress)
+            self.pending_progress = None
+
     def terminal(self, result, error=None):
+        self.flush_progress()
         status = result['status']
         if status not in STATUSES:
             raise ValueError('Unknown PES result status')
@@ -212,6 +256,9 @@ class Events:
             error = {'message': 'PES 计算失败。'}
             if source_error is not None:
                 error['detail'] = detail(source_error)
+                code = source_error.get('code') if isinstance(source_error, dict) else None
+                if isinstance(code, str) and re.fullmatch(r'PES_NET_[A-Z_]+', code):
+                    error['code'] = code
         if error is not None and status in ('completed', 'stopped'):
             raise ValueError(f'Unexpected PES failure attached to a {status} result: {detail(error)}')
         # A search may run successfully to its configured boundary while
@@ -223,16 +270,21 @@ class Events:
         # stays explicit so the host can reject it as it did on the old wire.
         if self.compact_terminal_frames and result.get('frames'):
             frames = result.get('frames', ())
+            # Standalone OPT adopts only its final geometry. Keep previously
+            # published preview IDs for host validation and send an unseen final
+            # frame explicitly. A cancelled or failed run exports the full prefix.
+            if self.opt_preview_only and terminal == 'completed' and status in ('completed', 'not-converged'):
+                last = frames[-1]
+                frames = [frame for frame in frames if frame is last or frame['id'] in self.emitted_frame_receipts]
+
             def was_emitted(frame):
-                previous = self.emitted_frame_hashes.get(frame['id'])
-                if previous is None:
-                    return False
+                previous = self.emitted_frame_receipts[frame['id']]
                 encoded = json.dumps(frame, ensure_ascii=True, allow_nan=False,
                                      separators=(',', ':'), default=json_value).encode('ascii')
-                return hashlib.sha256(encoded).digest() == previous
+                return (encoded if self.opt_preview_only else hashlib.sha256(encoded).digest()) == previous
             changed = []
             for frame in frames:
-                if frame['id'] not in self.emitted_frame_hashes:
+                if frame['id'] not in self.emitted_frame_receipts:
                     self.emit('terminal-frame', frame=frame)
                 elif not was_emitted(frame):
                     # A redefined live receipt is checked by the host and can
@@ -496,6 +548,7 @@ class ResidentControl:
 
 
 def prepare_profile(profile):
+    """Load the chosen solver before the resident worker discovers its native thread pools."""
     module = solver_module(profile)
     algorithm = profile['algorithm']
     importlib.import_module(module)
@@ -504,6 +557,15 @@ def prepare_profile(profile):
         importlib.import_module('sella')
         importlib.import_module('sella.internal')
         importlib.import_module('sella.optimize.restricted_step')
+    elif algorithm == 'slsqp':
+        importlib.import_module('scipy.optimize')
+    elif profile['operation'] == 'hessian':
+        importlib.import_module('scipy.linalg')
+        importlib.import_module('scipy.constants')
+    elif algorithm == 'precon-exp':
+        importlib.import_module('ase.optimize.precon')
+    elif algorithm in ('tric', 'tric-scan'):
+        importlib.import_module('pes_tric')
     elif algorithm in ('fire2', 'climb'):
         importlib.import_module('ase.optimize')
     elif algorithm == 'dimer':
@@ -616,6 +678,7 @@ def execute_owned(request, runtime, workspace, module, stop_reader, *, stop=None
     with route_native_output(workspace) as protocol:
         events = Events(event_stream if event_stream is not None else protocol, request,
                         compact_terminal_frames=runtime.get('compactTerminalFrames') is True,
+                        opt_preview_only=runtime.get('optPreviewOnly') is True,
                         numeric_directory=workspace if runtime.get('binaryTerminalFields') is True else None)
         ctx = None
         control = None
@@ -641,7 +704,13 @@ def execute_owned(request, runtime, workspace, module, stop_reader, *, stop=None
                     if observe_opt:
                         events.observe('optimization-timing', dict(phase='worker-context-ready',
                                        contextMs=(time.perf_counter() - context_started) * 1000))
-                    result = importlib.import_module(module).run(request, ctx)
+                    if request['operation'] == 'singlepoint':
+                        from pes_core import frame
+                        energy = ctx.evaluate_energy(ctx.initial)
+                        result = dict(status='completed', provenance={},
+                                      frames=[frame(request, ctx.initial, energy, 0, 'singlepoint', 'energy', 'completed')])
+                    else:
+                        result = importlib.import_module(module).run(request, ctx)
             if control.error is not None:
                 raise control.error
             result['provenance'] = dict(ctx.provenance() if ctx is not None else {}, **result['provenance'])
@@ -660,9 +729,13 @@ def execute_owned(request, runtime, workspace, module, stop_reader, *, stop=None
             result = fallback(request, events, ctx, 'partial' if events.frames or events.path_records else 'failed')
             failure = dict(message='PES 停止消息无效。' if control_error is not None else 'PES 工作进程执行失败。',
                            detail=str(control_error or error))
+            code = getattr(error, 'code', None) if control_error is None else None
+            if isinstance(code, str) and re.fullmatch(r'PES_NET_[A-Z_]+', code):
+                failure['code'] = code
             if control_error is None and request.get('parameters', {}).get('batchFinalOnly') is True:
                 from pes_coordinates import CoordinateError
-                code = 'PES_OPT_COORDINATE' if isinstance(error, CoordinateError) else getattr(error, 'code', None)
+                if isinstance(error, CoordinateError):
+                    code = 'PES_OPT_COORDINATE'
                 if code:
                     result['error'] = dict(code=code, message=str(error))
         finally:

@@ -8,6 +8,7 @@ import type { DynamicsCommand, DynamicsEvent, DynamicsFrame, DynamicsRequest } f
 import type { XtbRequest, XtbEvent, XtbCoordinateResult, XtbStoppedCoordinateResult, XtbElectronicArtifactBundle } from './xtb/contracts';
 import type { AdvancedPathBridge } from './advanced/path-contracts';
 import type { PesBridge } from './pes/contracts';
+import type { FingertipNativeBridge } from './fingertip/native-port';
 import type { ConformerSamplingBridge } from './advanced/sampling-contracts';
 import type { AissBridge } from './advanced/docking-contracts';
 import type { OcrBridge } from './ocr/contracts';
@@ -18,7 +19,6 @@ import type { FirstRunLicenseBridge } from './first-run-license';
 import type { WorkbenchPreferences, WorkbenchPreferenceSnapshot, WorkbenchPreferenceUpdate } from './workbench-layout';
 import type { CopiedFragmentPlacement, WorkspaceDesktopBridge, WorkspaceMemberAuth } from './workspace-contracts';
 import type { PortableDesktopBridge } from './portable-contracts';
-import type { ConformerRecoveryBridge } from './advanced/conformer-recovery';
 import type { SurfaceCubeAssetRegisterRequest, SurfaceCubeReceipt } from '../results/surface-contracts';
 import type { EmpiricalBondPerceptionParameters } from '../core/bond-perception-parameters';
 import type { StructureTransformCandidate } from '../core/modeling/contracts';
@@ -32,6 +32,7 @@ import type { ExcitationOpenRequest, ExcitationSessionInfo, ExcitationRunRequest
 import type { ReactivityOpenRequest, ReactivitySessionInfo, ReactivityAnalyzeRequest, ReactivityAnalysisResult } from '../results/reactivity-contracts';
 import type { HirshfeldOpenRequest, HirshfeldSessionInfo, HirshfeldAnalyzeRequest, HirshfeldAnalysisResult, HirshfeldRestoreRequest, HirshfeldCubeExportRequest } from '../results/hirshfeld-contracts';
 import type { SurfaceCapability, SurfaceOpenRequest, SurfaceSessionInfo, SurfaceAnalyzeRequest, SurfaceAnalysisResult, SurfaceGenerateRequest, SurfaceRestoreFieldsRequest, SurfaceGeneratedFields, SurfaceDistributionRequest, SurfaceAreaDistribution, SurfaceImportedCube, SurfaceCubeRegisterRequest, SurfaceCubeExportRequest, SurfaceCubeSourceRef, SurfaceRunState, SurfaceRegionRequest, SurfaceRegionResponse } from '../results/surface-contracts';
+import type { GridGenerationNativeRequest, GridGenerationNativeResult, GridGenerationSessionInfo, GridGenerationSource } from '../results/grid-processing/generation-contracts';
 export type { PortableToolsRequest, PortableToolsResponse, PortableRuntimeInfo, PortableRuntimeCheck } from './portable-contracts';
 
 /** UI selection intent. The shell binds it to a document/task before capture. */
@@ -329,12 +330,19 @@ export interface RuntimeDisplayBridge {
   updateRuntimeModelDisplay(request: { baseRevision: number; display: DisplaySettings }): Promise<RuntimeModelDisplayUpdate>;
   onRuntimeModelDisplay(listener: (snapshot: RuntimeModelDisplaySnapshot) => void): () => void;
 }
-export interface DesktopBridge extends Partial<PesBridge>, Partial<WorkspaceDesktopBridge>, Partial<PortableDesktopBridge>, Partial<RuntimeDisplayBridge>, Partial<AdvancedPathBridge>, Partial<ConformerSamplingBridge>, Partial<ConformerRecoveryBridge>, Partial<AissBridge>, Partial<OcrBridge>, Partial<AdvancedOutputBridge>, Partial<SurfaceDisplayPreferencesBridge>, Partial<ComputeResourcePreferencesBridge>, Partial<FirstRunLicenseBridge>, ProjectCompanionBridge {
+export interface DesktopBridge extends Partial<PesBridge>, Partial<import('./advanced/singlepoint').NetSinglepointBridge>, Partial<FingertipNativeBridge>, Partial<WorkspaceDesktopBridge>, Partial<PortableDesktopBridge>, Partial<RuntimeDisplayBridge>, Partial<AdvancedPathBridge>, Partial<ConformerSamplingBridge>, Partial<AissBridge>, Partial<OcrBridge>, Partial<AdvancedOutputBridge>, Partial<SurfaceDisplayPreferencesBridge>, Partial<ComputeResourcePreferencesBridge>, Partial<FirstRunLicenseBridge>, ProjectCompanionBridge {
   beginBinaryAsset?(expectedBytes?:number):Promise<{id:string}>;
   appendBinaryAsset?(id:string, bytes:ArrayBuffer|Uint8Array):Promise<{size:number}>;
   sealBinaryAsset?(id:string):Promise<{size:number;sha256?:string}>;
   readBinaryAsset?(id:string,offset:number,length:number):Promise<ArrayBuffer>;
   releaseBinaryAsset?(id:string):Promise<void>;
+  readNetModels?(options?: { verify?: boolean }):Promise<import('./pes/net-model-settings').NetModelSnapshot>;
+  importNetModel?(request:import('./pes/net-model-settings').NetModelImportRequest & {sourcePath?:string;mcpRequestId?:string}):Promise<import('./pes/net-model-settings').NetModelSnapshot|null>;
+  openNetModelLink?(request:import('./pes/net-model-settings').NetModelLinkRequest):Promise<void>;
+  portableUpdate?: import('./portable-update').PortableUpdateBridge['portableUpdate'];
+  subscribePortableUpdate?: import('./portable-update').PortableUpdateBridge['subscribePortableUpdate'];
+  netInstall?: import('./pes/net-install').NetInstallBridge['netInstall'];
+  subscribeNetInstall?: import('./pes/net-install').NetInstallBridge['subscribeNetInstall'];
   onTwoDPointerActivation?(listener: () => void): () => void;
   twoDPointerSettings?(): Promise<{ doubleClickMs: number; doubleClickWidth: number; doubleClickHeight: number; source: 'win32' | 'platform-default' }>;
   taskSystemRequest?(request:{requestId:string;command:string;input:unknown}):Promise<unknown>;
@@ -402,6 +410,7 @@ export interface DesktopBridge extends Partial<PesBridge>, Partial<WorkspaceDesk
   waitForDynamicsClose?(documentId: string, sessionId: string): Promise<void>;
   onDynamicsEvent?(listener: (event: DynamicsEvent) => void): () => void;
   startXtb?(request:XtbRequest,sessionId:string):Promise<unknown>;
+  gridXtbProviderInfo?(method:'gfn2'|'gxtb'):Promise<{fingerprint:string;version:string}>;
   releaseXtbOptimizationCaches?(sessionIds:string[]):Promise<{released:string[]}>;
   readXtbElectronicArtifacts?(artifactId:string):Promise<XtbElectronicArtifactBundle>;
   releaseXtbElectronicArtifacts?(artifactId:string):Promise<{released:boolean}>;
@@ -415,6 +424,8 @@ export interface DesktopBridge extends Partial<PesBridge>, Partial<WorkspaceDesk
   onGxtbConfigurationChanged?(listener:(value:import('./xtb/contracts').GxtbBackendInfo)=>void):()=>void;
   orbitalBackendInfo?():Promise<OrbitalBackendInfo>;
   chooseOrbitalBackend?(request?:{directory?:string;mcpRequestId?:string}):Promise<OrbitalBackendInfo>;
+  resetOrbitalBackend?():Promise<OrbitalBackendInfo>;
+  openBundledMultiwfnLicense?():Promise<void>;
   chooseMultiwfnWorkDirectory?(request?:{directory?:string;mcpRequestId?:string}): Promise<OrbitalBackendInfo>;
   resetMultiwfnWorkDirectory?(): Promise<OrbitalBackendInfo>;
   analyzeWavefunction?(sessionId:string,request:WavefunctionAnalysisRequest,progressIdentity?:MultiwfnProgressIdentity):Promise<WavefunctionAnalysisResult>;
@@ -433,6 +444,10 @@ export interface DesktopBridge extends Partial<PesBridge>, Partial<WorkspaceDesk
   onOrbitalEvent?(listener:(event:OrbitalBackendEvent)=>void):()=>void;
   surfaceCapabilities?(sessionId?: string): Promise<readonly SurfaceCapability[]>;
   openSurfaceSession?(request: SurfaceOpenRequest): Promise<SurfaceSessionInfo>;
+  openGridGeneration?(request: {sessionId: string; source: GridGenerationSource|import('../results/grid-processing/grid-native-analysis').GridBasinCubeSource}): Promise<GridGenerationSessionInfo>;
+  generateGridCubes?(sessionId: string, request: GridGenerationNativeRequest): Promise<GridGenerationNativeResult>;
+  analyzeGridBasins?(sessionId: string, request: import('../results/grid-processing/grid-native-analysis').GridBasinRequest): Promise<import('../results/grid-processing/grid-native-analysis').GridBasinResult>;
+  analyzeGridTopology?(sessionId: string, request: import('../results/grid-processing/grid-native-analysis').GridTopologyRequest): Promise<import('../results/grid-processing/grid-native-analysis').GridTopologyResult>;
   openHirshfeldSession?(request: HirshfeldOpenRequest): Promise<HirshfeldSessionInfo>;
   analyzeHirshfeld?(sessionId: string, request: HirshfeldAnalyzeRequest): Promise<HirshfeldAnalysisResult>;
   restoreHirshfeldFields?(sessionId: string, request: HirshfeldRestoreRequest): Promise<HirshfeldAnalysisResult>;

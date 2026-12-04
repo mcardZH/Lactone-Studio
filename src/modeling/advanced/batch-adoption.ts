@@ -63,7 +63,7 @@ export function matchesConformerBatch(progress: ConformerBatchProgress, batchId:
     && progress.identity.stageId === identity.stageId && progress.identity.revision === identity.revision
     && [progress.seq, progress.succeeded, progress.discarded, progress.pending, progress.running].every(n => Number.isSafeInteger(n) && n >= 0)
     && (progress.actualGpuBatchWidth === undefined || Number.isSafeInteger(progress.actualGpuBatchWidth)
-      && progress.actualGpuBatchWidth >= 1 && progress.actualGpuBatchWidth <= 8)
+      && progress.actualGpuBatchWidth >= 1 && progress.actualGpuBatchWidth <= 32)
     && progress.succeeded + progress.discarded + progress.pending + progress.running === total;
 }
 

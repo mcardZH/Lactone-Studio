@@ -4,16 +4,22 @@ import { createChemistryPort } from '../../modeling/chemistry';
 import { exportModel, getFormatDescriptors } from '../../modeling/platform/files';
 import { launchSourceFile, type LaunchImportBridge, type LaunchSourceDescriptor } from '../../modeling/platform/launch-import';
 import { resultFile, type ScientificSourceFile } from '../../results/input-file';
+import type { KnownCubeDomain } from '../../results/cube-reader';
+import type { SurfaceLengthUnit } from '../../results/surface-contracts';
 import type { PostprocessDocument, PostprocessScientificFileDocument } from '../../results/postprocess-document';
 import { identifyPostprocessSource, postprocessFileJob } from '../../results/postprocess-sources';
 import { postprocessDocumentFileSlots, type PostprocessSlotKey } from '../results/PostprocessSidebar';
 import { isExcitationSlot } from '../results/postprocess-excitation-slots';
 import type { usePostprocessWorkspace } from '../results/usePostprocessWorkspace';
+import { importGridWorkbenchFile } from '../grid-processing/grid-workbench-actions';
+import { importGridWorkbenchMaterialFile } from '../grid-processing/grid-workbench-material-actions';
+import type { GridToolPresentation } from './grid-processing-tools';
 import { mcpBridge, presentWorkspaceWindow } from './bridge';
 import { inlineStructureFormats } from './structure-source-tools';
 import { presentationMode, toolError, type McCall, type McpPresentationOrigin } from './types';
 
 export type WorkspaceImportMode = 'auto' | 'analysis' | 'structure';
+type RequestedImportMode = WorkspaceImportMode | 'grid-materials';
 export interface WorkspaceImportAgent {
   show: boolean;
   signal: AbortSignal;
@@ -30,6 +36,7 @@ export interface WorkspaceFileContext {
   modelAttachmentOwners(): readonly ModelAttachmentOwner[];
   attachmentEpoch(): number;
   presentationOrigin?: () => McpPresentationOrigin;
+  presentGridProcessing?: GridToolPresentation['open'];
   captureStructure(target: string | undefined, signal: AbortSignal): Promise<{ document: ModelDocument; source: unknown; assertCurrent?(): void }>;
   chemistry?: ChemistryPort;
 }
@@ -102,8 +109,8 @@ function attachedFileJobs(document: PostprocessScientificFileDocument, slots: Re
   return [...ids];
 }
 
-type SourceReplyItem = { index: number; source: LaunchSourceDescriptor } | { index: number; error: string; code?: string };
-type Opened = { index: number; file: ScientificSourceFile };
+type SourceReplyItem = { index: number; source: LaunchSourceDescriptor; knownDomain?: KnownCubeDomain } | { index: number; error: string; code?: string };
+type Opened = { index: number; file: ScientificSourceFile; knownDomain?: KnownCubeDomain };
 type ImportProvenance = { kind: 'inline'; format: string; description?: string } | {
   kind: 'database'; database: string; recordId: string; url: string; retrievalUrl: string; format: string;
   recordType?: string; revision?: number; sha256: string; bytes: number; retrievedAt: string;
@@ -170,7 +177,7 @@ async function withSources<T extends object>(call: McCall, consume: (files: Open
       if ('error' in row) { receipts.push({ ...row, status: 'failed' }); continue; }
       const file = launchSourceFile(row.source, desktop);
       handles.delete(row.source.token);
-      opened.push({ index: row.index, file });
+      opened.push({ index: row.index, file, knownDomain: 'knownDomain' in row ? row.knownDomain : undefined });
       receipts.push({ index: row.index, status: 'opened', name: file.name });
     }
     receipt = await consume(opened, receipts);
@@ -190,10 +197,10 @@ async function withSources<T extends object>(call: McCall, consume: (files: Open
   return { ...receipt!, ...(cleanupWarnings.length ? { cleanupWarnings } : {}) };
 }
 
-function actionMode(value: unknown): WorkspaceImportMode {
+function actionMode(value: unknown): RequestedImportMode {
   if (value === undefined || value === 'auto') return 'auto';
-  if (value === 'analysis' || value === 'structure') return value;
-  throw Error('选择 auto、analysis 或 structure 导入模式。');
+  if (value === 'analysis' || value === 'structure' || value === 'grid-materials') return value;
+  throw Error('选择 auto、analysis、structure 或 grid-materials 导入模式。');
 }
 
 function attachRole(value: unknown): PostprocessSlotKey | 'companions' | undefined {
@@ -224,17 +231,50 @@ export function createWorkspaceFileActions(context: WorkspaceFileContext) {
     return { expectedProjectEpoch: String(context.attachmentEpoch()), presentation: call.presentationOrigin ?? context.presentationOrigin?.() };
   }
 
-  async function importOpened(opened: Opened[], sources: FileReceipt[], mode: WorkspaceImportMode, args: Record<string, unknown>, call: McCall, origin: ReturnType<typeof importOrigin>) {
+  async function importOpened(opened: Opened[], sources: FileReceipt[], mode: RequestedImportMode, args: Record<string, unknown>, call: McCall, origin: ReturnType<typeof importOrigin>) {
     const presentation = args.presentation === undefined && args.show === false ? 'background' : presentationMode(args);
     const createdIds: string[] = [];
+    const gridFields: Awaited<ReturnType<typeof importGridWorkbenchFile>> = [];
+    const materials: Awaited<ReturnType<typeof importGridWorkbenchMaterialFile>> = [];
     let visibleSketch = false;
     const errors: { code: string; message: string; data?: unknown }[] = [];
     const issues = sources.flatMap(row => row.status === 'failed' ? [`文件 ${row.index + 1}：${row.error}`] : []);
     const provenanced = sources.filter((row): row is OpenedReceipt => row.status === 'opened' && row.provenance !== undefined);
     const manifest = provenanced.length ? new File([JSON.stringify({ schema: 1, sources: provenanced }, null, 2)], 'ester-studio-import-provenance.json', { type: 'application/json' }) : undefined;
-    for (const files of opened.length ? await importGroups(opened, mode, call.signal) : []) {
+    const isGridSource = ({ file }: Opened) => mode === 'grid-materials' || mode === 'auto' && /\.cube?$/i.test(file.name);
+    const other = opened.filter(item => !isGridSource(item));
+    const assertImportOrigin = () => {
       call.signal.throwIfAborted();
       if (String(context.attachmentEpoch()) !== origin.expectedProjectEpoch) throw toolError('PROJECT_CHANGED', '导入所属项目已变化。');
+    };
+    const recordFailure = (error: unknown, name?: string) => {
+      call.signal.throwIfAborted();
+      const message = humanError(error), { code, data } = (error ?? {}) as { code?: string; data?: unknown };
+      issues.push(name ? name + '：' + message : message);
+      if (typeof code === 'string') errors.push({ code, message, data });
+    };
+    for (const { file, index, knownDomain } of opened.filter(isGridSource)) {
+      assertImportOrigin();
+      try {
+        const item = (args.items as unknown[] | undefined)?.[index];
+        const coordinateUnit = (item as { gridCoordinateUnit?: SurfaceLengthUnit } | undefined)?.gridCoordinateUnit;
+        const options = { signal: call.signal, coordinateUnit, knownDomain };
+        if (mode === 'grid-materials') {
+          const added = await importGridWorkbenchMaterialFile(file, options);
+          materials.push(...added);
+          gridFields.push(...added.flatMap(entry => entry.field ? [entry.field] : []));
+          createdIds.push(...added.map(entry => entry.id));
+        } else {
+          const fields = await importGridWorkbenchFile(file, options);
+          gridFields.push(...fields);
+          createdIds.push(...fields.map(field => field.id));
+        }
+      } catch (error) {
+        recordFailure(error, file.name);
+      }
+    }
+    if (mode !== 'grid-materials') for (const files of other.length ? await importGroups(other, mode, call.signal) : []) {
+      assertImportOrigin();
       try {
         await context.importFiles(files, mode, {
           ...origin, show: presentation !== 'background', signal: call.signal,
@@ -242,21 +282,24 @@ export function createWorkspaceFileActions(context: WorkspaceFileContext) {
           sourceManifest: manifest, sourceNote: opened.length === 1 ? provenanceNote(provenanced[0]?.provenance) : undefined,
         });
       } catch (error) {
-        call.signal.throwIfAborted();
-        const message = humanError(error), { code, data } = (error ?? {}) as { code?: string; data?: unknown };
-        issues.push(message);
-        if (typeof code === 'string') errors.push({ code, message, data });
+        recordFailure(error);
       }
     }
     call.signal.throwIfAborted();
     if (!createdIds.length && !issues.length) issues.push('导入未创建可用的模型、分析或诊断。');
     let nativeView;
     const current = context.presentationOrigin?.();
-    if (presentation === 'foreground' && current?.projectEpoch === origin.expectedProjectEpoch && (visibleSketch || current.activeTarget && createdIds.includes(current.activeTarget))) {
+    const gridCount = mode === 'grid-materials' ? materials.length : gridFields.length;
+    if (presentation !== 'background' && gridCount && gridCount === createdIds.length && context.presentGridProcessing) {
+      assertImportOrigin();
+      try { nativeView = await context.presentGridProcessing(presentation, call); }
+      catch (error) { recordFailure(error); }
+    } else if (presentation === 'foreground' && current?.projectEpoch === origin.expectedProjectEpoch && (visibleSketch || current.activeTarget && createdIds.includes(current.activeTarget))) {
       try { nativeView = await presentWorkspaceWindow(presentation); }
       catch (error) { issues.push(humanError(error)); }
     }
     return { status: createdIds.length ? issues.length ? 'partial' : 'imported' : 'failed', mode, createdIds, sources, issues,
+      ...(gridFields.length ? { gridFields } : {}), ...(materials.length ? { materials } : {}),
       ...(errors.length ? { errors } : {}), ...(nativeView ? { nativeView } : {}) };
   }
 

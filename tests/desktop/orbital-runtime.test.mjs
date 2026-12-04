@@ -311,9 +311,94 @@ test('createOrbitalBackendStore resolves lowercase multiwfn, skips non-executabl
       configured: true,
       path: canonicalBinary,
       status: 'ready',
+      source: 'configured',
       workPrefix: expectedWorkPrefix,
       programIdentity: expectedProgramIdentity,
     });
+  });
+});
+
+test('createOrbitalBackendStore supports reset() and restricts bundled() and license() to win32', async () => {
+  await withTempDir(async (rawRoot) => {
+    const root = await fs.realpath(rawRoot);
+    const posixFs = createPortablePosixFs();
+    const storeRoot = path.join(root, 'userData');
+    const bundledRoot = path.join(root, 'bundled-multiwfn');
+    const binDir = path.join(root, 'local-bin');
+    await fs.mkdir(storeRoot, { recursive: true });
+    await fs.mkdir(bundledRoot, { recursive: true });
+    await fs.mkdir(binDir, { recursive: true });
+
+    const localBin = path.join(binDir, 'multiwfn');
+    await posixFs.writeExecutable(localBin, '#!/bin/sh\necho Multiwfn\n', 0o755);
+
+    const exeContent = Buffer.from('MZ-bundled-multiwfn');
+    const dllContent = Buffer.from('MZ-bundled-iomp');
+    const licContent = Buffer.from('Multiwfn bundled license\n');
+    const sha = (buf) => createHash('sha256').update(buf).digest('hex');
+    await fs.writeFile(path.join(bundledRoot, 'Multiwfn.exe'), exeContent, { mode: 0o755 });
+    await fs.writeFile(path.join(bundledRoot, 'libiomp5md.dll'), dllContent);
+    await fs.writeFile(path.join(bundledRoot, 'LICENSE.txt'), licContent);
+    await fs.writeFile(
+      path.join(bundledRoot, 'provenance.json'),
+      JSON.stringify({
+        schema: 'es-bundled-multiwfn/v1',
+        version: '2026.1.1',
+        updateDate: '2026-01-01',
+        files: {
+          'Multiwfn.exe': { bytes: exeContent.length, sha256: sha(exeContent) },
+          'libiomp5md.dll': { bytes: dllContent.length, sha256: sha(dllContent) },
+          'LICENSE.txt': { bytes: licContent.length, sha256: sha(licContent) },
+        },
+      }),
+      'utf8',
+    );
+
+    // 1. On darwin / linux, bundled() and license() must stay disabled even when bundledRoot is provided,
+    // and reset() clears the user-selected executable cleanly.
+    for (const platform of ['darwin', 'linux']) {
+      const platformStoreRoot = path.join(storeRoot, platform);
+      await fs.mkdir(platformStoreRoot, { recursive: true });
+      const store = createOrbitalBackendStore(platformStoreRoot, {
+        platform,
+        env: {},
+        defaultCandidates: [],
+        bundledRoot,
+        fs: posixFs,
+      });
+      assert.equal(await store.license(), undefined);
+      const initial = await store.info();
+      assert.equal(initial.configured, false);
+      assert.equal(initial.source, undefined);
+
+      const selected = await store.select(localBin);
+      assert.equal(selected.configured, true);
+      assert.equal(selected.source, 'configured');
+
+      const resetInfo = await store.reset();
+      assert.equal(resetInfo.configured, false);
+      assert.equal(resetInfo.status, 'unconfigured');
+    }
+
+    // 2. On win32, bundled() & license() remain functional and reset() falls back to bundled().
+    const winStoreRoot = path.join(storeRoot, 'win32');
+    await fs.mkdir(winStoreRoot, { recursive: true });
+    const winCustomExe = path.join(root, 'custom-win', 'Multiwfn.exe');
+    await fs.mkdir(path.dirname(winCustomExe), { recursive: true });
+    await fs.writeFile(winCustomExe, 'MZ-custom');
+    const winStore = createOrbitalBackendStore(winStoreRoot, {
+      platform: 'win32',
+      env: {},
+      defaultCandidates: [],
+      bundledRoot,
+    });
+    assert.equal(await winStore.license(), await fs.realpath(path.join(bundledRoot, 'LICENSE.txt')));
+    const winSelected = await winStore.select(winCustomExe);
+    assert.equal(winSelected.source, 'configured');
+    const winReset = await winStore.reset();
+    assert.equal(winReset.configured, true);
+    assert.equal(winReset.source, 'bundled');
+    assert.equal(winReset.path, await fs.realpath(path.join(bundledRoot, 'Multiwfn.exe')));
   });
 });
 

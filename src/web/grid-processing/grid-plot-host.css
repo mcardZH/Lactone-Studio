@@ -1,0 +1,11 @@
+.grid-plot-slot, .grid-plot-window-content { min-width: 0; }
+.es-workbench-float-window[data-workbench-float="grid-plot"] .grid-plot-window-content {
+  flex: 1;
+  min-height: 0;
+  padding: 12px;
+  overflow: auto;
+}
+.es-workbench-float-window[data-workbench-float="grid-plot"] .scientific-plot-stage[data-plot-size="automatic"] {
+  max-inline-size: calc(max(220px, 100dvh - 10rem) * var(--scientific-plot-aspect));
+  margin-inline: auto;
+}

@@ -13,7 +13,7 @@ import { decimalEnergyValue, formatResultValue, fullPrecisionValue } from '../..
 import { isEnergyUnit } from '../../results/energy';
 import { captureScientificSvgPng, serializeOptimizationSvg } from './optimization-export';
 import './OptimizationPlot.css';
-import { ScientificPlotExportMenu } from './ScientificPlotExportMenu';
+import { ScientificPlotExportMenu, readPlotImageExportPrefs, type ScientificPlotImageExportOptions } from './ScientificPlotExportMenu';
 import { ScientificImageCopyButton } from '../ScientificImageCopyButton';
 import { ScientificPlotSettings, usePlotAppearance, usePlotFont, plotFontFamily, plotPt,type PlotAppearance } from './ScientificPlotSettings';
 import InteractiveScientificPlot from './InteractiveScientificPlot';
@@ -21,15 +21,19 @@ import {ResultsMcpPlotRegistration,type NativeMcpSettings,type PlotExportFormat}
 import {settingBool,settingEnum} from './analysis-mcp-settings';
 import {objectSchema} from '../mcp/types';
 import type {PlotFigureRecord} from './scientific-plot-figure';
-import type { PlotAxisTransforms, PlotSpectrumSettings } from '../../results/scientific-plot-editing';
-import type { PlotSecondaryAxis } from './ScientificPlotDrawing';
+import type { PlotAxisTransforms, PlotHeatmapPalette, PlotSpectrumSettings } from '../../results/scientific-plot-editing';
+import type { PlotGeometry, PlotSecondaryAxis } from './ScientificPlotDrawing';
+import type { ScatterColorScaleValue, ScatterScaleMapping } from '../../results/scientific-scatter-scale';
+import type { ScatterScaleChange } from './ScientificScatterColorScale';
 import {isPlotAxisHit,plotHit,usePlotResizePart} from './use-plot-gestures';
+import {getOpusPlotAccent, isBuiltinDefaultPlotGreen, useOpusVisualEdition} from '../opus-review-edition';
 
 export type { ScientificPlotPoint, ScientificPlotSeries, ScientificPlotViewport };
 /** SciYue --teal primary, followed by restrained contrasting theme companions. */
-export const SCIENTIFIC_PLOT_THEME_COLORS = ['#147d75', '#32658a', '#ad773d', '#607f88', '#627a50', '#a55f4a'] as const;
-const plotSeriesColor = (line: ScientificPlotSeries, index: number, preset?: ScientificLinePreset) => line.color
-  ?? (index === 0 && preset ? preset.color : SCIENTIFIC_PLOT_THEME_COLORS[index % SCIENTIFIC_PLOT_THEME_COLORS.length]);
+export const SCIENTIFIC_PLOT_THEME_COLORS = ['#147d75', '#c86d28', '#7c3aed', '#2d8a68', '#b84255', '#32658a'] as const;
+const plotSeriesColor = (line: ScientificPlotSeries, index: number, preset?: ScientificLinePreset, themeAccent?: string) => line.color
+  ?? (index === 0 ? (preset ? (isBuiltinDefaultPlotGreen(preset.color) && themeAccent ? themeAccent : preset.color) : (themeAccent ?? SCIENTIFIC_PLOT_THEME_COLORS[0]))
+    : SCIENTIFIC_PLOT_THEME_COLORS[index % SCIENTIFIC_PLOT_THEME_COLORS.length]);
 function wrapPlotText(value: string, maxUnits: number): string[] {
   const lines: string[] = []; let line = '', units = 0;
   for (const char of value) { const width = char.codePointAt(0)! > 255 ? 1.7 : 1; if (line && (units + width > maxUnits || char === '\n')) { lines.push(line); line = ''; units = 0; } if (char !== '\n') { line += char; units += width; } }
@@ -69,17 +73,56 @@ const DataSpaceLine = memo(function DataSpaceLine({ line, color, xmin, xmax, ymi
     })}
   </>;
 });
+export type PlotTableFormat = 'csv' | 'tsv';
+export interface PlotTextExport { fileName: string; text: string | (()=>string) }
+export interface ScientificRasterLayer {
+  bounds: ScientificPlotViewport;
+  ready: boolean;
+  /** An editable raster figure can also show its vector layer without the color ruler. */
+  showScale?: boolean;
+  palette: PlotHeatmapPalette;
+  /** Explicit bounds, including those retained when migrating an older saved palette. */
+  retainedRange?: readonly [number,number];
+  render(geometry: PlotGeometry): ReactNode;
+  captureSvg(node: SVGSVGElement, signal: AbortSignal): Promise<string>;
+  readout?(point?: { x: number; y: number }): void;
+  select?(point: {x:number;y:number}):void;
+  scale?: {
+    value: ScatterColorScaleValue;
+    change: ScatterScaleChange;
+    caption?: string;
+    positionForScalar?(value: number, mapping: ScatterScaleMapping): number;
+    extraControls?: ReactNode;
+  };
+}
+
 export interface ScientificPlotProps {
+  exportReady?: boolean;
   mcpConfiguration?:NativeMcpSettings;
   mcpConfigurations?:Record<string,NativeMcpSettings>;
   title: string; xLabel: string; yLabel: string; series: readonly ScientificPlotSeries[];
   selectedIndex?: number; onSelectIndex?(index: number): void;
+  /** Sample plots clear an optional marker on blank paper instead of seeking a frame. */
+  onClearSelection?(): void;
+  /** Exact source lookup for figures whose visible lines are sampled for display. */
+  resolvePointAtX?(x: number, visibleSeries: readonly string[], range: readonly [number, number]): ScientificPlotPoint | undefined;
+  selectedPoint?: ScientificPlotPoint | null;
+  trajectorySource?: {
+    dense: boolean;
+    pointById(seriesId: string, sourceId: string): ScientificPlotPoint | undefined;
+    pointNear(x: number, y: number, spanX: number, spanY: number, visibleSeries: readonly string[], range: ScientificPlotViewport):
+      {id: string; point: ScientificPlotPoint} | undefined;
+    pointAtY(y: number, visibleSeries: readonly string[], range: ScientificPlotViewport, current?: number): ScientificPlotPoint | undefined;
+    move(key: 'ArrowLeft' | 'ArrowRight' | 'Home' | 'End', visibleSeries: readonly string[], range: ScientificPlotViewport, current?: number): ScientificPlotPoint | undefined;
+  };
+  onDataWidthChange?(width: number): void;
   /** Energy/trajectory picks seek by X; discrete levels select only their own series. */
   selectionMode?: 'x' | 'series';
   reverseX?: boolean; reverseY?: boolean;
   viewport?: ScientificPlotViewport | null; onViewportChange?(value: ScientificPlotViewport | null): void;
   resetKey?: string | number; exportFileName?: string; exportText?: { fileName: string; text: string | (()=>string) };
   exportRawText?: { fileName:string; text:string|(()=>string) };
+  tableExports?: Partial<Record<PlotTableFormat, PlotTextExport>>;
   ariaLabel?: string; testId?: string; metadata?: unknown; height?: number; responsive?: boolean; children?: ReactNode;
   exportLabel?: string; subtitle?: string;
   /** Controls of this figure, composed into its owning toolbar. */
@@ -97,10 +140,12 @@ export interface ScientificPlotProps {
   appearanceKey?: string | number;
   /** The result projection and the editor can share one figure history. */
   figureRecord?: PlotFigureRecord;
+  raster?: ScientificRasterLayer;
+  embeddedPresetEditor?: boolean;
   /** Spectra never carry point markers, including the selected raw stick. */
   plotStyle?: 'numeric' | 'spectrum' | 'histogram' | 'orbital' | 'plain';
   plotPresetScope?: string;
-  pointReadout?: {kind: 'Frame' | 'Iteration' | 'Source Node' | 'Mode' | 'State' | 'Bin' | 'Orbital'; xUnit?: string; yUnit?: string};
+  pointReadout?: {kind: 'Frame' | 'Iteration' | 'Source Node' | 'Mode' | 'State' | 'Bin' | 'Orbital' | 'Position' | 'Layer'; xUnit?: string; yUnit?: string};
   onSetZeroPoint?(point: ScientificPlotPoint): void;
   selectingZero?: boolean;
   axisTransforms?: PlotAxisTransforms;
@@ -119,7 +164,7 @@ export function ScientificPlot(p: ScientificPlotProps) {
   const continuous = p.selectionMode !== 'series' && !p.secondaryYAxis && p.series.length > 0
     && p.series.every(line => (line.kind === undefined || line.kind === 'line') && !line.pointLabels)
     && (p.plotStyle !== 'plain' || p.series.some(line => line.showPoints));
-  return (p.plotStyle === 'spectrum' || p.plotStyle === 'histogram' || p.plotStyle === 'orbital' || continuous)
+  return (p.raster || p.plotStyle === 'spectrum' || p.plotStyle === 'histogram' || p.plotStyle === 'orbital' || continuous)
     ? <InteractiveScientificPlot {...p}/> : <OrdinaryScientificPlot {...p}/>;
 }
 
@@ -149,6 +194,7 @@ function OrdinaryScientificPlot({ title, xLabel, yLabel, series, selectedIndex, 
   const linePresets = !secondaryYAxis && selectionMode === 'x' && plotStyle !== 'spectrum'
     && series.length > 0 && series.every(line => (line.kind === undefined || line.kind === 'line') && !line.pointLabels)
     && (plotStyle === 'numeric' || series.some(line => line.showPoints));
+  const plotAccent = getOpusPlotAccent(useOpusVisualEdition());
   const appearance = usePlotAppearance(appearanceKey, linePresets), textStyle = appearance.value, preset = appearance.preset;
   const yAxisSize = textStyle.yAxisSize ?? textStyle.axisSize;
   const axisColor = preset?.axisColor ?? '#111111';
@@ -209,12 +255,16 @@ function OrdinaryScientificPlot({ title, xLabel, yLabel, series, selectedIndex, 
     return sampled.map(line => line.kind === 'stick' || line.kind === 'histogram' || selectionMode === 'x' && !line.pointLabels ? [] : scientificPlotPaths(line.points, px, value => py(value, line.secondary && secondaryRange ? secondaryRange : range.y)));
   }, [sampled, range?.x[0], range?.x[1], range?.y[0], range?.y[1], layout.left, layout.right, layout.top, layout.bottom, reverseX, reverseY, secondaryRange?.[0], secondaryRange?.[1], selectionMode]);
   const selectableSeries = secondaryYAxis ? secondaryYAxis.series : series;
-  const capturePng = (owner: Document, signal: AbortSignal) => captureScientificSvgPng(svgRef.current, owner, signal);
-  async function captureExport(format:PlotExportFormat,signal:AbortSignal) {
+  const capturePng = (owner: Document, signal: AbortSignal, imageOptions?: Partial<ScientificPlotImageExportOptions>) => {
+    const prefs = readPlotImageExportPrefs();
+    return captureScientificSvgPng(svgRef.current, owner, signal, undefined, { dpi: imageOptions?.dpi ?? prefs.dpi, transparent: imageOptions?.transparent ?? prefs.transparent });
+  };
+  async function captureExport(format:PlotExportFormat,signal:AbortSignal,imageOptions?:Partial<ScientificPlotImageExportOptions>) {
     const svg=svgRef.current;if(!svg?.isConnected)throw new Error('图窗尚未准备好或已关闭。');
-    if(format==='raw'||format==='txt'&&!exportText)throw new Error('当前图形没有该格式的导出。');
-    const blob=format==='png'?await capturePng(svg.ownerDocument,signal):new Blob([
-      format==='txt'?typeof exportText?.text==='function'?exportText.text():exportText?.text??'':serializeOptimizationSvg(svg),
+    if(format==='raw'||format==='csv'||format==='tsv'||format==='txt'&&!exportText)throw new Error('当前图形没有该格式的导出。');
+    const transparent = imageOptions?.transparent ?? readPlotImageExportPrefs().transparent;
+    const blob=format==='png'?await capturePng(svg.ownerDocument,signal,imageOptions):new Blob([
+      format==='txt'?typeof exportText?.text==='function'?exportText.text():exportText?.text??'':serializeOptimizationSvg(svg,{transparent}),
     ],{type:format==='svg'?'image/svg+xml;charset=utf-8':'text/plain;charset=utf-8'});
     assertResultNotAborted(signal);
     return {blob,filename:format==='txt'?exportText!.fileName:`${exportFileName}.${format}`};
@@ -244,16 +294,31 @@ function OrdinaryScientificPlot({ title, xLabel, yLabel, series, selectedIndex, 
       ...(mcpConfiguration?{presentation:{...mcpConfiguration,apply:(patch:Record<string,unknown>)=>{assertFigureIdle();mcpConfiguration.apply(patch);}}}:{})},
     export:captureExport,isVisible:()=>!!svgRef.current?.getClientRects().length,
   }}/>:null;
-  const exportFigure = async (format: 'png' | 'svg' | 'txt') => {
+  const exportFigure = async (format: 'png' | 'svg' | 'txt', imageOptions?: Partial<ScientificPlotImageExportOptions>) => {
     const svg = svgRef.current; if (!svg || exporting) return;
     const controller = new AbortController(); exportController.current = controller; setExporting(true); setMessage('');
     try {
-      const {blob,filename}=await captureExport(format,controller.signal);
+      const {blob,filename}=await captureExport(format,controller.signal,imageOptions);
       exportBlob(blob,filename,svg.ownerDocument);
       setMessage(`已发起 ${format.toUpperCase()} 下载。`);
     } catch (error) { if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : '图表导出失败。'); }
     finally { if (exportController.current === controller) exportController.current = null; if (!controller.signal.aborted) setExporting(false); }
   };
+  const selectableByIndex = useMemo(() => {
+    const map = new Map<number, ScientificPlotPoint>();
+    for (const line of selectableSeries) {
+      for (const point of line.points) if (point.index !== undefined && !map.has(point.index)) map.set(point.index, point);
+    }
+    return map;
+  }, [selectableSeries]);
+  const legacyMetadataJson = useMemo(() => range ? JSON.stringify({
+    ...(metadata && typeof metadata === 'object' ? metadata : { metadata }),
+    appearance: textStyle,
+    viewport: range,
+    reverseX,
+    reverseY,
+    ...(secondaryYAxis ? { secondaryYAxis: { label: secondaryYAxis.label, range: secondaryRange } } : {}),
+  }) : '', [metadata, textStyle, range, reverseX, reverseY, secondaryYAxis, secondaryRange]);
   if (!range) return <div ref={hostRef}><p className="optimization-plot-empty">没有可绘制的数值。</p></div>;
   const x = (value: number) => layout.left + (reverseX ? 1 - (value - range.x[0]) / (range.x[1] - range.x[0]) : (value - range.x[0]) / (range.x[1] - range.x[0])) * (layout.right - layout.left);
   const y = (value: number) => layout.bottom - (reverseY ? 1 - (value - range.y[0]) / (range.y[1] - range.y[0]) : (value - range.y[0]) / (range.y[1] - range.y[0])) * (layout.bottom - layout.top);
@@ -267,7 +332,7 @@ function OrdinaryScientificPlot({ title, xLabel, yLabel, series, selectedIndex, 
     const index = stickIndex(position) ?? nearestScientificPlotIndex(selectableSeries, range.x[0] + (reverseX ? 1 - f : f) * (range.x[1] - range.x[0]));
     if (index !== null) onSelectIndex?.(index);
   };
-  const selected = selectedIndex === undefined ? undefined : selectableSeries.flatMap(line => line.points).find(point => selectedIndex !== undefined && point.index === selectedIndex);
+  const selected = selectedIndex === undefined ? undefined : selectableByIndex.get(selectedIndex);
   const selectedY = secondaryYAxis && secondaryRange ? secondaryY : y;
   const selectedLabel = preset?.showSelectedLabel && selectedIndex !== undefined && selected?.y != null
     && inside({ x: x(selected.x), y: y(selected.y) }) ? `Frame ${selectedIndex + 1}` : null;
@@ -276,7 +341,14 @@ function OrdinaryScientificPlot({ title, xLabel, yLabel, series, selectedIndex, 
       <button type="button" disabled={!view.canGoBack} onClick={view.back}>返回上一级</button>
       <button type="button" onClick={() => { view.reset(); sizing.reset(); }}>恢复视图</button>
       <ScientificImageCopyButton resetKey={resetKey} capture={capturePng}/>
-      <ScientificPlotExportMenu disabled={exporting} options={[
+      <ScientificPlotExportMenu disabled={exporting}
+        imagePreview={{
+          title: exportLabel || displayTitle,
+          baseSize: () => ({ width: layout.width, height: layout.height }),
+          captureImage: (imageOptions, _owner, signal) => captureExport(imageOptions.format, signal, imageOptions),
+          onExport: (imageOptions) => exportFigure(imageOptions.format, imageOptions),
+        }}
+        options={[
         { key: 'svg', label: `${exportLabel ? `${exportLabel} · ` : ''}SVG`, run: () => void exportFigure('svg') },
         { key: 'png', label: `${exportLabel ? `${exportLabel} · ` : ''}PNG`, run: () => void exportFigure('png') },
         ...(exportText ? [{ key: 'txt', label: '数据 TXT', run: () => void exportFigure('txt') }] : []),
@@ -303,7 +375,7 @@ function OrdinaryScientificPlot({ title, xLabel, yLabel, series, selectedIndex, 
         if (suppressClick.current) { suppressClick.current = false; return; }
         const point = plotClientPoint(event.currentTarget, event.clientX, event.clientY); if (point) seek(point); }}
       tabIndex={0} onKeyDown={event=>{if(event.key==='Escape'&&resizePart){event.stopPropagation();setResizePart(undefined);}}}>
-      <title>{displayTitle || ariaLabel}</title><desc>{`${displayX}；${displayY}${secondaryYAxis ? `；棒谱：${secondaryYAxis.label}` : ''}；单击定位，拖框缩放；缺项不连线。`}</desc><metadata>{JSON.stringify({ ...(metadata && typeof metadata === 'object' ? metadata : { metadata }), appearance: textStyle, viewport: range, reverseX, reverseY, ...(secondaryYAxis ? { secondaryYAxis: { label: secondaryYAxis.label, range: secondaryRange } } : {}) })}</metadata>
+      <title>{displayTitle || ariaLabel}</title><desc>{`${displayX}；${displayY}${secondaryYAxis ? `；棒谱：${secondaryYAxis.label}` : ''}；单击定位，拖框缩放；缺项不连线。`}</desc><metadata>{legacyMetadataJson}</metadata>
       <defs><clipPath id={clipId}><rect x={layout.left} y={layout.top} width={layout.right - layout.left} height={layout.bottom - layout.top}/></clipPath></defs>
       <rect width={layout.width} height={layout.height} fill="white"/>
       {displayTitle && titleLines.map((line, index) => <text key={index} x={preset ? (layout.left + layout.right) / 2 : layout.width / 2} y={plotPt(textStyle.titleSize) + 9 + frameShift.top + index * (plotPt(textStyle.titleSize) + 4)} textAnchor="middle" fill="#111111" fontSize={plotPt(textStyle.titleSize)}>{line}</text>)}
@@ -321,10 +393,10 @@ function OrdinaryScientificPlot({ title, xLabel, yLabel, series, selectedIndex, 
       {plotStyle === 'spectrum' && <g data-spectrum-mirrored-ticks="true">{xTicks.major.map(v => <line key={`x-${v}`} x1={x(v)} x2={x(v)} y1={layout.top} y2={layout.top + 5} stroke="#111"/>)}{xTicks.minor.map(v => <line key={`xm-${v}`} x1={x(v)} x2={x(v)} y1={layout.top} y2={layout.top + 3} stroke="#111"/>)}{!secondaryYAxis && yTicks.major.map(v => <line key={`y-${v}`} x1={layout.right} x2={layout.right - 5} y1={y(v)} y2={y(v)} stroke="#111"/>)}</g>}
       <g clipPath={`url(#${clipId})`}>
         {preset?.showZero && range.y[0] < 0 && range.y[1] > 0 && <line data-plot-zero="true" x1={layout.left} x2={layout.right} y1={y(0)} y2={y(0)} stroke={preset.referenceColor} strokeWidth={plotPt(preset.referenceWidth)}/>}
-        {sampled.map((line, lineIndex) => { const color = plotSeriesColor(line, lineIndex, preset), lineY = line.secondary && secondaryRange ? secondaryY : y; return <g key={line.id} data-series-id={line.id} data-y-axis={line.secondary ? 'secondary' : 'primary'}><title>{appearance.name(line.id, line.label ?? line.id)}</title>
+        {sampled.map((line, lineIndex) => { const color = plotSeriesColor(line, lineIndex, preset, plotAccent), lineY = line.secondary && secondaryRange ? secondaryY : y; return <g key={line.id} data-series-id={line.id} data-y-axis={line.secondary ? 'secondary' : 'primary'}><title>{appearance.name(line.id, line.label ?? line.id)}</title>
           {line.kind === 'histogram' ? line.points.map((point, i) => point.y === null || !Number.isFinite(point.y) || !Number.isFinite(point.xEnd) ? null : <rect key={i} data-plot-histogram-bin={i} x={Math.min(x(point.x), x(point.xEnd!))} y={Math.min(lineY(0), lineY(point.y))} width={Math.abs(x(point.xEnd!) - x(point.x))} height={Math.abs(lineY(point.y) - lineY(0))} fill="#b8d8eb" stroke={color} strokeWidth="1"><title>{point.label}</title></rect>) : line.kind !== 'stick' && selectionMode === 'x' && !line.pointLabels ?
           <g transform={`translate(${layout.left} ${layout.top}) scale(${(layout.right - layout.left) / 10000} ${(layout.bottom - layout.top) / 10000})`}><DataSpaceLine line={line} color={color} preset={preset} xmin={range.x[0]} xmax={range.x[1]} ymin={(line.secondary && secondaryRange ? secondaryRange : range.y)[0]} ymax={(line.secondary && secondaryRange ? secondaryRange : range.y)[1]} reverseX={reverseX} reverseY={reverseY} onSelectIndex={onSelectIndex} decimals={decimals} energyX={energyX} energyY={line.secondary?isEnergyUnit(secondaryYAxis?.label.split(' / ').at(-1)):energyY} markers={plotStyle !== 'spectrum' && (plotStyle === 'numeric' || !!line.showPoints)}/></g> : line.kind === 'stick' ? line.points.map((point, i) => point.y === null || !Number.isFinite(point.x) || !Number.isFinite(point.y) ? null : <g key={i}>
-            <line x1={x(point.x)} x2={x(point.x)} y1={lineY(0)} y2={lineY(point.y)} stroke={selectedIndex !== undefined && point.index === selectedIndex ? '#3b9660' : color} strokeWidth={selectedIndex !== undefined && point.index === selectedIndex ? 2.5 : 1.5}/>
+            <line x1={x(point.x)} x2={x(point.x)} y1={lineY(0)} y2={lineY(point.y)} stroke={selectedIndex !== undefined && point.index === selectedIndex ? plotAccent : color} strokeWidth={selectedIndex !== undefined && point.index === selectedIndex ? 2.5 : 1.5}/>
             {onSelectIndex && point.index !== undefined && <line data-plot-stick-hit="true" data-plot-point-index={point.index} role="button" tabIndex={0} aria-label={point.tooltip ?? point.label ?? `选择模式 ${point.index}`} aria-pressed={selectedIndex !== undefined && point.index === selectedIndex}
               x1={x(point.x)} x2={x(point.x)} y1={lineY(0)} y2={lineY(point.y)} stroke="transparent" strokeWidth="16" strokeLinecap="round" style={{cursor:'pointer'}}
               onClick={event => { if (event.detail === 0) { event.stopPropagation(); onSelectIndex(point.index!); } }} onKeyDown={event => { if(event.key==='Enter'||event.key===' '){event.preventDefault();onSelectIndex(point.index!);} }}><title>{point.tooltip ?? point.label ?? `${dataNumber(point.x,energyX)} · ${dataNumber(point.y,line.secondary?isEnergyUnit(secondaryYAxis?.label.split(' / ').at(-1)):energyY)}`}</title></line>}
@@ -341,13 +413,13 @@ function OrdinaryScientificPlot({ title, xLabel, yLabel, series, selectedIndex, 
           x={x(selected.x) + (annotationOnRight ? 8 : -8)} y={Math.max(layout.top + plotPt(textStyle.annotationSize ?? textStyle.legendSize), y(selected.y) - 8)}
           textAnchor={annotationOnRight ? 'start' : 'end'} fill="#111111" fontSize={plotPt(textStyle.annotationSize ?? textStyle.legendSize)} pointerEvents="none">{selectedLabel}</text>}
       </g>
-      {((plotStyle !== 'plain' && sampled.length > 1) || Object.keys(textStyle.names).length > 0) && selectionMode !== 'series' && <g data-plot-series-legend="true">{(() => { let nextY = layout.top + 18; return sampled.filter(line => !line.pointLabels).map(line => { const lines = wrapPlotText(appearance.name(line.id, line.label ?? line.id), Math.max(5, (layout.right - layout.left - 64) / (plotPt(textStyle.legendSize) * .6))), top = nextY; nextY += lines.length * (plotPt(textStyle.legendSize) + 4) + 4; return <g key={line.id} transform={`translate(${layout.left + 12} ${top})`}><line x1={0} x2={22} stroke={plotSeriesColor(line, sampled.indexOf(line), preset)} strokeWidth={preset ? plotPt(preset.lineWidth) : 2.4} strokeDasharray={line.dashed && preset ? '6 4' : undefined}/><text x={28} y={4} fontSize={plotPt(textStyle.legendSize)} fill="#111">{lines.map((label, j) => <tspan key={j} x={28} dy={j ? plotPt(textStyle.legendSize) + 4 : 0}>{label}</tspan>)}</text></g>; }); })()}</g>}
+      {((plotStyle !== 'plain' && sampled.length > 1) || Object.keys(textStyle.names).length > 0) && selectionMode !== 'series' && <g data-plot-series-legend="true">{(() => { let nextY = layout.top + 18; return sampled.filter(line => !line.pointLabels).map(line => { const lines = wrapPlotText(appearance.name(line.id, line.label ?? line.id), Math.max(5, (layout.right - layout.left - 64) / (plotPt(textStyle.legendSize) * .6))), top = nextY; nextY += lines.length * (plotPt(textStyle.legendSize) + 4) + 4; return <g key={line.id} transform={`translate(${layout.left + 12} ${top})`}><line x1={0} x2={22} stroke={plotSeriesColor(line, sampled.indexOf(line), preset, plotAccent)} strokeWidth={preset ? plotPt(preset.lineWidth) : 2.4} strokeDasharray={line.dashed && preset ? '6 4' : undefined}/><text x={28} y={4} fontSize={plotPt(textStyle.legendSize)} fill="#111">{lines.map((label, j) => <tspan key={j} x={28} dy={j ? plotPt(textStyle.legendSize) + 4 : 0}>{label}</tspan>)}</text></g>; }); })()}</g>}
       <text x={(layout.left + layout.right) / 2} y={layout.bottom + 45} textAnchor="middle" fill="#111111" fontSize={plotPt(textStyle.axisSize)}>{displayX}</text>
       <g data-plot-interaction="layout" stroke="transparent" strokeWidth={9}>
         <line data-plot-hit="axis" data-plot-axis="x" x1={layout.left} x2={layout.right} y1={layout.bottom} y2={layout.bottom}/>
         <line data-plot-hit="axis" data-plot-axis="y" x1={layout.left} x2={layout.left} y1={layout.top} y2={layout.bottom}/>
       </g>
-      {drag && <rect data-plot-interaction="zoom" x={Math.max(layout.left, Math.min(drag.start.x, drag.end.x))} y={Math.max(layout.top, Math.min(drag.start.y, drag.end.y))} width={Math.max(0, Math.min(layout.right, Math.max(drag.start.x, drag.end.x)) - Math.max(layout.left, Math.min(drag.start.x, drag.end.x)))} height={Math.max(0, Math.min(layout.bottom, Math.max(drag.start.y, drag.end.y)) - Math.max(layout.top, Math.min(drag.start.y, drag.end.y)))} fill="#397a9a22" stroke="#397a9a" pointerEvents="none"/>}
+      {drag && <rect data-plot-interaction="zoom" x={Math.max(layout.left, Math.min(drag.start.x, drag.end.x))} y={Math.max(layout.top, Math.min(drag.start.y, drag.end.y))} width={Math.max(0, Math.min(layout.right, Math.max(drag.start.x, drag.end.x)) - Math.max(layout.left, Math.min(drag.start.x, drag.end.x)))} height={Math.max(0, Math.min(layout.bottom, Math.max(drag.start.y, drag.end.y)) - Math.max(layout.top, Math.min(drag.start.y, drag.end.y)))} fill={`${plotAccent}22`} stroke={plotAccent} pointerEvents="none"/>}
     </svg>{resizePart === 'main' && sizing.handles}</div></div>{plotActions}{message && <p className="optimization-plot-note" role="status">{message}</p>}
   </div>;
 }

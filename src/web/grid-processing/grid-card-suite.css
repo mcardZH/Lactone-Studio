@@ -1,0 +1,48 @@
+.grid-card-heading h2 { color:var(--ui-section-ink,var(--ui-control-ink)); }
+.grid-card-add { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
+.grid-card-picker { display:flex; flex-wrap:wrap; align-items:center; gap:5px 6px; min-width:0; }
+.grid-card-picker[hidden] { display:none; }
+.grid-task-card .shared-input-card-toggle { display:flex; min-width:0; align-items:center; text-align:start; }
+.grid-task-card .shared-input-card-title-text { min-width:0; }
+.grid-task-card .grid-card-title { display:flex; min-width:0; max-width:100%; align-items:baseline; gap:7px; }
+.grid-task-card .grid-card-title strong { flex:none; }
+.grid-task-card .grid-card-title small {
+  min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  color:var(--ui-control-muted); font-size:.88em; font-weight:400;
+}
+.grid-task-card .grid-icon-button[aria-pressed=true] { color:var(--ui-control-selected-ink); background:var(--ui-control-selected-bg); }
+.grid-operation-form .grid-formula-buttons { display:flex; flex-wrap:wrap; gap:5px; }
+.grid-operation-form .grid-formula-operators .shared-input-action { min-inline-size:var(--ui-control-height); }
+.grid-operation-form .grid-operation-output {
+  display:grid; gap:6px; min-width:0; padding-block:8px;
+  border-block-start:1px solid var(--ui-surface-border);
+}
+.grid-operation-form .grid-operation-coordinates { min-width:0; }
+.grid-operation-form .grid-equation { font-family:var(--ui-mono-font,Consolas,monospace); }
+.grid-workbench-config .grid-task-card .shared-input-row.grid-run-row { justify-content:flex-end; width:100%; }
+.workspace-import-choice .grid-recycle-question { color:var(--ui-field-ink); overflow-wrap:anywhere; }
+.grid-workbench-main-controls { display:contents; }
+.grid-workbench-main-controls[hidden] { display:none; }
+.workspace-import-choice.grid-alignment-dialog { container-type:inline-size; width:min(560px,100%); }
+.grid-alignment-number { display:grid; min-inline-size:0; gap:5px; align-content:start; justify-items:start; }
+.grid-alignment-number .shared-input-field { justify-self:stretch; }
+.grid-alignment-capture { min-width:0; }
+.grid-alignment-capture .shared-input-row { flex-wrap:wrap; }
+.grid-alignment-fields {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px 12px;
+  padding:0; margin:0; border:0; min-width:0;
+}
+.grid-alignment-fields .shared-input-field {
+  display:grid; min-width:0; max-width:none; grid-template-columns:minmax(0,1fr); gap:4px;
+}
+.grid-alignment-fields .shared-input-field-control { width:100%; min-width:0; }
+.grid-alignment-fields .shared-input-field-control > :is(input,select) {
+  box-sizing:border-box; min-height:var(--ui-control-height); width:100%; min-width:0;
+  background:var(--ui-control-bg); color:var(--ui-control-ink); font:inherit;
+  border:1px solid var(--ui-surface-border); border-radius:var(--ui-control-radius,7px);
+}
+[data-interface-paradigm=dark-studio] .grid-alignment-fields select { color-scheme:dark; }
+@container (max-width:410px) {
+  .grid-alignment-fields { grid-template-columns:minmax(0,1fr); }
+  .grid-alignment-fields > :nth-child(3) { grid-row:2; }
+}

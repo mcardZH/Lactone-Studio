@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import type {GxtbBackendInfo} from '../../modeling/xtb/contracts';
 import {DismissibleNotice} from '../DismissibleNotice';
+import OpusInfoBadge from '../OpusInfoBadge';
 import {openGlobalSettings} from '../global-settings-events';
 import './analysis-environment.css';
 
@@ -46,9 +47,12 @@ export default function GxtbPathControl(){
  const state=info.status==='ready'?`已检测 · 宿主 xTB ${info.hostVersion??'版本未知'} · g-xTB ${info.gxtbRelease??'版本未知'}`:({unconfigured:'未配置',unchecked:'路径已保存，请检测',unsupported:'所选程序未提供 g-xTB 能力','program-unavailable':'已配置的程序不可用','configuration-invalid':'配置无法读取','detection-failed':'程序检测失败'} as Record<string,string>)[info.status];
  return <details className="analysis-environment-control settings-tool-disclosure">
   <summary className="settings-tool-row">
-    <strong className="settings-tool-title">g-xTB</strong>
-    <output className="settings-tool-status" data-state={failure?'error':info.status==='ready'?'ready':undefined} aria-label="g-xTB 程序状态">{busy?'正在更新…':state}</output>
-    <span className="settings-tool-reveal" aria-hidden="true"><span>配置</span><span>收起</span></span>
+    <div className="settings-tool-heading">
+      <strong className="settings-tool-title">g-xTB</strong>
+      <span className="settings-tool-desc">用户自备扩展紧束缚量子化学计算引擎</span>
+    </div>
+    <output className="settings-tool-status" data-state={failure?'error':info.status==='ready'?'ready':'unconfigured'} aria-label="g-xTB 程序状态">{busy?'正在更新…':state}</output>
+    <span className="settings-tool-reveal" data-unconfigured={!info.configured?'true':undefined} aria-hidden="true"><span>配置</span><span>收起</span></span>
   </summary>
   <section className="settings-tool-detail" aria-label="g-xTB 环境">
     <div className="settings-tool-path">
@@ -61,8 +65,8 @@ export default function GxtbPathControl(){
     <div className="settings-tool-actions">
       <button type="button" className="analysis-environment-button" onClick={()=>void act(desktop?.detectGxtbBackend)} disabled={busy||!info.path||!desktop?.detectGxtbBackend}>检测</button>
       <button type="button" className="analysis-environment-button" onClick={()=>{void desktop?.openGxtbDownload?.().catch(cause=>setError(String(cause)));}} disabled={!desktop?.openGxtbDownload}>官方下载</button>
+      <OpusInfoBadge label="g-xTB 解压与安装说明" items={[gxtbInstallHint()]} align="left" />
     </div>
-    <p className="muted-note">{gxtbInstallHint()}</p>
     {failure&&!failureDismissed&&<DismissibleNotice role="alert" identity={failureIdentity} onDismiss={()=>{if(info.path&&!error)dismissedDetections.set(info.path,String(failureIdentity));}}><span>g-xTB 程序配置或检测未完成。</span><details className="analysis-environment-details"><summary>详情</summary><textarea readOnly aria-label="g-xTB 错误详情" value={failure}/></details></DismissibleNotice>}
   </section>
  </details>;

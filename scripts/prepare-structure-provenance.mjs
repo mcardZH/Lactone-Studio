@@ -1,18 +1,38 @@
 // Generate the desktop validator from its sole TypeScript authority.
-import { spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { readFile, writeFile, mkdir, lstat } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { createHash } from 'node:crypto';
-const root=resolve(import.meta.dirname,'..'),generated=join(root,'.cache/generated-structure-provenance');
-await mkdir(generated,{recursive:true});
-if((await lstat(generated)).isSymbolicLink())throw Error('Generated validator directory must not be a link');
-await new Promise((resolvePromise,reject)=>{
-  const child=spawn(process.execPath,[join(root,'node_modules/typescript/bin/tsc'),'--ignoreConfig','src/core/structure-library-provenance.ts','--module','commonjs','--target','es2022','--skipLibCheck','--rootDir','.', '--outDir',generated],{cwd:root,windowsHide:true,shell:false,stdio:['ignore','pipe','pipe']});
-  let output='';child.stdout.on('data',data=>{output+=data;});child.stderr.on('data',data=>{output+=data;});child.on('error',reject);child.on('close',code=>code===0?resolvePromise():reject(Error('Structure provenance validator generation failed: '+output)));
-});
-const source=await readFile(join(root,'src/core/structure-library-provenance.ts'));
-const code=await readFile(join(generated,'src/core/structure-library-provenance.js'),'utf8');
-if(/require\(/.test(code))throw Error('Provenance validator must have no runtime imports');
-const header='// Generated from src/core/structure-library-provenance.ts; SHA256 '+createHash('sha256').update(source).digest('hex')+'\n';
-await writeFile(join(root,'desktop/structure-library-provenance-runtime.cjs'),header+code.replaceAll('\r\n','\n'));
+import { promisify } from 'node:util';
+import { Script } from 'node:vm';
+
+const root = resolve(import.meta.dirname, '..');
+const sourcePath = 'src/core/structure-library-provenance.ts';
+const generated = join(root, '.cache/generated-structure-provenance');
+const compiler = join(root, 'node_modules/typescript/bin/tsc');
+const run = promisify(execFile);
+
+async function compile(stage, options) {
+  try {
+    await run(process.execPath, [compiler, '--ignoreConfig', sourcePath, '--target', 'es2022', '--skipLibCheck', ...options],
+      { cwd: root, windowsHide: true });
+  } catch (error) {
+    throw Error(`Structure provenance validator ${stage} failed: ${error.stdout || error.stderr || error.message}`, { cause: error });
+  }
+}
+
+// Type-only references reach browser code, so check the full graph in its ESM context.
+await compile('type check', ['--module', 'esnext', '--moduleResolution', 'bundler', '--noEmit']);
+
+await mkdir(generated, { recursive: true });
+if ((await lstat(generated)).isSymbolicLink()) throw Error('Generated validator directory must not be a link');
+// Emit only the checked validator for the CommonJS host.
+await compile('CommonJS emission', ['--module', 'commonjs', '--noCheck', '--noResolve', '--rootDir', '.', '--outDir', generated]);
+const code = await readFile(join(generated, 'src/core/structure-library-provenance.js'), 'utf8');
+if (/\brequire\s*\(/.test(code)) throw Error('Provenance validator must have no runtime imports');
+new Script(code, { filename: sourcePath });
+
+const hash = createHash('sha256').update(await readFile(join(root, sourcePath))).digest('hex');
+const header = `// Generated from ${sourcePath}; SHA256 ${hash}\n`;
+await writeFile(join(root, 'desktop/structure-library-provenance-runtime.cjs'), header + code.replaceAll('\r\n', '\n'));
 console.log('Prepared same-source desktop structure provenance validator.');

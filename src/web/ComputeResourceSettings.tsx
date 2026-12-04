@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {needsComputeResourceConfirmation,type ComputeResourcePreferenceValues,type ComputeResourceSnapshot,type XtbSingleTaskThreadMode} from '../modeling/resource-preferences';
+import {needsComputeResourceConfirmation,type ComputeResourcePolicyFields,type ComputeResourcePreferenceValues,type ComputeResourceSnapshot,type XtbSingleTaskThreadMode} from '../modeling/resource-preferences';
 import {DismissibleNotice} from './DismissibleNotice';
 import {InputSettingsField,InputSettingsRow} from './InputSettingsFields';
 import {InputSettingsAction,InputSettingsSection} from './InputSettingsLayout';
@@ -7,11 +7,11 @@ import NumericInput from './NumericInput';
 import {useComputeResources} from './useComputeResources';
 
 const GIB=1024**3;
-const threadFields=['multiwfnThreads','xtbSingleTaskThreads','xtbBatchParallelism'] as const;
+const threadFields=['multiwfnThreads','xtbSingleTaskThreads','xtbBatchParallelism','netCpuThreads'] as const;
 type ThreadField=typeof threadFields[number];
 type ResourceDraft=Record<ThreadField,string>&{threads:number;xtbSingleTaskMode:XtbSingleTaskThreadMode;memoryGiB:string;outputGiB:string};
 
-const emptyDraft:ResourceDraft={threads:4,multiwfnThreads:'',xtbSingleTaskMode:'auto',xtbSingleTaskThreads:'',xtbBatchParallelism:'',memoryGiB:'',outputGiB:''};
+const emptyDraft:ResourceDraft={threads:4,multiwfnThreads:'',xtbSingleTaskMode:'auto',xtbSingleTaskThreads:'',xtbBatchParallelism:'',netCpuThreads:'',memoryGiB:'',outputGiB:''};
 
 function resourceDraft(snapshot:ComputeResourceSnapshot):ResourceDraft{
   const value=snapshot.effective;
@@ -21,15 +21,16 @@ function resourceDraft(snapshot:ComputeResourceSnapshot):ResourceDraft{
     xtbSingleTaskMode:value.xtbSingleTaskMode??'auto',
     xtbSingleTaskThreads:String(value.xtbSingleTaskThreads??value.threads),
     xtbBatchParallelism:String(value.xtbBatchParallelism??value.threads),
+    netCpuThreads:String(value.netCpuThreads??Math.min(4,snapshot.logicalCpuCount)),
     memoryGiB:String(value.memoryBudgetBytes/GIB),
     outputGiB:value.outputBudgetBytes===undefined?'':String(value.outputBudgetBytes/GIB),
   };
 }
 
-function preferenceValues(draft:ResourceDraft):ComputeResourcePreferenceValues{
+function preferenceValues(draft:ResourceDraft):ComputeResourcePreferenceValues & ComputeResourcePolicyFields{
   const next={threads:draft.threads,multiwfnThreads:Number(draft.multiwfnThreads),
     xtbSingleTaskMode:draft.xtbSingleTaskMode,xtbSingleTaskThreads:Number(draft.xtbSingleTaskThreads),
-    xtbBatchParallelism:Number(draft.xtbBatchParallelism),
+    xtbBatchParallelism:Number(draft.xtbBatchParallelism),netCpuThreads:Number(draft.netCpuThreads),
     memoryBudgetBytes:Number(draft.memoryGiB)*GIB,...(draft.outputGiB.trim()?{outputBudgetBytes:Number(draft.outputGiB)*GIB}:{})};
   if(![...threadFields.map(field=>next[field]),next.memoryBudgetBytes].every(value=>Number.isSafeInteger(value)&&value>0)||
     next.outputBudgetBytes!==undefined&&(!Number.isSafeInteger(next.outputBudgetBytes)||next.outputBudgetBytes<1024))
@@ -67,7 +68,7 @@ export default function ComputeResourceSettings(){
   const auto=draft.xtbSingleTaskMode==='auto';
   return <InputSettingsSection className="settings-resource-card" stack>
     {snapshot&&needsComputeResourceConfirmation(snapshot)&&<p role="status">首次使用，请核对可供 Ester Studio 使用的计算资源。</p>}
-    <InputSettingsRow className="settings-resource-fields">
+    <InputSettingsRow className="settings-resource-fields settings-resource-threads">
       {threadInput('multiwfnThreads','Multiwfn 线程')}
       <InputSettingsField label="xTB 单任务线程模式" controlWidth="select"><select aria-label="xTB 单任务线程模式" disabled={disabled}
         value={draft.xtbSingleTaskMode} onChange={event=>change({xtbSingleTaskMode:event.currentTarget.value==='fixed'?'fixed':'auto'})}>
@@ -75,20 +76,21 @@ export default function ComputeResourceSettings(){
       </select></InputSettingsField>
       {threadInput('xtbSingleTaskThreads',auto?'xTB 单任务线程上限':'xTB 单任务固定线程')}
       {threadInput('xtbBatchParallelism','xTB 批量并行数')}
+      {threadInput('netCpuThreads','NET CPU 线程')}
     </InputSettingsRow>
-    <InputSettingsRow className="settings-resource-fields">
-      <InputSettingsField label="内存预算" unit="GiB" controlWidth="long-number"><NumericInput aria-label="内置计算内存预算GiB" min={1/GIB}
+    <InputSettingsRow className="settings-resource-fields settings-resource-budgets">
+      <InputSettingsField label="内存预算" unit="GiB" controlWidth="long-number"><NumericInput aria-label="内置计算内存预算GiB" stepper min={1/GIB}
         max={snapshot?snapshot.totalPhysicalMemoryBytes/GIB:undefined} step={.125} disabled={disabled} value={draft.memoryGiB}
         onChange={event=>change({memoryGiB:event.currentTarget.value})}/></InputSettingsField>
-      <InputSettingsField label="累计输出预算" unit="GiB" controlWidth="long-number"><NumericInput aria-label="内置计算累计输出预算GiB"
+      <InputSettingsField label="累计输出预算" unit="GiB" controlWidth="long-number"><NumericInput aria-label="内置计算累计输出预算GiB" stepper
         placeholder="不限制" min={1/1024**2} step={.125} disabled={disabled} value={draft.outputGiB}
         onChange={event=>change({outputGiB:event.currentTarget.value})}/></InputSettingsField>
     </InputSettingsRow>
-    <InputSettingsRow variant="actions">
+    <InputSettingsRow variant="actions" className="settings-resource-actions">
       <InputSettingsAction variant="primary" disabled={!snapshot||disabled} onClick={()=>void save()}>应用计算资源</InputSettingsAction>
       <InputSettingsAction variant="surface" disabled={!snapshot||disabled} onClick={()=>void save(true)}>恢复计算资源默认</InputSettingsAction>
     </InputSettingsRow>
-    <details><summary>预算说明</summary><p>自动模式下，分子 GFN2-xTB 少于 40 个原子使用 1 线程，其他 xTB 单任务按设置的线程上限运行。xTB 批量优化的每个候选使用 1 线程。内存预算由本机任务与保留缓存共用。累计输出预算留空时不限。</p></details>
+    <details className="settings-resource-note"><summary>预算说明</summary><p>自动模式下，分子 GFN2-xTB 少于 40 个原子使用 1 线程，其他 xTB 单任务按设置的线程上限运行。xTB 批量优化的每个候选使用 1 线程。内存预算由本机任务与保留缓存共用。累计输出预算留空时不限。</p></details>
     {(error||notice)&&<DismissibleNotice role={error?'alert':'status'}>{error||notice}</DismissibleNotice>}
   </InputSettingsSection>;
 }

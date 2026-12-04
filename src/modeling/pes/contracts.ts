@@ -1,3 +1,7 @@
+import type { NetDispersionSettings } from './dispersion';
+import { NET_MODELS, NET_MOLECULAR_METHODS, NET_PERIODIC_METHODS, type NetMethod, type NetPeriodicMethod } from './net-model-settings';
+export { NET_SAMPLING_METHODS, NET_PERIODIC_SAMPLING_METHODS } from './net-model-settings';
+import type { NetSolvation } from './net-solvation';
 import type { BaseElectronicStateValues } from '../../core/base-electronic-state';
 import type { ModelCoordinateObject, SharedModelConstraints } from '../../core/modeling/contracts';
 import type { Structure, Vector3 } from '../../core/types';
@@ -9,18 +13,18 @@ export const PES_SCHEMA = 'es-pes/v1' as const;
 export const PES_EXECUTION_PROFILE = 'pes-v222' as const;
 export type PesConvergencePreset = 'loose' | 'medium' | 'tight' | 'custom';
 export type PesSellaCoordinateSystem = 'xyz' | 'ric';
-export const PES_NET_METHODS = ['aimnet2-auto', 'aimnet2-rxn', 'orbmol-v2'] as const;
-export const PES_PERIODIC_NET_METHODS = ['orb-v3-omat', 'mace-polar-1-m', 'mace-mh1-omat-pbe', 'mace-mh1-oc20'] as const;
-export type PesPeriodicNetMethod = typeof PES_PERIODIC_NET_METHODS[number];
-export type PesNetMethod = typeof PES_NET_METHODS[number] | PesPeriodicNetMethod;
-export const isPesNetMethod = (method: string): method is PesNetMethod =>
-  PES_NET_METHODS.some(value => value === method) || PES_PERIODIC_NET_METHODS.some(value => value === method);
+export const PES_NET_METHODS = NET_MOLECULAR_METHODS;
+export const PES_PERIODIC_NET_METHODS = NET_PERIODIC_METHODS;
+export type PesPeriodicNetMethod = NetPeriodicMethod;
+export type PesNetMethod = NetMethod;
+export const isPesNetMethod = (method: string): method is PesNetMethod => Object.hasOwn(NET_MODELS, method);
 /** These fixed-cell weights use their trained state. User q/M describe the source structure. */
-export function isPesTrainedStateNetMethod(method: string): boolean {
-  return method === 'orb-v3-omat' || method === 'mace-mh1-omat-pbe' || method === 'mace-mh1-oc20';
+export function isPesTrainedStateNetMethod(method: string, periodic: boolean): boolean {
+  return isPesNetMethod(method) && NET_MODELS[method].electronicState === 'trained' &&
+    (method !== 'pet-mad-1.6-xs' || periodic);
 }
 export type PesMethod = 'gfn0' | 'gfn1' | 'gfn2' | 'gfnff' | 'mcgfnff' | PesNetMethod;
-export type PesOrdinaryOptimizer = 'lbfgs' | 'precon-exp' | 'fire2' | 'sella-xyz' | 'sella-ric';
+export type PesOrdinaryOptimizer = 'lbfgs' | 'tric' | 'precon-exp' | 'fire2' | 'sella-xyz' | 'sella-ric';
 export type PesGeometryLimits = Record<'energyDifferenceHartree' | 'gradientNormHartreePerBohr', number>;
 /** Serializable reference only. Native calculators and node state never enter a project. */
 export interface PesFfModel {
@@ -35,6 +39,7 @@ export interface PesFfModel {
 export type PesOperation = 'scan' | 'ts' | 'hessian' | 'irc' | 'path' | 'explore' | 'enhanced' | 'opt';
 export const PES_CALC_PROFILE = 'es-calc/v1' as const;
 export interface PesOptimizationInput {
+  dispersion?: NetDispersionSettings;
   method: PesMethod | 'gxtb' | 'UFF' | 'MMFF94' | 'auto' | 'geometry';
   algorithm: string;
   charge: number;
@@ -45,7 +50,7 @@ export interface PesOptimizationInput {
   resourceOverrides?: Pick<XtbResourceOverrides,'xtbSingleTaskThreads'>;
   retainTrajectory?: boolean;
   device?: 'gpu' | 'cpu';
-  solvation?: { model: 'alpb'; solvent: string };
+  solvation?: { model: 'alpb'; solvent: string } | NetSolvation;
 }
 export type PesOptimizationUpdate =
   | { event: 'started' }
@@ -98,11 +103,13 @@ export interface PesHessianReference {
   geometryAngstrom: Vector3[];
   matrixHartreePerBohr2: number[][];
   space?: PesHessianSpace;
+  frozenAtomIds?: string[];
   cell?: Structure['cell'];
 }
 export type PesParameter = string | number | boolean | null | PesParameter[] | { [key: string]: PesParameter };
 export type PesParameters = Record<string, PesParameter>;
 export interface PesRequestBase {
+  dispersion?: NetDispersionSettings;
   schema: typeof PES_SCHEMA;
   id: string;
   sourceDocumentId: string;
@@ -111,7 +118,7 @@ export interface PesRequestBase {
   structure: Structure;
   charge: number;
   uhf: number;
-  solvation?: { model: 'alpb'; solvent: string };
+  solvation?: { model: 'alpb'; solvent: string } | NetSolvation;
   constraints: { frozenAtomIds: string[]; coordinates: PesCoordinateConstraint[] };
   coordinates: PesCoordinate[];
   parameters: Record<string, unknown> & { periodicPath?: PesPeriodicPath };
@@ -208,8 +215,9 @@ export type PesOptimizationTiming = ({
   phase: 'initial-frame' | 'first-accepted-step'; step: number;
 } | ({ evaluation: 1 | 2 } & (
   | { phase: 'net-dispatched' }
-  | { phase: 'net-lane-entered'; brokerQueueMs: number; sessionQueueMs: number }
-  | { phase: 'net-physical-started'; physicalEvaluationStartedAtMs: number; brokerSetupMs: number; modelCached?: boolean; modelLookupMs?: number }
+  | { phase: 'net-lane-entered'; brokerQueueMs: number; sessionQueueMs: number; weightCached?: boolean }
+  | { phase: 'net-physical-started'; physicalEvaluationStartedAtMs: number; brokerSetupMs: number;
+    modelCached?: boolean; modelLookupMs?: number; weightCached?: boolean }
   | { phase: 'net-returned'; roundTripMs: number; brokerMs: number; physicalMs?: number; ok: boolean }
 ))) & { hostElapsedMs: number };
 export interface PesRunError { message: string; detail?: string; code?: string }
@@ -219,7 +227,7 @@ export interface PesTerminalNumericAssets { hessianMatrix?: PesTerminalNumericAs
 export type PesEvent = { schema: typeof PES_SCHEMA; runIdentity: PesRunIdentity; seq: number } & (
   | { event: 'started'; resourceGrant?: ComputeResourceEvidence }
   | ({ event: 'evaluation-started' } & PesEvaluationStart)
-  | { event: 'net-batch'; size: number }
+  | { event: 'net-batch'; size: number; memoryLimited?: true }
   | { event: 'optimization-timing'; timing: PesOptimizationTiming }
   | ({ event: 'progress' } & PesProgress)
   | { event: 'frame'; frame: PesFrame }
@@ -272,6 +280,7 @@ export interface PesRun {
   resourceGrant?: ComputeResourceEvidence;
   /** Width of the latest real GPU gradient batch observed by this run. */
   actualGpuBatchWidth?: number;
+  gpuMemoryLimited?: true;
   workerSettled?: true;
   lastSeq: number;
   /** Preserve this ordinary optimization's native frame collection after adoption. */
@@ -309,7 +318,8 @@ export interface PesNode {
   /** Explicit same-page OPT/TS/Freq semantics, protected from older writers. */
   calcProfile?: typeof PES_CALC_PROFILE;
 }
-export interface PesMethodDraft { method: PesMethod | 'gxtb'; solvationModel: 'none' | 'alpb' | 'gbsa'; solvent: string; device?: 'gpu' | 'cpu' }
+export interface PesMethodDraft { method: PesMethod | 'gxtb'; solvationModel: 'none' | 'alpb' | 'gbsa'; solvent: string;
+  device?: 'gpu' | 'cpu'; dispersion?: NetDispersionSettings; netSolvation?: NetSolvation }
 export interface PesExpressionDraft { coordinates: (PesCoordinate & { nameDraft?: string })[]; expression: string }
 export interface PesAxis {
   id: string;

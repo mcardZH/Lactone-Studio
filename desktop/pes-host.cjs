@@ -7,17 +7,21 @@ const { isDeepStrictEqual, TextDecoder } = require('node:util');
 const { assert, within } = require('./security.cjs');
 const { checkDirectory, directoryIdentity } = require('./portable-storage.cjs');
 const { createPesRecoveryStore, readPesTerminalFramePage } = require('./pes-recovery-store.cjs');
-const { pythonEnvironment } = require('./pes-runtime.cjs');
+const { pesWorkerEnvironment } = require('./pes-runtime.cjs');
 const { sharedConformerDiagnosticCode } = require('./conformer-batch-adapter.cjs');
-const { candidateStageKey } = require('./candidate-pool-admission.cjs');
+const { candidatePoolCapacity, candidateStageKey } = require('./candidate-pool-admission.cjs');
+const { isNetMethod: isRegisteredNetMethod } = require('./net-runtime.cjs');
 const { SCHEMA, validateStart, validateIdentity, validateEvent, validateFrame, requiresResidentLibrary, usesFixedCellTblite } = require('./pes-security.cjs');
 
 // This grace period is only for an already-requested stop. A running
 // calculation has no host wall-time, evaluation, frame or output ceiling.
 const STOP_GRACE_MS = 2000;
+const OPT_PREVIEW_INTERVAL_MS = 40;
+// Same soft per-process allowance as the existing optimization pool.
+const PES_SOLVER_PROCESS_BYTES = 256 * 1024 ** 2;
 const RESIDENT_SCHEMA = 'es-pes-resident/v1';
 const candidateFailureCodes = new Set(['PES_XTB_SCC', 'PES_XTB_GEOMETRY', 'PES_XTB_EVALUATION',
-  'XTB_PERIODIC_NONFINITE_RESULT', 'PES_OPT_LINE_SEARCH', 'PES_OPT_COORDINATE']);
+  'XTB_PERIODIC_NONFINITE_RESULT', 'PES_OPT_LINE_SEARCH', 'PES_OPT_COORDINATE', 'PES_NET_GEOMETRY']);
 const DEFAULT_PREPARATION = { operation: 'opt', algorithm: 'lbfgs', method: 'gfn2' };
 const residentProfile = request => ({
   operation: request.operation, algorithm: request.algorithm,
@@ -28,15 +32,32 @@ const declareResident = (command, data = {}) => JSON.stringify({ schema: RESIDEN
 
 function errorDetail(error) { return String(error?.message ?? error ?? ''); }
 
+function xtbDisplacementSlots(request, actual) {
+  const parallelism = actual.xtbBatchParallelism;
+  if (parallelism === undefined || !['hessian', 'ts', 'irc'].includes(request.operation)) return;
+  assert(Number.isSafeInteger(parallelism) && parallelism > 0, 'Invalid trusted xTB Hessian parallelism');
+  const activeColumns = 3 * (request.structure.atoms.length - request.constraints.frozenAtomIds.length);
+  const workerBudget = actual.memoryBudgetBytes - PES_SOLVER_PROCESS_BYTES;
+  if (!activeColumns || workerBudget < PES_SOLVER_PROCESS_BYTES) return;
+  // An independent unit owns the positive/negative displacement pair and
+  // retains its one-thread evaluator. The parent solver remains available.
+  return candidatePoolCapacity({}, { parallelism, workerLimit: activeColumns, availableBytes: workerBudget,
+    minimumWorkerMemoryBytes: PES_SOLVER_PROCESS_BYTES });
+}
+
 // Rendering may use an empirical graph while this same PES run holds the
 // scientific lease. Keep only fingerprints, never a second coordinate history.
-function displayGeometryFingerprinter(structure) {
+function displayGeometryParts(structure) {
   const metadata = structure.atoms.map(atom => {
     const { x, y, z, stereoParity, aromaticHydrogen, ...metadata } = atom;
     return JSON.stringify(Object.entries(metadata).sort(([a], [b]) => a.localeCompare(b)));
   });
   const start = `[${JSON.stringify(structure.id)},[`;
   const end = `],${JSON.stringify([structure.charge ?? 0, structure.multiplicity ?? 1, structure.cell ?? null]).slice(1)}`;
+  return { metadata, start, end };
+}
+
+function displayGeometryFingerprinter(structure, { metadata, start, end } = displayGeometryParts(structure)) {
   return positions => {
     const atoms=metadata.map((atom, index) => {
       const {x,y,z}=structure.atoms[index];
@@ -44,6 +65,11 @@ function displayGeometryFingerprinter(structure) {
     });
     return createHash('sha256').update(start + atoms.join(',') + end).digest('hex');
   };
+}
+
+function isStandaloneOpt(request) {
+  const { groupId, taskId, runId } = request.runIdentity;
+  return request.operation === 'opt' && groupId === `model-${runId}` && taskId === runId;
 }
 
 function abortable(promise, signal) {
@@ -79,9 +105,10 @@ function ndjson(accept) {
   };
 }
 
-function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime,
+function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime, resolveNetRuntime, prepareNetRuntime,
+  isNetMethod = isRegisteredNetMethod,
   jobRoot, resultRoot = `${jobRoot}-records`, resolveResources, admit, admitCandidate, sendToWindow,
-  pagedTerminalFrames = false, registerBinaryAsset, releaseBinaryAsset, fs = require('node:fs/promises') }) {
+  pagedTerminalFrames = false, registerBinaryAsset, releaseBinaryAsset, report = () => {}, fs = require('node:fs/promises') }) {
   assert(path.isAbsolute(jobRoot) && typeof admit === 'function', 'Trusted PES job root and shared admission required');
   assert(path.isAbsolute(resultRoot) && !within(jobRoot, resultRoot), 'PES records need a separate owned result root');
   const sessions = new Map(), retained = new Map(), closedOwners = new Set(), residentWorkers = new Set();
@@ -112,10 +139,17 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
       || request.constraints?.length || request.structure.bonds !== undefined) return undefined;
     const ids = request.structure.atoms.map(atom => atom.id);
     if (!isDeepStrictEqual(ids, request.movableAtomIds)) return undefined;
-    const fingerprint = displayGeometryFingerprinter(request.structure)();
+    let fingerprint, previewParts;
     for (const session of sessions.values()) {
-      if (session.owner === owner && !session.ownerClosed && session.child
-        && session.displayFrames.get(request.stamp.documentId)?.has(fingerprint)) {
+      if (session.owner !== owner || session.ownerClosed || !session.child) continue;
+      const hashes = session.displayFrames.get(request.stamp.documentId);
+      const trustedPreview = session.optPreviewOnly && request.stamp.documentId === `${session.request.runIdentity.runId}:opt`
+        && isDeepStrictEqual(session.displayParts, previewParts ??= displayGeometryParts(request.structure))
+        && session.publishedOptPreviews.some(frame => frame.positions.every(([x, y, z], index) => {
+          const atom = request.structure.atoms[index];
+          return x === atom.x && y === atom.y && z === atom.z;
+        }));
+      if (trustedPreview || hashes?.has(fingerprint ??= displayGeometryFingerprinter(request.structure)())) {
         return { sourceDocumentId: session.request.sourceDocumentId, runIdentity: { ...session.request.runIdentity } };
       }
     }
@@ -126,9 +160,33 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
     if (session.batch) return;
     if (session.ownerClosed) return;
     try {
-      sendToWindow(session.owner, { schema: SCHEMA, runIdentity: session.request.runIdentity, seq: session.nextEvent++, event, ...data });
-    } catch {
-      closeOwner(session.owner);
+      sendToWindow(session.owner, { schema: SCHEMA, runIdentity: session.request.runIdentity, seq: session.nextEvent, event, ...data });
+      session.nextEvent += 1;
+    } catch (error) {
+      report('PES_EVENT_DELIVERY_FAILED', errorDetail(error));
+      if (!session.finalizing && event !== 'optimization-timing') rejectOutput(session, error);
+    }
+  }
+
+  function flushOptPreview(session) {
+    clearTimeout(session.optPreviewTimer);
+    session.optPreviewTimer = undefined;
+    const frame = session.pendingOptPreview;
+    session.pendingOptPreview = undefined;
+    if (!frame || session.ownerClosed || session.failure) return;
+    session.lastOptPreviewAt = performance.now();
+    session.publishedOptPreviews.push(frame);
+    send(session, 'frame', { frame });
+  }
+
+  function queueOptPreview(session, frame) {
+    if (session.ownerClosed) return;
+    session.pendingOptPreview = frame;
+    const delay = OPT_PREVIEW_INTERVAL_MS - (performance.now() - session.lastOptPreviewAt);
+    if (delay <= 0) flushOptPreview(session);
+    else if (!session.optPreviewTimer) {
+      session.optPreviewTimer = setTimeout(() => flushOptPreview(session), Math.ceil(delay));
+      session.optPreviewTimer.unref?.();
     }
   }
 
@@ -158,9 +216,7 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
   }
 
   function workerEnvironment(worker, cwd, threads) {
-    return { ...pythonEnvironment(worker.executable), PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1', OMP_NUM_THREADS: String(threads),
-      OMP_MAX_ACTIVE_LEVELS: '1', OMP_DYNAMIC: 'FALSE', OPENBLAS_NUM_THREADS: String(threads), MKL_NUM_THREADS: String(threads),
-      MPLCONFIGDIR: path.join(cwd, 'mpl-cache'), NUMBA_CACHE_DIR: path.join(cwd, 'numba-cache') };
+    return pesWorkerEnvironment(worker.executable, cwd, threads);
   }
 
   function shutdownWorker(worker) {
@@ -177,10 +233,14 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
   function releaseCandidateStage(stage) {
     if (stage.cleanup) return stage.cleanup;
     stage.closing = true;
+    stage.abort.abort();
     const workers = [...residentWorkers].filter(worker => worker.stage === stage);
     const active = [...sessions.values()].filter(session => session.batch?.stage === stage);
     for (const worker of workers) if (!worker.reserved && !worker.session) shutdownWorker(worker);
-    stage.cleanup = Promise.all([...workers.map(worker => worker.closed), ...active.map(session => session.finished)]).finally(() => {
+    stage.cleanup = Promise.all([...workers.map(worker => worker.closed), ...active.map(session => session.finished)])
+      .then(() => Promise.allSettled(stage.net.values())).then(async leases => {
+        await Promise.all(leases.filter(lease => lease.status === 'fulfilled').map(lease => lease.value?.release?.()));
+      }).finally(() => {
       if (candidateStages.get(stage.key) === stage) candidateStages.delete(stage.key);
     });
     stage.cleanup.catch(() => {});
@@ -191,9 +251,24 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
     const key = candidateStageKey(owner, identity);
     assert(!disposed && Number.isSafeInteger(owner) && owner >= 0 && !closedOwners.has(owner) && !candidateStages.has(key),
       'PES candidate workers already owned or unavailable');
-    const stage = { key, owner, closing: false };
+    const stage = { key, owner, closing: false, abort: new AbortController(), net: new Map() };
     candidateStages.set(key, stage);
     return () => releaseCandidateStage(stage);
+  }
+
+  function resolveStageNet(stage, request) {
+    assert(!stage.closing, 'PES candidate stage is closing');
+    const openShell = request.method === 'aimnet2-auto' && Number(request.multiplicity ?? request.uhf + 1) > 1;
+    const key = JSON.stringify([request.method, request.parameters.device, openShell,
+      request.structure.cell?.pbc?.some(Boolean) ?? false, request.solvation?.model, request.expectedNetModel]);
+    if (!stage.net.has(key)) {
+      const pending = Promise.resolve().then(() => resolveNetRuntime(request, stage.abort.signal));
+      stage.net.set(key, pending);
+      pending.catch(() => {
+        if (stage.net.get(key) === pending) stage.net.delete(key);
+      });
+    }
+    return stage.net.get(key);
   }
 
   function residentPacket(worker, packet) {
@@ -269,6 +344,16 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
           if (worker.session) worker.session.stderr = (worker.session.stderr + excerpt).slice(-8192);
           else worker.stderr = (worker.stderr + excerpt).slice(-8192);
         });
+        child.stdout.on('error', error => {
+          worker.failure ??= error;
+          if (worker.session) receiveFailure(worker.session, error);
+          else residentFailure(worker, error);
+        });
+        child.stderr.on('error', error => {
+          const target = worker.session ?? worker;
+          target.stderr = (target.stderr + '\nstderr: ' + errorDetail(error)).slice(-8192);
+          report('PES_STDERR_FAILED', errorDetail(error));
+        });
         child.stdin.on('error', error => { if (!worker.closing) residentFailure(worker, error); });
         child.once('error', error => residentFailure(worker, error));
         child.once('close', (code, signal) => {
@@ -339,8 +424,8 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
 
   async function prepareRequest(request, signal) {
     const resident = requiresResidentLibrary(request), fixedCellTblite = usesFixedCellTblite(request);
-    const profile = residentProfile(request);
-    if (!spawnResident || disposed || !(resident || fixedCellTblite)) return { state: 'deferred' };
+    const profile = residentProfile(request), net = isNetMethod(request.method);
+    if (!spawnResident || disposed || !(resident || fixedCellTblite || net)) return { state: 'deferred' };
     const resolved = await resolveRuntime(request);
     if (signal?.aborted || disposed) return { state: 'deferred' };
     if (resident && !resolved.libxtbRoot || fixedCellTblite && !resolved.tblite) {
@@ -349,12 +434,15 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
     const worker = availableWorker(resolved, profile)
       ?? ((!baseWorker || baseWorker.closing) ? startWorker(resolved, profile) : undefined);
     if (!worker) return { state: 'deferred' };
-    const provider = Promise.resolve().then(() => fixedCellTblite ? resolved.tblite : resolveXtbRuntime(request, signal));
-    const [local, backend] = await Promise.allSettled([queuePreparation(worker, profile), provider]);
+    const provider = Promise.resolve().then(() => net ? prepareNetRuntime?.(request, signal)
+      : fixedCellTblite ? resolved.tblite : resolveXtbRuntime(request, signal));
+    const preparing = Promise.allSettled([queuePreparation(worker, profile), provider]);
+    const [local, backend] = await (signal ? abortable(preparing, signal) : preparing);
+    if (net && !signal?.aborted && backend.status === 'rejected') report('PES_NET_PREPARATION_FAILED', errorDetail(backend.reason));
     if (signal?.aborted || disposed || local.status !== 'fulfilled' || backend.status !== 'fulfilled' || !backend.value) {
       return { state: 'deferred' };
     }
-    return { state: 'ready', provider: fixedCellTblite ? 'tblite' : 'libxtb' };
+    return { state: 'ready', provider: net ? request.method : fixedCellTblite ? 'tblite' : 'libxtb' };
   }
 
   async function recordAsset(session, packet) {
@@ -475,6 +563,15 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
     requestStop(session);
   }
 
+  function receiveFailure(session, error) {
+    // Packets already read belong to the valid prefix even when processing
+    // them asynchronously outlives the pipe.
+    session.output = session.output.then(() => {
+      if (!session.terminal) rejectOutput(session, error);
+      else if (session.residentWorker) shutdownWorker(session.residentWorker);
+    });
+  }
+
   function fallback(session, status) {
     if (!session.liveFrames.size && !session.terminalOnlyFrames.size && !session.pathRecords.size && !session.scanPoints.size) return undefined;
     return {
@@ -529,8 +626,11 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
     const candidateFailure = session.batch && !sharedCode && !session.failure && !session.userStop && !terminal
       && session.launch?.resident && session.evaluationBackend && (protectionFault || nativeExitOne)
       ? { code: 'PES_CANDIDATE_NATIVE_EXIT', message: `本构象求值进程异常退出。 ${detail}` } : undefined;
+    const failureCode = session.failure?.code;
     return { status, ...(result ? { result } : {}), ...(status === 'failed' ? {
-      error: { message, ...(detail ? { detail } : {}), ...(sharedCode ? { code: sharedCode } : {}) },
+      error: { message, ...(detail ? { detail } : {}),
+        ...(sharedCode ? { code: sharedCode } :
+          typeof failureCode === 'string' && /^PES_NET_[A-Z_]+$/.test(failureCode) ? { code: failureCode } : {}) },
     } : {}), ...(candidateFailure ? { candidateFailure } : {}) };
   }
 
@@ -562,6 +662,7 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
     session.workerReleased = workerReleased;
     clearTimeout(session.killTimer);
     await session.output;
+    if (session.optPreviewOnly) flushOptPreview(session);
     let outcome = closeResult(session, code, signal);
     let attemptedDiagnostics = false;
     async function saveDiagnostics() {
@@ -589,9 +690,8 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
     await saveDiagnostics();
     let terminalRecord, numericAssets;
     const identity = session.request.runIdentity;
-    const standaloneOpt = session.request.operation === 'opt'
-      && identity.groupId === `model-${identity.runId}` && identity.taskId === identity.runId;
-    const durable = outcome.status === 'completed' && session.request.operation !== 'opt';
+    const standaloneOpt = isStandaloneOpt(session.request);
+    const durable = outcome.status === 'completed' && !['opt', 'singlepoint'].includes(session.request.operation);
     if (pagedTerminalFrames && !session.batch && !standaloneOpt && outcome.result
       && (durable || outcome.result.frames.length > 1 || session.numericFiles)) {
       try {
@@ -637,6 +737,7 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
       await worker.closed;
     }
     try {
+      session.releaseNet?.();
       await session.release?.();
     } catch (error) {
       session.releaseFailure = error;
@@ -717,6 +818,8 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
         assert(typeof registerBinaryAsset === 'function' && !session.batch, 'Unexpected PES binary terminal data');
         session.numericFiles = await verifyTerminalNumericalFiles(session, value.resultNumericFiles);
       }
+      const finalPreview = session.optPreviewOnly && value.result?.frames.at(-1);
+      if (finalPreview) registerDisplayFrames(session, [finalPreview], [`${session.request.runIdentity.runId}:opt`]);
       session.terminal = value;
     } else if (value.event === 'path-record') {
       await recordAsset(session, value);
@@ -733,10 +836,13 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
       assert(!session.liveFrames.has(value.frame.id), 'Duplicate live PES frame');
       session.liveFrames.set(value.frame.id, value.frame);
       const frame = value.frame, runId = session.request.runIdentity.runId;
-      registerDisplayFrames(session, [frame], [`${runId}:${frame.seriesId}`,
-        ...(frame.seriesId === 'path-iterations' ? [`${runId}:${frame.seriesId}:${frame.phase}:${frame.step}`] : []),
-        ...(session.request.operation === 'scan' ? [`${runId}:scan-other:${frame.id}`] : [])]);
-      send(session, 'frame', { frame: value.frame });
+      if (session.optPreviewOnly && frame.seriesId === 'opt') queueOptPreview(session, frame);
+      else {
+        registerDisplayFrames(session, [frame], [`${runId}:${frame.seriesId}`,
+          ...(frame.seriesId === 'path-iterations' ? [`${runId}:${frame.seriesId}:${frame.phase}:${frame.step}`] : []),
+          ...(session.request.operation === 'scan' ? [`${runId}:scan-other:${frame.id}`] : [])]);
+        send(session, 'frame', { frame });
+      }
       if (session.optStarted !== undefined && frame.seriesId === 'opt') {
         if (frame.step === 0) noteOptimizationTiming(session, { phase: 'initial-frame', step: frame.step });
         else if (!session.optAcceptedStep) {
@@ -749,6 +855,14 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
       const { physicalEvaluationStartedAtMs, backend, clockSource } = value;
       session.evaluationBackend = backend;
       send(session, 'evaluation-started', { physicalEvaluationStartedAtMs, backend, clockSource });
+    } else if (value.event === 'net-batch') {
+      const { size, batchSequence, memoryLimited } = value;
+      if (session.batch) session.batch.onNetBatch?.({ size, batchSequence });
+      else if (session.actualGpuBatchWidth !== size || memoryLimited === true && !session.gpuMemoryLimited) {
+        session.actualGpuBatchWidth = size;
+        if (memoryLimited === true) session.gpuMemoryLimited = true;
+        send(session, 'net-batch', { size, ...(memoryLimited === true ? { memoryLimited: true } : {}) });
+      }
     } else if (value.event === 'optimization-timing') {
       noteOptimizationTiming(session, value.timing);
     } else if (!session.stopSent) {
@@ -767,8 +881,15 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
     const session = { owner, key, request, batch, abort: new AbortController(), nextWorkerEvent: 0, nextEvent: 0,
       liveFrames: new Map(), terminalOnlyFrames: new Map(), pathRecords: new Map(), scanPoints: new Map(), displayFrames: new Map(), output: Promise.resolve(), stderr: '' };
     if (request.operation === 'opt' && !batch) session.optStarted = performance.now();
+    if (pagedTerminalFrames && !batch && isStandaloneOpt(request)) {
+      session.optPreviewOnly = true;
+      session.lastOptPreviewAt = -Infinity;
+      session.publishedOptPreviews = [];
+    }
     if(!batch){
-      session.fingerprintDisplayGeometry=displayGeometryFingerprinter({ ...request.structure, charge: request.charge, multiplicity: request.uhf + 1 });
+      const structure = { ...request.structure, charge: request.charge, multiplicity: request.uhf + 1 };
+      if (session.optPreviewOnly) session.displayParts = displayGeometryParts(structure);
+      session.fingerprintDisplayGeometry = displayGeometryFingerprinter(structure, session.displayParts);
       session.displayFrames.set(request.sourceDocumentId, new Set([session.fingerprintDisplayGeometry()]));
     }
     session.finished = new Promise(resolve => { session.resolveFinished = resolve; });
@@ -793,20 +914,35 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
       request.memoryBudgetBytes = actual.memoryBudgetBytes;
       if (signal.aborted) throw new Error('PES start stopped');
       noteOptimizationTiming(session, { phase: 'runtime-resolution' });
-      const pathSlots = request.operation === 'path' && ['ci-neb', 'fsm'].includes(request.algorithm)
+      const net = isNetMethod(request.method);
+      const pathSlots = !net && request.operation === 'path' && ['ci-neb', 'fsm'].includes(request.algorithm)
         ? actual.xtbBatchParallelism : undefined;
       assert(pathSlots === undefined || Number.isSafeInteger(pathSlots) && pathSlots > 0, 'Invalid trusted xTB path parallelism');
-      const workerRequest = pathSlots === undefined ? request
-        : { ...request, parameters: { ...request.parameters, xtbBatchParallelism: pathSlots } };
-      const worker = await abortable(resolveRuntime(request), signal);
+      const acquireNet = async () => {
+        if (batch?.stage) return resolveStageNet(batch.stage, request);
+        const descriptor = await resolveNetRuntime(request, signal);
+        if (session.finalizing || signal.aborted) {
+          descriptor?.release?.();
+          throw new Error('PES start stopped');
+        }
+        session.releaseNet = descriptor?.release;
+        return descriptor;
+      };
+      const [worker, netDescriptor] = await abortable(Promise.all([resolveRuntime(request),
+        net ? Promise.resolve().then(acquireNet) : undefined]), signal);
       assert(worker && path.isAbsolute(worker.executable) && path.isAbsolute(worker.cwd)
         && Array.isArray(worker.args) && worker.args.every(arg => typeof arg === 'string') && worker.args.includes('--pes-worker'), 'Trusted PES worker runtime required');
       const resident = requiresResidentLibrary(request);
       if (resident) assert(typeof worker.libxtbRoot === 'string' && path.isAbsolute(worker.libxtbRoot),
         `PES v222 常驻 xTB 运行库不可用。${worker.libxtbError ? ` ${worker.libxtbError}` : ''}`);
       const tblite = usesFixedCellTblite(request) ? worker.tblite : undefined;
+      const slots = pathSlots ?? (!net && (tblite || resident) ? xtbDisplacementSlots(request, actual) : undefined);
+      const workerRequest = slots === undefined ? request
+        : { ...request, parameters: { ...request.parameters, xtbBatchParallelism: slots } };
       let provider;
-      if (tblite) {
+      if (net) {
+        provider = { net: netDescriptor };
+      } else if (tblite) {
         provider = { tblite };
       } else {
         provider = await abortable(batch?.capturedRuntime ?? resolveXtbRuntime(request, signal), signal);
@@ -815,6 +951,8 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
       }
       const runtime = { ...provider, ...(pagedTerminalFrames && !batch ? { compactTerminalFrames: true,
         ...(!batch && registerBinaryAsset ? { binaryTerminalFields: true } : {}) } : {}),
+        ...(session.optPreviewOnly ? { optPreviewOnly: true } : {}),
+        ...(worker.deltaAlpbWorker ? {deltaAlpbWorker: worker.deltaAlpbWorker} : {}),
         ...(resident ? { libxtbRoot: worker.libxtbRoot,
         libxtbManifestSha256: worker.libxtbManifestSha256 } : {}) };
       noteOptimizationTiming(session, { phase: 'workspace-preparation' });
@@ -826,7 +964,7 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
       await checkDirectory(owned.directory, owned.identity, fs);
       beforeStart();
       if (signal.aborted) throw new Error('PES start stopped');
-      if (spawnResident && (resident || tblite)) {
+      if (spawnResident && (resident || tblite || net)) {
         const profile = residentProfile(request);
         const stage = batch?.stage;
         assert(!stage?.closing, 'PES candidate stage is closing');
@@ -866,6 +1004,11 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
         // Full library output is kept by the worker in its job log. Retain
         // an excerpt of bootstrap errors without using it as a run limit.
         session.stderr = (session.stderr + chunk.toString()).slice(-8192);
+      });
+      child.stdout.on('error', error => receiveFailure(session, error));
+      child.stderr.on('error', error => {
+        session.stderr = (session.stderr + '\nstderr: ' + errorDetail(error)).slice(-8192);
+        report('PES_STDERR_FAILED', errorDetail(error));
       });
       child.stdin.on('error', error => { if (!session.userStop && !session.terminal) rejectOutput(session, error); });
       child.once('error', error => rejectOutput(session, error));
@@ -907,13 +1050,13 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
     catch { return { state: 'deferred' }; }
   }
 
-  function startCandidate(owner, raw, admissionRequest, beforeStart, onTerminal, capturedRuntime) {
+  function startCandidate(owner, raw, admissionRequest, beforeStart, onTerminal, capturedRuntime, onNetBatch) {
     assert(raw.operation==='opt'&&admissionRequest.calculation==='optimize'
       &&raw.method===admissionRequest.method&&raw.sourceDocumentId===admissionRequest.stamp?.documentId
       &&admissionRequest.optimizationPool&&typeof admitCandidate==='function'
       &&typeof onTerminal==='function','Dedicated conformer candidate admission required');
     const stage = candidateStages.get(candidateStageKey(owner, { ...admissionRequest.runIdentity, stageId: admissionRequest.optimizationPool.stageId }));
-    const starting=startOwned(owner,raw,beforeStart,{admissionRequest,onTerminal,capturedRuntime,stage});
+    const starting=startOwned(owner,raw,beforeStart,{admissionRequest,onTerminal,capturedRuntime,stage,onNetBatch});
     const session=sessions.get(sessionKey(owner,raw.runIdentity));
     return Promise.all([starting, session?.finished]).then(result => {
       if (session?.releaseFailure) throw session.releaseFailure;
@@ -1180,4 +1323,4 @@ function createPesHost({ spawn, spawnResident, resolveRuntime, resolveXtbRuntime
     workerCount: () => [...residentWorkers].filter(worker => worker.child).length };
 }
 
-module.exports = { createPesHost };
+module.exports = { createPesHost, createPesJsonLineReader: ndjson };

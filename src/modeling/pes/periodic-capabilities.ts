@@ -1,5 +1,6 @@
 import capabilities from '../../../desktop/pes-periodic-capabilities.json';
 import type { PesOperation } from './contracts';
+import { netMethodOffered } from './net-model-settings';
 
 const methods: Readonly<Record<string, Partial<Record<PesOperation, readonly string[]>>>> = capabilities;
 
@@ -10,5 +11,5 @@ export function periodicPesOperationAvailable(method: string, operation: PesOper
   return algorithms !== undefined && (algorithm === undefined || algorithms.includes(algorithm));
 }
 export function periodicPesMethods(): string[] {
-  return Object.keys(methods).filter(method => Object.keys(methods[method]).some(operation => operation !== 'opt'));
+  return Object.keys(methods).filter(method => netMethodOffered(method) && Object.keys(methods[method]).some(operation => operation !== 'opt'));
 }

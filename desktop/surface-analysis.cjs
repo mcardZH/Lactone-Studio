@@ -5,8 +5,28 @@ const path = require('node:path');
 const { requireBackend, requireSameBackend, createRunDirectory, verifyRunDirectory } = require('./orbital-runtime.cjs');
 const { assert, plain, string } = require('./security.cjs');
 const { createMultiwfnScheduler } = require('./multiwfn-scheduler.cjs');
-const SCIENTIFIC = new Set(['analyze','region','distribution','generate','hirshfeld-analyze']);
+const GRID_OPERATIONS = new Set(['grid-generate','grid-basins','grid-topology']);
+const SCIENTIFIC = new Set(['analyze','region','distribution','generate','hirshfeld-analyze',...GRID_OPERATIONS]);
 const EXPORTS = new Set(['export-cube','hirshfeld-export']);
+
+function validateGridAttachments(attachments, spec) {
+  if (attachments === undefined) return;
+  assert(Array.isArray(attachments) && (!attachments.length || spec.route === 'custom'), 'Only native custom Cube recipes accept auxiliary materials');
+  const names=new Set();
+  for(const input of attachments){
+    assert(plain(input)&&Object.keys(input).every(key=>['name','sourceToken','sourceRevision','folder'].includes(key)),
+      'Invalid owned grid attachment record');
+    const {name,sourceToken,sourceRevision,folder}=input;
+    assert(folder===undefined||folder==='atomwfn'&&/^[A-Z][a-z]?\.wfn$/.test(name),
+      'Atomic references require a fixed element.wfn name');
+    assert(string(name,256)&&/^[A-Za-z0-9][A-Za-z0-9_.+()-]*$/.test(name)&&!name.endsWith('.')&&
+      !/^(?:source(?:\.|$)|reference\.cub$|points\.txt$|point-values\.txt$|menu-input\.txt$|native-.+|settings\.ini$|atomwfn$|(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?:\.|$))/i.test(name),
+      'Grid attachment name must be a nonreserved native basename');
+    assert(string(sourceToken,256)&&typeof sourceRevision==='string'&&/^[a-f0-9]{64}$/.test(sourceRevision),
+      'Grid attachment lacks an owned source token and exact revision');
+    const key=(folder??'')+'/'+name.toLowerCase();assert(!names.has(key),'Duplicate grid attachment names');names.add(key);
+  }
+}
 
 function hirshfeldCluster(raw, expected) {
   const allowed=['kind','sourceId','sourceRevision','coordinateUnit','completeFiniteCluster','atoms'];
@@ -87,7 +107,7 @@ function hydrate(value) {
   return result;
 }
 /** One owned worker and serialized native science across trusted surface sources. */
-function createSurfaceAnalysisHost({spawn,resolveRuntime,resolveBackend,resolveResources,captureResources,adoptResultFile,releaseResultFile,scheduler=createMultiwfnScheduler(),jobRoot,sendToWindow=()=>{},sendProgress=()=>{},limits={}}) {
+function createSurfaceAnalysisHost({spawn,resolveRuntime,resolveBackend,resolveResources,captureResources,adoptResultFile,releaseResultFile,adoptGridCube,releaseGridCube,snapshotGridAttachment,scheduler=createMultiwfnScheduler(),jobRoot,sendToWindow=()=>{},sendProgress=()=>{},limits={}}) {
   const policy={requestMs:0,stopMs:6000,...limits};
   const sessions=new Map(),pending=new Map(),tasks=new Set(),closedOwners=new Set();
   let worker=null,disposed=false,sequence=0,active=0;
@@ -106,7 +126,7 @@ function createSurfaceAnalysisHost({spawn,resolveRuntime,resolveBackend,resolveR
     assert(!disposed,'Surface host is disposed');
     if(worker){assert(!worker.terminating,'Surface worker is closing');return worker;}
     const runtime=resolveRuntime();
-    const child=spawn(runtime.executable,runtime.args,{cwd:runtime.cwd,windowsHide:true,shell:false,stdio:['pipe','pipe','pipe'],env:{...process.env,PYTHONUTF8:'1',PYTHONDONTWRITEBYTECODE:'1',OMP_NUM_THREADS:'1',OPENBLAS_NUM_THREADS:'1',MKL_NUM_THREADS:'1'}});
+    const child=spawn(runtime.executable,runtime.args,{cwd:runtime.cwd,windowsHide:true,shell:false,stdio:['pipe','pipe','pipe'],env:{...(runtime.env??process.env),PYTHONUTF8:'1',PYTHONDONTWRITEBYTECODE:'1',OMP_NUM_THREADS:'1',OPENBLAS_NUM_THREADS:'1',MKL_NUM_THREADS:'1'}});
     const w=worker={child,parts:[],bytes:0,closed:false,terminating:false,stderr:''};
     w.finished=new Promise(resolve=>{w.finish=resolve;});
     function message(packet) {
@@ -158,12 +178,16 @@ function createSurfaceAnalysisHost({spawn,resolveRuntime,resolveBackend,resolveR
       assert(Object.keys(source).every(key=>['sessionId','kind','cluster','context'].includes(key)),'Invalid HS source snapshot');
       source={sessionId:source.sessionId,kind:source.kind,context:sourceContext,cluster:hirshfeldCluster(source.cluster,sourceContext)};
     }
-    const s={owner,sessionId:source.sessionId,context:sourceContext,family:source.kind==='hirshfeld-cluster'?'hirshfeld':'surface',resourceOverrides,closed:false,inflight:new Set(),source,openingPending:true,openAbort:new AbortController(),retainedBytes:0};sessions.set(s.sessionId,s);
+    const gridSource = ['grid-wavefunction','grid-structure','grid-basin-cube'].includes(source.kind);
+    const family = gridSource ? 'grid' : source.kind === 'hirshfeld-cluster' ? 'hirshfeld' : 'surface';
+    const s={owner,sessionId:source.sessionId,context:sourceContext,family,resourceOverrides,closed:false,inflight:new Set(),source,openingPending:true,openAbort:new AbortController(),retainedBytes:0};sessions.set(s.sessionId,s);
     let lease;
     try{
       const trusted={...source,context:s.context};delete trusted.sessionId;
-      if(source.kind==='wavefunction'){trusted.sourcePath=await checkedPath(source.sourcePath);}
-      else if(source.kind!=='hirshfeld-cluster'){assert(source.kind==='cube-pair'&&plain(source.shape)&&plain(source.shape.fieldMetadata),'Invalid surface Cube source');trusted.shape={...source.shape,path:await checkedPath(source.shape.path)};trusted.mapping=source.mapping?{...source.mapping,path:await checkedPath(source.mapping.path)}:null;}
+      if(['wavefunction','grid-wavefunction','grid-basin-cube'].includes(source.kind)){trusted.sourcePath=await checkedPath(source.sourcePath);}
+      else if(source.kind==='grid-structure'){
+        assert(Array.isArray(source.atoms)&&source.atoms.length&&source.atoms.every(atom=>plain(atom)&&/^[A-Z][a-z]?$/.test(atom.element)&&Array.isArray(atom.position)&&atom.position.length===3&&atom.position.every(Number.isFinite)), 'Invalid grid structure snapshot');
+      }else if(source.kind!=='hirshfeld-cluster'){assert(source.kind==='cube-pair'&&plain(source.shape)&&plain(source.shape.fieldMetadata),'Invalid surface Cube source');trusted.shape={...source.shape,path:await checkedPath(source.shape.path)};trusted.mapping=source.mapping?{...source.mapping,path:await checkedPath(source.mapping.path)}:null;}
       lease=await scheduler.acquire({owner,key:'surface:open:'+s.sessionId,signal:s.openAbort.signal});
       const captured=captureResources?await require('./compute-resources.cjs').captureComputeResources(captureResources,owner,s.openAbort.signal):undefined;owned(owner,s.sessionId,s);assert(!s.openAbort.signal.aborted,'SURFACE_CANCELLED');
       const backend=requireBackend(await resolveBackend(),'SURFACE');
@@ -179,6 +203,7 @@ function createSurfaceAnalysisHost({spawn,resolveRuntime,resolveBackend,resolveR
       const result=await request('open',s,{source:trusted,workspacePath:s.directory,executable:backend.path,...(resources?{resources}:{})});
       owned(owner,s.sessionId,s);assert(!s.openAbort.signal.aborted,'SURFACE_CANCELLED');assert(result.sessionId===s.sessionId&&sameContext(result.context,s.context)&&Array.isArray(result.capabilities),'Surface open identity changed');
       if(s.family==='hirshfeld')assert(result.family==='hirshfeld'&&result.atomCount===s.source.cluster.atoms.length&&result.capabilities.length===1&&result.capabilities[0]?.function==='hirshfeld','HS open returned another scientific family');
+      if(s.family==='grid')assert(result.family==='grid','Cube generation open returned another scientific family');
       assert(Number.isSafeInteger(result.retainedMemoryBytes)&&result.retainedMemoryBytes>=0,'Invalid surface source reservation');s.retainedBytes=result.retainedMemoryBytes;
       s.info=s.family==='hirshfeld'?{...result,resources:{...resources,...result.resources,configured:true,configuredMemoryBudgetBytes:budget.memoryBudgetBytes,sharedReservedBytes:budget.reservedBytes},resourceSnapshot:'open-grant'}:result;return s.family==='hirshfeld'?structuredClone(s.info):s.info;
     }catch(error){
@@ -198,12 +223,37 @@ function createSurfaceAnalysisHost({spawn,resolveRuntime,resolveBackend,resolveR
   async function operate(owner,id,operation,raw) {
     const s=owned(owner,id);assert(plain(raw),'Invalid surface operation request');const identity=stamp(raw.stamp,s.context);
     assert(operation.startsWith('hirshfeld-')===(s.family==='hirshfeld'),'Surface operation belongs to another scientific family');
+    assert(GRID_OPERATIONS.has(operation)===(s.family==='grid'),'Grid operations require their own source session');
+    if(operation==='grid-generate'){
+      assert(s.source.kind!=='grid-basin-cube','A basin reference cannot generate a wavefunction field');
+      assert(Object.keys(raw).every(key=>['stamp','function','grid','attachments'].includes(key))&&plain(raw.function)&&plain(raw.grid),'Invalid grid generation request');
+      validateGridAttachments(raw.attachments,raw.function);
+      raw=structuredClone(raw);
+    }
+    if(operation==='grid-basins'){
+      const merge=raw.merge;
+      assert(s.source.kind==='grid-basin-cube'&&Object.keys(raw).every(key=>['stamp','periodicity','merge'].includes(key))&&
+        (raw.periodicity===undefined||['isolated','xyz'].includes(raw.periodicity))&&
+        (merge===undefined||plain(merge)&&Object.keys(merge).every(key=>['relativeDifferencePercent','distanceMultiplier'].includes(key))&&
+          (merge.relativeDifferencePercent===undefined||Number.isFinite(merge.relativeDifferencePercent)&&merge.relativeDifferencePercent>=0&&merge.relativeDifferencePercent<=100)&&
+          (merge.distanceMultiplier===undefined||Number.isSafeInteger(merge.distanceMultiplier)&&merge.distanceMultiplier>=0&&merge.distanceMultiplier<=2147483647)),
+        'Invalid grid basin request');
+      raw=structuredClone(raw);
+    }
+    if(operation==='grid-topology'){
+      const {atomIndices,pathPitchBohr}=raw;
+      assert(s.source.kind==='grid-wavefunction'&&Object.keys(raw).every(key=>['stamp','atomIndices','pathPitchBohr'].includes(key))&&
+        (atomIndices===undefined||Array.isArray(atomIndices)&&atomIndices.length>0&&new Set(atomIndices).size===atomIndices.length&&
+          atomIndices.every(i=>Number.isSafeInteger(i)&&i>0))&&
+        (pathPitchBohr===undefined||Number.isFinite(pathPitchBohr)&&pathPitchBohr>0),'Invalid grid topology request');
+      raw=structuredClone(raw);
+    }
     if(s.family==='hirshfeld'){hirshfeldRequest(operation,raw,s.source.cluster.atoms.length);raw=structuredClone(raw);}
     assert(!s.busy,'SURFACE_BUSY: 此表面实例已有任务');
     const {progressIdentity,createMultiwfnProgress}=require('./multiwfn-progress.cjs');
     const taskProgress=SCIENTIFIC.has(operation)?createMultiwfnProgress(progressIdentity({ownerId:identity.analysisId,analysisId:identity.analysisId,runId:identity.requestId,sessionId:s.sessionId,sourceId:s.context.sourceId,sourceRevision:s.context.sourceRevision,jobIndex:s.context.jobIndex,sourceFrameIndex:s.context.sourceFrameIndex,generation:s.context.generation,operation},{sessionId:s.sessionId,sourceId:s.context.sourceId,sourceRevision:s.context.sourceRevision}),snapshot=>sendProgress(owner,snapshot)):null;
     s.taskProgress=taskProgress;s.busy=true;s.submitted=false;active++;emit(s,'queued',operation,raw);taskProgress?.report('queued');
-    const controller=new AbortController(), files=new Set();s.operationAbort=controller;let lease,submitted=false,successful=false;
+    const controller=new AbortController(), files=new Set();s.operationAbort=controller;let lease,attachmentDirectory,submitted=false,successful=false;
     try{
       let resources;
       if(SCIENTIFIC.has(operation)){
@@ -218,19 +268,98 @@ function createSurfaceAnalysisHost({spawn,resolveRuntime,resolveBackend,resolveR
         if(s.family==='hirshfeld')s.info={...s.info,resources,resourceSnapshot:'analysis-grant'};
       }
       owned(owner,id,s);assert(!controller.signal.aborted,'SURFACE_CANCELLED');
-      taskProgress?.report('running');const pendingResult=request(operation,s,{request:{...raw,stamp:identity},...(resources?{resources}:{})},files);submitted=true;s.submitted=true;const result=await pendingResult;owned(owner,id,s);taskProgress?.report('parse');
+      const workerRequest={...raw,stamp:identity};
+      if(operation==='grid-generate'){
+        delete workerRequest.attachments;
+        if(raw.attachments?.length){
+          assert(snapshotGridAttachment,'Owned grid attachment service is unavailable');
+          attachmentDirectory=await fs.mkdtemp(path.join(s.directory,'grid-inputs-'));
+          workerRequest.attachments=[];
+          for(const {name,sourceToken,sourceRevision,folder} of raw.attachments){
+            owned(owner,id,s);controller.signal.throwIfAborted();
+            const saved=await snapshotGridAttachment(owner,sourceToken,{directory:attachmentDirectory,revision:sourceRevision,signal:controller.signal});
+            assert(path.dirname(saved.path)===attachmentDirectory&&saved.revision===sourceRevision,'Grid attachment does not match its owned snapshot');
+            workerRequest.attachments.push({name,sourcePath:saved.path,sourceRevision,bytes:saved.bytes,...(folder?{folder}:{})});
+          }
+          owned(owner,id,s);controller.signal.throwIfAborted();
+        }
+      }
+      taskProgress?.report('running');const pendingResult=request(operation,s,{request:workerRequest,...(resources?{resources}:{})},files);submitted=true;s.submitted=true;const result=await pendingResult;owned(owner,id,s);taskProgress?.report('parse');
       assert(plain(result),'Invalid surface operation result');
+      if(attachmentDirectory){
+        const issue=await clean(attachmentDirectory,s.directory).then(()=>null,error=>error);
+        attachmentDirectory=undefined;
+        if(issue&&plain(result.provenance)&&Array.isArray(result.provenance.notices))result.provenance.notices.push(
+          'Native attachment staging is retained for session close: '+issue.message);
+      }
       const actual=result.stamp;
       if(!EXPORTS.has(operation))assert(plain(actual)&&actual.requestId===identity.requestId&&actual.analysisId===identity.analysisId&&sameContext(actual,s.context),'Surface result stamp changed');
       if(s.family==='hirshfeld'&&!EXPORTS.has(operation))assert(result.kind==='hirshfeld'&&plain(result.pair)&&result.pair.kind==='hirshfeld'&&result.pair.shape?.function==='hirshfeld-weight'&&result.pair.mapping?.function==='dnorm','Invalid HS result family or field roles');
-      const value=EXPORTS.has(operation)?takeCubeExport(result,files):await publishManagedFields(hydrate(result),{files,owner,signal:controller.signal,adopt:adoptResultFile,release:releaseResultFile});if(s.family==='hirshfeld'&&!EXPORTS.has(operation))value.sessionInfo=structuredClone(s.info);successful=true;emit(s,'completed',operation,raw);return value;
+      if(operation==='grid-basins')assert(result.kind==='basins'&&Array.isArray(result.artifacts)&&result.artifacts.length===1&&
+        result.artifacts[0]?.name==='basin.cub'&&Array.isArray(result.attractors)&&Array.isArray(result.labelCounts)&&
+        plain(result.referenceGrid)&&plain(result.indexGrid)&&Array.isArray(result.indexOffset)&&plain(result.nativeCounts),'Invalid native basin result');
+      if(operation==='grid-topology')assert(result.kind==='topology'&&Array.isArray(result.criticalPoints)&&
+        Array.isArray(result.paths)&&plain(result.provenance),'Invalid native topology result');
+      const value = operation==='grid-generate'
+        ? await publishGridCubes(owner,result,files,controller.signal)
+        : operation==='grid-basins' ? await publishGridBasins(owner,result,files,controller.signal)
+          : operation==='grid-topology' ? result
+          : EXPORTS.has(operation) ? takeCubeExport(result,files)
+          : await publishManagedFields(hydrate(result),{files,owner,signal:controller.signal,adopt:adoptResultFile,release:releaseResultFile});
+      if(s.family==='hirshfeld'&&!EXPORTS.has(operation))value.sessionInfo=structuredClone(s.info);successful=true;emit(s,'completed',operation,raw);return value;
     }catch(error){
+      if(attachmentDirectory){
+        await clean(attachmentDirectory,s.directory).catch(issue=>{error.message+='\n附件暂存留待关闭时收尾：'+issue.message;});
+      }
       if(s.family==='hirshfeld'&&submitted&&!controller.signal.aborted){
         const diagnostic=await retainHirshfeldFailure(s).catch(()=>null);
         if(diagnostic)error.message+='\n诊断文件：'+diagnostic;
       }
       emit(s,'failed',operation,raw);throw error;
-    }finally{await discardManagedFields(files);lease?.release();if(controller.signal.aborted)taskProgress?.report('stopped',{settlement:submitted?'native-settled':'cancelled-before-start'});else if(successful)taskProgress?.report('parse',{stageLabel:'等待结果接受',settlement:'native-settled',validated:true});else taskProgress?.report('failed',{settlement:submitted?'native-settled':'not-started'});if(s.operationAbort===controller)s.operationAbort=null;if(s.taskProgress===taskProgress)s.taskProgress=null;s.busy=false;active--;}
+    }finally{
+      try{
+        await discardManagedFields(files);
+      }finally{
+        lease?.release();if(controller.signal.aborted)taskProgress?.report('stopped',{settlement:submitted?'native-settled':'cancelled-before-start'});else if(successful)taskProgress?.report('parse',{stageLabel:'等待结果接受',settlement:'native-settled',validated:true});else taskProgress?.report('failed',{settlement:submitted?'native-settled':'not-started'});if(s.operationAbort===controller)s.operationAbort=null;if(s.taskProgress===taskProgress)s.taskProgress=null;s.busy=false;active--;
+      }
+    }
+  }
+  async function publishGridBasins(owner,result,files,signal) {
+    const {cubes,provenance}=await publishGridCubes(owner,result,files,signal);
+    const {artifacts:_artifacts,nativeExitCode:_exit,...metadata}=result;
+    return {...metadata,provenance,indexCube:cubes[0]};
+  }
+  async function publishGridCubes(owner,result,files,signal) {
+    assert(Array.isArray(result.artifacts)&&result.artifacts.length&&plain(result.provenance)&&adoptGridCube&&releaseGridCube,'Missing completed native Cube result');
+    const {nativeExitCode}=result, missingOutputs=[...(result.missingOutputs??[])];
+    assert((nativeExitCode===undefined||Number.isSafeInteger(nativeExitCode))&&missingOutputs.every(name=>string(name,1024)),
+      'Invalid native grid completion evidence');
+    const cubes=[], failed=[];
+    try {
+      for(const artifact of result.artifacts){
+        signal.throwIfAborted();
+        let cube;
+        try{
+          cube=takeCubeExport(artifact,files);
+          assert(cube.file,'Native Cube result did not contain an immutable file');
+          cubes.push(await adoptGridCube(owner,cube,signal));
+        }catch(error){
+          const cleanup=cube?.file?await cube.file.cleanup().then(()=>null,issue=>issue):null;
+          signal.throwIfAborted();
+          const name=string(artifact?.name,256)?artifact.name:'Unidentified Cube';
+          missingOutputs.push(name);
+          failed.push(name+': '+error.message+(cleanup?'\nOwned file cleanup: '+cleanup.message:''));
+        }
+      }
+      signal.throwIfAborted();
+      assert(cubes.length,'No declared native Cube could be adopted. '+failed.join('\n'));
+      const provenance=failed.length?{...result.provenance,notices:[...(result.provenance.notices??[]),...failed]}:result.provenance;
+      return {stamp:result.stamp,cubes,provenance,...(missingOutputs.length?{missingOutputs:[...new Set(missingOutputs)]}:{}),
+        ...(nativeExitCode===undefined?{}:{nativeExitCode})};
+    }catch(error){
+      await Promise.allSettled(cubes.map(cube=>releaseGridCube(owner,cube.token)));
+      throw error;
+    }
   }
   async function retainHirshfeldFailure(s){
     // Small owned diagnostic records survive closing the failed session. Cube
@@ -324,6 +453,9 @@ function createSurfaceAnalysisHost({spawn,resolveRuntime,resolveBackend,resolveR
       return ['esp','alie'].map(function_=>({function:function_,wavefunctionDirect:available,cubeInterpolation:available,atomRegions:available,fragmentRegions:available,extrema:available,distribution:available,generation:available,valueUnit:'a.u.',...(reason?{reason}:{})}));},
     analyze:(owner,id,raw)=>sessionOperation(owner,id,'analyze',raw),region:(owner,id,raw)=>sessionOperation(owner,id,'region',raw),
     distribution:(owner,id,raw)=>sessionOperation(owner,id,'distribution',raw),generate:(owner,id,raw)=>sessionOperation(owner,id,'generate',raw),
+    generateGrid:(owner,id,raw)=>sessionOperation(owner,id,'grid-generate',raw),
+    analyzeGridBasins:(owner,id,raw)=>sessionOperation(owner,id,'grid-basins',raw),
+    analyzeGridTopology:(owner,id,raw)=>sessionOperation(owner,id,'grid-topology',raw),
     restoreFields:(owner,id,raw)=>sessionOperation(owner,id,'restore-fields',raw),
     hirshfeldAnalyze:(owner,id,raw)=>sessionOperation(owner,id,'hirshfeld-analyze',raw),
     hirshfeldRestore:(owner,id,raw)=>sessionOperation(owner,id,'hirshfeld-restore',raw),

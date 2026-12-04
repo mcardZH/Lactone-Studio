@@ -1,3 +1,4 @@
+import {withWorkspaceDataGetter} from '../core/modeling/workspace-lazy-data';
 import type { Structure } from '../core/types';
 import { assertResultNotAborted, type TrajectoryResult } from './contracts';
 import { markPreparedTrajectoryViewAtoms, trajectoryViewDocument } from './playback';
@@ -48,7 +49,7 @@ function withPreparedHeader(frame:PreparedFrame,index:number,adapter?:PreparedFr
  if(!adapter)return frame;const header=adapter(frame,index);
  if(!header||typeof header.id!=='string'||typeof header.name!=='string'||typeof header.format!=='string'||!Array.isArray(header.notes)||Object.keys(header).some(key=>geometryKeys.has(key)))throw new Error('预备帧header适配不得改变几何、电子态或显示连接。');
  const metadata=freeze(structuredClone(header));
- const withGeometry=(source:Structure):Structure=>Object.freeze({...metadata,...geometryFields(source),get atoms(){return source.atoms;}});
+ const withGeometry=(source:Structure):Structure=>Object.freeze(withWorkspaceDataGetter({...metadata,...geometryFields(source),get atoms(){return source.atoms;}}, "atoms"));
  const raw=withGeometry(frame.raw),structure=withGeometry(frame.structure);
  return Object.freeze({raw,structure,sourceIndex:frame.sourceIndex});
 }
@@ -302,13 +303,13 @@ export class PreparedTrajectorySource {
   private compactAtoms(structure: Structure, frame: PackedTrajectoryFrame): Structure {
     const {atoms:_atoms, ...header} = structure;
     const owner = this;
-    return Object.freeze({...header,get atoms() {
+    return Object.freeze(withWorkspaceDataGetter({...header,get atoms() {
       if (owner.packedAtoms?.frame !== frame) {
         owner.packedAtoms = {frame, atoms:materializePackedTrajectoryAtoms(frame,true)};
         markPreparedTrajectoryViewAtoms(owner.packedAtoms.atoms);
       }
       return owner.packedAtoms.atoms;
-    }});
+    }}, "atoms"));
   }
   private shareDisplayGraph(structure: Structure): SharedBondGraph | undefined {
     if (structure.bondSource !== 'inferred' || !structure.bonds) return;
@@ -411,8 +412,13 @@ export class PreparedTrajectorySource {
       inherited++;continue;
     }
     const old=previous.entries.get(sourceIndex),shared=previous.shares.get(sourceIndex);if(!old||!shared)continue;
-    const frame=withPreparedHeader(old,local,next.header);trajectoryViewDocument(this.source,frame.raw,index);
-    if(!sameGeometry(old.raw,frame.raw)||!sameGeometry(old.structure,frame.structure))throw new Error('前缀继承不得改变源几何或电子态。');
+     // The immutable identity, original index and preparation context already
+     // match. Validate again only if a header adapter actually produced a view.
+     const frame=withPreparedHeader(old,local,next.header);
+     if(frame!==old){
+      trajectoryViewDocument(this.source,frame.raw,index);
+      if(!sameGeometry(old.raw,frame.raw)||!sameGeometry(old.structure,frame.structure))throw new Error('前缀继承不得改变源几何或电子态。');
+     }
     const bytes=entryBytes(frame),entry=Object.freeze({...frame,sourceIndex:index,bytes,order:++this.preparationOrder});this.preparer.onInherited?.(entry,old);if(!this.budget.resize(this.source.source.id,bytes))throw new PreparationBudgetError();
     if(shared.displayGraph)this.retainDisplayGraph(shared.displayGraph);
     shared.references++;this.entries.set(index,entry);this.shares.set(index,shared);this.retained+=bytes;this.sharedBytes+=shared.bytes;if(this.budget===appBudget)retainedMemoryChanged(bytes);
@@ -557,7 +563,14 @@ export class PreparedTrajectorySource {
           this.notify();
         }
       }
-    } finally { this.running = false; }
+    } finally {
+      this.running = false;
+      if (this.closed) this.publishDisposal();
+    }
+  }
+  private publishDisposal() {
+    try { this.listeners.forEach(listener => listener()); }
+    finally { this.listeners.clear(); }
   }
   private closePageAssets() {
     if (this.closeAssets || !this.pageAssets.size) return this.closeAssets;
@@ -579,10 +592,12 @@ export class PreparedTrajectorySource {
     if(this.notificationTimer!==undefined)clearTimeout(this.notificationTimer);this.notificationTimer=undefined;
     for (const job of this.pending.values()) { job.controller.abort(); job.reject(abortError()); }
     this.queue = []; this.pending.clear(); this.preparer.dispose?.();for(const index of this.entries.keys())this.removeEntry(index);this.shares.clear();this.packedAtoms=undefined;this.lastDisplayGraph=undefined;this.sharedBytes=0;this.pins.clear();this.measuredFrames.clear();
-    this.budget.resize(this.source.source.id, -this.retained); if(this.budget===appBudget)retainedMemoryChanged(-this.retained);this.retained = 0; this.listeners.clear();
-    // In-flight reservations are released by pump's finally, not twice here.
+    this.budget.resize(this.source.source.id, -this.retained); if(this.budget===appBudget)retainedMemoryChanged(-this.retained);this.retained = 0;
     this.pages.clear();this.warming.clear();this.pageWrite=undefined;
-    return this.closePageAssets();
+    const closing = this.closePageAssets();
+    // A running preparation releases its reservation before publishing disposal.
+    if (!this.running) this.publishDisposal();
+    return closing;
   }
 }
 

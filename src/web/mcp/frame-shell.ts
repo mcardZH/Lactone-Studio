@@ -1,21 +1,34 @@
 import type { AdvancedTaskRecord } from '../../modeling/advanced/contracts';
-import type { AdvancedFrameSource } from '../../modeling/advanced/frame-source';
+import { captureAdvancedFrame, type AdvancedFrameSource } from '../../modeling/advanced/frame-source';
+import { makeDocumentStamp } from '../../core/modeling';
+import type { Structure } from '../../core/types';
+import { fingertipFrameRef, fingertipFrameRequest, type FingertipFrame,
+  type FingertipFrameRef, type FingertipRun, type FingertipState } from '../../modeling/fingertip/contracts';
+import { fingertipFrameStructure } from '../../modeling/fingertip/controller';
 import type { WorkspaceDocumentEntry, WorkspaceRegistry } from '../../modeling/workspace-registry';
 import type { PesFrame, PesPathRecord, PesRun } from '../../modeling/pes/contracts';
 import { pesRecordedTrajectory, pesResultSeries, pesSeriesForFrame, pesTrajectory } from '../../modeling/pes/result-adapter';
 import { structureForPesFrame } from '../../modeling/pes/controller';
-import type { PesResultFrameOrigin, TrajectoryResult } from '../../results/contracts';
+import { assertResultNotAborted, type PesResultFrameOrigin, type TrajectoryResult } from '../../results/contracts';
 import { trajectoryViewDocument } from '../../results/playback';
 import type { PostprocessDocument, PostprocessScientificFileDocument } from '../../results/postprocess-document';
 import { postprocessFileJob } from '../../results/postprocess-sources';
 import { boundAdvancedCanvasResult } from '../advanced/capture-source';
 import type { AnalysisCanvas } from '../results/analysis-canvas';
-import type { TrajectoryPlaybackBridge } from '../results/trajectory-playback-bridge';
+import type { PublicTrajectoryPlaybackCommand, TrajectoryPlaybackBridge } from '../results/trajectory-playback-bridge';
 import type { FrameOwner, FrameToolContext } from './frame-tools';
 import { isStageCollectionId, viewTrajectoryCanvas } from './frame-tools';
 import { toolError } from './types';
 
 type ViewReceipt = ReturnType<typeof viewTrajectoryCanvas>;
+export interface FingertipFrameAccess {
+  state: FingertipState;
+  submitted?: { run: FingertipRun; frame: FingertipFrame; readonly structure?: Structure };
+  readStructure?(run: FingertipRun, frame: FingertipFrame, signal?: AbortSignal): Promise<Structure>;
+  snapshot?(reference: FingertipFrameRef, label?: string): unknown;
+  view?(command?: PublicTrajectoryPlaybackCommand, requestId?: string, signal?: AbortSignal,
+    waitFor?: 'selected' | 'scene', runId?: string): unknown | Promise<unknown>;
+}
 export interface FrameShellPorts extends Pick<FrameToolContext, 'captureCurrent' | 'extract' | 'derive'> {
   registry: WorkspaceRegistry;
   projectEpoch(): string | number;
@@ -28,6 +41,8 @@ export interface FrameShellPorts extends Pick<FrameToolContext, 'captureCurrent'
   /** Hidden retained panes may provide an existing stage; this callback never steers their player. */
   retainedCanvas?(id: string): AnalysisCanvas | undefined;
   cursor?(id: string): { resultId: string; frameIndex: number } | undefined;
+  fingertip?(id: string): FingertipFrameAccess | undefined;
+  warmFingertip?(id: string, signal?: AbortSignal): void | Promise<void>;
   conformerTask?(id: string): AdvancedTaskRecord | undefined;
   resolveTarget?(ref: string): { targetId: string; collectionId?: string } | undefined;
   /** Materialize a real retained run collection without selecting a view or computing. */
@@ -84,14 +99,20 @@ export function parseConformerRunCollectionRef(ref: string): { taskId: string; r
   return { taskId: value[1], runId: value[2] };
 }
 function namedScientificCollection(ref: string) {
-  if (!ref.startsWith('["es-pes-record-v1",') && !ref.startsWith('["es-file-job",')) return undefined;
+  if (!ref.startsWith('["es-pes-record-v1",') && !ref.startsWith('["es-file-job",') &&
+      !ref.startsWith('["es-fingertip-collection-v1",')) return undefined;
   let value: unknown;
   try { value = JSON.parse(ref); } catch { throw Error('科学集合引用无效。'); }
   if (!Array.isArray(value) || value.length !== 3 || typeof value[1] !== 'string' || typeof value[2] !== 'string')
     throw Error('科学集合引用无效。');
   return { targetId: value[1] as string, collectionId: value[2] as string,
-    kind: value[0] === 'es-file-job' ? 'file-job' as const : 'pes-record' as const };
+    kind: value[0] === 'es-file-job' ? 'file-job' as const :
+      value[0] === 'es-fingertip-collection-v1' ? 'fingertip' as const : 'pes-record' as const };
 }
+
+export const fingertipCollectionRef = (targetId: string, runId: string) => JSON.stringify(['es-fingertip-collection-v1', targetId, runId]);
+const fingertipResultDocument = (entry: WorkspaceDocumentEntry | undefined) =>
+  entry?.fingertipGroup?.role === 'trajectory' || entry?.fingertipGroup?.role === 'finger';
 
 function samePesOwner(a?: PesResultFrameOrigin, b?: PesResultFrameOrigin) {
   return !!a && !!b && a.groupId === b.groupId && a.nodeId === b.nodeId && a.taskId === b.taskId && a.runId === b.runId && a.recordId === b.recordId;
@@ -105,8 +126,24 @@ function sameSource(base: TrajectoryResult, view: TrajectoryResult): boolean {
     && base.source.size === view.source.size && base.jobIndex === view.jobIndex;
 }
 
+function displayedFrameIndex(canvas: AnalysisCanvas | undefined, result: TrajectoryResult) {
+  if (canvas?.result !== result) return undefined;
+  if (canvas.readSubmittedScientificFrame) {
+    const submitted = canvas.readSubmittedScientificFrame();
+    return submitted?.result === result ? submitted.index : undefined;
+  }
+  return canvas.scientificFrameReady === false ? undefined : canvas.frameIndex;
+}
+
+function displayedPesOrigin(canvas?: AnalysisCanvas) {
+  const result = canvas?.result;
+  if (!result) return undefined;
+  const index = displayedFrameIndex(canvas, result);
+  return index === undefined ? undefined : result.frames[index]?.pesOrigin;
+}
+
 function selectedIndex(entry: WorkspaceDocumentEntry, result: TrajectoryResult, canvas?: AnalysisCanvas, cursor?: { resultId: string; frameIndex: number }) {
-  if (canvas?.result === result) return canvas.scientificFrameReady === false ? undefined : canvas.frameIndex;
+  if (canvas?.result === result) return displayedFrameIndex(canvas, result);
   if (entry.trajectory && entry.legacyResult === result) {
     const index = entry.trajectory.frameIds.indexOf(entry.trajectory.currentFrameId);
     return index < 0 ? undefined : index;
@@ -140,6 +177,7 @@ export function createFrameShell(getPorts: () => FrameShellPorts): FrameToolCont
   const recordResults = new WeakMap<PesPathRecord, TrajectoryResult>();
   const seriesResults = new WeakMap<NonNullable<PesRun['result']>, Map<string, TrajectoryResult>>();
   const nativeSeriesFrames = new WeakMap<NonNullable<PesRun['result']>, Map<string,PesFrame>>();
+  const fingertipResults = new WeakMap<FingertipRun, { frames: FingertipFrame[]; result: TrajectoryResult }>();
   const conformerAliases = new Map<string,{targetId:string;collectionId:string}>();
   let aliasEpoch: ReturnType<FrameShellPorts['projectEpoch']>|undefined;
   let projectionCache = new WeakMap<object, { epoch: string; versions: Map<string, TrajectoryResult> }>();
@@ -170,6 +208,100 @@ export function createFrameShell(getPorts: () => FrameShellPorts): FrameToolCont
   function collectionFor(targetId: string, result: TrajectoryResult, sourceRevision: string, collectionId = result.id, stageId?: string) {
     return { ownerId: targetId, collectionId, sourceId: result.source.id, sourceGeneration: 0,
       revision: sourceRevision, stageId: stageId ?? (result.stages?.length === 1 ? result.stages[0].id : result.frames[0]?.stageId ?? 'trajectory') };
+  }
+
+  function fingertipCoordinates(run: FingertipRun, frame: FingertipFrame, observation?: Structure): Structure {
+    const raw = fingertipFrameStructure(run, frame, false);
+    if (!observation) return raw;
+    if (raw.atoms.length !== observation.atoms.length ||
+        raw.atoms.some((atom, index) => atom.id !== observation.atoms[index].id || atom.element !== observation.atoms[index].element))
+      throw Error('指尖轨迹的显示键图与原始帧原子身份不符。');
+    return { ...raw, bonds: observation.bonds, bondPerceptionIssues: observation.bondPerceptionIssues };
+  }
+
+  function submittedFingertipStructure(entry: WorkspaceDocumentEntry, run: FingertipRun, frame: FingertipFrame) {
+    const ports = getPorts();
+    if (ports.activeTarget() !== entry.id) return;
+    const held = ports.registry.getSnapshot().documents.find(document => document.id === entry.id);
+    if (held?.epoch !== entry.epoch) return;
+    const submitted = ports.fingertip?.(entry.id)?.submitted;
+    // Never retain a getter from a previous viewport submission in the raw
+    // collection. Compare the retained frame object before invoking it.
+    if (submitted?.run.id === run.id && submitted.frame === frame) return submitted.structure;
+  }
+
+  function fingertipOwner(entry: WorkspaceDocumentEntry, access: FingertipFrameAccess | undefined,
+    epoch: string | number, requested: string | undefined, required: boolean): FrameOwner | undefined {
+    const state = access?.state;
+    if (!required && !requested && !access?.submitted) return;
+    const runId = requested ?? access?.submitted?.run.id ?? state?.selectedRunId ??
+      (state?.runs.length === 1 ? state.runs[0].id : undefined);
+    const run = state?.runs.find(candidate => candidate.id === runId && candidate.request.documentId === entry.id);
+    if (!run && !required) return;
+    let retained = run && fingertipResults.get(run);
+    if (run && !retained) {
+      const frames = run.frames.filter(frame => !frame.pendingObservation);
+      if (frames.length) {
+        const result: TrajectoryResult = {
+          id: run.id, label: entry.label, source: { id: run.id, name: entry.label, size: 0 },
+          kind: 'trajectory', engine: 'structure', jobIndex: 0,
+          status: run.status === 'completed' || run.status === 'failed' ? run.status : 'incomplete', messages: [],
+          get initialStructure() { return fingertipFrameStructure(run, frames[0], false); },
+          frames: frames.map((frame, index) => ({
+            index, sourceFrameIndex: frame.index, sourceLine: 0, stageId: fingertipFrameRef(run, frame).segmentId,
+            sourceStep: frame.steps ?? null, convergence: [],
+            energy: frame.energyHartree === null ? null : { value: frame.energyHartree, unit: 'hartree' },
+            ...(frame.energyHartree !== null && { energyQuantity: 'potential' as const }),
+            time: frame.timeFs === undefined ? null : { value: frame.timeFs, unit: 'fs' },
+          })),
+          async getFrame(index, signal) {
+            assertResultNotAborted(signal);
+            const frame = frames[index];
+            if (!frame) throw Error('指尖轨迹没有指定帧。');
+            return fingertipCoordinates(run, frame, submittedFingertipStructure(entry, run, frame));
+          },
+          dispose() {},
+        };
+        retained = { frames, result };
+        fingertipResults.set(run, retained);
+      }
+    }
+    if (!run || !retained) throw toolError('FINGERTIP_FRAME_UNAVAILABLE', '此指尖轨迹暂无可读取的已接收科学帧。', {
+      targetId: entry.id, runId, committed: false,
+      recovery: { tool: 'es_fingertip_read', arguments: { modelRef: entry.id, ...(runId && { runId }) } },
+    });
+    const { frames, result } = retained, document = entry.store.getSnapshot();
+    const submitted = access?.submitted;
+    const current = submitted?.run.id === run.id ? frames.indexOf(submitted.frame) : -1;
+    const revision = JSON.stringify([epoch, entry.epoch, run.id, run.request.sourceKey]);
+    return {
+      targetId: entry.id, document, documentEpoch: entry.epoch, sourceEpoch: revision, label: entry.label,
+      result, collection: collectionFor(entry.id, result, revision, run.id, 'fingertip'),
+      collectionRef: fingertipCollectionRef(entry.id, run.id), currentIndex: current < 0 ? undefined : current,
+      fingertip: {
+        sourceRevision: run.request.sourceRevision, taskId: run.taskId,
+        sourceFrame: index => frames[index] && fingertipFrameRef(run, frames[index]),
+        snapshot: access?.snapshot,
+      },
+      async readAdvancedFrame(index, signal) {
+        const frame = frames[index];
+        if (!frame) return;
+        signal?.throwIfAborted();
+        const observed = submittedFingertipStructure(entry, run, frame) ?? await access?.readStructure?.(run, frame, signal);
+        signal?.throwIfAborted();
+        const request = fingertipFrameRequest(run, frame);
+        const structure = fingertipCoordinates(run, frame, observed);
+        const ref = fingertipFrameRef(run, frame);
+        const frozen = { canonical: true as const, frozenAtomIds: request.frozenAtomIds,
+          coordinates: request.constraints.filter(row => row.action === 'freeze') };
+        const actual = { ...document, draft: { ...document.draft, structure }, sharedConstraints: frozen };
+        return captureAdvancedFrame(structure, {
+          documentId: entry.id, documentEpoch: entry.epoch, revision: document.revision, sourceId: run.id,
+          sourceRevision: request.sourceKey, runId: run.id, taskId: run.taskId, collectionId: run.id,
+          stageId: ref.segmentId, sourceFrameIndex: frame.index, frameId: ref.frameId,
+        }, makeDocumentStamp(actual), entry.label, frozen);
+      },
+    };
   }
   function pickResult(target: object, epoch: string, base: TrajectoryResult | undefined, displayed: TrajectoryResult | undefined,
     requested?: string, alternateId?: string) {
@@ -319,6 +451,17 @@ export function createFrameShell(getPorts: () => FrameShellPorts): FrameToolCont
     }
     const target = locate(ports, targetId, collectionId);
     if (ports.isClosing?.(target.targetId)) throw Error('目标正在关闭。');
+    const entry = ports.registry.getSnapshot().documents.find(row => row.id === target.targetId);
+    if (entry && ports.warmFingertip && (target.kind === 'fingertip' || fingertipResultDocument(entry))) {
+      return Promise.resolve(ports.warmFingertip(entry.id, signal)).then(() => {
+        signal?.throwIfAborted();
+        if (getPorts().projectEpoch() !== epoch || getPorts().registry.document(entry.id).epoch !== entry.epoch)
+          throw Error('读取期间指尖轨迹的所属文档已变化。');
+        const current = owner(entry.id, target.collectionId);
+        if (!current.fingertip || !current.collection) throw Error('准备期间指尖轨迹来源已变化。');
+        return { targetId: entry.id, collectionId: current.collection.collectionId };
+      });
+    }
     const selected = selectedPesRecord(ports, target.targetId, target.collectionId);
     if (target.kind === 'pes-record' && !selected) throw Error('指定的原生路径轮已关闭或不属于此节点。');
     const first = selected?.record.frames[0];
@@ -374,18 +517,22 @@ export function createFrameShell(getPorts: () => FrameShellPorts): FrameToolCont
       return {
         targetId: target, document, documentEpoch: fileEpoch, sourceEpoch, result, outputJob, selectOutputJob: !!exactJob,
         label: file.output.source.identity.name, collection: collectionFor(target, result, token(result)),
-        currentIndex: activeCanvas?.result === result && activeCanvas.scientificFrameReady !== false ? activeCanvas.frameIndex : undefined,
+        currentIndex: displayedFrameIndex(activeCanvas,result),
       };
     }
 
     const entry = ports.registry.document(target);
+    const access = ports.fingertip?.(target);
+    const isFingertip = located.kind === 'fingertip' || fingertipResultDocument(entry);
+    const finger = fingertipOwner(entry, access, epoch, requestedCollection, isFingertip);
+    if (finger) return finger;
     const optimization = requestedCollection && ports.retainedOptimization?.(target,requestedCollection);
     const retained = optimization ? {run:optimization,result:seriesResult(optimization,'opt')} :
       entry.pesGroup ? retainedSeries(ports,target,requestedCollection,canvas) : undefined;
     if(retained){
       const {run,result}=retained;
       if(!result)throw Error('保留的势能面轨迹不可用。');
-      const visible=activeCanvas?.scientificFrameReady===false?undefined:activeCanvas?.result?.frames[activeCanvas.frameIndex??0]?.pesOrigin;
+      const visible=displayedPesOrigin(activeCanvas);
       const index=visible&&samePesOwner(result.frames[0]?.pesOrigin,visible)?result.frames.findIndex(frame=>frame.pesOrigin?.frameId===visible.frameId):-1;
       let snapshot=fileDocuments.get(result);
       if(!snapshot){snapshot=trajectoryViewDocument(result,result.initialStructure,0);fileDocuments.set(result,snapshot);}
@@ -397,8 +544,8 @@ export function createFrameShell(getPorts: () => FrameShellPorts): FrameToolCont
     const recordResult = record && recordResults.get(record.record);
     if (recordResult) {
       const pes = recordResult.frames[0].pesOrigin!;
-      const visible = activeCanvas?.result?.frames[activeCanvas.frameIndex ?? 0]?.pesOrigin;
-      const index = activeCanvas?.scientificFrameReady !== false && samePesRecord(pes, visible)
+      const visible = displayedPesOrigin(activeCanvas);
+      const index = samePesRecord(pes, visible)
         ? recordResult.frames.findIndex(frame => frame.pesOrigin?.frameId === visible?.frameId) : -1;
       let snapshot = fileDocuments.get(recordResult);
       if (!snapshot) {
@@ -487,6 +634,25 @@ export function createFrameShell(getPorts: () => FrameShellPorts): FrameToolCont
     derive: result => getPorts().derive(result),
     async view(expected, command, requestId, signal, waitFor = 'scene') {
       signal?.throwIfAborted();
+      if (expected.fingertip) {
+        let current: FrameOwner;
+        try { current = owner(expected.targetId, expected.collection?.collectionId); }
+        catch { return superseded(expected, requestId); }
+        if (!current.fingertip || current.documentEpoch !== expected.documentEpoch || current.sourceEpoch !== expected.sourceEpoch)
+          return superseded(expected, requestId);
+        const ports = getPorts(), access = ports.fingertip?.(expected.targetId);
+        const result = expected.result;
+        const mapped = command?.action === 'seek' ? result?.frames[command.index]?.sourceFrameIndex : undefined;
+        if (command?.action === 'seek' && mapped === undefined) return superseded(expected, requestId);
+        if (command?.action === 'seek') {
+          const wanted = expected.fingertip.sourceFrame(command.index);
+          const actual = current.fingertip.sourceFrame(command.index);
+          if (!wanted || JSON.stringify(wanted) !== JSON.stringify(actual)) return superseded(expected, requestId);
+        }
+        if (access?.view) return access.view(command?.action === 'seek' ? { ...command, index: mapped! } : command,
+          requestId, signal, waitFor, expected.collection?.collectionId);
+        return { status: 'view-unavailable', targetId: expected.targetId, collectionId: expected.collection?.collectionId ?? null };
+      }
       if (!command) {
         const canvas = activeCanvas(expected);
         if (requestId && (!canvas || getPorts().activeTarget() !== expected.targetId)) return superseded(expected, requestId);

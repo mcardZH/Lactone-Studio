@@ -7,16 +7,30 @@ import { validatePeriodicEndpointImages } from '../core/periodic';
 import { pickerStructureIdentity } from '../core/geometry-guides';
 import { formatAtomSelection } from '../core/structures';
 import type { TaskSelectionHandle, TaskSelectionIntent } from '../modeling/contracts';
-import { parseInteractiveSelection, RegionSelectionConflict, regionSelectionIdentityError } from '../modeling/application/region-selection';
+import { parseInteractiveSelection, RegionSelectionConflict, regionSelectionIdentityError, type OrderedAtomSelection } from '../modeling/application/region-selection';
 import type { AtomPickerRequest } from './AtomPickerModal';
 import type { AnalysisSelectionHandle, AnalysisSelectionIntent, AnalysisSelectionOwner } from './analysis-selection-intent';
 import './interactive-selection.css';
 import {InputSettingsCardHeader} from './InputSettingsFields';
 
+export function InteractiveSelectionButtons({label,pickDisabled,confirmDisabled,onPick,onConfirm}:{
+  label:string; pickDisabled?:boolean; confirmDisabled?:boolean; onPick():void; onConfirm():void;
+}) {
+  return <>
+    <button type="button" className="button button-white" disabled={pickDisabled} aria-label={label+'交互式选择'} title="交互式选择" onClick={onPick}>
+      <span className="interactive-selection-button-text">交互式选择</span><MousePointer2 className="interactive-selection-button-icon" size={15} aria-hidden="true"/>
+    </button>
+    <button type="button" className="button button-primary" disabled={confirmDisabled} aria-label={label+'确定'} title="确定选择" onClick={onConfirm}>
+      <span className="interactive-selection-button-text">确定</span><Check className="interactive-selection-button-icon" size={15} aria-hidden="true"/>
+    </button>
+  </>;
+}
+
 interface SelectionFieldBase {
   structure: Structure | null; label: string; rowId: string;
   kind?: TaskSelectionIntent['kind']; atomIds: readonly string[]; contextKey?: string; disabled?: boolean;
   coordinateImages?:readonly Vector3[];
+  orderedAtomSelection?: OrderedAtomSelection;
   onConfirm(ids: string[], assertCurrent: () => void, overwrite: boolean, images?:Vector3[]): void;
   onDraftChange?(ids: string[], images?:Vector3[]): void; onEnd?(result: 'confirmed' | 'cancelled'): void;
   remainingAtomIds?: readonly string[];
@@ -25,6 +39,8 @@ interface SelectionFieldBase {
   onClear?:()=>void; clearLabel?:string; clearDisabled?:boolean;
   /** Opt in to the same title/action header used by an adjacent subcard. */
   headerVariant?:'subcard';
+  numberPlaceholder?: string;
+  orderedAtoms?: boolean;
   /** Retained for existing callers; the action pair now always wraps as one group. */
   wrapActions?:boolean;
   /** Analysis variants can repair obsolete IDs and type into the active capture draft. */
@@ -44,7 +60,7 @@ interface SelectionFieldBase {
 }
 export interface InteractiveSelectionFieldProps extends SelectionFieldBase {
   engine: TaskSelectionIntent['engine']; purpose: TaskSelectionIntent['purpose']; taskId?: string;
-  onRequestSelection?: (intent: TaskSelectionIntent) => TaskSelectionHandle | void;
+  onRequestSelection?: (intent: TaskSelectionIntent & { initialImages?:Vector3[]; orderedAtoms?:boolean }) => TaskSelectionHandle | void;
   captureOwner?: never; onRequestAnalysisSelection?: never;
 }
 export interface AnalysisInteractiveSelectionFieldProps extends SelectionFieldBase {
@@ -66,15 +82,31 @@ export function SelectionAddButton({label,onClick,disabled,testId}:{label:string
 }
 const causeText = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 const selectionOwner = (props: SelectionFieldProps) => props.captureOwner ? JSON.stringify(['analysis', props.captureOwner.id, props.rowId, props.analysisPurpose ?? 'surface-region', props.kind ?? 'atoms']) : JSON.stringify([props.engine, props.taskId, props.rowId, props.purpose, props.kind ?? 'atoms']);
+const selectionOrder = (props: SelectionFieldProps) => props.orderedAtomSelection ?? props.orderedAtoms;
+function validateOrderedImages(props: SelectionFieldProps, ids: readonly string[], images: readonly Vector3[]) {
+  const structure = props.structure!;
+  if (!props.orderedAtoms) {
+    validatePeriodicEndpointImages(structure, ids, images);
+    return;
+  }
+  // Direction/plane references retain absolute images. Validate the endpoint
+  // identities in the same relative chart used for other ordered selections.
+  const origin = images[0] ?? [0, 0, 0];
+  if (images.some(image => image.length !== 3 || image.some((value, axis) =>
+    !Number.isSafeInteger(value) || value !== 0 && !structure.cell?.pbc[axis])))
+    throw new Error('请选择有效的整数晶格像。');
+  const relative = images.map(image => image.map((value, axis) => value - origin[axis]) as Vector3);
+  validatePeriodicEndpointImages(structure, ids, relative);
+}
 function formatSelection(props: SelectionFieldProps, ids: readonly string[], images?:readonly Vector3[]) {
   if (!props.structure) return '';
   try {
-    if(props.kind==='coordinate'&&images){
-      validatePeriodicEndpointImages(props.structure,ids,images);
+    if((props.kind==='coordinate'||props.orderedAtoms)&&images){
+      validateOrderedImages(props,ids,images);
       return ids.map(id=>props.structure!.atoms.findIndex(atom=>atom.id===id)+1).join(',');
     }
     const indices = inputSelectionIndices(props.structure, ids);
-    return (props.kind ?? 'atoms') === 'atoms' ? formatAtomSelection(indices) : indices.map(index => index + 1).join(',');
+    return (props.kind ?? 'atoms') === 'atoms' && !props.orderedAtoms ? formatAtomSelection(indices) : indices.map(index => index + 1).join(',');
   }
   catch { return ids.length ? '失效原子身份' : ''; }
 }
@@ -130,18 +162,18 @@ export default function InteractiveSelectionField(props: SelectionFieldProps) {
       try{
         const normalized=value.trim();
         const ids=!normalized?[]:kind==='coordinate'&&/^\d+$/.test(normalized)
-          ?[structure.atoms[Number(normalized)-1]?.id??'']:parseInteractiveSelection(value,structure,kind);
+          ?[structure.atoms[Number(normalized)-1]?.id??'']:parseInteractiveSelection(value,structure,kind,selectionOrder(current));
         typing.current=true;handle.current.setAtomIds(ids);
       }catch{/* Leave incomplete text editable; confirmation validates it. */}
       finally{typing.current=false;}
-    }else try{current.onDraftChange?.(parseInteractiveSelection(value,structure,kind));}catch{current.onDraftChange?.([]);}
+    }else try{current.onDraftChange?.(parseInteractiveSelection(value,structure,kind,selectionOrder(current)));}catch{current.onDraftChange?.([]);}
   }
   function accept(ids: string[], assertCurrent = guard(), overwrite = false, propagateError = false, images?:Vector3[]) {
     try {
       assertCurrent();
       const current = latest.current.props;
       if (!current.structure) throw new Error('请先提供结构。');
-      if (current.kind==='coordinate'&&images)validatePeriodicEndpointImages(current.structure,ids,images);
+      if ((current.kind==='coordinate'||current.orderedAtoms)&&images)validateOrderedImages(current,ids,images);
       else inputSelectionIndices(current.structure, ids);
       current.onConfirm([...ids], assertCurrent, overwrite, images); setPending(null); setError(''); return true;
     }
@@ -152,7 +184,7 @@ export default function InteractiveSelectionField(props: SelectionFieldProps) {
       if (picking && handle.current) {
         handle.current.assertCurrent();
         if(props.liveNumberDraft&&handle.current.setAtomIds&&props.structure&&
-          (!draftImages.current||text!==formatSelection(props,draftIds.current,draftImages.current)))handle.current.setAtomIds(parseInteractiveSelection(text,props.structure,kind));
+          (!draftImages.current||text!==formatSelection(props,draftIds.current,draftImages.current)))handle.current.setAtomIds(parseInteractiveSelection(text,props.structure,kind,selectionOrder(props)));
         handle.current.confirm();return;
       }
       const current=latest.current.props;
@@ -160,7 +192,7 @@ export default function InteractiveSelectionField(props: SelectionFieldProps) {
       if(current.coordinateImages&&text===formatSelection(current,current.atomIds,current.coordinateImages)){
         accept([...current.atomIds],guard(true),false,false,current.coordinateImages.map(image=>[...image]));return;
       }
-      const ids = parseInteractiveSelection(text, current.structure, kind);
+      const ids = parseInteractiveSelection(text, current.structure, kind, selectionOrder(current));
       // The manual-number path acquires the same owner/activation seal too.
       // Main's handle can confirm its initial draft synchronously; it does not
       // require a mounted viewport or a fabricated pointer gesture.
@@ -172,15 +204,24 @@ export default function InteractiveSelectionField(props: SelectionFieldProps) {
     try {
       const current = latest.current.props, currentKind = current.kind ?? 'atoms';
       if (!current.structure) throw new Error('请先提供结构。');
-      let initial = initialOverride ?? (current.liveNumberDraft?[...new Set(current.atomIds.filter(id=>current.structure!.atoms.some(atom=>atom.id===id)))]:[]);
+      const defined = current.liveNumberDraft ? current.atomIds.filter(id => current.structure!.atoms.some(atom => atom.id === id)) : [];
+      let initial = initialOverride ?? (current.coordinateImages ? defined : [...new Set(defined)]);
       if(current.preserveNumberDraftOnCancel&&initialOverride===undefined){
         manualDraftText.current=current.numberText??text;
-        try{if(manualDraftText.current.trim())initial=parseInteractiveSelection(manualDraftText.current,current.structure,currentKind);}catch{/* An incomplete number draft remains available after cancelling capture. */}
+        try {
+          const keepsDefinedImages = current.coordinateImages && defined.length === current.atomIds.length &&
+            manualDraftText.current === formatSelection(current,current.atomIds,current.coordinateImages);
+          if (manualDraftText.current.trim() && !keepsDefinedImages)
+            initial=parseInteractiveSelection(manualDraftText.current,current.structure,currentKind,selectionOrder(current));
+        } catch {/* An incomplete number draft remains available after cancelling capture. */}
       }
+      const initialImages = current.coordinateImages?.length === initial.length && initial.length > 0 &&
+        initial.every((id, index) => id === current.atomIds[index])
+        ? current.coordinateImages.map(image => [...image] as Vector3) : undefined;
       handle.current?.cancel(); handle.current = null; epoch.current++;
       const assertLocal = guard(), captureEpoch = epoch.current;
       if (current.onRequestSelection || current.onRequestAnalysisSelection) {
-        captureOwner.current = selectionOwner(current); draftIds.current = [...initial]; draftImages.current=undefined; overwritePermit.current = null;
+        captureOwner.current = selectionOwner(current); draftIds.current = [...initial]; draftImages.current=initialImages; overwritePermit.current = null;
         const callbacks: Omit<AnalysisSelectionIntent, 'owner' | 'purpose' | 'kind' | 'contextKey'> = { rowId: current.rowId, origin: immediate ? 'text' : 'interactive', initialAtomIds: initial,
           onDraftChange: (ids, images?:Vector3[]) => { if (alive.current && epoch.current === captureEpoch && latest.current.owner === captureOwner.current) draft(ids,images); },
           onConfirm: (ids, images?:Vector3[]) => {
@@ -195,7 +236,8 @@ export default function InteractiveSelectionField(props: SelectionFieldProps) {
         };
         const returned = current.captureOwner
           ? current.onRequestAnalysisSelection({ ...callbacks, owner: current.captureOwner, contextKey: current.contextKey, purpose: current.analysisPurpose ?? 'surface-region', kind: current.kind==='coordinate'?'coordinate':'atoms' })
-          : current.onRequestSelection!({ ...callbacks, engine: current.engine, purpose: current.purpose, taskId: current.taskId, kind: currentKind });
+          : current.onRequestSelection!({ ...callbacks, engine: current.engine, purpose: current.purpose, taskId: current.taskId, kind: currentKind,
+            ...(initialImages ? { initialImages } : {}), ...(current.orderedAtoms ? { orderedAtoms: true } : {}) });
         handle.current = returned ?? null; setPicking(Boolean(returned)); setError('');
         if (immediate && returned) { returned.assertCurrent(); returned.confirm(); }
       } else if (current.onPick) {
@@ -219,16 +261,18 @@ export default function InteractiveSelectionField(props: SelectionFieldProps) {
     try {
       // Single collections supply their complement; partitioned collections supply
       // all members not owned by other rows. Both preserve the current draft.
-      const current = text.trim() ? parseInteractiveSelection(text, props.structure!, kind) : [];
+      const current = text.trim() ? parseInteractiveSelection(text, props.structure!, kind, selectionOrder(props)) : [];
       draft([...new Set([...current, ...(props.remainingAtomIds ?? [])])]);
     } catch (cause) { setError(causeText(cause)); }
   }
   const selectionActions = <>{kind==='atoms'&&props.remainingAtomIds && <button type="button" disabled={disabled || picking || !props.remainingAtomIds.length} onClick={appendRemaining}>使用剩余所有原子</button>}{!!props.draftChoices?.length&&<select aria-label={props.label+'更多选择'} value="" disabled={disabled||picking} onChange={event=>{const choice=props.draftChoices?.[Number(event.target.value)];if(choice)draft([...choice.atomIds]);}}><option value="" disabled>更多选择</option>{props.draftChoices.map((choice,index)=><option key={choice.label} value={index} disabled={!choice.atomIds.length}>{choice.label}</option>)}</select>}</>;
   function clear() { try{latest.current.props.onClear?.();handle.current?.cancel();handle.current=null;setPicking(false);setPending(null);}catch(cause){setError(causeText(cause));} }
-  const actionButtons=<><button type="button" className="button button-white" disabled={disabled || picking || (!props.onRequestSelection && !props.onRequestAnalysisSelection && !props.onPick)} aria-label={props.label + '交互式选择'} title="交互式选择" onClick={() => pick()}><span className="interactive-selection-button-text">交互式选择</span><MousePointer2 className="interactive-selection-button-icon" size={15} aria-hidden="true"/></button>
-      <button type="button" className="button button-primary" disabled={disabled} aria-label={props.label + '确定'} title="确定选择" onClick={confirm}><span className="interactive-selection-button-text">确定</span><Check className="interactive-selection-button-icon" size={15} aria-hidden="true"/></button></>;
+  const actionButtons=<InteractiveSelectionButtons label={props.label}
+    pickDisabled={disabled||picking||(!props.onRequestSelection&&!props.onRequestAnalysisSelection&&!props.onPick)}
+    confirmDisabled={disabled} onPick={()=>pick()} onConfirm={confirm}/>;
   const clearAction = props.onClear && <SelectionRemoveButton label={props.clearLabel??`清空${props.label}定义`} disabled={disabled||props.clearDisabled} onClick={clear}/>;
-  const numberControl = <label className="field">原子编号<input aria-label={props.label + '原子编号'} placeholder={kind === 'atoms' ? '1-10,21' : '按顺序填2、3或4个编号'} value={text} disabled={disabled || picking&&!props.liveNumberDraft} aria-invalid={!!error} onChange={event=>updateNumbers(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); confirm(); } }} /></label>;
+  const placeholder = props.numberPlaceholder ?? (kind === 'atoms' ? '1-10,21' : props.orderedAtomSelection ? '按对应顺序填写编号' : '按顺序填2、3或4个编号');
+  const numberControl = <label className="field">原子编号<input aria-label={props.label + '原子编号'} placeholder={placeholder} value={text} disabled={disabled || picking&&!props.liveNumberDraft} aria-invalid={!!error} onChange={event=>updateNumbers(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); confirm(); } }} /></label>;
   const field = <div className="interactive-selection-field" data-testid="interactive-selection-field" data-row-id={props.rowId} data-picking={picking}>
     {props.renderHeader ? props.renderHeader(null) : !props.renderContainer && clearAction && (props.headerVariant==='subcard'
       ? <InputSettingsCardHeader title={props.label} titleRole="subcard" actions={<span className="interactive-selection-header-actions">{clearAction}</span>}/>

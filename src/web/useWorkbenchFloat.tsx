@@ -1,15 +1,18 @@
 import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Grip, PanelRight, X } from 'lucide-react';
-import type { AnalysisWindowLease } from '../modeling/contracts';
+import type { AnalysisWindowBounds, AnalysisWindowLease } from '../modeling/contracts';
+import { reachableAnalysisWindowBounds } from './results/analysis-workspace';
 import { bootstrapWindowVisuals } from './window-visual-bootstrap';
 import './workbench-float.css';
 
 type Point = { x: number; y: number };
 type Bounds = Point & { width: number; height: number };
 type Configuration = {
-  kind: 'agent-tools' | 'model-tools';
+  kind: 'agent-tools' | 'model-tools' | 'grid-plot';
   title: string;
+  bounds?: AnalysisWindowBounds;
+  onBoundsChange?(bounds: AnalysisWindowBounds): void;
   canDock?(point: Point): boolean;
   onDock?(point?: Point): void;
 };
@@ -96,6 +99,7 @@ export function useWorkbenchFloat(configuration: Configuration) {
     attached.current = true;
     const unsubscribe = bridge?.onAnalysisWindowEvent?.(event => {
       if (event.leaseId !== popup.current?.lease.leaseId) return;
+      if (event.kind === 'geometry' && event.bounds) options.current.onBoundsChange?.(event.bounds);
       if (event.kind === 'closed' || event.kind === 'dock-requested') dock();
     });
     return () => {
@@ -113,11 +117,16 @@ export function useWorkbenchFloat(configuration: Configuration) {
     let disposeVisuals: (() => void) | undefined;
     try {
       const { kind, title } = options.current;
-      const width = kind === 'agent-tools' ? 700 : 440;
-      const height = kind === 'agent-tools' ? 560 : 670;
+      const [width, height] = kind === 'grid-plot' ? [800, 700] : kind === 'agent-tools' ? [700, 560] : [440, 670];
       const x = Math.round(point ? point.x - 106 : window.screenX + (window.outerWidth - width) / 2);
       const y = Math.round(point ? point.y - 18 : window.screenY + (window.outerHeight - height) / 2);
-      lease = await bridge!.prepareAnalysisWindow!({ instanceId: `workbench-${kind}`, title: `${title} · Ester Studio`, bounds: { x, y } });
+      const screen = window.screen as Screen & { availLeft?: number; availTop?: number };
+      const bounds = kind === 'grid-plot'
+        ? reachableAnalysisWindowBounds({x, y, width, height, ...options.current.bounds}, {
+          x: screen.availLeft ?? 0, y: screen.availTop ?? 0, width: screen.availWidth, height: screen.availHeight,
+        })
+        : {x, y};
+      lease = await bridge!.prepareAnalysisWindow!({ instanceId: `workbench-${kind}`, title: `${title} · Ester Studio`, bounds });
       if (!attached.current) {
         await bridge!.releaseAnalysisWindow!({ leaseId: lease.leaseId });
         return;

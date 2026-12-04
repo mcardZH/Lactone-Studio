@@ -88,6 +88,15 @@ function createSurfaceSourceFiles({ root, domainRoot = path.join(path.dirname(ro
     return { token: record.token, name: record.name, bytes: record.bytesLength, sourceRevision: record.sha256,
       ...(record.knownDomain ? { knownDomain: record.knownDomain } : {}) };
   }
+  /** The caller supplies a revision verified against its already opened source. */
+  async function readFileDomain(owner, originalPath, revision) {
+    active(owner);
+    assert(path.isAbsolute(originalPath) && /\.cube?$/i.test(originalPath) && /^[a-f0-9]{64}$/.test(revision), 'Invalid selected Cube source identity');
+    const sidecar = await currentFile(originalPath + '.sciyue-domain.json', fs, MAX_SOURCE_BYTES);
+    if (sidecar) await rememberDomainRevision(revision, sidecar.bytes.toString('utf8'));
+    const known = await knownDomain(revision); active(owner);
+    return known;
+  }
   async function registerFile(owner, originalPath, sourceToken) {
     active(owner);
     const name = path.basename(originalPath);
@@ -104,10 +113,8 @@ function createSurfaceSourceFiles({ root, domainRoot = path.join(path.dirname(ro
         const stat = await fs.lstat(saved.path);
         assert(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && identity(stat) === saved.identity
           && stat.size === saved.bytes && stat.size > 0, 'Managed Cube snapshot changed or is empty');
-        const sidecar = await currentFile(originalPath + '.sciyue-domain.json', fs, MAX_SOURCE_BYTES);
-        if (sidecar) await rememberDomainRevision(saved.revision, sidecar.bytes.toString('utf8'));
         const parent = rootIdentity, token = randomUUID(), startingDomainEpoch = domainEpoch;
-        const known = await knownDomain(saved.revision);
+        const known = await readFileDomain(owner, originalPath, saved.revision);
         await checkDirectory(root, parent);
         assert(identity(await fs.lstat(saved.path)) === saved.identity, 'Cube snapshot changed before registration');
         reader = await fs.open(saved.path, 'r');
@@ -191,11 +198,15 @@ function createSurfaceSourceFiles({ root, domainRoot = path.join(path.dirname(ro
     pending.set(task, owner);
     return task.finally(() => pending.delete(task));
   }
-  function cube(owner, ref) {
-    assert(plain(ref) && Object.keys(ref).every(key => ['token', 'fieldMetadata'].includes(key)) && string(ref.token, 100) && plain(ref.fieldMetadata) && !Object.hasOwn(ref.fieldMetadata, 'values'), 'Invalid surface Cube source reference');
-    const record = records.get(ref.token); assert(record && record.owner === owner && record.kind === 'cube' && record.sha256 === ref.fieldMetadata.source?.revision, 'Surface Cube token/source identity differs');
+  function cube(owner, ref, material = false) {
+    const allowed = material ? ['token', 'fieldMetadata', 'materialId', 'payloadRevision'] : ['token', 'fieldMetadata'];
+    assert(plain(ref) && Object.keys(ref).every(key => allowed.includes(key)) && string(ref.token, 100) && plain(ref.fieldMetadata) && !Object.hasOwn(ref.fieldMetadata, 'values'), 'Invalid surface Cube source reference');
+    if (material) assert(string(ref.materialId, 100) && /^[a-f0-9]{64}$/.test(ref.payloadRevision) && string(ref.fieldMetadata.source?.revision,256), 'Project material identity missing');
+    const revision = material ? ref.payloadRevision : ref.fieldMetadata.source?.revision;
+    const record = records.get(ref.token); assert(record && record.owner === owner && record.kind === 'cube' && record.sha256 === revision, 'Surface Cube token/source identity differs');
     const metadata = structuredClone(ref.fieldMetadata); if (record.knownDomain) metadata.validDomain = structuredClone(record.knownDomain.validDomain);
-    return { record, trusted: { path: record.path, fieldMetadata: metadata } };
+    const transport = material ? {materialId:ref.materialId,payloadRevision:revision} : {};
+    return { record, trusted: { path: record.path, fieldMetadata: metadata, ...transport } };
   }
   async function openOwned(owner,request,{signal}={}) {
     const current=()=>{signal?.throwIfAborted();active(owner);};
@@ -225,9 +236,19 @@ function createSurfaceSourceFiles({ root, domainRoot = path.join(path.dirname(ro
       temporaryToken = imported.token;
       assert(source.sourceRevision === undefined || imported.sourceRevision === source.sourceRevision, 'Wavefunction revision differs from source bytes');
       const record = records.get(imported.token); used = [record]; trusted = { sessionId: request.sessionId, kind: 'wavefunction', sourcePath: record.path, sourceRevision: record.sha256, sourceId: source.sourceId, context: sourceContext };
+    } else if(source.kind==='basin-cube'){
+      assert(Object.keys(source).every(key=>['kind','sourceToken','sourceRevision','context'].includes(key))&&
+        string(source.sourceToken,100)&&/^[a-f0-9]{64}$/.test(source.sourceRevision), 'Invalid basin Cube source');
+      const record=ownedCube(owner,source.sourceToken);
+      assert(record.sha256===source.sourceRevision,'Basin Cube token/source identity differs');
+      assert(!record.knownDomain||record.knownDomain.validDomain.kind==='full-grid','Basin partition requires a complete physically valid grid');
+      used=[record]; trusted={sessionId:request.sessionId,kind:'grid-basin-cube',sourcePath:record.path,
+        sourceRevision:record.sha256,context:sourceContext};
     } else {
-      assert(source.kind === 'cubes' && Object.keys(source).every(key => ['kind', 'shape', 'mapping', 'context'].includes(key)), 'Unknown surface source kind');
-      const shape = cube(owner, source.shape), mapping = source.mapping === null ? null : cube(owner, source.mapping); used = [shape.record, ...(mapping ? [mapping.record] : [])];
+      const material = source.kind === 'project-material';
+      assert((material || source.kind === 'cubes') && Object.keys(source).every(key => ['kind', 'shape', 'mapping', 'context'].includes(key))
+        && (!material || source.mapping !== null), 'Unknown surface source kind');
+      const shape = cube(owner, source.shape, material), mapping = source.mapping === null ? null : cube(owner, source.mapping, material); used = [shape.record, ...(mapping ? [mapping.record] : [])];
       trusted = { sessionId: request.sessionId, kind: 'cube-pair', shape: shape.trusted, mapping: mapping?.trusted ?? null, context: sourceContext };
     }
     current();
@@ -280,6 +301,6 @@ function createSurfaceSourceFiles({ root, domainRoot = path.join(path.dirname(ro
     return { name: record.name, text: checked.bytes.toString('utf8'), ...domain };
   }
   function assertExport(_owner, file) { const target = path.resolve(file).toLowerCase(); for (const record of records.values()) assert(![record.path, ...(record.originalPath ? [record.originalPath, record.originalPath + '.sciyue-domain.json'] : [])].some(source => target === path.resolve(source).toLowerCase()), 'Cannot overwrite a surface source'); }
-  return { register, registerFile, registerAsset, describe, read, readPage, open, release, closeSession, closeOwner, dispose, assertExport, exportRegistered, rememberDomain, activeCount: () => pending.size, MAX_SOURCE_BYTES };
+  return { register, registerFile, registerAsset, describe, read, readFileDomain, readPage, open, release, closeSession, closeOwner, dispose, assertExport, exportRegistered, rememberDomain, activeCount: () => pending.size, MAX_SOURCE_BYTES };
 }
 module.exports = { createSurfaceSourceFiles, MAX_SOURCE_BYTES };

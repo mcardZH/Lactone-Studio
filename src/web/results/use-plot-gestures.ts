@@ -5,6 +5,7 @@ import {boundedInsetBox, plotSideTicks, type PlotAxis, type PlotFigureEdits, typ
 import type {PlotGeometry} from './ScientificPlotDrawing';
 import type {PlotEditorContext, PlotTarget} from './ScientificPlotEditor';
 import {withPlotGuide} from './plot-editor-pane';
+import {usePlotFrameUpdate} from './scientific-plot-frame';
 
 export type PlotPart = 'main' | 'inset';
 export type PlotHit = {part: PlotPart; kind: string; key: string; row: number; axis: PlotAxis; peak: boolean; axisValue?:number};
@@ -192,10 +193,11 @@ function dragValue(active: Gesture, end: PlotPosition) {
 export function usePlotGestures(props: {
   figure: PlotFigureEdits; main?: InteractivePlotPane; inset?: InteractivePlotPane;
   stage: RefObject<HTMLDivElement | null>;
-  makeInset: boolean; selectingZero?: boolean; reverseX?: boolean; reverseY?: boolean;
+  makeInset: boolean; selectingZero?: boolean; reverseX?: boolean; reverseY?: boolean; indexedPoints?: boolean;
   select(hit: PlotHit, local: PlotPosition): void;
   inspect(hit: PlotHit, at: PlotPosition, local: PlotPosition): void;
   hover(hit: PlotHit, at: PlotPosition, local?: PlotPosition): void;
+  hoverPaper?: boolean;
   location(event: {clientX: number; clientY: number}): PlotPosition;
   preview(draft?: PlotFigureEdits): void; commit(figure: PlotFigureEdits): void;
   zoom(view: ScientificPlotViewport, part: PlotPart, makeInset: boolean): void;
@@ -205,12 +207,41 @@ export function usePlotGestures(props: {
   const [resizePart, setResizePart] = usePlotResizePart(props.stage);
   const point = (event: MouseEvent<SVGSVGElement>) => plotClientPoint(event.currentTarget, event.clientX, event.clientY);
   const local = (position: PlotPosition, pane: InteractivePlotPane) => ({x: position.x - pane.offset.x, y: position.y - pane.offset.y});
+  type Move = Pick<PointerEvent<SVGSVGElement>, 'clientX' | 'clientY' | 'pointerId' | 'buttons' | 'target' | 'currentTarget'>;
+  function showMove(event: Move) {
+    const active = gesture.current;
+    if (!active) {
+      if (!event.buttons) {
+        const hit = plotHit(event.target), pane = hit.part === 'inset' ? props.inset : props.main;
+        const hitArea = props.indexedPoints && (hit.kind === 'paper' || hit.kind === 'line');
+        const position = pane && (props.hoverPaper || hitArea || hit.kind === 'point' || hit.kind === 'paper' && !!pane.nearest)
+          ? plotClientPoint(event.currentTarget, event.clientX, event.clientY) : null;
+        props.hover(hit, props.location(event), position && pane ? local(position, pane) : undefined);
+      }
+      return;
+    }
+    if (active.id !== event.pointerId) return;
+    const at = plotClientPoint(event.currentTarget, event.clientX, event.clientY);
+    if (!at) return;
+    const end = local(at, active.pane);
+    if (Math.hypot(end.x - active.start.x, end.y - active.start.y) < 4) {
+      props.preview(undefined); setBox(undefined); return;
+    }
+    active.dragged = true;
+    if (active.kind === 'make-inset' || active.kind === 'zoom') {
+      setBox({start: {x: active.start.x + active.pane.offset.x, y: active.start.y + active.pane.offset.y}, end: at});
+    } else if (active.kind !== 'pick') {
+      props.preview(dragValue(active, end));
+    }
+  }
+  const moving = usePlotFrameUpdate(showMove);
   return {
     box,
     resizePart,
     inProgress:()=>!!gesture.current,
     hideResizeHandles() { setResizePart(undefined); },
-    cancel() { gesture.current = undefined; props.preview(undefined); setBox(undefined); setResizePart(undefined); },
+    cancel() { moving.cancel(); gesture.current = undefined; props.preview(undefined); setBox(undefined); setResizePart(undefined); },
+    leave() { if (!gesture.current) moving.cancel(); },
     contextMenu(event: MouseEvent<SVGSVGElement>) {
       event.preventDefault();
       event.stopPropagation();
@@ -220,6 +251,7 @@ export function usePlotGestures(props: {
     },
     start(event: PointerEvent<SVGSVGElement>) {
       if (gesture.current || !props.main || event.button !== 0 && event.button !== 1) return;
+      moving.cancel();
       const middle = event.button === 1;
       const target = plotHit(event.target), hit: PlotHit = middle ? {...target, part: 'main'} : target;
       const pane = hit.part === 'inset' ? props.inset : props.main, at = point(event);
@@ -260,31 +292,14 @@ export function usePlotGestures(props: {
       event.currentTarget.setPointerCapture?.(event.pointerId);
     },
     move(event: PointerEvent<SVGSVGElement>) {
-      const active = gesture.current;
-      if (!active) {
-        if (!event.buttons) {
-          const hit = plotHit(event.target), pane = hit.part === 'inset' ? props.inset : props.main;
-          const position = (hit.kind === 'point' || hit.kind==='paper' && !!pane?.nearest) && pane ? point(event) : null;
-          props.hover(hit, props.location(event), position && pane ? local(position, pane) : undefined);
-        }
-        return;
-      }
-      if (active.id !== event.pointerId) return;
-      const at = point(event); if (!at) return;
-      const end = local(at, active.pane);
-      if (Math.hypot(end.x - active.start.x, end.y - active.start.y) < 4) {
-        props.preview(undefined); setBox(undefined); return;
-      }
-      active.dragged = true;
-      if (active.kind === 'make-inset' || active.kind === 'zoom') {
-        setBox({start: {x: active.start.x + active.pane.offset.x, y: active.start.y + active.pane.offset.y}, end: at});
-      } else if (active.kind !== 'pick') {
-        props.preview(dragValue(active, end));
-      }
+      if (!props.indexedPoints) { showMove(event); return; }
+      const {clientX, clientY, pointerId, buttons, target, currentTarget} = event;
+      moving.schedule({clientX, clientY, pointerId, buttons, target, currentTarget}, currentTarget.ownerDocument.defaultView);
     },
     finish(event: PointerEvent<SVGSVGElement>, cancelled = false) {
       const active = gesture.current;
       if (!active || active.id !== event.pointerId) return;
+      if (cancelled) moving.cancel(); else moving.flush();
       gesture.current = undefined; props.preview(undefined); setBox(undefined);
       if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
       const at = !cancelled && point(event);

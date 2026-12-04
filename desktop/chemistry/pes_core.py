@@ -19,6 +19,12 @@ from pes_periodic import FixedCellGeometry
 
 BOHR_ANGSTROM = 0.529177210903
 HARTREE_EV = 27.211386245988
+# Request identifiers validated against the desktop NET catalog.
+PET_METHOD = 'pet-mad-1.6-xs'
+MOLECULAR_NET_METHODS = frozenset(('aimnet2-auto', 'aimnet2-wb97m-d3', 'aimnet2-nse', 'aimnet2-rxn',
+                                   'orbmol-v2', PET_METHOD))
+PERIODIC_NET_METHODS = frozenset(('orb-v3-omat', 'mace-polar-1-m', 'mace-mh1-omat-pbe', 'mace-mh1-oc20', PET_METHOD))
+NET_METHODS = MOLECULAR_NET_METHODS | PERIODIC_NET_METHODS
 
 
 class PesError(ValueError):
@@ -71,10 +77,11 @@ def electronic_accuracy(request, *, hessian=False):
     return request.get('parameters', {}).get('accuracy', .1)
 
 
-def frame(request, positions, energy, step, phase, series_id, status, **details):
+def frame(request, positions, energy, step, phase, series_id, status, *, path_snapshot=False, **details):
+    coordinates = np.asarray(positions, dtype=float)
     return dict(
         id=f'{request["runIdentity"]["runId"]}:{series_id}:{step}',
-        positions=np.asarray(positions, dtype=float).tolist(),
+        positions=coordinates if path_snapshot else coordinates.tolist(),
         energyHartree=None if energy is None else float(energy),
         step=step,
         phase=phase,
@@ -82,6 +89,27 @@ def frame(request, positions, energy, step, phase, series_id, status, **details)
         status=status,
         **details,
     )
+
+
+def _copy_path_frames(frames):
+    # Keep the small metadata JSON rules. Preserve full-precision coordinates
+    # as independent arrays until a round actually needs to be published.
+    batch = json.loads(json.dumps([dict(item, positions=None) for item in frames], allow_nan=False))
+    for snapshot, source in zip(batch, frames, strict=True):
+        positions = np.array(source['positions'], dtype=float, copy=True)
+        if not np.isfinite(positions).all():
+            raise ValueError('Path snapshot contains non-finite coordinates')
+        snapshot['positions'] = positions
+    return batch
+
+
+def path_energy_components(observation):
+    """Retain scalar evidence from this accepted E/G row only."""
+    if observation is None:
+        return {}
+    return {key: observation[key] for key in (
+        'netDispersion', 'netSolvation', 'netSolvationEvaluationMode', 'netSolvationExecutionMode'
+    ) if key in observation}
 
 
 class PathRecords:
@@ -114,7 +142,7 @@ class PathRecords:
                  retain_previous=False, milestone=False, completed_phase=False):
         if not frames:
             return
-        batch = json.loads(json.dumps(frames, allow_nan=False))
+        batch = _copy_path_frames(frames)
         self.previous_complete = self.latest if retain_previous and self.has_physical_round else None
         self.latest = (batch, phase, step)
         first = not initial and (first_physical or not self.has_physical_round)
@@ -127,7 +155,7 @@ class PathRecords:
     def consider_partial(self, frames, phase, step):
         if not frames:
             return
-        batch = json.loads(json.dumps(frames, allow_nan=False))
+        batch = _copy_path_frames(frames)
         for item in batch:
             item['status'] = 'partial'
         self.latest_partial = (batch, phase, step)
@@ -148,7 +176,7 @@ class PathRecords:
             adjacent = right.get('bead') == left.get('bead', 0) + 1
             if adjacent:
                 connections.append([left['id'], right['id']])
-            length = (length + float(np.linalg.norm(np.asarray(right['positions']) - left['positions']))) if adjacent and length is not None else None
+            length = (length + float(np.linalg.norm(right['positions'] - left['positions']))) if adjacent and length is not None else None
             right['arcLengthAngstrom'] = length
         for left, middle, right in zip(frames, frames[1:], frames[2:]):
             energies = [item.get('energyHartree') for item in (left, middle, right)]
@@ -162,12 +190,15 @@ class PathRecords:
         reactant = next((item for item in frames if item.get('bead') == 1), None)
         if reactant is not None:
             record['reactantFrameId'] = reactant['id']
+        # Both consumers see the established JSON form. Unpublished rounds
+        # never allocate a Python float and list object for each coordinate.
+        published = [dict(item, positions=item['positions'].tolist()) for item in frames]
         artifact = None
         if self.ctx.workspace is not None:
             directory = Path(self.ctx.workspace) / 'path-records'
             directory.mkdir(exist_ok=True)
             name = hashlib.sha256(identity.encode('utf-8')).hexdigest() + '.json'
-            data = json.dumps(frames, allow_nan=False, separators=(',', ':')).encode('utf-8')
+            data = json.dumps(published, allow_nan=False, separators=(',', ':')).encode('utf-8')
             temporary = directory / (name + '.tmp')
             with temporary.open('xb') as stream:
                 stream.write(data)
@@ -176,7 +207,7 @@ class PathRecords:
             temporary.replace(directory / name)
             artifact = dict(name=name, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
         else:
-            self.memory_assets[identity] = frames
+            self.memory_assets[identity] = published
         self.records[identity] = record
         self.ctx.emit('path-record', dict(record=record, artifact=artifact))
         return record
@@ -260,6 +291,29 @@ class PesContext:
             if release is not None:
                 release(node_id)
 
+    @property
+    def displacement_probe_policy(self):
+        if getattr(self._evaluator, 'can_fork_displacement_seed', False):
+            return 'independent-copies-of-the-same-equilibrium-state'
+        return getattr(self._evaluator, 'displacement_probe_policy', None)
+
+    def fork_displacement_seed(self, reference, seed_id, plus_id, minus_id):
+        """Reproduce the same converged electronic state on two independent result handles."""
+        with self._evaluation_lock:
+            self.check_cancelled()
+            require(not self._closed, 'PES context is closed')
+            ids = (seed_id, plus_id, minus_id)
+            require(all(isinstance(name, str) and name for name in ids) and len(set(ids)) == 3,
+                    'Hessian probes require distinct node identities')
+            fork = getattr(self._evaluator, 'fork_displacement_seed', None)
+            if fork is None or not getattr(self._evaluator, 'can_fork_displacement_seed', True):
+                return False
+            xyz = self._geometry(reference)
+            require(all(('node', name) not in self._node_cache for name in (plus_id, minus_id)),
+                    'Hessian probe nodes are still in use')
+            self.evaluate(xyz, node_id=seed_id)
+            return fork(seed_id, plus_id, minus_id)
+
     def close(self):
         with self._evaluation_lock:
             if self._closed:
@@ -276,6 +330,17 @@ class PesContext:
         with self._evaluation_lock:
             require(not self._closed, 'PES context is closed')
             return self._evaluate(positions, need_bond_orders, node_id)
+
+    def evaluate_energy(self, positions):
+        with self._evaluation_lock:
+            require(not self._closed, 'PES context is closed')
+            self.check_cancelled()
+            self.evaluation_attempts += 1
+            energy = float(self._evaluator.evaluate_energy(positions))
+            require(math.isfinite(energy), 'Nonfinite singlepoint energy', 'PES_EVALUATOR_INVALID')
+            self.check_cancelled()
+            self.evaluations += 1
+            return energy
 
     @property
     def supports_evaluation_batch(self):
@@ -307,7 +372,11 @@ class PesContext:
             if not pending:
                 return result
             self.evaluation_attempts += len(pending)
-            evaluated = self._evaluator.evaluate_many([xyz for _, _, xyz in pending])
+            evaluate_nodes = getattr(self._evaluator, 'evaluate_many_nodes', None)
+            if callable(evaluate_nodes):
+                evaluated = evaluate_nodes([(key[1], xyz) for _, key, xyz in pending])
+            else:
+                evaluated = self._evaluator.evaluate_many([xyz for _, _, xyz in pending])
             require(len(evaluated) == len(pending), 'PES batch E/G result count differs from the candidate count')
             self.check_cancelled()
             for (index, key, xyz), raw in zip(pending, evaluated):
@@ -334,14 +403,17 @@ class PesContext:
         if (previous is not None and np.array_equal(previous[0], xyz)
                 and (not need_bond_orders or 'bondOrders' in previous[1])):
             return dict(previous[1])
-        self.evaluation_attempts += 1
+        cached_orders = getattr(self._evaluator, 'has_cached_bond_order_result', None)
+        read_only = need_bond_orders and callable(cached_orders) and cached_orders(xyz, node_id)
+        if not read_only:
+            self.evaluation_attempts += 1
         evaluate_node = getattr(self._evaluator, 'evaluate_node', None)
         raw = (evaluate_node(xyz.copy(), node_id=node_id, need_bond_orders=need_bond_orders) if evaluate_node is not None
                else self._evaluator(xyz.copy(), need_bond_orders=need_bond_orders))
         self.check_cancelled()
-        return self._accept_evaluation(xyz, need_bond_orders, key, raw)
+        return self._accept_evaluation(xyz, need_bond_orders, key, raw, physical=not read_only)
 
-    def _accept_evaluation(self, xyz, need_bond_orders, key, raw):
+    def _accept_evaluation(self, xyz, need_bond_orders, key, raw, *, physical=True):
         energy = float(raw['energyHartree'])
         gradient = np.array(raw['gradientHartreePerBohr'], dtype=float, copy=True)
         require(math.isfinite(energy) and gradient.shape == xyz.shape and np.isfinite(gradient).all(),
@@ -355,7 +427,8 @@ class PesContext:
                     'PES calculator did not return atom-pair bond orders', 'PES_BOND_ORDERS_INVALID')
             orders.flags.writeable = False
             value['bondOrders'] = orders
-        self.evaluations += 1
+        if physical:
+            self.evaluations += 1
         self._last_positions, self._last_value = xyz.copy(), value
         self._node_cache[key] = self._last_positions, value
         return dict(value)
@@ -799,6 +872,13 @@ class ResidentTblitePes:
     def release_node(self, node_id):
         self.provider.release_node(node_id)
 
+    @property
+    def can_fork_displacement_seed(self):
+        return callable(getattr(self.provider, 'copy_result', None))
+
+    def fork_displacement_seed(self, seed_id, plus_id, minus_id):
+        return self.provider.fork_displacement_seed(seed_id, plus_id, minus_id)
+
     def evidence(self):
         provider_identity = self.provider.evidence()
         engine_identity = dict(engine='tblite', providerInterface='c-api', version=provider_identity['version'],
@@ -811,14 +891,44 @@ class ResidentTblitePes:
         self.provider.close()
 
 
-def make_context(request, runtime, workspace, *, cancelled=None, emit=None):
+def make_net_evaluator(request, runtime, workspace):
+    from pes_net import NetEvaluator
+
+    medium = request.get('solvation')
+    if medium is None:
+        return NetEvaluator(request, runtime['net'])
+    validate_net_solvation(request, medium)
+    if medium['model'] == 'anysolv':
+        return NetEvaluator(request, runtime['net'])
+    from pes_net_delta_alpb import DeltaAlpbNetEvaluator
+
+    if 'libxtb' in runtime:
+        runtime = {**runtime, **runtime['libxtb']}
+    return DeltaAlpbNetEvaluator(NetEvaluator(request, runtime['net']), request, runtime, workspace)
+
+
+def validate_net_solvation(request, medium):
+    cell = request['structure'].get('cell') or {}
+    require(request['method'] in MOLECULAR_NET_METHODS and not any(cell.get('pbc', ())),
+            'NET 隐式溶剂仅用于支持的非周期分子。', 'PES_NET_SOLVATION')
+    require(isinstance(medium, dict) and isinstance(medium.get('solvent'), str) and bool(medium['solvent'].strip())
+            and medium.get('model') in ('anysolv', 'delta-alpb'), '无效的 NET 隐式溶剂配方。', 'PES_NET_SOLVATION')
+    if medium['model'] == 'delta-alpb':
+        require(set(medium) == {'model', 'solvent'}, '无效的 Δ-ALPB 配方。', 'PES_NET_SOLVATION')
+    else:
+        require(set(medium) <= {'model', 'solvent', 'descriptors'}, '无效的 AnySolv 配方。', 'PES_NET_SOLVATION')
+    maximum = 86 if medium['model'] == 'delta-alpb' else 83
+    require(np.all(atom_numbers(request) <= maximum), '所选隐式溶剂的参数范围不覆盖当前元素。', 'PES_NET_SOLVATION')
+
+
+def make_context(request, runtime, workspace, *, cancelled=None, emit=None, delta_correction_stop=None):
     method = request.get('method')
     require(method != 'mcgfnff', 'mcGFN-FF is available in saved results only')
     cell = request['structure'].get('cell')
     periodic = cell and any(cell.get('pbc', ()))
-    require(method in ('gfn0', 'gfn1', 'gfn2', 'gfnff', 'gxtb'),
-            'This calculation method is unavailable in this edition of Ester Studio', 'PES_METHOD_UNAVAILABLE')
-    if periodic and method in ('gfn1', 'gfn2') and 'tblite' in runtime:
+    if method in NET_METHODS:
+        evaluator = make_net_evaluator(request, runtime, workspace)
+    elif periodic and method in ('gfn1', 'gfn2') and 'tblite' in runtime:
         evaluator = ResidentTblitePes(request, runtime['tblite'])
     elif (request['operation'] == 'opt' and method == 'gxtb') or (periodic and method in ('gfn1', 'gfn2')):
         from pes_opt_evaluator import NativeOptEvaluator
@@ -832,6 +942,8 @@ def make_context(request, runtime, workspace, *, cancelled=None, emit=None):
         context = PesContext(request, evaluator, cancelled=cancelled, emit=emit)
         context.runtime, context.workspace = runtime, Path(workspace)
         evaluator.bind(context)
+        if delta_correction_stop is not None:
+            evaluator.watch_correction_stop(delta_correction_stop)
         return context
     except BaseException:
         close = getattr(evaluator, 'close', None)

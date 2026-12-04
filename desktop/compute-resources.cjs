@@ -8,7 +8,7 @@ const FACTORY_RESOURCES=Object.freeze({threads:4,memoryBudgetBytes:8*1024**3,mul
   xtbSingleTaskMode:'auto',xtbSingleTaskThreads:4,xtbBatchParallelism:4,netCpuThreads:4}),LIMIT=4096;
 const threadFields=['multiwfnThreads','xtbSingleTaskThreads','xtbBatchParallelism','netCpuThreads'];
 const policyFields=[...threadFields,'xtbSingleTaskMode'];
-const lanes=['multiwfn','xtb-single','xtb-batch'];
+const lanes=['multiwfn','xtb-single','xtb-batch','net-cpu'];
 const validThreadCount=value=>Number.isSafeInteger(value)&&value>0&&value<=2147483647;
 function exact(value,keys){assert(plain(value)&&Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key)),'COMPUTE_RESOURCE_FIELDS: Invalid resource fields');}
 function validateComputeResources(value,capabilities){
@@ -25,7 +25,7 @@ function validatePolicy(value,capabilities){
   validateComputeResources(base,capabilities);
   assert(['auto','fixed'].includes(value.xtbSingleTaskMode),'COMPUTE_RESOURCE_FIELDS: xTB 单任务线程模式无效。');
   assert(threadFields.every(key=>validThreadCount(value[key])&&
-    (key==='netCpuThreads'||!capabilities||value[key]<=capabilities.logicalCpuCount)),'COMPUTE_RESOURCE_THREADS: 计算线程或并行数超出本机可用范围。');
+    (!capabilities||value[key]<=capabilities.logicalCpuCount)),'COMPUTE_RESOURCE_THREADS: 计算线程或并行数超出本机可用范围。');
   return {...value};
 }
 function migratePolicy(legacy,defaults){
@@ -40,6 +40,7 @@ function factoryPolicy(capabilities){
   return result;
 }
 function threadPolicy(value,request,lane,capability){
+  if(lane==='net-cpu')return {ceiling:value.netCpuThreads,threads:value.netCpuThreads};
   if(lane==='xtb-batch')return {ceiling:1,threads:1};
   if(lane!=='xtb-single'){
     const threads=lane==='multiwfn'?value.multiwfnThreads:value.threads;
@@ -90,7 +91,7 @@ function createComputeResources({profileRoot,retainedMemoryEstimate=()=>0,capabi
     active(owner,generation);exact(request,['baseVersion','value']);assert(request.baseVersion==='missing'||typeof request.baseVersion==='string'&&/^[a-f0-9]{64}$/.test(request.baseVersion),'COMPUTE_RESOURCE_VERSION: Invalid resource base version');const baseline=baselines.get(owner);assert(baseline&&baseline.version===request.baseVersion,'COMPUTE_RESOURCE_BASE: 请先读取资源设置。');const current=await load();active(owner,generation);assert(current.writable&&baseline.writable,'COMPUTE_RESOURCE_SCHEMA: 损坏或未来版本偏好须保留。');assert(current.version===baseline.version&&current.parent===baseline.parent,'COMPUTE_RESOURCE_CONFLICT: 另一窗口已修改资源，请重新读取。');
     const next=request.value;
     const full=plain(next)&&policyFields.some(key=>Object.hasOwn(next,key));
-    const policy=full?{...next,netCpuThreads:current.effective.netCpuThreads}:current.storedSchema===2
+    const policy=full?next:current.storedSchema===2
       ? {...Object.fromEntries(policyFields.map(key=>[key,current.effective[key]])),...validateComputeResources(next)}
       : migratePolicy(next,current.defaults);
     const value=validatePolicy(policy,current);

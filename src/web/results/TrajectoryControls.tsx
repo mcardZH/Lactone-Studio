@@ -8,6 +8,7 @@ import type { TrajectoryRange } from '../../results/contracts';
 import { playbackRange, type PlaybackDirection, type PlaybackMode } from '../../results/playback';
 import type { PreparationSnapshot } from '../../results/prepared-trajectory';
 import {createLatestMoveScheduler} from '../modeling/viewport-move-scheduler';
+import {useOpusComputeBusy} from '../opus-review-edition';
 
 interface PopoverPlacement {left:number;top:number;maxWidth:number;maxHeight:number}
 /** Coordinates belong to the summary's document, including independent windows. */
@@ -108,6 +109,7 @@ export function TrajectorySlider({owner,projection,count,value,disabled,onSeek}:
 }
 
 export default function TrajectoryControls(p: TrajectoryControlsProps) {
+  useOpusComputeBusy(Boolean(p.loading));
   const bounds = p.count?playbackRange(p.range, p.count):{first:0,last:0,length:0};
   const effectiveFps=p.previewing&&p.previewFrameDelayMs?1000/p.previewFrameDelayMs:p.frameDelayMs?1000/p.frameDelayMs:p.fps;
   const [fpsDraft,setFpsDraft]=useState(String(effectiveFps)),[fpsInvalid,setFpsInvalid]=useState(false),[fpsDirty,setFpsDirty]=useState(false);
@@ -119,12 +121,12 @@ export default function TrajectoryControls(p: TrajectoryControlsProps) {
   const integer = (value: string, max: number) => Number.isSafeInteger(Number(value)) && Number(value) >= 1 && Number(value) <= max;
   const completed=p.preparation?.completed??0,total=p.preparation?.total??p.count;
   const elapsedSeconds=(p.preparation?.elapsedMs??0)/1000,seconds=Math.round(elapsedSeconds),measured=p.preparation?.measuredCompleted??completed,time=(value:number)=>`${Math.floor(value/60).toString().padStart(2,'0')}:${(value%60).toString().padStart(2,'0')}`;
-  const loading=!p.loading&&!p.loadCancelled&&!p.loadFailed&&completed===total?null:<div className="trajectory-load-status" role="status" data-testid="trajectory-load-status">
+  const loading=!p.loading&&!p.loadCancelled&&!p.loadFailed&&completed===total?null:<div className="trajectory-load-status" role="status" data-testid="trajectory-load-status" data-loading={p.loading||undefined} data-silent={p.silentLoading||undefined}>
     {p.loading?<><strong>轨迹载入 · 本批共{total}帧{p.preparation?.paged?' · 使用本机暂存':''}</strong>
       <div className="trajectory-load-progress"><progress aria-label="轨迹载入进度" max={total} value={completed}/><span>{completed} / {total}帧 · {total?Math.floor(completed/total*100):0}%</span></div>
       <span>{p.requestedIndex!==undefined?`正在准备第 ${p.requestedIndex+1} 帧`:p.silentLoading?'静默载入中':p.previewing&&completed?`正在预览：第 ${p.index+1} 帧`:'后台准备中'}</span>
       <span>已用：{time(seconds)}　预计剩余：{measured>1?`约${time(Math.round(elapsedSeconds/measured*(total-completed)))}`:'估算中'}</span>
-      <div className="trajectory-load-actions"><button onClick={()=>p.onSilentLoading?.(!p.silentLoading)}>{p.silentLoading?'恢复载入预览':'静默载入'}</button><button onClick={p.onCancelPreparation}>取消载入</button></div></>
+      <div className="trajectory-load-actions">{p.onSilentLoading&&<button onClick={()=>p.onSilentLoading?.(!p.silentLoading)}>{p.silentLoading?'恢复载入预览':'静默载入'}</button>}{p.onCancelPreparation&&<button onClick={p.onCancelPreparation}>取消载入</button>}</div></>
       :p.preparation?<><span>{p.loadCancelled?'载入未完成，来源已保留':p.loadFailed?'轨迹载入失败':'轨迹尚未载入'} · {completed} / {total}帧</span><button onClick={p.onPrepare}>重新载入</button></>:null}
   </div>;
   return <>{p.preparation&&loading&&(p.loadingHost?createPortal(loading,p.loadingHost):loading)}<div className={`trajectory-controls${p.compact ? ' trajectory-controls-compact' : ''}`} data-testid="trajectory-controls" aria-label="轨迹播放器"

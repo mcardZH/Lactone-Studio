@@ -5,8 +5,10 @@ import type { PeriodicCell, Vector3 } from '../../core/types';
 import { norm3 } from '../../core/periodic';
 import { cellPresentationEdges, type CellPresentationOptions, type CellPresentationRole } from '../../core/modeling/cell-presentation';
 import type { CellEditorViewportDraft } from './CellEditorPanel';
+import type { OverlayProjectionChannel } from './fingertip/CanvasOverlay';
 import './cell-editor.css';
 import {ResultLabelLayer,resultLabelPresentation} from './result-label-presentation';
+import { createLatestMoveScheduler } from './viewport-move-scheduler';
 
 type Point = { x: number; y: number };
 export interface CellEditorOverlayProps {
@@ -16,6 +18,7 @@ export interface CellEditorOverlayProps {
   viewport: HTMLElement | null;
   /** Increment/change when the owner refreshes its ordinary overlays. */
   projectionVersion?: unknown;
+  projectionChannel?: OverlayProjectionChannel;
   cellGuides?: CellPresentationOptions;
   fontSize?: number;
 }
@@ -31,7 +34,9 @@ export function ReadOnlyCellOverlay({ cell, documentId, ...props }: ReadOnlyCell
     lengths: cell.vectors.map(norm3) as Vector3, activeAxis, readOnly: true,
     onAxisHover: setActiveAxis, onLengthChange() {}, onLengthCommit() {}, onDragStart() {}, onDragEnd() {} }}/>
 }
-export default function CellEditorOverlay({ draft, project, viewport, cellGuides, fontSize=13 }: CellEditorOverlayProps) {
+export default function CellEditorOverlay({ draft, project, viewport, projectionChannel, cellGuides, fontSize=13 }: CellEditorOverlayProps) {
+  const [, setProjectionTick] = useState(0);
+  useEffect(() => projectionChannel?.subscribe(() => setProjectionTick(value => value + 1)), [projectionChannel]);
   const observe=(event:ReactPointerEvent<SVGElement>)=>{
     const surface=viewport?.closest?.('.model-viewport-stage')?.querySelector<HTMLElement>('[data-testid="model-interaction-surface"]')??viewport?.querySelector<HTMLElement>('[data-testid="model-interaction-surface"]');
     const Pointer=viewport?.ownerDocument.defaultView?.PointerEvent;
@@ -39,13 +44,44 @@ export default function CellEditorOverlay({ draft, project, viewport, cellGuides
     event.stopPropagation();
     surface.dispatchEvent(new Pointer('pointerdown',{bubbles:true,cancelable:true,pointerId:event.pointerId,pointerType:event.pointerType,button:event.button,buttons:event.buttons,clientX:event.clientX,clientY:event.clientY,shiftKey:event.shiftKey,altKey:event.altKey,ctrlKey:event.ctrlKey,metaKey:event.metaKey}));
   };
-  const gesture = useRef<{ pointerId: number; axis: CellAxis; initial: number; start: Point; end: Point; pointer: Point; documentId: string; revision: number } | null>(null);
+  const gesture = useRef<{ pointerId: number; axis: CellAxis; initial: number; start: Point; end: Point; pointer: Point; documentId: string; revision: number; target: SVGLineElement; draft: CellEditorViewportDraft } | null>(null);
   const latest = useRef(draft); latest.current = draft;
   const labelSurface=useRef<HTMLDivElement|null>(null);labelSurface.current=viewport as HTMLDivElement|null;
   const [editing, setEditing] = useState<CellAxis | null>(null), [lengthText, setLengthText] = useState('');
   const [pointer, setPointer] = useState<Point | null>(null);
   const [hoveredEdge, setHoveredEdge] = useState<string | null>(null);
   const hoverExit = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const frameHost = viewport?.ownerDocument.defaultView;
+  function applies(current: NonNullable<typeof gesture.current>) {
+    const active = latest.current;
+    return !active.readOnly && active.documentId === current.documentId && active.expectedRevision === current.revision;
+  }
+  function measure(current: NonNullable<typeof gesture.current>, screen: Point) {
+    return { axis: current.axis, length: cellLengthFromScreenDrag(current.initial, current.start, current.end,
+      { x: screen.x - current.pointer.x, y: screen.y - current.pointer.y }) };
+  }
+  function showSample(sample: { screen: Point; edgeKey: string }) {
+    setHoveredEdge(sample.edgeKey);
+    setPointer(sample.screen);
+    const current = gesture.current;
+    if (!current) return;
+    if (!applies(current)) { finish(true); return; }
+    const { axis, length } = measure(current, sample.screen);
+    latest.current.onLengthChange(axis, length);
+  }
+  const pending = useRef<ReturnType<typeof createLatestMoveScheduler<{ screen: Point; edgeKey: string }>> | null>(null);
+  if (!pending.current && frameHost?.requestAnimationFrame) pending.current = createLatestMoveScheduler(
+    callback => frameHost.requestAnimationFrame(callback), id => frameHost.cancelAnimationFrame(id), showSample);
+  function finish(cancel = false, screen?: Point) {
+    const current = gesture.current;
+    pending.current?.cancel();
+    if (!current) return;
+    gesture.current = null;
+    if (current.target.hasPointerCapture?.(current.pointerId)) current.target.releasePointerCapture(current.pointerId);
+    cancel ||= !applies(current);
+    if (!cancel && screen) current.draft.onDragEnd(false, measure(current, screen));
+    else current.draft.onDragEnd(cancel);
+  }
   const hoverAxis = (axis: CellAxis | null) => {
     if (hoverExit.current) clearTimeout(hoverExit.current);
     hoverExit.current = null;
@@ -53,20 +89,32 @@ export default function CellEditorOverlay({ draft, project, viewport, cellGuides
     else if (!editing) hoverExit.current = setTimeout(() => { latest.current.onAxisHover(null); setHoveredEdge(null); setPointer(null); hoverExit.current = null; }, 80);
   };
   useEffect(() => () => { if (hoverExit.current) clearTimeout(hoverExit.current); }, []);
-  useEffect(()=>{const win=viewport?.ownerDocument.defaultView;if(!win)return;const clear=()=>{latest.current.onAxisHover(null);setHoveredEdge(null);setPointer(null);if(gesture.current)latest.current.onDragEnd(true);gesture.current=null;};win.addEventListener('blur',clear);win.addEventListener('pagehide',clear);return()=>{win.removeEventListener('blur',clear);win.removeEventListener('pagehide',clear);};},[viewport]);
-  useEffect(() => () => { if (gesture.current) latest.current.onDragEnd(true); gesture.current = null; }, []);
-  useEffect(() => { gesture.current = null; setEditing(null); setHoveredEdge(null); setPointer(null); }, [draft.documentId, draft.expectedRevision]);
+  useEffect(() => {
+    if (!frameHost) return;
+    const clear = () => { latest.current.onAxisHover(null); setHoveredEdge(null); setPointer(null); finish(true); };
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape' && gesture.current) clear(); };
+    frameHost.addEventListener('blur', clear);
+    frameHost.addEventListener('pagehide', clear);
+    frameHost.addEventListener('keydown', key);
+    return () => {
+      frameHost.removeEventListener('blur', clear);
+      frameHost.removeEventListener('pagehide', clear);
+      frameHost.removeEventListener('keydown', key);
+      finish(true);
+      pending.current = null;
+    };
+  }, [frameHost]);
+  useEffect(() => { finish(true); setEditing(null); setHoveredEdge(null); setPointer(null); }, [draft.documentId, draft.expectedRevision, draft.readOnly]);
   if (!viewport) return null;
   const bounds = viewport.getBoundingClientRect();
   let edges: { key: string; axis: CellAxis; role: CellPresentationRole; length:number; start: Point; end: Point }[];
   try { edges = (cellGuides ? cellPresentationEdges(cellGuides) : cellEditorEdges(draft.cell).map(edge=>({...edge,role:'current' as const}))).filter(edge=>edge.role!=='grid').map(edge => ({ ...edge, length:Math.hypot(...edge.end.map((value,index)=>value-edge.start[index])), start: project(edge.start), end: project(edge.end) })); }
   catch { return null; }
-  const finish = (cancel = false) => { if (!gesture.current) return; gesture.current = null; latest.current.onDragEnd(cancel); };
   return <svg className={`cell-editor-overlay${draft.readOnly ? ' is-readonly' : ''}`} data-testid="cell-editor-overlay" aria-label={draft.readOnly ? '晶胞边线' : '晶胞边线编辑'} viewBox={`0 0 ${Math.max(1, bounds.width)} ${Math.max(1, bounds.height)}`}>
     {edges.map(edge => {
       const coords = { x1: edge.start.x - bounds.left, y1: edge.start.y - bounds.top, x2: edge.end.x - bounds.left, y2: edge.end.y - bounds.top };
       return <g key={edge.key}>
-        <line {...coords} className={`cell-editor-edge-visible ${edge.role!=='current'?'is-reference ':''}${draft.activeAxis === edge.axis && (!hoveredEdge||hoveredEdge===edge.key) ? 'is-active' : ''}`}/>
+        <line {...coords} data-axis={'abc'[edge.axis]} className={`cell-editor-edge-visible ${edge.role!=='current'?'is-reference ':''}${draft.activeAxis === edge.axis && (!hoveredEdge||hoveredEdge===edge.key) ? 'is-active' : ''}`}/>
         <line {...coords} className="cell-editor-edge" data-axis={'abc'[edge.axis]} data-edge={edge.key} data-cell-role={edge.role}
           onPointerEnter={event => { if (!gesture.current) { setHoveredEdge(edge.key);setPointer({x:event.clientX,y:event.clientY});hoverAxis(edge.axis); } }}
           onPointerLeave={() => { if (!gesture.current) hoverAxis(null); }}
@@ -74,20 +122,21 @@ export default function CellEditorOverlay({ draft, project, viewport, cellGuides
             if (event.button !== 0 || draft.readOnly || edge.role!=='current') {observe(event);return;}
             event.preventDefault(); event.stopPropagation();
             if (Math.hypot(edge.end.x - edge.start.x, edge.end.y - edge.start.y) < 1) return;
+            pending.current?.cancel();
             event.currentTarget.setPointerCapture(event.pointerId);
             gesture.current = { pointerId: event.pointerId, axis: edge.axis, initial: draft.lengths[edge.axis],
-              start: edge.start, end: edge.end, pointer: { x: event.clientX, y: event.clientY }, documentId: draft.documentId, revision: draft.expectedRevision };
+              start: edge.start, end: edge.end, pointer: { x: event.clientX, y: event.clientY }, documentId: draft.documentId,
+              revision: draft.expectedRevision, target: event.currentTarget, draft };
             draft.onAxisHover(edge.axis); draft.onDragStart();
           }}
           onPointerMove={event => {
-            setHoveredEdge(edge.key);setPointer({x:event.clientX,y:event.clientY});
             const current = gesture.current;
-            if (!current || current.pointerId !== event.pointerId) return;
-            event.preventDefault(); event.stopPropagation();
-            if (latest.current.documentId !== current.documentId || latest.current.expectedRevision !== current.revision) { finish(true); return; }
-            latest.current.onLengthChange(current.axis, cellLengthFromScreenDrag(current.initial, current.start, current.end, { x: event.clientX - current.pointer.x, y: event.clientY - current.pointer.y }));
+            if (current && current.pointerId !== event.pointerId) return;
+            if (current) { event.preventDefault(); event.stopPropagation(); }
+            const sample = { screen: { x: event.clientX, y: event.clientY }, edgeKey: edge.key };
+            if (pending.current) pending.current.schedule(sample); else showSample(sample);
           }}
-          onPointerUp={event => { if (gesture.current?.pointerId === event.pointerId) { event.preventDefault(); event.stopPropagation(); finish(); } }}
+          onPointerUp={event => { if (gesture.current?.pointerId === event.pointerId) { event.preventDefault(); event.stopPropagation(); finish(false, { x: event.clientX, y: event.clientY }); } }}
           onPointerCancel={() => finish(true)} onLostPointerCapture={() => finish(true)}
           onDoubleClick={event=>{if(!draft.readOnly&&edge.role==='current'){event.preventDefault();event.stopPropagation();setLengthText(String(draft.lengths[edge.axis]));setEditing(edge.axis);}}}
           onContextMenu={event => { event.preventDefault(); event.stopPropagation(); }}/>

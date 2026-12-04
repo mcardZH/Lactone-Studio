@@ -1,5 +1,5 @@
 /* Presentation tokens only. Scientific palettes and state remain with callers. */
-:root, :root[data-interface-theme=mint], [data-interface-theme=mint] {
+:root, :root:not([data-interface-theme]), :root[data-interface-theme=mint], [data-interface-theme=mint] {
   --ui-control-font:var(--ui-secondary-size,14px);
   --ui-control-line:calc(20px * var(--ui-font-scale,1));
   --ui-title-line:calc(24px * var(--ui-font-scale,1));
@@ -128,8 +128,8 @@
   --teal-dark:var(--ui-action-primary-hover);
 }
 
-/* 1. Mixed (混合青绿 · 默认). Also covers first paint before preference mounts. */
-:root:not([data-interface-theme]),:root[data-interface-theme=mixed],[data-interface-theme=mixed] {
+/* 1. Mixed (混合青绿). */
+:root[data-interface-theme=mixed],[data-interface-theme=mixed] {
   --ui-section-ink:#16685c;
   --ui-field-ink:#2a3f46;
   --ui-label-ink:#445d64;
@@ -222,26 +222,26 @@
 
 /* 5. Ivory (暖纸护眼象牙) */
 :root[data-interface-theme=ivory], [data-interface-theme=ivory] {
-  --ui-section-ink:#1e5e4d;
-  --ui-field-ink:#2f3734;
-  --ui-label-ink:#505750;
-  --ui-note-ink:#6a7066;
-  --ui-control-ink:#2f3734;
-  --ui-control-muted:#6a7066;
+  --ui-section-ink:#9a4c32;
+  --ui-field-ink:#322c26;
+  --ui-label-ink:#5a4f44;
+  --ui-note-ink:#75695c;
+  --ui-control-ink:#322c26;
+  --ui-control-muted:#75695c;
   --ui-control-border:#d7d0c2;
   --ui-control-bg:#fffefb;
-  --ui-control-accent:#236b58;
-  --ui-control-focus:#1e5e4d;
-  --ui-control-hover-bg:#f2eee5;
-  --ui-control-selected-bg:#e6efe8;
-  --ui-control-selected-ink:#1c5747;
-  --ui-tool-selected-border:#8db6a7;
-  --ui-action-primary-bg:#236b58;
-  --ui-action-primary-hover:#1a5545;
-  --ui-action-tonal-bg:#e8f0ea;
-  --ui-action-tonal-hover:#dae7dd;
-  --ui-action-tonal-ink:#1d5a49;
-  --ui-action-tonal-border:#bccfc2;
+  --ui-control-accent:#b85e3e;
+  --ui-control-focus:#9a4c32;
+  --ui-control-hover-bg:#f5eee4;
+  --ui-control-selected-bg:#f3e5db;
+  --ui-control-selected-ink:#8f4329;
+  --ui-tool-selected-border:#d19b82;
+  --ui-action-primary-bg:#b85e3e;
+  --ui-action-primary-hover:#9c4c30;
+  --ui-action-tonal-bg:#f4e9e1;
+  --ui-action-tonal-hover:#ebd9cc;
+  --ui-action-tonal-ink:#8f4329;
+  --ui-action-tonal-border:#dbbcae;
   --ui-action-disabled-bg:#f0ece3;
   --ui-action-disabled-ink:#7f7d74;
   --ui-action-disabled-border:#dbd5c8;
@@ -251,11 +251,11 @@
   --ui-page-bg:#f8f5ee;
   --ui-sidebar-bg:#f5f1e9;
   --ui-workspace-rail-bg:#efeae0;
-  --ui-workspace-nav-selected:#e3ece4;
+  --ui-workspace-nav-selected:#f1e3d8;
   --ui-workspace-tabs-bg:#f3efe6;
   --ui-workspace-group-bg:#ece7dc;
   --ui-workspace-active-tab-bg:#fffefb;
-  --ui-workspace-active-tab-line:#236b58;
+  --ui-workspace-active-tab-line:#b85e3e;
   --ui-analysis-tools-bg:#f8f5ee;
   --ui-workspace-canvas-bg:#fff;
   --ui-table-header-bg:#f4f0e7;
@@ -270,7 +270,7 @@
 
 /* 6. Graphite (极简中性银灰) */
 :root[data-interface-theme=graphite], [data-interface-theme=graphite] {
-  --ui-section-ink:#1e5250;
+  --ui-section-ink:#3f49a6;
   --ui-field-ink:#252c34;
   --ui-label-ink:#47505a;
   --ui-note-ink:#616b76;
@@ -278,18 +278,18 @@
   --ui-control-muted:#616b76;
   --ui-control-border:#d0d5dc;
   --ui-control-bg:#fff;
-  --ui-control-accent:#245e5b;
-  --ui-control-focus:#1e5250;
-  --ui-control-hover-bg:#eef0f3;
-  --ui-control-selected-bg:#e4eceb;
-  --ui-control-selected-ink:#1a4a48;
-  --ui-tool-selected-border:#8aaeae;
-  --ui-action-primary-bg:#245e5b;
-  --ui-action-primary-hover:#1b4a48;
-  --ui-action-tonal-bg:#e8efef;
-  --ui-action-tonal-hover:#dae5e5;
-  --ui-action-tonal-ink:#1c4d4a;
-  --ui-action-tonal-border:#bacaca;
+  --ui-control-accent:#4c5be0;
+  --ui-control-focus:#3f49a6;
+  --ui-control-hover-bg:#eef0f7;
+  --ui-control-selected-bg:#e5e8f8;
+  --ui-control-selected-ink:#3943a0;
+  --ui-tool-selected-border:#929de0;
+  --ui-action-primary-bg:#4c5be0;
+  --ui-action-primary-hover:#3c49c2;
+  --ui-action-tonal-bg:#eaecfa;
+  --ui-action-tonal-hover:#dde1f6;
+  --ui-action-tonal-ink:#3a45a8;
+  --ui-action-tonal-border:#c1c7ec;
   --ui-action-disabled-bg:#eff1f4;
   --ui-action-disabled-ink:#78808a;
   --ui-action-disabled-border:#d6dbe0;
@@ -299,11 +299,11 @@
   --ui-page-bg:#f5f6f8;
   --ui-sidebar-bg:#f2f4f6;
   --ui-workspace-rail-bg:#eceef1;
-  --ui-workspace-nav-selected:#e1e8e8;
+  --ui-workspace-nav-selected:#e3e6f6;
   --ui-workspace-tabs-bg:#f0f2f4;
   --ui-workspace-group-bg:#eaedf0;
   --ui-workspace-active-tab-bg:#fff;
-  --ui-workspace-active-tab-line:#245e5b;
+  --ui-workspace-active-tab-line:#4c5be0;
   --ui-analysis-tools-bg:#f5f6f8;
   --ui-workspace-canvas-bg:#fff;
   --ui-table-header-bg:#f3f4f6;

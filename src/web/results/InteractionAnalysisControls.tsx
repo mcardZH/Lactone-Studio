@@ -1,8 +1,12 @@
 import {DismissibleNotice} from '../DismissibleNotice';
+import OpusInfoBadge from '../OpusInfoBadge';
 import MultiwfnErrorNotice from './MultiwfnErrorNotice';
 import {ProjectUiScope,ProjectNativeDetailsBoundary,useProjectUiScope,projectUiSourceIdentity,useProjectState} from '../../projects/ui-state';
 import {analysisOriginalCubeKey,openAnalysisOriginalCube,useAnalysisProjectSnapshot,rebindAnalysisContext,isRestoredAnalysisData} from '../../projects/analysis-state';
 import { exportSavedCube } from './export-saved-cube';
+import { PostprocessCubeActions } from './PostprocessCubeActions';
+import { publishPostprocessCubeFields } from '../../projects/postprocess-cube-fields';
+import { retainProjectCubeBuffers } from '../../projects/cube-field-registry';
 import {ResultsMcpPortRegistration} from './results-mcp-context';
 import {patchColorbarLayout,patchMeshFinish,settingArray,settingBool,settingColor,settingColorbarLayout,settingColorRange,settingDecimals,settingEnum,settingMeshFinish,settingPositive,settingText,spatialGridSetting,validateColorRange} from './analysis-mcp-settings';
 import {analysisCube,analysisText} from './analysis-mcp-assets';
@@ -48,6 +52,7 @@ import {
 import NumericPrecisionControl from "./NumericPrecisionControl";
 import MeshFinishControls from "./MeshFinishControls";
 import SurfaceAppearanceControls from './SurfaceAppearanceControls';
+import { applyVestaToInteraction, markVestaCustomEdit, matchVestaPresetId, vestaPresetCardsFor, type VestaSurfacePresetId } from './vesta-surface-presets';
 import { interactionAppearance } from './surface-appearance';
 import { useSurfaceAppearanceDefaults } from './useSurfaceAppearanceDefaults';
 import SaveSurfaceAppearanceDefault from './SaveSurfaceAppearanceDefault';
@@ -195,7 +200,10 @@ function InteractionAnalysisControlsInner(p: InteractionAnalysisControlsProps) {
 	const contextKey = surfaceContextKey(p.context),
 		stateKey = `${contextKey}:${method}`;
  useAnalysisProjectSnapshot(`controls:interaction:${projectUiSourceIdentity(p)}`,async()=>{
-  const snapshot:InteractionAnalysisSnapshot={contextKey,method,decimals,scatterDecimals,contributionDecimals,states:structuredClone(states),records:structuredClone(records),contributions:structuredClone(contributions),appearanceSeeds:structuredClone(appearanceSeeds)};
+  const snapshot:InteractionAnalysisSnapshot={contextKey,method,decimals,scatterDecimals,contributionDecimals,
+   states:Object.fromEntries(Object.entries(states).map(([key,value])=>[key,{...value,
+    slots:{field:{...value.slots.field},mapping:{...value.slots.mapping}}}])),
+   records:Object.fromEntries(Object.entries(records).map(([key,value])=>[key,{...value}])),contributions,appearanceSeeds};
   for(const [key,state] of Object.entries(snapshot.states)){
    const [sourceId,sourceRevision,jobIndex,sourceFrameIndex,generation,documentId,documentRevision]=JSON.parse(key.slice(0,key.lastIndexOf(':')));
    const sourceContext={...p.context,sourceId,sourceRevision,jobIndex,sourceFrameIndex,generation,documentId,documentRevision};
@@ -210,6 +218,7 @@ function InteractionAnalysisControlsInner(p: InteractionAnalysisControlsProps) {
    if(!p.bridge.restoreFields)throw new Error('无法完整保存相互作用结果：已释放格点缺少只读恢复接口。');
    record.generated=await p.bridge.restoreFields({context:record.request.context,requestId:crypto.randomUUID(),generationId:record.generationId},new AbortController().signal);
    validateInteractionGeneratedFields(record.generated,{...record.request,stamp:record.generated.stamp});
+   for(const field of [...Object.values(record.generated.fields),record.generated.mapping])if(field)retainProjectCubeBuffers(field);
   }
   return snapshot;
  },saved=>{const value=rebindAnalysisContext(saved,p.context);setMethod(value.method);setDecimals(value.decimals);setScatterDecimals(value.scatterDecimals);setContributionDecimals(value.contributionDecimals);setStates(value.states);setRecords(value.records);setContributions(value.contributions);setAppearanceSeeds(value.appearanceSeeds??{});setBusy(null);setFailure(null);},undefined,()=>({records,contributions}));
@@ -500,6 +509,11 @@ function InteractionAnalysisControlsInner(p: InteractionAnalysisControlsProps) {
 				? null
 				: (generated?.fields[state.display.component] ?? null),
 		mapping = state.input === "external" ? null : (generated?.mapping ?? null);
+	useEffect(() => {
+		if (!generated || !p.analysisId) return;
+		publishPostprocessCubeFields(p.analysisId, [...Object.values(generated.fields), generated.mapping].flatMap(field =>
+			field ? [{ field, name: field.functionLabel, provenance: generated.provenance }] : []));
+	}, [generated, p.analysisId]);
 	const fieldData = useMemo(() => {
 		if (!shape || !mapping) return { draft: null, scatter: null, error: "" };
 		try {
@@ -823,16 +837,17 @@ function InteractionAnalysisControlsInner(p: InteractionAnalysisControlsProps) {
 				analysisSourceKey:JSON.stringify(['interaction-scatter',contextKey,method,state.display.component,shape?.id,shape?.source.revision,mapping?.id,mapping?.source.revision])
 			}
 		: null;
-	const colorControls = () => <InputSettingsRow>
+	const colorControls = (onRangeEdit?: () => void) => <InputSettingsRow>
     <div className="analysis-control-group">
-		<InputSettingsField label="下限"><NumericInput aria-label="相互作用色标下限"  step="any" value={Number.isFinite(colors?.min) ? colors!.min : ''} onChange={event => patchColors({ min: event.currentTarget.valueAsNumber, max: colors?.max ?? NaN, colors: colors?.colors ?? ['#0000ff', '#00ff00', '#ff0000'], reverse: colors?.reverse })}/></InputSettingsField>
-		<InputSettingsField label="上限"><NumericInput aria-label="相互作用色标上限"  step="any" value={Number.isFinite(colors?.max) ? colors!.max : ''} onChange={event => patchColors({ min: colors?.min ?? NaN, max: event.currentTarget.valueAsNumber, colors: colors?.colors ?? ['#0000ff', '#00ff00', '#ff0000'], reverse: colors?.reverse })}/></InputSettingsField>
+		<InputSettingsField label="下限"><NumericInput aria-label="相互作用色标下限"  step="any" value={Number.isFinite(colors?.min) ? colors!.min : ''} onChange={event => { onRangeEdit?.(); patchColors({ min: event.currentTarget.valueAsNumber, max: colors?.max ?? NaN, colors: colors?.colors ?? ['#0000ff', '#00ff00', '#ff0000'], reverse: colors?.reverse }); }}/></InputSettingsField>
+		<InputSettingsField label="上限"><NumericInput aria-label="相互作用色标上限"  step="any" value={Number.isFinite(colors?.max) ? colors!.max : ''} onChange={event => { onRangeEdit?.(); patchColors({ min: colors?.min ?? NaN, max: event.currentTarget.valueAsNumber, colors: colors?.colors ?? ['#0000ff', '#00ff00', '#ff0000'], reverse: colors?.reverse }); }}/></InputSettingsField>
     </div>
 		{(!state.display.appearancePreset?.startsWith('gallery-'))&&<><InputSettingsField label="配色"><select aria-label="相互作用配色" value={JSON.stringify(colors?.colors ?? ['#0000ff', '#00ff00', '#ff0000'])} onChange={event => patchColors({ min: colors?.min ?? NaN, max: colors?.max ?? NaN, colors: JSON.parse(event.target.value), reverse: colors?.reverse })}>
 			{colors&&!Object.values(ANALYSIS_PALETTES).some(value=>JSON.stringify(value)===JSON.stringify(colors.colors))&&JSON.stringify(colors.colors)!==JSON.stringify(['#0000ff','#00ff00','#ff0000'])&&<option value={JSON.stringify(colors.colors)} disabled>自定义色带</option>}<option value={JSON.stringify(['#0000ff', '#00ff00', '#ff0000'])}>蓝–绿–红</option>{Object.entries(ANALYSIS_PALETTES).map(([id, values]) => <option key={id} value={JSON.stringify(values)}>{id === 'blue-red' ? '蓝–白–红' : id === 'purple-green' ? '紫–白–绿' : 'Viridis'}</option>)}
 		</select></InputSettingsField></>}
 		{colors && <InputSettingsCheckbox label="反转色标" checked={!!colors.reverse} onChange={reverse => patchDisplay({ color: { ...colors, reverse }, appearancePreset: 'custom' })}/>}
 	</InputSettingsRow>;
+	const provenanceNotices = (generated?.provenance ?? contribution?.provenance)?.notices ?? [];
 	return (
 		<section
 			ref={root}
@@ -859,6 +874,16 @@ function InteractionAnalysisControlsInner(p: InteractionAnalysisControlsProps) {
 
 				<AnalysisTaskLayout variant="card" methodDetails plottingSections
 					title="相互作用分析"
+					headerActions={
+						state.input !== "internal" && provenanceNotices.length > 0 ? (
+							<OpusInfoBadge
+								label="相互作用方法与数值说明"
+								items={provenanceNotices}
+								align="right"
+								testId="interaction-provenance-notices"
+							/>
+						) : undefined
+					}
 					onRestoreQuality={state.input === 'internal' ? () => { const defaults=initialState(method,p); update({quality:defaults.quality,qualityTier:defaults.qualityTier,showRange:defaults.showRange}); } : undefined}
 					qualityDisabled={disabled}
 					className="interaction-analysis-task"
@@ -1034,19 +1059,29 @@ function InteractionAnalysisControlsInner(p: InteractionAnalysisControlsProps) {
 					}
 					actions={
 						state.input === "internal" ? (
-							<InputSettingsAction
-								variant="primary"
-								disabled={
-									disabled ||
-									!!membershipError ||
-									!!qualityIssue ||
-									(!interactionUsesStructure(method) && !p.wavefunctionAvailable) ||
-									!p.methods.includes(method)
-								}
-								onClick={compute}
-							>
-								计算相互作用格点
-							</InputSettingsAction>
+							<span className="opus-inline-action-group">
+								<InputSettingsAction
+									variant="primary"
+									disabled={
+										disabled ||
+										!!membershipError ||
+										!!qualityIssue ||
+										(!interactionUsesStructure(method) && !p.wavefunctionAvailable) ||
+										!p.methods.includes(method)
+									}
+									onClick={compute}
+								>
+									计算相互作用格点
+								</InputSettingsAction>
+								{provenanceNotices.length > 0 && (
+									<OpusInfoBadge
+										label="相互作用方法与数值说明"
+										items={provenanceNotices}
+										align="center"
+										testId="interaction-provenance-notices"
+									/>
+								)}
+							</span>
 						) : undefined
 					}
 					progress={
@@ -1134,27 +1169,22 @@ function InteractionAnalysisControlsInner(p: InteractionAnalysisControlsProps) {
 											/>
 											<NumericInput stepper adaptiveStep={0.1} aria-label="相互作用透明度数值"  min={.05} max={1} step={.05} value={state.display.opacity} onChange={event => { const opacity = event.currentTarget.valueAsNumber; if (Number.isFinite(opacity) && opacity >= .05 && opacity <= 1) patchDisplay({ opacity }); }}/>
 										</InputSettingsField>
+										<details className="scientific-plot-export">
+											<summary>导出 Cube</summary>
+											<div>
+												<InputSettingsAction disabled={!shape || !p.bridge.exportCube} onClick={() => exportField(shape)}>导出方法格点 Cube</InputSettingsAction>
+												<InputSettingsAction disabled={!mapping || !p.bridge.exportCube} onClick={() => exportField(mapping)}>导出着色 Cube</InputSettingsAction>
+											</div>
+										</details>
+										<PostprocessCubeActions analysisId={p.analysisId} onStatus={notify} fields={[shape, mapping].flatMap(field =>
+											field ? [{ field, name: field.functionLabel, provenance: generated?.provenance }] : [])}/>
 									</InputSettingsRow>
-									<SurfaceAppearanceControls label="相互作用" presets={[interactionHasFragments(method)?'igmh':'iri']} value={state.display.appearancePreset} onChange={id=>patchDisplay(interactionAppearance(state.display,id))} actions={<SaveSurfaceAppearanceDefault family={`interaction:${method}`} appearance={captureInteractionAppearance(state.display)}/>}><MeshFinishControls
+									<SurfaceAppearanceControls label="相互作用" presets={[interactionHasFragments(method)?'igmh':'iri']} value={state.display.appearancePreset} onChange={id=>{const next=interactionAppearance(state.display,id);patchDisplay(id==='custom'?markVestaCustomEdit(next):next);}} namedPresets={vestaPresetCardsFor([interactionHasFragments(method)?'vesta:igmh':'vesta:iri'])} selectedNamedPreset={state.display.appearancePreset==='custom'?matchVestaPresetId([interactionHasFragments(method)?'vesta:igmh':'vesta:iri'],state.display.color?.colors,state.display.finish,state.display.opacity,undefined,state.display):undefined} onNamedPreset={id=>patchDisplay(applyVestaToInteraction(state.display,id as VestaSurfacePresetId))} actions={<SaveSurfaceAppearanceDefault family={`interaction:${method}`} appearance={captureInteractionAppearance(state.display)}/>}><MeshFinishControls
 										labelPrefix="相互作用"
 										value={state.display.finish}
 										onChange={(finish) => patchDisplay({ finish })}
 									/></SurfaceAppearanceControls>
 									</div>
-									<InputSettingsRow>
-										<InputSettingsAction
-											disabled={!shape || !p.bridge.exportCube}
-											onClick={() => exportField(shape)}
-										>
-											导出方法格点 Cube
-										</InputSettingsAction>
-										<InputSettingsAction
-											disabled={!mapping || !p.bridge.exportCube}
-											onClick={() => exportField(mapping)}
-										>
-											导出着色 Cube
-										</InputSettingsAction>
-									</InputSettingsRow>
 									{shape && state.display.isovalue === null && (
 										<p className="postprocess-note">请明确当前方法的等值。</p>
 									)}
@@ -1171,37 +1201,38 @@ function InteractionAnalysisControlsInner(p: InteractionAnalysisControlsProps) {
 							)}
 							{(
 								<AnalysisTaskSection title="散点图">
-									{colorControls()}
-									<NumericPrecisionControl
-										value={scatterDecimals}
-										onChange={setScatterDecimals}
-										ariaLabel="相互作用散点小数位"
-									/>
 									{scatterSnapshot ? (
-										<>
-											{p.onOpenScatter && <InputSettingsAction variant="surface" onClick={() => p.onOpenScatter?.(scatterSnapshot)}>在独立图窗打开</InputSettingsAction>}
-											<ScientificScatterPlot
-                                                appearanceKey={`interaction-scatter:${contextKey}:${method}:${state.display.component}`}
-												title={`${INTERACTION_METHOD_LABELS[method]} · ${INTERACTION_COMPONENT_LABELS[state.display.component]}`}
-												xLabel={scatterSnapshot.xLabel}
-												yLabel={scatterSnapshot.yLabel}
-												data={scatterSnapshot.data}
-												colorForX={scatterColorForX}
-												colorLegend={scatterColorLegend}
-												decimals={scatterDecimals}
-												pointSize={state.display.scatterPointSize}
-												opacity={state.display.scatterOpacity}
-												viewport={state.display.scatterViewport}
-												initialViewport={interactionScatterInitialViewport(
-													method,
-													state.display.component
-												)}
-												onViewportChange={(scatterViewport) => patchDisplay({ scatterViewport })}
-												resetKey={
-													state.input === "external" ? `${shape?.id}:${mapping?.id}` : definitionKey
-												}
-											/>
-										</>
+										<ScientificScatterPlot
+											appearanceKey={`interaction-scatter:${contextKey}:${method}:${state.display.component}`}
+											title={`${INTERACTION_METHOD_LABELS[method]} · ${INTERACTION_COMPONENT_LABELS[state.display.component]}`}
+											xLabel={scatterSnapshot.xLabel}
+											yLabel={scatterSnapshot.yLabel}
+											data={scatterSnapshot.data}
+											colorForX={scatterColorForX}
+											colorLegend={scatterColorLegend}
+											decimals={scatterDecimals}
+											pointSize={state.display.scatterPointSize}
+											opacity={state.display.scatterOpacity}
+											viewport={state.display.scatterViewport}
+											initialViewport={interactionScatterInitialViewport(
+												method,
+												state.display.component
+											)}
+											onViewportChange={(scatterViewport) => patchDisplay({ scatterViewport })}
+											resetKey={
+												state.input === "external" ? `${shape?.id}:${mapping?.id}` : definitionKey
+											}
+											colorScaleControls={(_scale, updateScale, manualRange) => (
+												<>
+													{colorControls(() => { if (manualRange) updateScale({ range: undefined }); })}
+													<NumericPrecisionControl
+														value={scatterDecimals}
+														onChange={setScatterDecimals}
+														ariaLabel="相互作用散点小数位"
+													/>
+												</>
+											)}
+										/>
 									) : (
 										<p className="postprocess-note">请先计算格点或载入匹配的成对 Cube。</p>
 									)}
@@ -1307,7 +1338,6 @@ function InteractionAnalysisControlsInner(p: InteractionAnalysisControlsProps) {
 							</AnalysisTaskLayout>
 						</AnalysisTaskSection>
 					)}
-					{(generated?.provenance ?? contribution?.provenance)?.notices.map((notice, index) => <p key={index} className="postprocess-note">{notice}</p>)}
 				</AnalysisTaskLayout>
 			</InputSettingsLayout>
 		</section>

@@ -95,6 +95,18 @@ function onMcpEvent(channel, listener) {
 // No generic IPC channel, filesystem, shell, process object, or event object crosses the bridge.
 // about:blank inherits opener preferences in Chromium. It is a UI-only portal
 // surface: do not expose a second desktop bridge in that child document.
+if (typeof document !== 'undefined' && location.href !== 'about:blank') ipcRenderer.on('sciyue:model-edit-action', (_event, action) => {
+  if (action !== 'copy' && action !== 'paste') return;
+  const focus = document.activeElement;
+  const target = focus && focus !== document.body ? focus : document.querySelector('.shared-model-window') ?? document.body;
+  const key = action === 'copy' ? 'c' : 'v';
+  const init = { key, code: 'Key'+key.toUpperCase(), ctrlKey: true, bubbles: true, cancelable: true };
+  if (target && !target.dispatchEvent(new KeyboardEvent('keydown', init))) {
+    target.dispatchEvent(new KeyboardEvent('keyup', init));
+  } else {
+    void invoke('sciyue:native-edit-action', action);
+  }
+});
 if (typeof location === 'undefined' || location.href !== 'about:blank') contextBridge.exposeInMainWorld('sciyueDesktop', Object.freeze({
   mcp: Object.freeze({
     publish: catalog => ipcRenderer.invoke('sciyue:mcp-publish', catalog),
@@ -142,16 +154,8 @@ if (typeof location === 'undefined' || location.href !== 'about:blank') contextB
   sealBinaryAsset: id => invoke('sciyue:seal-binary-asset', id),
   readBinaryAsset: (id, offset, length) => ipcRenderer.invoke('sciyue:read-binary-asset', id, offset, length),
   releaseBinaryAsset: id => invoke('sciyue:release-binary-asset', id),
-  listConformerRecovery: () => invoke('sciyue:list-conformer-recovery'),
-  openConformerRecovery: (kind, id) => invoke('sciyue:open-conformer-recovery', kind, id),
-  readConformerRecovery: (kind, token, offset, limit, summaryOnly) => invoke('sciyue:read-conformer-recovery', kind, token, offset, limit, summaryOnly),
-  closeConformerRecovery: (kind, token) => invoke('sciyue:close-conformer-recovery', kind, token),
-  discardConformerRecovery: (kind, id) => invoke('sciyue:discard-conformer-recovery', kind, id),
   readPesTerminalFrames: request => invoke('sciyue:read-pes-terminal-frames', request),
   releasePesTerminalFrames: identity => invoke('sciyue:release-pes-terminal-frames', identity),
-  listPesRecovery: () => invoke('sciyue:list-pes-recovery'),
-  claimPesRecovery: id => invoke('sciyue:claim-pes-recovery', id),
-  closePesRecovery: id => invoke('sciyue:close-pes-recovery', id),
   citationRuntimeInfo: () => invoke('sciyue:citation-runtime-info'),
   exportCitations: request => invoke('sciyue:export-citations', request),
   onCitationsOpen: listener => {
@@ -329,6 +333,10 @@ if (typeof location === 'undefined' || location.href !== 'about:blank') contextB
   cancelChemistry: jobId => invoke('sciyue:cancel-chemistry', jobId),
   surfaceCapabilities: sessionId => invoke('sciyue:surface-capabilities', sessionId),
   openSurfaceSession: request => invoke('sciyue:open-surface-session', request),
+  openGridGeneration: request => invoke('sciyue:open-grid-generation', request),
+  generateGridCubes: (sessionId, request) => invoke('sciyue:generate-grid-cubes', sessionId, request),
+  analyzeGridBasins: (sessionId, request) => invoke('sciyue:analyze-grid-basins', sessionId, request),
+  analyzeGridTopology: (sessionId, request) => invoke('sciyue:analyze-grid-topology', sessionId, request),
   openHirshfeldSession: request => invoke('sciyue:open-hirshfeld-session', request),
   analyzeHirshfeld: (sessionId, request) => invoke('sciyue:analyze-hirshfeld', sessionId, request),
   restoreHirshfeldFields: (sessionId, request) => invoke('sciyue:restore-hirshfeld-fields', sessionId, request),
@@ -361,6 +369,14 @@ if (typeof location === 'undefined' || location.href !== 'about:blank') contextB
   setGxtbBackendPath: value => invoke('sciyue:set-gxtb-backend-path',value),
   detectGxtbBackend: () => invoke('sciyue:detect-gxtb-backend'),
   openGxtbDownload: () => invoke('sciyue:open-gxtb-download'),
+  readNetModels: options => invoke('sciyue:read-net-models', options),
+  prewarmNet: request => invoke('sciyue:prewarm-net', request),
+  netInstall: request => invoke('sciyue:net-install', request),
+  subscribeNetInstall: listener => onMcpEvent('sciyue:net-install-status', listener),
+  resetOrbitalBackend: () => invoke('sciyue:reset-orbital-backend'),
+  openBundledMultiwfnLicense: () => invoke('sciyue:open-bundled-multiwfn-license'),
+  importNetModel: request => invoke('sciyue:import-net-model', request),
+  openNetModelLink: request => invoke('sciyue:open-net-model-link', request),
   onGxtbConfigurationChanged: callback => {
     if(typeof callback !== 'function')throw new TypeError('g-xTB configuration listener must be a function');
     const listener=(_event,value)=>callback(value);ipcRenderer.on('sciyue:gxtb-configuration-changed',listener);
@@ -413,6 +429,7 @@ if (typeof location === 'undefined' || location.href !== 'about:blank') contextB
     return () => ipcRenderer.removeListener('sciyue:orbital-event', listener);
   },
   startXtb: (request, sessionId) => invoke('sciyue:start-xtb', request, sessionId),
+  gridXtbProviderInfo: method => invoke('sciyue:grid-xtb-provider-info', method),
   releaseXtbOptimizationCaches: sessionIds => invoke('sciyue:release-xtb-optimization-caches', sessionIds),
   readXtbElectronicArtifacts: artifactId => invoke('sciyue:read-xtb-electronic-artifacts', artifactId),
   releaseXtbElectronicArtifacts: artifactId => invoke('sciyue:release-xtb-electronic-artifacts', artifactId),
@@ -428,6 +445,7 @@ if (typeof location === 'undefined' || location.href !== 'about:blank') contextB
   startAdvancedPath: (request, sessionId) => invoke('sciyue:start-advanced-path', request, sessionId),
   preparePes:request=>invoke('sciyue:prepare-pes',request),
   startPes:request=>invoke('sciyue:start-pes',request),
+  startNetSinglepoint:request=>invoke('sciyue:start-pes',request),
   stopPes:identity=>invoke('sciyue:stop-pes',identity),
   readPesPathRecord:request=>invoke('sciyue:read-pes-path-record',request),
   releasePesPathRecords:identity=>invoke('sciyue:release-pes-path-records',identity),
@@ -435,6 +453,18 @@ if (typeof location === 'undefined' || location.href !== 'about:blank') contextB
     if(typeof callback!=='function')throw new TypeError('PES listener must be a function');
     const listener=(_event,value)=>callback(value);ipcRenderer.on('sciyue:pes-event',listener);
     return()=>ipcRenderer.removeListener('sciyue:pes-event',listener);
+  },
+  prepareFingertip: request => invoke('sciyue:prepare-fingertip', request),
+  startFingertip: request => invoke('sciyue:start-fingertip', request),
+  stepFingertip: (identity, step) => invoke('sciyue:step-fingertip', identity, step),
+  finishFingertip: identity => invoke('sciyue:finish-fingertip', identity),
+  stopFingertip: identity => invoke('sciyue:stop-fingertip', identity),
+  retireFingertip: request => invoke('sciyue:retire-fingertip', request),
+  onFingertipEvent: callback => {
+    if (typeof callback !== 'function') throw new TypeError('Fingertip listener must be a function');
+    const listener = (_event, value) => callback(value);
+    ipcRenderer.on('sciyue:fingertip-event', listener);
+    return () => ipcRenderer.removeListener('sciyue:fingertip-event', listener);
   },
   startAiss: (request, sessionId) => invoke('sciyue:start-aiss', request, sessionId),
   commandAiss: (sessionId, command) => invoke('sciyue:command-aiss', sessionId, command),

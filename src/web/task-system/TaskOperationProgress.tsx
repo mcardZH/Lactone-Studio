@@ -125,7 +125,7 @@ export default function TaskOperationProgress(p: {
 			{errors.notice && (
 				<TaskErrorNotice {...errors.notice} bridge={p.bridge} onDismiss={errors.dismiss} />
 			)}
-			<div role="status">
+			<div role="status" data-running={view && !terminal.has(view.state) ? 'true' : undefined} data-stage-status={view?.state === 'failed' ? 'failed' : view && terminal.has(view.state) ? 'completed' : 'running'}>
 				<progress max={1} value={fraction ?? undefined} />
 				{fraction !== null && <span>{Math.round(fraction * 100)}%</span>}
 				<span>
@@ -140,8 +140,11 @@ export default function TaskOperationProgress(p: {
 				<span>{view && !terminal.has(view.state) ? "预计剩余 估算中" : ""}</span>
 			</div>
 			<ul>
-				{view?.items.map((item) => (
-					<li key={item.taskId}>
+				{view?.items.map((item) => {
+					const itemDone = Boolean(item.outcome) || (view ? terminal.has(view.state) : false);
+					const itemStatus = item.outcome === 'failed' ? 'failed' : itemDone ? 'completed' : 'running';
+					return (
+					<li key={item.taskId} data-running={!itemDone ? 'true' : undefined} data-stage-status={itemStatus}>
 						<strong>{item.displayName}</strong>
 						<span>
 							{item.outcome
@@ -183,7 +186,8 @@ export default function TaskOperationProgress(p: {
 								</button>
 							)}
 					</li>
-				))}
+					);
+				})}
 			</ul>
 			<p>
 				{view && terminal.has(view.state)

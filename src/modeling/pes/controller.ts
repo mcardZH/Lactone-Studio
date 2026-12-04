@@ -905,20 +905,21 @@ export class PesController {
   /** Records a real ordinary-optimizer invocation; never calls the PES solver. */
   beginOptimization(groupId:string,nodeId:string,source:PesGeometry,input:PesOptimizationInput,stop?:()=>Promise<void>,
     bindTarget?:BindOptimizationTarget):{node:PesNode;identity:PesRunIdentity} {
-    if(isPesNetMethod(input.method))throw Error('此版本提供 xTB 优化，请重新选择计算级别。');
     const group=this.group(groupId),editable=this.editableOptimizationPage(group,nodeId);
     const target=editable??this.workbenchDraft(group,source);
     const method=editable?undefined:this.ffSourceMethod(group,source);
     const inputSource=structuredClone({...source,ffModel:pesSourceFfModel(group,source)});
     const id=pesId('run'),identity={groupId,taskId:target.id,runId:id};
+    const ffSolvation=input.solvation?.model==='alpb'?input.solvation:undefined;
     const ffModel = input.method === 'gfnff' ? (stop ? inputSource.ffModel :
-      pesFfModelMatches(inputSource.ffModel, source.structure, input.charge, input.multiplicity, input.solvation)
-        ? inputSource.ffModel : createPesFfModel(id, source.structure, input.charge, input.multiplicity, input.solvation)) : undefined;
+      pesFfModelMatches(inputSource.ffModel, source.structure, input.charge, input.multiplicity, ffSolvation)
+        ? inputSource.ffModel : createPesFfModel(id, source.structure, input.charge, input.multiplicity, ffSolvation)) : undefined;
     const request={schema:PES_SCHEMA,id,sourceDocumentId:source.documentId,runIdentity:identity,operation:'opt' as const,
       algorithm:input.algorithm,method:input.method,structure:structuredClone(source.structure),charge:input.charge,uhf:input.multiplicity-1,
       constraints:{frozenAtomIds:[...input.frozenAtomIds],coordinates:structuredClone(input.coordinates??[])},coordinates:[],
       parameters:stop ? {calcProfile:PES_CALC_PROFILE,ordinaryOptimization:structuredClone(input.parameters)} :
         {...structuredClone(input.parameters),calcProfile:PES_CALC_PROFILE,policyVersion:'v212',...(input.device ? {device:input.device} : {})},
+      ...(input.dispersion ? {dispersion:structuredClone(input.dispersion)} : {}),
       ...(input.resourceOverrides ? {resourceOverrides:structuredClone(input.resourceOverrides)} : {}),
       ...(ffModel ? {ffModel} : {}), ...(input.solvation ? {solvation:input.solvation} : {}),
     };
@@ -1224,7 +1225,10 @@ export class PesController {
     }
     if (event.event === 'evaluation-started') next.nativeBackend=event.backend;
     if (event.event === 'net-batch' && isPesNetMethod(run.request.method) && (run.request.parameters.device??'gpu')==='gpu'
-      && Number.isSafeInteger(event.size) && event.size>=1 && event.size<=8) next.actualGpuBatchWidth=event.size;
+      && Number.isSafeInteger(event.size) && event.size>=1 && event.size<=8) {
+      next.actualGpuBatchWidth=event.size;
+      if(event.memoryLimited===true)next.gpuMemoryLimited=true;
+    }
     if (event.event === 'progress') next.progress = { stage: event.stage, completed: event.completed, total: event.total, elapsedSeconds: event.elapsedSeconds };
     if (event.event === 'frame' && validPesFrame(event.frame, run.request.structure.atoms.length)) {
       next.preview = event.frame;

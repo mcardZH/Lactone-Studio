@@ -40,3 +40,63 @@ export function retainPesCanvases(cache:PesCanvasCache,owners:readonly PesCanvas
   if([...cache].every(([id,value])=>valid.get(id)===value.epoch))return cache;
   return new Map([...cache].filter(([id,value])=>valid.get(id)===value.epoch));
 }
+
+type CanvasEntry = NonNullable<ReturnType<PesCanvasCache['get']>>;
+type Listener = () => void;
+
+function sameWorkspacePresentation(before: CanvasEntry | undefined, after: CanvasEntry | undefined): boolean {
+  if (!before || !after) return before === after;
+  return before.epoch === after.epoch && before.projection.observation === after.projection.observation &&
+    before.projection.canvas.result?.id === after.projection.canvas.result?.id &&
+    Boolean(before.projection.canvas.ordinaryOptimization) === Boolean(after.projection.canvas.ordinaryOptimization);
+}
+
+/** A frame belongs to its document and epoch. Workspace layout only observes
+ * changes to the destination view, protection, or result that it presents. */
+export function createPesCanvasStore() {
+  let cache: PesCanvasCache = new Map();
+  let revision = 0, layoutRevision = 0;
+  const documents = new Map<string, Set<Listener>>();
+  const all = new Set<Listener>();
+  const layout = new Set<Listener>();
+
+  function commit(next: PesCanvasCache, changed: readonly string[]) {
+    if (next === cache) return;
+    const layoutChanged = changed.some(id => !sameWorkspacePresentation(cache.get(id), next.get(id)));
+    cache = next;
+    revision++;
+    if (layoutChanged) layoutRevision++;
+    for (const id of changed) documents.get(id)?.forEach(listener => listener());
+    all.forEach(listener => listener());
+    if (layoutChanged) layout.forEach(listener => listener());
+  }
+
+  return {
+    read: (owner: PesCanvasOwner | undefined) => currentPesCanvas(cache, owner),
+    publish: (owner: PesCanvasOwner, value: PesCanvasProjection | null) => commit(updatePesCanvas(cache, owner, value), [owner.id]),
+    retain(owners: readonly PesCanvasOwner[]) {
+      const next = retainPesCanvases(cache, owners);
+      if (next !== cache) commit(next, [...cache.keys()].filter(id => !next.has(id)));
+    },
+    clear() { if (cache.size) commit(new Map(), [...cache.keys()]); },
+    getRevision: () => revision,
+    getLayoutRevision: () => layoutRevision,
+    subscribe(listener: Listener) {
+      all.add(listener);
+      return () => { all.delete(listener); };
+    },
+    subscribeLayout(listener: Listener) {
+      layout.add(listener);
+      return () => { layout.delete(listener); };
+    },
+    subscribeDocument(id: string, listener: Listener) {
+      let listeners = documents.get(id);
+      if (!listeners) documents.set(id, listeners = new Set());
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (!listeners.size && documents.get(id) === listeners) documents.delete(id);
+      };
+    },
+  };
+}

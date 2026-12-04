@@ -1,0 +1,1341 @@
+/* ============================================================================
+ * Ester Studio · Layer 03 — Motion Packs (M01–M09 / OFF) & Compute State Engine
+ * Single Source of Truth: references/03-motion-and-compute-states.md
+ * 7 Curated Packs · 3 Intensity Levels · U01 Select/Freeze/Danger Halos
+ * ============================================================================ */
+
+@property --opus-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes opus-conic-spin {
+  from { --opus-angle: 0deg; }
+  to   { --opus-angle: 360deg; }
+}
+@keyframes opus-border-flow {
+  from { background-position: 0 0; }
+  to   { background-position: 320px 0; }
+}
+@keyframes opus-sheen-sweep {
+  0%   { transform: translate3d(-165%, 0, 0) skewX(-24deg); opacity: 0; }
+  12%  { opacity: var(--opus-sheen-a, 0.78); }
+  46%  { transform: translate3d(265%, 0, 0) skewX(-24deg); opacity: var(--opus-sheen-a, 0.78); }
+  56%  { opacity: 0; }
+  100% { transform: translate3d(265%, 0, 0) skewX(-24deg); opacity: 0; }
+}
+@keyframes opus-tool-activate {
+  0%   { transform: scale(0.92); }
+  55%  { transform: scale(1.045); }
+  100% { transform: scale(1); }
+}
+@keyframes opus-dot-breathe {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%      { opacity: 0.32; transform: scale(0.76); }
+}
+@keyframes opus-radar-wave {
+  0%   { transform: scale(0.97); opacity: 0.94; }
+  74%  { transform: scale(1.13, 1.38); opacity: 0; }
+  100% { transform: scale(1.13, 1.38); opacity: 0; }
+}
+@keyframes opus-radar-wave-card {
+  0%   { transform: scale(0.99); opacity: 0.86; }
+  74%  { transform: scale(1.025, 1.09); opacity: 0; }
+  100% { transform: scale(1.025, 1.09); opacity: 0; }
+}
+@keyframes opus-prism-flow {
+  0%   { background-position: 0% 50%; }
+  50%  { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+@keyframes opus-progress-shimmer {
+  0%   { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+@keyframes opus-progress-glide {
+  0%   { transform: translate3d(-115%, 0, 0); }
+  100% { transform: translate3d(355%, 0, 0); }
+}
+@keyframes opus-fill-gleam {
+  0%   { transform: translate3d(-135%, 0, 0); }
+  100% { transform: translate3d(260%, 0, 0); }
+}
+@keyframes opus-preview-sweep-a {
+  0%   { opacity: 0; background-position: 0 0; }
+  14%  { opacity: 1; }
+  78%  { opacity: 1; }
+  100% { opacity: 0; background-position: 320px 0; }
+}
+@keyframes opus-preview-sweep-b {
+  0%   { opacity: 0; background-position: 0 0; }
+  14%  { opacity: 1; }
+  78%  { opacity: 1; }
+  100% { opacity: 0; background-position: 320px 0; }
+}
+
+/* ----------------------------------------------------------------------------
+ * 0. Intensity Scaling (calm / bold / max) & High-Contrast Palette Tokens
+ * ---------------------------------------------------------------------------- */
+:root[data-opus-edition]:not([data-opus-edition=""]) {
+  --opus-spd: 1.45;
+  --opus-sheen-a: 0.44;
+  --opus-btn-iter: 2;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion-intensity="calm"] {
+  --opus-spd: 1.45;
+  --opus-sheen-a: 0.44;
+  --opus-btn-iter: 2;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion-intensity="bold"] {
+  --opus-spd: 1;
+  --opus-sheen-a: 0.78;
+  --opus-btn-iter: 2;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion-intensity="max"] {
+  --opus-spd: 0.58;
+  --opus-sheen-a: 0.98;
+  --opus-btn-iter: infinite;
+}
+
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-interface-paradigm="dark-studio"]) {
+  --opus-flow-deep: color-mix(in srgb, var(--opus-a, var(--opus-accent)) 74%, #051c2c);
+  --opus-flow-1: var(--opus-a, var(--opus-accent));
+  --opus-flow-2: color-mix(in srgb, var(--opus-c, var(--opus-accent)) 84%, var(--opus-a, var(--opus-accent)));
+  --opus-flow-3: color-mix(in srgb, var(--opus-b, var(--ui-action-primary-bg)) 88%, #071e30);
+  --opus-flow-peak: #ffffff;
+  --opus-flow-shadow: 0 5px 18px -4px color-mix(in srgb, var(--opus-a, var(--opus-accent)) 54%, transparent), 0 12px 30px -10px color-mix(in srgb, var(--opus-b, var(--opus-accent)) 54%, transparent);
+  --opus-flow-freeze-1: #1668cc;
+  --opus-flow-freeze-2: #5cc4ff;
+  --opus-flow-freeze-3: #094592;
+  --opus-flow-danger-1: #d43e32;
+  --opus-flow-danger-2: #ff9a8f;
+  --opus-flow-danger-3: #992219;
+  --opus-flow-select-1: #cf8304;
+  --opus-flow-select-2: #ffd854;
+  --opus-flow-select-3: #9a5d00;
+}
+
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] {
+  --opus-flow-deep: color-mix(in srgb, var(--opus-a, var(--opus-accent)) 92%, #ffffff);
+  --opus-flow-1: var(--opus-a, var(--opus-accent));
+  --opus-flow-2: color-mix(in srgb, var(--opus-c, var(--opus-accent)) 88%, #ffffff);
+  --opus-flow-3: var(--opus-b, var(--opus-accent));
+  --opus-flow-peak: #ffffff;
+  --opus-flow-shadow: 0 6px 22px rgba(0, 0, 0, 0.50), 0 0 28px -4px color-mix(in srgb, var(--opus-a, var(--opus-accent)) 68%, transparent);
+  --opus-flow-freeze-1: #5cb4f6;
+  --opus-flow-freeze-2: #c6e8ff;
+  --opus-flow-freeze-3: #2d86d8;
+  --opus-flow-danger-1: #ef7368;
+  --opus-flow-danger-2: #ffc7c0;
+  --opus-flow-danger-3: #c9473c;
+  --opus-flow-select-1: #f2b728;
+  --opus-flow-select-2: #ffeb99;
+  --opus-flow-select-3: #c78b0c;
+}
+
+/* ----------------------------------------------------------------------------
+ * 1. FULL-SITE COMPUTING & LOADING CARDS (OPT / MD / CI-NEB / Conformer /
+ *    Multiwfn / Trajectory Load / External Task Center / Settings Demo Box)
+ *    Baseline: M01 High-Contrast Rotating Star-Ring + Breathing Aura
+ * ---------------------------------------------------------------------------- */
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) :is(
+  .opus-sim-dock[data-running="true"],
+  .model-simulation-card[data-running="true"]:not(.opus-sim-dock *),
+  .analysis-task-card:has(.multiwfn-progress[data-active="true"]),
+  .task-card:has(.task-state[data-status-tone="running"]),
+  .shared-input-card:not(.shared-input-subcard):has(.pes-run[data-pes-live="true"]),
+  .shared-input-card.is-compute-running,
+  .grid-task-card[data-running="true"],
+  .grid-task-card:has(.multiwfn-progress[data-active="true"]),
+  .trajectory-load-status[data-loading="true"]:not([data-silent="true"]),
+  .opus-motion-demo-box[data-running="true"],
+  .opus-relay-demo-card[data-running="true"]
+),
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]):not([data-opus-card-scope="outer"]) :is(
+  .conformer-sampling-card[data-compute-state="running"],
+  .conformer-sampling-card:not([data-compute-state]):has(.conformer-card-progress[data-running="true"]),
+  .conformer-stage-subcard.is-compute-running,
+  .shared-input-subcard:has(.conformer-stage-progress[data-running="true"])
+),
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]):is([data-opus-card-scope="both"], [data-opus-card-scope="outer"]) .shared-input-card.is-parent-compute-running {
+  position: relative;
+  contain: paint;
+  border-radius: var(--ui-surface-radius, 10px) !important;
+  border-color: transparent !important;
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--opus-flow-1) 12%, var(--ui-surface-bg)) 0%,
+    var(--ui-surface-bg) 115px
+  ) !important;
+  box-shadow: var(--opus-flow-shadow) !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"])[data-interface-paradigm="dark-studio"] :is(
+  .opus-sim-dock[data-running="true"],
+  .model-simulation-card[data-running="true"]:not(.opus-sim-dock *),
+  .analysis-task-card:has(.multiwfn-progress[data-active="true"]),
+  .task-card:has(.task-state[data-status-tone="running"]),
+  .shared-input-card:not(.shared-input-subcard):has(.pes-run[data-pes-live="true"]),
+  .shared-input-card.is-compute-running,
+  .grid-task-card[data-running="true"],
+  .grid-task-card:has(.multiwfn-progress[data-active="true"]),
+  .trajectory-load-status[data-loading="true"]:not([data-silent="true"]),
+  .opus-motion-demo-box[data-running="true"],
+  .opus-relay-demo-card[data-running="true"]
+),
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"])[data-interface-paradigm="dark-studio"]:not([data-opus-card-scope="outer"]) :is(
+  .conformer-sampling-card[data-compute-state="running"],
+  .conformer-sampling-card:not([data-compute-state]):has(.conformer-card-progress[data-running="true"]),
+  .conformer-stage-subcard.is-compute-running,
+  .shared-input-subcard:has(.conformer-stage-progress[data-running="true"])
+),
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"])[data-interface-paradigm="dark-studio"]:is([data-opus-card-scope="both"], [data-opus-card-scope="outer"]) .shared-input-card.is-parent-compute-running {
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--opus-flow-1) 18%, var(--ui-surface-bg)) 0%,
+    var(--ui-surface-bg) 120px
+  ) !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) :is(
+  .opus-sim-dock[data-running="true"],
+  .model-simulation-card[data-running="true"]:not(.opus-sim-dock *),
+  .analysis-task-card:has(.multiwfn-progress[data-active="true"]),
+  .task-card:has(.task-state[data-status-tone="running"]),
+  .shared-input-card:not(.shared-input-subcard):has(.pes-run[data-pes-live="true"]),
+  .shared-input-card.is-compute-running,
+  .grid-task-card[data-running="true"],
+  .grid-task-card:has(.multiwfn-progress[data-active="true"]),
+  .trajectory-load-status[data-loading="true"]:not([data-silent="true"]),
+  .opus-motion-demo-box[data-running="true"],
+  .opus-relay-demo-card[data-running="true"]
+)::after,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]):not([data-opus-card-scope="outer"]) :is(
+  .conformer-sampling-card[data-compute-state="running"],
+  .conformer-sampling-card:not([data-compute-state]):has(.conformer-card-progress[data-running="true"]),
+  .conformer-stage-subcard.is-compute-running,
+  .shared-input-subcard:has(.conformer-stage-progress[data-running="true"])
+)::after,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]):is([data-opus-card-scope="both"], [data-opus-card-scope="outer"]) .shared-input-card.is-parent-compute-running::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: var(--opus-bw, 2px);
+  pointer-events: none;
+  z-index: 4;
+  background: conic-gradient(
+    from var(--opus-angle),
+    color-mix(in srgb, var(--opus-flow-deep) 46%, var(--ui-surface-border)) 0deg,
+    var(--opus-flow-1) 48deg,
+    var(--opus-flow-peak) 76deg,
+    var(--opus-flow-2) 108deg,
+    color-mix(in srgb, var(--opus-flow-3) 44%, var(--ui-surface-border)) 180deg,
+    var(--opus-flow-1) 228deg,
+    var(--opus-flow-peak) 256deg,
+    var(--opus-flow-3) 292deg,
+    color-mix(in srgb, var(--opus-flow-deep) 46%, var(--ui-surface-border)) 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: opus-conic-spin calc(2.1s * var(--opus-spd, 1)) linear infinite !important;
+}
+
+/* CI-NEB Climb / TS Saddle-Point intensified cadence */
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .shared-input-card:has(.pes-run[data-pes-stage="ci-neb-climb"]),
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .shared-input-card:has(.pes-run[data-pes-stage="climbing-neb"]),
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .shared-input-card:has(.pes-run[data-pes-stage="ts"]) {
+  --opus-spd: 0.72;
+}
+
+/* Quiet calm shimmer when Trajectory Loading is in Silent Mode */
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .trajectory-load-status[data-loading="true"][data-silent="true"] {
+  border-color: color-mix(in srgb, var(--opus-accent) 44%, var(--ui-surface-border));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--opus-accent) 18%, transparent);
+}
+
+/* Unified Styled Computing & Loading Progress Bars — Covers ALL 17 native <progress>
+   elements across ES (Workspace Reading / Trajectory Load / Multiframe / Postprocess /
+   Multiwfn / Orbital / Conformer / PES / CI-NEB / Task Center) */
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) progress {
+  -webkit-appearance: none;
+  appearance: none;
+  contain: strict;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--opus-accent) 26%, var(--ui-surface-border));
+  background: color-mix(in srgb, var(--opus-accent) 10%, var(--ui-page-bg));
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) progress::-webkit-progress-bar {
+  background: color-mix(in srgb, var(--opus-accent) 10%, var(--ui-page-bg));
+  border-radius: 999px;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) progress::-webkit-progress-value {
+  border-radius: 999px;
+  background-image: linear-gradient(90deg, var(--opus-flow-deep), var(--opus-flow-1), #ffffff 48%, var(--opus-flow-2), var(--opus-flow-deep));
+  background-size: 220% 100%;
+  animation: opus-progress-shimmer calc(1.3s * var(--opus-spd, 1)) linear infinite !important;
+  box-shadow: 0 0 12px color-mix(in srgb, var(--opus-flow-1) 68%, transparent);
+  transition: width 160ms linear !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"]:not([data-opus-motion="off"]) progress::-webkit-progress-value {
+  background-image: linear-gradient(
+    90deg,
+    var(--opus-flow-deep),
+    var(--opus-flow-1),
+    color-mix(in srgb, var(--opus-flow-1) 42%, #e6f2ff) 48%,
+    var(--opus-flow-2),
+    var(--opus-flow-deep)
+  );
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) progress:indeterminate::-webkit-progress-bar {
+  background-image: linear-gradient(90deg, transparent 0%, var(--opus-flow-1) 32%, #ffffff 50%, var(--opus-flow-3) 68%, transparent 100%);
+  background-size: 200% 100%;
+  animation: opus-progress-shimmer calc(1.25s * var(--opus-spd, 1)) linear infinite !important;
+}
+/* Unified TransferProgress (.settings-transfer-progress): defeat settings-panel.css dual-track & Windows reducedMotion freeze */
+:root[data-opus-edition]:not([data-opus-edition=""]) :is(.settings-transfer-progress, .fingertip-run-status) progress {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--opus-accent) 26%, var(--ui-surface-border));
+  background: color-mix(in srgb, var(--opus-accent) 10%, var(--ui-page-bg));
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) :is(.settings-transfer-progress, .fingertip-run-status) progress::-webkit-progress-bar {
+  background: color-mix(in srgb, var(--opus-accent) 10%, var(--ui-page-bg));
+  border-radius: 999px;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="off"] :is(.settings-transfer-progress, .fingertip-run-status) progress::-webkit-progress-value {
+  background: var(--opus-accent);
+  border-radius: 999px;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] :is(.settings-transfer-progress, .fingertip-run-status) progress,
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] :is(.settings-transfer-progress, .fingertip-run-status) progress::-webkit-progress-bar {
+  background: #111722;
+  border-color: color-mix(in srgb, var(--opus-accent) 32%, rgba(255, 255, 255, 0.14));
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .settings-transfer-progress:has(progress:indeterminate) {
+  position: relative;
+  overflow: hidden;
+  border-radius: 999px;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .settings-transfer-progress:has(progress:indeterminate) progress:indeterminate::-webkit-progress-bar {
+  background-image: none !important;
+  animation: none !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .settings-transfer-progress:has(progress:indeterminate)::after {
+  content: "" !important;
+  position: absolute !important;
+  top: calc(50% - 3px) !important;
+  left: 0 !important;
+  inset-inline-start: 0 !important;
+  width: 38% !important;
+  height: 6px !important;
+  border-radius: 999px !important;
+  pointer-events: none !important;
+  background: linear-gradient(90deg, transparent, var(--opus-flow-deep) 18%, var(--opus-flow-1) 46%, #ffffff 54%, var(--opus-flow-2) 82%, transparent) !important;
+  animation: opus-progress-glide calc(1.35s * var(--opus-spd, 1)) ease-in-out infinite !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .portable-update-progress .settings-transfer-progress {
+  display: grid !important;
+  min-height: 0 !important;
+  height: 9px !important;
+  overflow: hidden;
+  border-radius: 999px;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .portable-update-progress .settings-transfer-progress progress {
+  height: 9px;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .portable-update-progress .settings-transfer-progress:has(progress:indeterminate)::after {
+  top: 1px !important;
+  height: 7px !important;
+}
+/* Quiet calm bar for trajectory silent loading */
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .trajectory-load-status[data-silent="true"] progress::-webkit-progress-value {
+  animation-duration: calc(2.4s * var(--opus-spd, 1)) !important;
+  box-shadow: none;
+}
+
+/* Postprocess file-slot reading laser bar + Conformer multi-stage status dots + Restrained Playback pulse */
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .postprocess-file-slot[data-slot-status="reading"] {
+  position: relative;
+  overflow: hidden;
+  border-color: color-mix(in srgb, var(--opus-flow-1) 68%, var(--ui-surface-border)) !important;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--opus-flow-1) 24%, transparent), 0 6px 18px -8px color-mix(in srgb, var(--opus-flow-1) 46%, transparent);
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .postprocess-file-slot[data-slot-status="reading"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 44%;
+  height: 2.5px;
+  pointer-events: none;
+  background-image: linear-gradient(90deg, transparent, var(--opus-flow-1), #ffffff 50%, var(--opus-flow-2), transparent);
+  animation: opus-progress-glide calc(1.15s * var(--opus-spd, 1)) ease-in-out infinite !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .conformer-card-progress[data-running="true"] > p[role="status"]::before,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .conformer-stage-progress[data-running="true"] > p[role="status"]::before,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .workspace-reading[data-testid="workspace-source-reading"] > span:first-child::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 999px;
+  vertical-align: middle;
+  background: var(--opus-flow-1);
+  box-shadow: 0 0 8px var(--opus-flow-1);
+  animation: opus-dot-breathe calc(1.2s * var(--opus-spd, 1)) ease-in-out infinite !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .trajectory-controls[data-playing="true"] > .trajectory-play {
+  border-color: var(--opus-accent) !important;
+  background: color-mix(in srgb, var(--opus-accent) 18%, var(--ui-control-bg)) !important;
+  color: var(--opus-accent) !important;
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--opus-accent) 46%, transparent), 0 4px 14px -4px var(--opus-accent-ring) !important;
+}
+
+/* Multiwfn 7px Crystal Energy Track + Breathing Status Dot (Honest Determinate & Indeterminate) */
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .multiwfn-progress[data-active="true"] .multiwfn-progress-heading > span::before,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .pes-run[data-pes-live="true"] [role="status"]::before,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .fingertip-run-status > span::before,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .net-install-part[data-install-active="true"] .net-install-part-title::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 999px;
+  vertical-align: middle;
+  background: var(--opus-flow-1);
+  box-shadow: 0 0 8px var(--opus-flow-1);
+  animation: opus-dot-breathe calc(1.2s * var(--opus-spd, 1)) ease-in-out infinite !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .multiwfn-progress[data-active="true"] .multiwfn-progress-track,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .opus-compute-track {
+  position: relative;
+  contain: paint;
+  height: 7px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--opus-accent) 12%, var(--ui-page-bg));
+  border: 1px solid color-mix(in srgb, var(--opus-accent) 24%, var(--ui-surface-border));
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .multiwfn-progress[data-active="true"] .multiwfn-progress-track > span,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .opus-compute-track > .opus-compute-fill:not([data-state="completed"]):not([data-state="queued"]):not([data-state="stopped"]):not([data-state="failed"]) {
+  position: relative;
+  display: block;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 999px;
+  background-image: linear-gradient(90deg, var(--opus-flow-deep), var(--opus-flow-1), var(--opus-flow-2));
+  box-shadow: 0 0 12px color-mix(in srgb, var(--opus-flow-1) 64%, transparent);
+  transition: width 180ms linear !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .multiwfn-progress[data-active="true"] .multiwfn-progress-track:not([data-indeterminate="true"]) > span::after,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .opus-compute-track:not(.is-indeterminate) > .opus-compute-fill:not([data-state="completed"]):not([data-state="queued"]):not([data-state="stopped"]):not([data-state="failed"])::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 56%;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.72) 50%, transparent);
+  animation: opus-fill-gleam calc(1.3s * var(--opus-spd, 1)) linear infinite !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .multiwfn-progress[data-active="true"] .multiwfn-progress-track[data-indeterminate="true"] > span,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .opus-compute-track.is-indeterminate > .opus-compute-fill {
+  width: 38%;
+  background-image: linear-gradient(90deg, transparent, var(--opus-flow-deep) 24%, var(--opus-flow-1) 42%, #ffffff 54%, var(--opus-flow-2) 72%, transparent);
+  background-size: 100% 100%;
+  animation: opus-progress-glide calc(1.25s * var(--opus-spd, 1)) ease-in-out infinite !important;
+}
+
+/* File Reading & Trajectory Loading Glass Card + Top 2.5px Laser Sweep */
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .trajectory-load-status[data-loading="true"] {
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--ui-surface-bg) 94%, var(--opus-accent-soft));
+  border: 1px solid color-mix(in srgb, var(--opus-accent) 36%, var(--ui-surface-border));
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .workspace-reading[data-testid="workspace-source-reading"] {
+  position: relative;
+  overflow: hidden;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .workspace-reading[data-testid="workspace-source-reading"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 44%;
+  height: 2.5px;
+  background-image: linear-gradient(90deg, transparent, var(--opus-flow-1), #ffffff 50%, var(--opus-flow-3), transparent);
+  animation: opus-progress-glide calc(1.15s * var(--opus-spd, 1)) ease-in-out infinite !important;
+}
+
+/* ----------------------------------------------------------------------------
+ * 2. Active Modeling Tools & Settings Demo Tools (M01 Baseline — High Contrast!)
+ * ---------------------------------------------------------------------------- */
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .workbench-tool-grid:not(.is-editing) button[aria-pressed="true"]:not([data-testid="model-tool-delete"]):not(.model-freeze-tools button):not([data-action-id^="select."] button),
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .element-preset-card[aria-pressed="true"],
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .analysis-entry-grid .task-card.shared-task-choice.selected,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .opus-demo-tool-btn[data-demo-role="measure"][aria-pressed="true"] {
+  position: relative;
+  isolation: isolate;
+  contain: paint;
+  overflow: hidden;
+  border-color: transparent !important;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--opus-a, var(--opus-accent)) 28%, var(--ui-control-bg)) 0%,
+    color-mix(in srgb, var(--opus-b, var(--opus-accent)) 18%, var(--ui-control-bg)) 100%
+  ) !important;
+  color: var(--ui-control-selected-ink) !important;
+  font-weight: 700 !important;
+  box-shadow:
+    0 0 0 1.5px color-mix(in srgb, var(--opus-flow-1) 50%, transparent),
+    0 5px 18px -4px color-mix(in srgb, var(--opus-flow-1) 60%, transparent);
+  animation: opus-tool-activate 230ms cubic-bezier(0.22, 1, 0.36, 1) 1 both !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"])[data-interface-paradigm="dark-studio"] .workbench-tool-grid:not(.is-editing) button[aria-pressed="true"]:not([data-testid="model-tool-delete"]):not(.model-freeze-tools button):not([data-action-id^="select."] button),
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"])[data-interface-paradigm="dark-studio"] .element-preset-card[aria-pressed="true"],
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"])[data-interface-paradigm="dark-studio"] .analysis-entry-grid .task-card.shared-task-choice.selected,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"])[data-interface-paradigm="dark-studio"] .opus-demo-tool-btn[data-demo-role="measure"][aria-pressed="true"] {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--opus-a, var(--opus-accent)) 36%, var(--ui-control-bg)) 0%,
+    color-mix(in srgb, var(--opus-b, var(--opus-accent)) 24%, var(--ui-control-bg)) 100%
+  ) !important;
+  color: #ffffff !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"])[data-interface-paradigm="dark-studio"] .analysis-entry-grid .task-card.shared-task-choice.selected :is(.task-title, .task-icon) {
+  color: inherit !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .workbench-tool-grid:not(.is-editing) button[aria-pressed="true"]:not([data-testid="model-tool-delete"]):not(.model-freeze-tools button):not([data-action-id^="select."] button)::before,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .element-preset-card[aria-pressed="true"]::before,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .analysis-entry-grid .task-card.shared-task-choice.selected::before,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .opus-demo-tool-btn[data-demo-role="measure"][aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 52%;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.62), transparent);
+  animation: opus-sheen-sweep calc(2.1s * var(--opus-spd, 1)) ease-in-out var(--opus-btn-iter, 2) forwards !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"])[data-interface-paradigm="dark-studio"] .workbench-tool-grid:not(.is-editing) button[aria-pressed="true"]:not([data-testid="model-tool-delete"]):not(.model-freeze-tools button):not([data-action-id^="select."] button)::before,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"])[data-interface-paradigm="dark-studio"] .element-preset-card[aria-pressed="true"]::before,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"])[data-interface-paradigm="dark-studio"] .analysis-entry-grid .task-card.shared-task-choice.selected::before,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"])[data-interface-paradigm="dark-studio"] .opus-demo-tool-btn[data-demo-role="measure"][aria-pressed="true"]::before {
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .workbench-tool-grid:not(.is-editing) button[aria-pressed="true"]:not([data-testid="model-tool-delete"]):not(.model-freeze-tools button):not([data-action-id^="select."] button)::after,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .element-preset-card[aria-pressed="true"]::after,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .analysis-entry-grid .task-card.shared-task-choice.selected::after,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .opus-demo-tool-btn[data-demo-role="measure"][aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: var(--opus-bw, 2px);
+  pointer-events: none;
+  z-index: 4;
+  background: conic-gradient(
+    from var(--opus-angle),
+    color-mix(in srgb, var(--opus-flow-deep) 24%, transparent) 0deg,
+    var(--opus-flow-deep) 56deg,
+    var(--opus-flow-1) 92deg,
+    var(--opus-flow-peak) 114deg,
+    var(--opus-flow-2) 144deg,
+    color-mix(in srgb, var(--opus-flow-3) 26%, transparent) 220deg,
+    var(--opus-flow-3) 300deg,
+    color-mix(in srgb, var(--opus-flow-deep) 24%, transparent) 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: opus-conic-spin calc(1.85s * var(--opus-spd, 1)) linear var(--opus-btn-iter, 2) forwards !important;
+}
+
+/* ----------------------------------------------------------------------------
+ * 3. U01 Selection Tools (Clicked OR Hold-R -> Bold Amber-Gold!)
+ * ---------------------------------------------------------------------------- */
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .model-tool-rail :is([data-action-id="select.box"], [data-action-id="select.point"], [data-action-id="select.bond"]) button:is([aria-pressed="true"], [data-hold-active="true"]),
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .opus-demo-tool-btn[data-demo-role="select"][aria-pressed="true"] {
+  position: relative;
+  contain: paint;
+  overflow: hidden;
+  border-color: transparent !important;
+  background: linear-gradient(135deg, color-mix(in srgb, #f5be2e 34%, var(--ui-control-bg)), color-mix(in srgb, #df930e 22%, var(--ui-control-bg))) !important;
+  color: #6b4100 !important;
+  font-weight: 700 !important;
+  box-shadow: 0 0 0 1.5px rgba(217, 145, 14, 0.56), 0 5px 18px -4px rgba(217, 145, 14, 0.62);
+  animation: opus-tool-activate 220ms cubic-bezier(0.22, 1, 0.36, 1) 1 both !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"])[data-interface-paradigm="dark-studio"] .model-tool-rail :is([data-action-id="select.box"], [data-action-id="select.point"], [data-action-id="select.bond"]) button:is([aria-pressed="true"], [data-hold-active="true"]),
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"])[data-interface-paradigm="dark-studio"] .opus-demo-tool-btn[data-demo-role="select"][aria-pressed="true"] {
+  background: linear-gradient(135deg, color-mix(in srgb, #f5be2e 36%, var(--ui-control-bg)), color-mix(in srgb, #d48a0c 24%, var(--ui-control-bg))) !important;
+  color: #ffe899 !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .model-tool-rail :is([data-action-id="select.box"], [data-action-id="select.point"], [data-action-id="select.bond"]) button:is([aria-pressed="true"], [data-hold-active="true"])::before,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .opus-demo-tool-btn[data-demo-role="select"][aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 52%;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(90deg, transparent, rgba(255, 248, 212, 0.62), transparent);
+  animation: opus-sheen-sweep calc(2.1s * var(--opus-spd, 1)) ease-in-out var(--opus-btn-iter, 2) forwards !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .model-tool-rail :is([data-action-id="select.box"], [data-action-id="select.point"], [data-action-id="select.bond"]) button:is([aria-pressed="true"], [data-hold-active="true"])::after,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .opus-demo-tool-btn[data-demo-role="select"][aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: var(--opus-bw, 2px);
+  pointer-events: none;
+  z-index: 4;
+  background: conic-gradient(
+    from var(--opus-angle),
+    rgba(207, 131, 4, 0.30) 0deg,
+    var(--opus-flow-select-3) 60deg,
+    var(--opus-flow-select-1) 96deg,
+    #ffffff 114deg,
+    var(--opus-flow-select-2) 144deg,
+    rgba(154, 93, 0, 0.28) 230deg,
+    var(--opus-flow-select-1) 310deg,
+    rgba(207, 131, 4, 0.30) 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: opus-conic-spin calc(1.75s * var(--opus-spd, 1)) linear var(--opus-btn-iter, 2) forwards !important;
+}
+
+/* ----------------------------------------------------------------------------
+ * 4. U01 Freeze Tools (Clicked OR Hold-F -> Strict Ice-Blue #1668cc Frost Glow!)
+ * ---------------------------------------------------------------------------- */
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .model-freeze-tools button:is([aria-pressed="true"], [data-hold-active="true"]),
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .opus-demo-tool-btn[data-demo-role="freeze"][aria-pressed="true"] {
+  position: relative;
+  contain: paint;
+  overflow: hidden;
+  border-color: transparent !important;
+  background: linear-gradient(135deg, color-mix(in srgb, #277fdf 30%, var(--ui-control-bg)), color-mix(in srgb, #6bc2ff 20%, var(--ui-control-bg))) !important;
+  color: #0d4891 !important;
+  font-weight: 700 !important;
+  box-shadow: 0 0 0 1.5px rgba(29, 118, 220, 0.56), 0 5px 18px -4px rgba(29, 118, 220, 0.64);
+  animation: opus-tool-activate 220ms cubic-bezier(0.22, 1, 0.36, 1) 1 both !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"])[data-interface-paradigm="dark-studio"] .model-freeze-tools button:is([aria-pressed="true"], [data-hold-active="true"]),
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"])[data-interface-paradigm="dark-studio"] .opus-demo-tool-btn[data-demo-role="freeze"][aria-pressed="true"] {
+  background: linear-gradient(135deg, color-mix(in srgb, #3894ee 36%, var(--ui-control-bg)), color-mix(in srgb, #6bc2ff 24%, var(--ui-control-bg))) !important;
+  color: #cbeaff !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .model-freeze-tools button:is([aria-pressed="true"], [data-hold-active="true"])::before,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .opus-demo-tool-btn[data-demo-role="freeze"][aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 52%;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(90deg, transparent, rgba(224, 245, 255, 0.62), transparent);
+  animation: opus-sheen-sweep calc(2.1s * var(--opus-spd, 1)) ease-in-out var(--opus-btn-iter, 2) forwards !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .model-freeze-tools button:is([aria-pressed="true"], [data-hold-active="true"])::after,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .opus-demo-tool-btn[data-demo-role="freeze"][aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: var(--opus-bw, 2px);
+  pointer-events: none;
+  z-index: 4;
+  background: conic-gradient(
+    from var(--opus-angle),
+    rgba(22, 104, 204, 0.30) 0deg,
+    var(--opus-flow-freeze-3) 60deg,
+    var(--opus-flow-freeze-1) 96deg,
+    #ffffff 114deg,
+    var(--opus-flow-freeze-2) 144deg,
+    rgba(9, 69, 146, 0.28) 230deg,
+    var(--opus-flow-freeze-1) 310deg,
+    rgba(22, 104, 204, 0.30) 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: opus-conic-spin calc(1.75s * var(--opus-spd, 1)) linear var(--opus-btn-iter, 2) forwards !important;
+}
+
+/* ----------------------------------------------------------------------------
+ * 5. Active Delete Tool (Bold Warm Coral-Red Alert Glow)
+ * ---------------------------------------------------------------------------- */
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) button[data-testid="model-tool-delete"][aria-pressed="true"] {
+  position: relative;
+  contain: paint;
+  overflow: hidden;
+  border-color: transparent !important;
+  background: linear-gradient(135deg, color-mix(in srgb, #dc4e42 26%, var(--ui-control-bg)), color-mix(in srgb, #ef8b80 18%, var(--ui-control-bg))) !important;
+  color: #9e2920 !important;
+  font-weight: 700 !important;
+  box-shadow: 0 0 0 1.5px rgba(214, 75, 62, 0.56), 0 5px 18px -4px rgba(214, 75, 62, 0.62);
+  animation: opus-tool-activate 220ms cubic-bezier(0.22, 1, 0.36, 1) 1 both !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"])[data-interface-paradigm="dark-studio"] button[data-testid="model-tool-delete"][aria-pressed="true"] {
+  background: linear-gradient(135deg, color-mix(in srgb, #e56a5e 34%, var(--ui-control-bg)), color-mix(in srgb, #f29d94 20%, var(--ui-control-bg))) !important;
+  color: #ffd0ca !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) button[data-testid="model-tool-delete"][aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 52%;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(90deg, transparent, rgba(255, 224, 220, 0.52), transparent);
+  animation: opus-sheen-sweep calc(2.2s * var(--opus-spd, 1)) ease-in-out var(--opus-btn-iter, 2) forwards !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) button[data-testid="model-tool-delete"][aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: var(--opus-bw, 2px);
+  pointer-events: none;
+  z-index: 4;
+  background: conic-gradient(
+    from var(--opus-angle),
+    rgba(212, 62, 50, 0.30) 0deg,
+    var(--opus-flow-danger-3) 60deg,
+    var(--opus-flow-danger-1) 96deg,
+    #ffffff 114deg,
+    var(--opus-flow-danger-2) 144deg,
+    rgba(153, 34, 25, 0.28) 230deg,
+    var(--opus-flow-danger-1) 310deg,
+    rgba(212, 62, 50, 0.30) 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: opus-conic-spin calc(1.85s * var(--opus-spd, 1)) linear var(--opus-btn-iter, 2) forwards !important;
+}
+
+/* ----------------------------------------------------------------------------
+ * 6. ActiveStructurePreview One-Shot Sweep & Refined Airy Left Module Rail
+ *    (Kept light, translucent & crisp — NEVER a heavy dark solid slab!)
+ * ---------------------------------------------------------------------------- */
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .active-structure-preview[data-opus-sweep]::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: var(--opus-bw, 2px);
+  pointer-events: none;
+  z-index: 5;
+  background-image: repeating-linear-gradient(120deg, transparent 0px, var(--opus-flow-deep) 88px, var(--opus-flow-1) 150px, var(--opus-flow-2) 210px, transparent 277.128px);
+  background-repeat: repeat;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .active-structure-preview[data-opus-sweep="a"]::after {
+  animation: opus-preview-sweep-a 1.25s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .active-structure-preview[data-opus-sweep="b"]::after {
+  animation: opus-preview-sweep-b 1.25s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+}
+
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .workspace-module-rail button:not(.workspace-symbol):is([aria-pressed="true"], [aria-current="page"], .active)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: max(1px, calc(var(--opus-bw, 2px) * 0.72));
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--opus-angle),
+    color-mix(in srgb, var(--opus-flow-deep) 16%, transparent) 0deg,
+    var(--opus-flow-1) 88deg,
+    var(--opus-flow-peak) 114deg,
+    var(--opus-flow-2) 144deg,
+    color-mix(in srgb, var(--opus-flow-3) 14%, transparent) 220deg,
+    color-mix(in srgb, var(--opus-flow-deep) 16%, transparent) 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: opus-conic-spin calc(2.4s * var(--opus-spd, 1)) linear var(--opus-btn-iter, 2) forwards !important;
+}
+
+/* ============================================================================
+ * 7. SPECIALIZED MOTION PACKS: M02 / M03 / M05 / M07 / M08 / M09
+ *    Full-site coverage across buttons, left rail, input cards & compute tracks!
+ * ============================================================================ */
+
+/* --- M02: 电磁脉冲 (radar) --- */
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="radar"] :is(
+  .workbench-tool-grid:not(.is-editing) button[aria-pressed="true"],
+  .element-preset-card[aria-pressed="true"],
+  .analysis-entry-grid .task-card.shared-task-choice.selected,
+  .opus-demo-tool-btn[aria-pressed="true"],
+  .workspace-module-rail button:not(.workspace-symbol):is([aria-pressed="true"], [aria-current="page"], .active),
+  .opus-sim-dock[data-running="true"],
+  .model-simulation-card[data-running="true"],
+  .analysis-task-card:has(.multiwfn-progress[data-active="true"]),
+  .task-card:has(.task-state[data-status-tone="running"]),
+  .shared-input-card.is-compute-running,
+  .grid-task-card[data-running="true"],
+  .grid-task-card:has(.multiwfn-progress[data-active="true"]),
+  .shared-input-card:not(.shared-input-subcard):has(.pes-run[data-pes-live="true"]),
+  .conformer-sampling-card[data-compute-state="running"],
+  .conformer-stage-subcard.is-compute-running,
+  .shared-input-subcard:has(.conformer-stage-progress[data-running="true"]),
+  .conformer-work-progress[data-running="true"],
+  .trajectory-load-status[data-loading="true"]:not([data-silent="true"]),
+  .opus-motion-demo-box[data-running="true"],
+  .opus-relay-demo-card[data-running="true"]
+) {
+  overflow: visible !important;
+  border: var(--opus-bw, 2px) solid var(--opus-flow-1) !important;
+  animation: opus-tool-activate 220ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--opus-flow-1) 36%, transparent), 0 6px 20px -6px var(--opus-accent-ring) !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="radar"] .analysis-entry-grid .task-card.shared-task-choice.selected::before {
+  display: none !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="radar"] :is(
+  .workbench-tool-grid:not(.is-editing) button[aria-pressed="true"],
+  .opus-demo-tool-btn[aria-pressed="true"]
+)::before {
+  inset: 3px 3px auto auto !important;
+  width: 7px !important;
+  height: 7px !important;
+  border-radius: 999px !important;
+  background: var(--opus-flow-1) !important;
+  box-shadow: 0 0 10px var(--opus-flow-1);
+  animation: opus-dot-breathe calc(1.15s * var(--opus-spd, 1)) ease-in-out infinite !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="radar"] :is(
+  .workbench-tool-grid:not(.is-editing) button[aria-pressed="true"],
+  .element-preset-card[aria-pressed="true"],
+  .analysis-entry-grid .task-card.shared-task-choice.selected,
+  .opus-demo-tool-btn[aria-pressed="true"],
+  .workspace-module-rail button:not(.workspace-symbol):is([aria-pressed="true"], [aria-current="page"], .active)
+)::after {
+  inset: -2px !important;
+  border-radius: inherit !important;
+  padding: 0 !important;
+  background: transparent !important;
+  -webkit-mask: none !important;
+  mask: none !important;
+  border: 2px solid var(--opus-flow-1) !important;
+  animation: opus-radar-wave calc(1.55s * var(--opus-spd, 1)) cubic-bezier(0.16, 1, 0.3, 1) var(--opus-btn-iter, 2) forwards !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="radar"] :is(
+  .opus-sim-dock[data-running="true"],
+  .model-simulation-card[data-running="true"],
+  .analysis-task-card:has(.multiwfn-progress[data-active="true"]),
+  .task-card:has(.task-state[data-status-tone="running"]),
+  .shared-input-card.is-compute-running,
+  .grid-task-card[data-running="true"],
+  .grid-task-card:has(.multiwfn-progress[data-active="true"]),
+  .shared-input-card:not(.shared-input-subcard):has(.pes-run[data-pes-live="true"]),
+  .conformer-sampling-card[data-compute-state="running"],
+  .conformer-stage-subcard.is-compute-running,
+  .shared-input-subcard:has(.conformer-stage-progress[data-running="true"]),
+  .conformer-work-progress[data-running="true"],
+  .trajectory-load-status[data-loading="true"]:not([data-silent="true"]),
+  .opus-motion-demo-box[data-running="true"],
+  .opus-relay-demo-card[data-running="true"]
+)::after {
+  inset: -2px !important;
+  border-radius: inherit !important;
+  padding: 0 !important;
+  background: transparent !important;
+  -webkit-mask: none !important;
+  mask: none !important;
+  border: 2px solid var(--opus-flow-1) !important;
+  animation: opus-radar-wave-card calc(1.65s * var(--opus-spd, 1)) cubic-bezier(0.16, 1, 0.3, 1) infinite !important;
+}
+
+/* --- M03: 探照微光 (spotlight — Dual-Layer Surface + Border Reveal!) --- */
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="spotlight"] :is(
+  .workbench-tool-grid button,
+  .element-preset-card,
+  .analysis-entry-grid .task-card.shared-task-choice,
+  .opus-demo-tool-btn,
+  .workspace-module-rail button:not(.workspace-symbol),
+  .workspace-input-panel .shared-input-card,
+  .workspace-input-panel .shared-task-choice,
+  .workspace-input-panel .software-tab,
+  .opus-sim-dock,
+  .opus-sim-tab,
+  .sy-settings-panel .settings-theme-choice,
+  .opus-motion-demo-box
+) {
+  position: relative;
+  overflow: hidden;
+  --opus-mx: 50%;
+  --opus-my: 50%;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="spotlight"] :is(
+  .workbench-tool-grid button:hover:not(:disabled),
+  .workbench-tool-grid button[aria-pressed="true"],
+  .element-preset-card:hover,
+  .element-preset-card[aria-pressed="true"],
+  .analysis-entry-grid .task-card.shared-task-choice:hover:not(:disabled),
+  .analysis-entry-grid .task-card.shared-task-choice.selected,
+  .opus-demo-tool-btn:hover,
+  .opus-demo-tool-btn[aria-pressed="true"],
+  .workspace-module-rail button:not(.workspace-symbol):hover,
+  .workspace-input-panel .shared-input-card:hover,
+  .workspace-input-panel .shared-task-choice:hover,
+  .workspace-input-panel .software-tab:hover,
+  .opus-sim-dock:hover,
+  .sy-settings-panel .settings-theme-choice:hover,
+  .opus-motion-demo-box:hover
+)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  pointer-events: none;
+  z-index: 1;
+  background: radial-gradient(
+    145px circle at var(--opus-mx) var(--opus-my),
+    color-mix(in srgb, var(--opus-flow-1) 44%, transparent) 0%,
+    color-mix(in srgb, var(--opus-flow-2) 18%, transparent) 42%,
+    transparent 72%
+  ) !important;
+  animation: none !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="spotlight"] :is(
+  .workbench-tool-grid button:hover:not(:disabled),
+  .element-preset-card:hover,
+  .analysis-entry-grid .task-card.shared-task-choice:hover:not(:disabled),
+  .workspace-input-panel .shared-input-card:hover,
+  .opus-motion-demo-box:hover
+)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: var(--opus-bw, 2px);
+  pointer-events: none;
+  z-index: 4;
+  background: radial-gradient(
+    115px circle at var(--opus-mx) var(--opus-my),
+    var(--opus-flow-deep) 0%,
+    var(--opus-flow-1) 45%,
+    transparent 76%
+  ) !important;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: none !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="spotlight"] :is(
+  .workbench-tool-grid:not(.is-editing) button[aria-pressed="true"],
+  .element-preset-card[aria-pressed="true"],
+  .analysis-entry-grid .task-card.shared-task-choice.selected,
+  .opus-demo-tool-btn[aria-pressed="true"]
+) {
+  border: var(--opus-bw, 2px) solid var(--opus-flow-1) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 0 0 1px var(--opus-accent-ring), 0 8px 22px -6px var(--opus-accent-ring) !important;
+  animation: opus-tool-activate 220ms ease 1 both !important;
+}
+
+/* --- M05: 全息棱镜 (prism — Tiered Buttons + Always-Live Compute Progress Bars!) --- */
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="prism"] :is(
+  .workbench-tool-grid:not(.is-editing) button[aria-pressed="true"]:not([data-testid="model-tool-delete"]):not(.model-freeze-tools button):not([data-action-id^="select."] button),
+  .element-preset-card[aria-pressed="true"],
+  .analysis-entry-grid .task-card.shared-task-choice.selected,
+  .opus-demo-tool-btn[data-demo-role="measure"][aria-pressed="true"]
+) {
+  background: linear-gradient(125deg, color-mix(in srgb, #22d3ee 26%, var(--ui-control-bg)), color-mix(in srgb, #818cf8 26%, var(--ui-control-bg)), color-mix(in srgb, #34d399 24%, var(--ui-control-bg)), color-mix(in srgb, #f472b6 22%, var(--ui-control-bg))) !important;
+  background-size: 260% 260% !important;
+  animation: opus-prism-flow calc(2.6s * var(--opus-spd, 1)) ease var(--opus-btn-iter, 2) forwards, opus-tool-activate 240ms ease 1 both !important;
+  box-shadow: 0 6px 22px -5px rgba(99, 102, 241, 0.52) !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="prism"] :is(
+  .workbench-tool-grid:not(.is-editing) button[aria-pressed="true"]:not([data-testid="model-tool-delete"]):not(.model-freeze-tools button):not([data-action-id^="select."] button),
+  .element-preset-card[aria-pressed="true"],
+  .analysis-entry-grid .task-card.shared-task-choice.selected,
+  .opus-demo-tool-btn[data-demo-role="measure"][aria-pressed="true"],
+  .workspace-module-rail button:not(.workspace-symbol):is([aria-pressed="true"], [aria-current="page"], .active)
+)::after {
+  background: conic-gradient(from var(--opus-angle), #06b6d4, #6366f1, #ec4899, #f59e0b, #10b981, #06b6d4) !important;
+  animation: opus-conic-spin calc(1.9s * var(--opus-spd, 1)) linear var(--opus-btn-iter, 2) forwards !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="prism"] :is(
+  .opus-sim-dock[data-running="true"],
+  .model-simulation-card[data-running="true"],
+  .analysis-task-card:has(.multiwfn-progress[data-active="true"]),
+  .task-card:has(.task-state[data-status-tone="running"]),
+  .shared-input-card.is-compute-running,
+  .grid-task-card[data-running="true"],
+  .grid-task-card:has(.multiwfn-progress[data-active="true"]),
+  .shared-input-card:not(.shared-input-subcard):has(.pes-run[data-pes-live="true"]),
+  .conformer-sampling-card[data-compute-state="running"],
+  .conformer-stage-subcard.is-compute-running,
+  .shared-input-subcard:has(.conformer-stage-progress[data-running="true"]),
+  .conformer-work-progress[data-running="true"],
+  .trajectory-load-status[data-loading="true"]:not([data-silent="true"]),
+  .opus-motion-demo-box[data-running="true"],
+  .opus-relay-demo-card[data-running="true"]
+)::after {
+  background: conic-gradient(from var(--opus-angle), #06b6d4, #6366f1, #ec4899, #f59e0b, #10b981, #06b6d4) !important;
+  animation: opus-conic-spin calc(1.9s * var(--opus-spd, 1)) linear infinite !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="prism"] :is(
+  .multiwfn-progress[data-active="true"] .multiwfn-progress-track:not([data-indeterminate="true"]) > span,
+  .opus-compute-track:not(.is-indeterminate) > .opus-compute-fill:not([data-state="completed"]):not([data-state="queued"]):not([data-state="stopped"]):not([data-state="failed"])
+) {
+  background-image: linear-gradient(90deg, #06b6d4, #6366f1, #ec4899, #f59e0b, #10b981) !important;
+  box-shadow: 0 0 12px rgba(99, 102, 241, 0.62) !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="prism"] progress::-webkit-progress-value {
+  background-image: linear-gradient(90deg, #06b6d4, #6366f1, #ec4899, #f59e0b, #10b981, #06b6d4) !important;
+  background-size: 240% 100% !important;
+  animation: opus-progress-shimmer calc(1.2s * var(--opus-spd, 1)) linear infinite !important;
+  box-shadow: 0 0 12px rgba(99, 102, 241, 0.62) !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="prism"] :is(
+  .multiwfn-progress[data-active="true"] .multiwfn-progress-track[data-indeterminate="true"] > span,
+  .opus-compute-track.is-indeterminate > .opus-compute-fill
+) {
+  background-image: linear-gradient(90deg, transparent, #06b6d4 22%, #6366f1 45%, #ec4899 68%, #10b981 86%, transparent) !important;
+  background-size: 100% 100% !important;
+  animation: opus-progress-glide calc(1.2s * var(--opus-spd, 1)) ease-in-out infinite !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="prism"] .workspace-input-panel .shared-input-card:not([data-state="error"]):not(.input-freeze-card):is(:hover, :focus-within, [data-opus-linked="true"]) {
+  border-color: #6366f1 !important;
+  box-shadow: inset -3px 0 0 #06b6d4, 0 0 0 1px rgba(99, 102, 241, 0.44), 0 10px 26px -12px rgba(236, 72, 153, 0.42) !important;
+}
+
+/* --- M07: 能量涌动 (surge — Vivid Flowing Tools + Energy Bars, Airy Restrained Left Rail!) --- */
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="surge"] :is(
+  .workbench-tool-grid:not(.is-editing) button[aria-pressed="true"]:not([data-testid="model-tool-delete"]):not(.model-freeze-tools button):not([data-action-id^="select."] button):not(.element-preset-card),
+  .opus-demo-tool-btn[data-demo-role="measure"][aria-pressed="true"]
+) {
+  background: linear-gradient(120deg, var(--opus-flow-deep), var(--opus-flow-1), var(--opus-flow-3), var(--opus-flow-deep)) !important;
+  background-size: 240% 240% !important;
+  color: #ffffff !important;
+  box-shadow: 0 6px 24px -3px color-mix(in srgb, var(--opus-flow-1) 82%, transparent) !important;
+  animation: opus-prism-flow calc(1.8s * var(--opus-spd, 1)) ease var(--opus-btn-iter, 2) forwards, opus-tool-activate 240ms cubic-bezier(0.22, 1, 0.36, 1) 1 both !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="surge"] :is(
+  .element-preset-card[aria-pressed="true"],
+  .analysis-entry-grid .task-card.shared-task-choice.selected
+) {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--opus-flow-1) 20%, var(--ui-control-bg)), color-mix(in srgb, var(--opus-flow-3) 14%, var(--ui-control-bg))) !important;
+  color: var(--ui-control-selected-ink) !important;
+  box-shadow: 0 0 0 1.5px var(--opus-accent-ring), 0 6px 24px -3px color-mix(in srgb, var(--opus-flow-1) 76%, transparent) !important;
+}
+/* Keep left module rail refined & airy even under M07 surge */
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="surge"] .workspace-module-rail button:not(.workspace-symbol):is([aria-pressed="true"], [aria-current="page"], .active) {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--opus-flow-1) 18%, var(--ui-surface-bg)), color-mix(in srgb, var(--opus-flow-2) 10%, var(--ui-surface-bg))) !important;
+  background-size: 220% 220% !important;
+  color: var(--ui-control-selected-ink) !important;
+  box-shadow: 0 4px 14px -6px color-mix(in srgb, var(--opus-flow-1) 46%, transparent) !important;
+  animation: opus-prism-flow calc(2.4s * var(--opus-spd, 1)) ease var(--opus-btn-iter, 2) forwards !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="surge"] :is(
+  .opus-sim-dock[data-running="true"],
+  .model-simulation-card[data-running="true"],
+  .analysis-task-card:has(.multiwfn-progress[data-active="true"]),
+  .task-card:has(.task-state[data-status-tone="running"]),
+  .shared-input-card.is-compute-running,
+  .grid-task-card[data-running="true"],
+  .grid-task-card:has(.multiwfn-progress[data-active="true"]),
+  .shared-input-card:not(.shared-input-subcard):has(.pes-run[data-pes-live="true"]),
+  .conformer-sampling-card[data-compute-state="running"],
+  .conformer-stage-subcard.is-compute-running,
+  .shared-input-subcard:has(.conformer-stage-progress[data-running="true"]),
+  .conformer-work-progress[data-running="true"],
+  .trajectory-load-status[data-loading="true"]:not([data-silent="true"]),
+  .opus-motion-demo-box[data-running="true"],
+  .opus-relay-demo-card[data-running="true"]
+) {
+  background-image: linear-gradient(135deg, color-mix(in srgb, var(--opus-flow-1) 14%, var(--ui-surface-bg)), color-mix(in srgb, var(--opus-flow-3) 9%, var(--ui-surface-bg)), var(--ui-surface-bg)) !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="surge"] :is(
+  .multiwfn-progress[data-active="true"] .multiwfn-progress-track:not([data-indeterminate="true"]) > span,
+  .opus-compute-track:not(.is-indeterminate) > .opus-compute-fill:not([data-state="completed"]):not([data-state="queued"]):not([data-state="stopped"]):not([data-state="failed"])
+) {
+  background-image: linear-gradient(90deg, var(--opus-flow-deep), var(--opus-flow-1), var(--opus-flow-3)) !important;
+  box-shadow: 0 0 16px color-mix(in srgb, var(--opus-flow-1) 82%, transparent) !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="surge"] progress::-webkit-progress-value {
+  background-image: linear-gradient(90deg, var(--opus-flow-deep), var(--opus-flow-1), #ffffff 48%, var(--opus-flow-3), var(--opus-flow-deep)) !important;
+  background-size: 220% 100% !important;
+  animation: opus-progress-shimmer calc(1.1s * var(--opus-spd, 1)) linear infinite !important;
+  box-shadow: 0 0 16px color-mix(in srgb, var(--opus-flow-1) 82%, transparent) !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="surge"] :is(
+  .multiwfn-progress[data-active="true"] .multiwfn-progress-track[data-indeterminate="true"] > span,
+  .opus-compute-track.is-indeterminate > .opus-compute-fill
+) {
+  background-image: linear-gradient(90deg, transparent, var(--opus-flow-deep) 20%, var(--opus-flow-1) 42%, #ffffff 54%, var(--opus-flow-3) 76%, transparent) !important;
+  background-size: 100% 100% !important;
+  animation: opus-progress-glide calc(1.1s * var(--opus-spd, 1)) ease-in-out infinite !important;
+}
+
+/* --- M08: 渐变激光 (laser — Dual-Beam Multicolor Spectrum Chasing Lasers + Laser Progress!) --- */
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="laser"] :is(
+  .workbench-tool-grid:not(.is-editing) button[aria-pressed="true"]:not([data-testid="model-tool-delete"]):not(.model-freeze-tools button):not([data-action-id^="select."] button),
+  .element-preset-card[aria-pressed="true"],
+  .analysis-entry-grid .task-card.shared-task-choice.selected,
+  .opus-demo-tool-btn[data-demo-role="measure"][aria-pressed="true"],
+  .workspace-module-rail button:not(.workspace-symbol):is([aria-pressed="true"], [aria-current="page"], .active)
+) {
+  background: color-mix(in srgb, var(--opus-flow-1) 14%, var(--ui-control-bg)) !important;
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--opus-flow-deep, var(--opus-accent)) 36%, transparent),
+    0 5px 18px -6px color-mix(in srgb, #6366f1 44%, transparent) !important;
+  animation: opus-tool-activate 220ms ease !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="laser"] :is(
+  .workbench-tool-grid:not(.is-editing) button[aria-pressed="true"],
+  .element-preset-card[aria-pressed="true"],
+  .analysis-entry-grid .task-card.shared-task-choice.selected,
+  .opus-demo-tool-btn[aria-pressed="true"],
+  .workspace-module-rail button:not(.workspace-symbol):is([aria-pressed="true"], [aria-current="page"], .active)
+)::before {
+  display: none !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="laser"] :is(
+  .workbench-tool-grid:not(.is-editing) button[aria-pressed="true"]:not([data-testid="model-tool-delete"]):not(.model-freeze-tools button):not([data-action-id^="select."] button),
+  .element-preset-card[aria-pressed="true"],
+  .analysis-entry-grid .task-card.shared-task-choice.selected,
+  .opus-demo-tool-btn[data-demo-role="measure"][aria-pressed="true"],
+  .workspace-module-rail button:not(.workspace-symbol):is([aria-pressed="true"], [aria-current="page"], .active)
+)::after {
+  padding: calc(var(--opus-bw, 2px) + 0.35px) !important;
+  background: conic-gradient(
+    from var(--opus-angle),
+    color-mix(in srgb, var(--opus-flow-deep, var(--opus-accent)) 14%, transparent) 0deg,
+    #06b6d4 16deg,
+    #2563eb 46deg,
+    #9333ea 76deg,
+    #ffffff 90deg,
+    color-mix(in srgb, var(--opus-flow-deep, var(--opus-accent)) 14%, transparent) 100deg,
+    color-mix(in srgb, var(--opus-flow-deep, var(--opus-accent)) 14%, transparent) 180deg,
+    #e11d48 196deg,
+    #f59e0b 226deg,
+    #10b981 256deg,
+    #ffffff 270deg,
+    color-mix(in srgb, var(--opus-flow-deep, var(--opus-accent)) 14%, transparent) 280deg,
+    color-mix(in srgb, var(--opus-flow-deep, var(--opus-accent)) 14%, transparent) 360deg
+  ) !important;
+  filter: drop-shadow(0 0 6px color-mix(in srgb, #6366f1 70%, transparent));
+  animation: opus-conic-spin calc(1.5s * var(--opus-spd, 1)) linear var(--opus-btn-iter, 2) forwards !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="laser"] :is(
+  .opus-sim-dock[data-running="true"],
+  .model-simulation-card[data-running="true"],
+  .analysis-task-card:has(.multiwfn-progress[data-active="true"]),
+  .task-card:has(.task-state[data-status-tone="running"]),
+  .shared-input-card.is-compute-running,
+  .grid-task-card[data-running="true"],
+  .grid-task-card:has(.multiwfn-progress[data-active="true"]),
+  .shared-input-card:not(.shared-input-subcard):has(.pes-run[data-pes-live="true"]),
+  .conformer-sampling-card[data-compute-state="running"],
+  .conformer-stage-subcard.is-compute-running,
+  .shared-input-subcard:has(.conformer-stage-progress[data-running="true"]),
+  .conformer-work-progress[data-running="true"],
+  .trajectory-load-status[data-loading="true"]:not([data-silent="true"]),
+  .opus-motion-demo-box[data-running="true"],
+  .opus-relay-demo-card[data-running="true"]
+)::after {
+  padding: var(--opus-bw, 2px) !important;
+  background: conic-gradient(
+    from var(--opus-angle),
+    color-mix(in srgb, var(--opus-flow-deep, var(--opus-accent)) 14%, transparent) 0deg,
+    #06b6d4 16deg,
+    #2563eb 46deg,
+    #9333ea 76deg,
+    #ffffff 90deg,
+    color-mix(in srgb, var(--opus-flow-deep, var(--opus-accent)) 14%, transparent) 100deg,
+    color-mix(in srgb, var(--opus-flow-deep, var(--opus-accent)) 14%, transparent) 180deg,
+    #e11d48 196deg,
+    #f59e0b 226deg,
+    #10b981 256deg,
+    #ffffff 270deg,
+    color-mix(in srgb, var(--opus-flow-deep, var(--opus-accent)) 14%, transparent) 280deg,
+    color-mix(in srgb, var(--opus-flow-deep, var(--opus-accent)) 14%, transparent) 360deg
+  ) !important;
+  animation: opus-conic-spin calc(1.5s * var(--opus-spd, 1)) linear infinite !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="laser"] :is(
+  .multiwfn-progress[data-active="true"] .multiwfn-progress-track:not([data-indeterminate="true"]) > span,
+  .opus-compute-track:not(.is-indeterminate) > .opus-compute-fill:not([data-state="completed"]):not([data-state="queued"]):not([data-state="stopped"]):not([data-state="failed"])
+) {
+  background-image: linear-gradient(90deg, #06b6d4, #2563eb, #9333ea, #e11d48, #f59e0b, #10b981) !important;
+  box-shadow: 0 0 14px rgba(99, 102, 241, 0.68) !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="laser"] progress::-webkit-progress-value {
+  background-image: linear-gradient(90deg, #06b6d4, #2563eb, #9333ea, #ffffff 50%, #e11d48, #f59e0b, #10b981, #06b6d4) !important;
+  background-size: 260% 100% !important;
+  animation: opus-progress-shimmer calc(1.15s * var(--opus-spd, 1)) linear infinite !important;
+  box-shadow: 0 0 14px rgba(99, 102, 241, 0.68) !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="laser"] :is(
+  .multiwfn-progress[data-active="true"] .multiwfn-progress-track[data-indeterminate="true"] > span,
+  .opus-compute-track.is-indeterminate > .opus-compute-fill
+) {
+  background-image: linear-gradient(90deg, transparent, #06b6d4 20%, #9333ea 45%, #ffffff 54%, #e11d48 72%, #10b981 88%, transparent) !important;
+  background-size: 100% 100% !important;
+  animation: opus-progress-glide calc(1.15s * var(--opus-spd, 1)) ease-in-out infinite !important;
+}
+
+/* --- M09: 液态滑块 (liquid — Paired with scoped FLIP OpusMotionEffectsLayer!) --- */
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="liquid"] :is(
+  .workbench-tool-grid:not(.is-editing) button[aria-pressed="true"]:not(.element-preset-card):not([data-element]),
+  .analysis-entry-grid .task-card.shared-task-choice.selected,
+  .workspace-module-rail button:not(.workspace-symbol):is([aria-pressed="true"], [aria-current="page"], .active)
+) {
+  border: var(--opus-bw, 2px) solid color-mix(in srgb, var(--opus-flow-1) 76%, transparent) !important;
+  box-shadow: 0 4px 16px -6px color-mix(in srgb, var(--opus-flow-1) 56%, transparent) !important;
+  animation: opus-tool-activate 260ms cubic-bezier(0.34, 1.52, 0.64, 1) 1 both !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="liquid"] :is(
+  .workbench-tool-grid:not(.is-editing) button[aria-pressed="true"]:not(.element-preset-card):not([data-element]),
+  .analysis-entry-grid .task-card.shared-task-choice.selected,
+  .workspace-module-rail button:not(.workspace-symbol):is([aria-pressed="true"], [aria-current="page"], .active)
+)::after {
+  display: none !important;
+}
+
+/* Stop progress shimmer & glow immediately once a computation is completed / stopped / failed / idle */
+:root[data-opus-edition]:not([data-opus-edition=""]) :is(
+  .conformer-card-progress:not([data-running="true"]):not([data-stage-status="running"]),
+  .conformer-stage-progress:not([data-running="true"]):not([data-stage-status="running"]),
+  .conformer-work-progress:not([data-running="true"]),
+  .pes-run:not([data-pes-live="true"]),
+  [data-stage-status="completed"],
+  [data-stage-status="stopped"],
+  [data-stage-status="failed"],
+  [data-stage-status="partial"],
+  [data-running="false"],
+  [data-phase="completed"],
+  [data-phase="stopped"],
+  [data-phase="failed"]
+) progress::-webkit-progress-value,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .opus-compute-track > .opus-compute-fill:is([data-state="completed"], [data-state="queued"], [data-state="stopped"], [data-state="failed"]),
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion] .opus-compute-track > .opus-compute-fill:is([data-state="completed"], [data-state="queued"], [data-state="stopped"], [data-state="failed"]) {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  animation: none !important;
+  background-image: linear-gradient(90deg, var(--opus-flow-deep), var(--opus-flow-1)) !important;
+  background-size: 100% 100% !important;
+  box-shadow: none !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) :is(
+  [data-stage-status="failed"],
+  [data-phase="failed"]
+) progress::-webkit-progress-value {
+  background-image: linear-gradient(90deg, #b91c1c, #e05252) !important;
+}
+
+/* Prominent compositor-only attention cue for unconfirmed charge & spin multiplicity ([data-state="pending"]) */
+@keyframes opus-pending-beacon {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  55% { transform: scale(1.22); opacity: 0.56; }
+}
+@keyframes opus-pending-confirm-halo {
+  0%   { transform: scale(0.98); opacity: 0.72; }
+  75%  { transform: scale(1.08, 1.24); opacity: 0; }
+  100% { transform: scale(1.08, 1.24); opacity: 0; }
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .base-electronic-state-card[data-state="pending"] {
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, #e07a22 58%, transparent), 0 4px 16px -6px rgba(224, 122, 34, 0.36);
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .base-electronic-state-card[data-state="pending"] .electronic-state-pending-badge > i {
+  animation: opus-pending-beacon calc(1.7s * var(--opus-spd, 1)) ease-in-out infinite !important;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .base-electronic-state-card[data-state="pending"] .electronic-state-confirm:not(:disabled) {
+  position: relative;
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--opus-accent) 44%, transparent);
+}
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .base-electronic-state-card[data-state="pending"] .electronic-state-confirm:not(:disabled)::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  border: 1.5px solid color-mix(in srgb, var(--opus-accent) 68%, transparent);
+  pointer-events: none;
+  animation: opus-pending-confirm-halo calc(2.1s * var(--opus-spd, 1)) ease-out infinite !important;
+}
+
+/* Automatic Compute-Priority Yield (calm & bold): driven by O(1) root attribute
+   [data-opus-compute-busy="true"] (ZERO body:has(...) ancestor invalidation tax!). */
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion-intensity="max"])[data-opus-compute-busy="true"] #root :is(.workbench-tool-grid button, .element-preset-card, .analysis-entry-grid .task-card.shared-task-choice, .workspace-module-rail button),
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion-intensity="max"])[data-opus-compute-busy="true"] #root :is(.workbench-tool-grid button, .element-preset-card, .analysis-entry-grid .task-card.shared-task-choice, .workspace-module-rail button)::before,
+:root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion-intensity="max"])[data-opus-compute-busy="true"] #root :is(.workbench-tool-grid button, .element-preset-card, .analysis-entry-grid .task-card.shared-task-choice, .workspace-module-rail button)::after {
+  animation-play-state: paused !important;
+}
+
+/* Preserve smooth interactive transitions & FLIP glide even when Windows OS
+   has SPI_GETCLIENTAREAANIMATION=0 (prefers-reduced-motion: reduce), because
+   the user explicitly chose an active ES motion pack (`motion !== "off"`). */
+@media (prefers-reduced-motion: reduce) {
+  :root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .opus-liquid-capsule {
+    transition:
+      transform 320ms cubic-bezier(0.22, 1.15, 0.36, 1),
+      width 300ms cubic-bezier(0.22, 1.15, 0.36, 1),
+      height 300ms cubic-bezier(0.22, 1.15, 0.36, 1),
+      opacity 180ms ease !important;
+  }
+  :root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) :is(
+    .workspace-module-rail button,
+    .workbench-tool-grid button,
+    .element-preset-card,
+    .analysis-entry-grid .task-card.shared-task-choice,
+    .opus-demo-tool-btn,
+    .shared-input-card,
+    .opus-sim-tab,
+    .settings-theme-choice
+  ) {
+    transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1), background-color 170ms ease, border-color 170ms ease, box-shadow 190ms ease !important;
+  }
+  :root[data-opus-edition]:not([data-opus-edition=""]):not([data-opus-motion="off"]) .opus-code-line {
+    transition: background-color 180ms ease, border-color 180ms ease !important;
+  }
+}
+
+/* Zero-Cost Background / Minimized / Hidden-Tab Pause (0.0% CPU/GPU on hidden views).
+   Covers #root AND body-mounted Portals (SettingsPanel, DialogShell, PortableUpdateProgress, NetModelPicker). */
+:root[data-opus-paused="true"] :is(#root, .sy-settings-panel, .dialog-backdrop, .net-picker-native) *,
+:root[data-opus-paused="true"] :is(#root, .sy-settings-panel, .dialog-backdrop, .net-picker-native) *::before,
+:root[data-opus-paused="true"] :is(#root, .sy-settings-panel, .dialog-backdrop, .net-picker-native) *::after,
+:root[data-opus-edition]:not([data-opus-edition=""]) [hidden],
+:root[data-opus-edition]:not([data-opus-edition=""]) [hidden] *,
+:root[data-opus-edition]:not([data-opus-edition=""]) [hidden] *::before,
+:root[data-opus-edition]:not([data-opus-edition=""]) [hidden] *::after {
+  animation-play-state: paused !important;
+}
+
+/* Clean static fallback ONLY when user explicitly chooses motion === "off" */
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="off"] :is(#root, .sy-settings-panel, .dialog-backdrop, .net-picker-native) *,
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="off"] :is(#root, .sy-settings-panel, .dialog-backdrop, .net-picker-native) *::before,
+:root[data-opus-edition]:not([data-opus-edition=""])[data-opus-motion="off"] :is(#root, .sy-settings-panel, .dialog-backdrop, .net-picker-native) *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+}

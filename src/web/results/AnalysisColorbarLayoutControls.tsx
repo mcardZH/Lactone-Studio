@@ -64,47 +64,57 @@ export default function AnalysisColorbarLayoutControls({ layout, onChange, disab
   };
   const { length, thickness, fontSize } = ANALYSIS_COLORBAR_LIMITS;
   return <div ref={root} className="analysis-colorbar-layout-controls" role="group" aria-label="色标外观">
-    {palette && <AnalysisColorbarPalette {...palette} disabled={disabled}/>}
-    <InputSettingsField label="方向"><select aria-label="色标方向" disabled={disabled} value={value.orientation}
-      onChange={event => set({ orientation: event.currentTarget.value as AnalysisColorbarLayout['orientation'] })}>
-      <option value="horizontal">横向</option><option value="vertical">纵向</option>
-    </select></InputSettingsField>
-    <InputSettingsField label="位置"><select aria-label="色标位置" disabled={disabled} value={position} onChange={event => {
-      const next = positions.find(row => row.id === event.currentTarget.value);
-      if (next) set({ x: next.x, y: next.y });
-    }}>
-      {positions.map(row => <option value={row.id} key={row.id}>{row.label}</option>)}
-      {position === 'custom' && <option value="custom">手动位置</option>}
-    </select></InputSettingsField>
-    <InputSettingsField label="长度" controlWidth="short">
-      <input type="range" aria-label="色标长度" min={length.min * 100} max={length.max * 100} step={1}
-        disabled={disabled} value={Math.round(value.length * 100)} onChange={event => set({ length: event.currentTarget.valueAsNumber / 100 })}/>
-      <output>{Math.round(value.length * 100)}%</output>
-    </InputSettingsField>
-    <InputSettingsField label="厚度" controlWidth="short">
-      <input type="range" aria-label="色标厚度" {...thickness} step={1} disabled={disabled} value={value.thickness}
-        onChange={event => set({ thickness: event.currentTarget.valueAsNumber })}/>
-      <output>{value.thickness} px</output>
-    </InputSettingsField>
-    <InputSettingsField label="字体"><select aria-label="色标字体" disabled={disabled} value={value.fontFamily}
-      onChange={event => set({ fontFamily: event.currentTarget.value as AnalysisColorbarLayout['fontFamily'] })}>
-      {Object.entries(ANALYSIS_COLORBAR_FONTS).map(([id, font]) => <option key={id} value={id}>{font.label}</option>)}
-    </select></InputSettingsField>
-    <InputSettingsField label="字号" controlWidth="short">
-      <input type="range" aria-label="色标字号" {...fontSize} step={1} disabled={disabled} value={value.fontSize}
-        onChange={event => set({ fontSize: event.currentTarget.valueAsNumber })}/>
-      <output>{value.fontSize} px</output>
-    </InputSettingsField>
-    <InputSettingsField label="文字颜色" controlWidth="short"><input type="color" aria-label="色标文字颜色" disabled={disabled} value={value.ink}
-      onChange={event => set({ ink: event.currentTarget.value })}/></InputSettingsField>
-    <ResultNumberFormatFields labelPrefix={palette?.labelPrefix ? palette.labelPrefix + '色标' : '色标'}
-      value={value.numberFormat} fallbackDigits={colorbar?.decimals ?? 2} disabled={disabled}
-      onChange={numberFormat => set({ numberFormat })}/>
-    <InputSettingsAction disabled={disabled} onClick={() => onChange({ ...DEFAULT_ANALYSIS_COLORBAR_LAYOUT })}>重置色标</InputSettingsAction>
-    {colorbar && <>
-      <InputSettingsAction disabled={disabled} onClick={() => save('svg')}>导出色标 SVG</InputSettingsAction>
-      <InputSettingsAction disabled={disabled} onClick={() => save('png')}>导出透明色标 PNG</InputSettingsAction>
-    </>}
+    {(palette || colorbar) && <div className="analysis-colorbar-core-row">
+      {palette && <AnalysisColorbarPalette {...palette} disabled={disabled}/>}
+      {colorbar && <details className="scientific-plot-export">
+        <summary>导出色标</summary>
+        <div>
+          <button type="button" disabled={disabled} onClick={() => save('svg')}>导出色标 SVG</button>
+          <button type="button" disabled={disabled} onClick={() => save('png')}>导出透明色标 PNG</button>
+        </div>
+      </details>}
+    </div>}
+    <details className="analysis-colorbar-advanced">
+      <summary>色标外观与排版</summary>
+      <div className="analysis-colorbar-advanced-body">
+        <InputSettingsField label="方向"><select aria-label="色标方向" disabled={disabled} value={value.orientation}
+          onChange={event => set({ orientation: event.currentTarget.value as AnalysisColorbarLayout['orientation'] })}>
+          <option value="horizontal">横向</option><option value="vertical">纵向</option>
+        </select></InputSettingsField>
+        <InputSettingsField label="位置"><select aria-label="色标位置" disabled={disabled} value={position} onChange={event => {
+          const next = positions.find(row => row.id === event.currentTarget.value);
+          if (next) set({ x: next.x, y: next.y });
+        }}>
+          {positions.map(row => <option value={row.id} key={row.id}>{row.label}</option>)}
+          {position === 'custom' && <option value="custom">手动位置</option>}
+        </select></InputSettingsField>
+        <InputSettingsField label="长度" controlWidth="short">
+          <input type="range" aria-label="色标长度" min={length.min * 100} max={length.max * 100} step={1}
+            disabled={disabled} value={Math.round(value.length * 100)} onChange={event => set({ length: event.currentTarget.valueAsNumber / 100 })}/>
+          <output>{Math.round(value.length * 100)}%</output>
+        </InputSettingsField>
+        <InputSettingsField label="厚度" controlWidth="short">
+          <input type="range" aria-label="色标厚度" {...thickness} step={1} disabled={disabled} value={value.thickness}
+            onChange={event => set({ thickness: event.currentTarget.valueAsNumber })}/>
+          <output>{value.thickness} px</output>
+        </InputSettingsField>
+        <InputSettingsField label="字体"><select aria-label="色标字体" disabled={disabled} value={value.fontFamily}
+          onChange={event => set({ fontFamily: event.currentTarget.value as AnalysisColorbarLayout['fontFamily'] })}>
+          {Object.entries(ANALYSIS_COLORBAR_FONTS).map(([id, font]) => <option key={id} value={id}>{font.label}</option>)}
+        </select></InputSettingsField>
+        <InputSettingsField label="字号" controlWidth="short">
+          <input type="range" aria-label="色标字号" {...fontSize} step={1} disabled={disabled} value={value.fontSize}
+            onChange={event => set({ fontSize: event.currentTarget.valueAsNumber })}/>
+          <output>{value.fontSize} px</output>
+        </InputSettingsField>
+        <InputSettingsField label="文字颜色" controlWidth="short"><input type="color" aria-label="色标文字颜色" disabled={disabled} value={value.ink}
+          onChange={event => set({ ink: event.currentTarget.value })}/></InputSettingsField>
+        <ResultNumberFormatFields labelPrefix={palette?.labelPrefix ? palette.labelPrefix + '色标' : '色标'}
+          value={value.numberFormat} fallbackDigits={colorbar?.decimals ?? 2} disabled={disabled}
+          onChange={numberFormat => set({ numberFormat })}/>
+        <InputSettingsAction disabled={disabled} onClick={() => onChange({ ...DEFAULT_ANALYSIS_COLORBAR_LAYOUT })}>重置色标</InputSettingsAction>
+      </div>
+    </details>
     {error && error.source === colorbar?.sourceKey && <DismissibleNotice onDismiss={() => setError(null)}>{error.message}</DismissibleNotice>}
   </div>;
 }

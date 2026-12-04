@@ -1,3 +1,4 @@
+import {isWorkspaceDataGetter} from '../../core/modeling/workspace-lazy-data';
 import type { ModelDocument, ModelStore } from '../contracts';
 import type { WorkspaceCommand, WorkspaceDesktopBridge, WorkspaceDocumentEvent, WorkspaceDocumentSnapshot, WorkspaceMembership } from '../workspace-contracts';
 import { modelCoordinateKey, validateGaussianBoundCoordinates, validateSharedConstraints } from '../constraints';
@@ -35,31 +36,39 @@ export function isWorkspaceClosePendingError(error: unknown): boolean {
  * into JSON null or execute getters/toJSON. No runtime or OS API is used. */
 export function normalizeWorkspaceJSON<T>(value: T, maximum = maxBytes): T {
   let nodes = 0;
-  const visit = (item: unknown, depth: number, inArray = false): void => {
+  const visit = (item: unknown, depth: number, inArray = false, path = "$"): unknown => {
     requireValue(depth <= 64 && ++nodes <= 250000, '共享文档 JSON 复杂度超过上限。');
     if (item === undefined && !inArray) return;
-    if (item === null || typeof item === 'boolean' || typeof item === 'string') return;
-    if (typeof item === 'number') { requireValue(Number.isFinite(item), '共享文档数值必须有限。'); return; }
+    if (item === null || typeof item === 'boolean' || typeof item === 'string') return item;
+    if (typeof item === 'number') { requireValue(Number.isFinite(item), '共享文档数值必须有限。'); return item; }
     requireValue(Array.isArray(item) || plain(item), '共享文档只能传输普通 JSON。');
     if (Array.isArray(item)) requireValue(Object.keys(item).length === item.length && Object.keys(item).every(key => /^(0|[1-9]\d*)$/.test(key)), '共享文档不能传输稀疏或附加属性数组。');
+    const copy: Record<string,unknown> | unknown[] = Array.isArray(item) ? [] : {};
     for (const key of Object.keys(item)) {
       requireValue(!['__proto__', 'constructor', 'prototype'].includes(key), '共享文档包含不安全 JSON 字段。');
       const descriptor = Object.getOwnPropertyDescriptor(item, key);
-      requireValue(descriptor && 'value' in descriptor, '共享文档不能传输访问器。');
-      visit(descriptor.value, depth + 1, Array.isArray(item));
+      const fieldPath = path + '.' + key;
+      requireValue(descriptor && ('value' in descriptor || descriptor.get && isWorkspaceDataGetter(item,key)), '共享文档不能传输访问器：' + fieldPath);
+      let data: unknown;
+      try { data = 'value' in descriptor ? descriptor.value : descriptor.get!.call(item); }
+      catch (cause) { throw new Error('共享文档读取失败：' + fieldPath, {cause}); }
+      const field = visit(data, depth + 1, Array.isArray(item), fieldPath);
+      if (Array.isArray(copy)) copy.push(field);
+      else if (field !== undefined) copy[key] = field;
     }
+    return copy;
   };
-  visit(value, 0);
-  const text = JSON.stringify(value);
+  const normalized = visit(value, 0);
+  const text = JSON.stringify(normalized);
   requireValue(typeof text === 'string' && new TextEncoder().encode(text).byteLength <= maximum, '共享文档传输字节超过上限。');
-  return JSON.parse(text) as T;
+  return normalized as T;
 }
 /** These fixed-shape data routes never apply to arbitrary JSON. Authored
  * snapshots have no aggregate byte/node ceiling; record validity still applies. */
-export const normalizeWorkspaceViewportJSON = <T>(value: T): T => copyWorkspaceSnapshotJSON(value, 'viewport');
-export const normalizeWorkspaceDocumentJSON = <T>(value: T): T => copyWorkspaceSnapshotJSON(value, 'document');
-export const normalizeViewportDisplayMetadataJSON = <T>(value: T): T => copyWorkspaceSnapshotJSON(value, 'display-metadata');
-const snapshotJSON = <T>(value: T): T => copyWorkspaceSnapshotJSON(value, 'snapshot');
+export const normalizeWorkspaceViewportJSON = <T>(value: T): T => copyWorkspaceSnapshotJSON(value, 'viewport', isWorkspaceDataGetter);
+export const normalizeWorkspaceDocumentJSON = <T>(value: T): T => copyWorkspaceSnapshotJSON(value, 'document', isWorkspaceDataGetter);
+export const normalizeViewportDisplayMetadataJSON = <T>(value: T): T => copyWorkspaceSnapshotJSON(value, 'display-metadata', isWorkspaceDataGetter);
+const snapshotJSON = <T>(value: T): T => copyWorkspaceSnapshotJSON(value, 'snapshot', isWorkspaceDataGetter);
 const envelopeJSON = <T>(value: T): T => copyWorkspaceSnapshotJSON(value, 'envelope');
 function freeze<T>(value: T): T {
   if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) { for (const item of Object.values(value)) freeze(item); Object.freeze(value); }

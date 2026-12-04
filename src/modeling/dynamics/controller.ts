@@ -10,11 +10,15 @@ import { createRuntimeModelStore } from '../../core/modeling/model-store';
 import {runtimePreviewSourceCurrent} from '../../core/modeling/runtime-source-lineage';
 import { isXtbMethod, supportsXtbAlpb, XTB_METHOD_LABELS } from '../../core/xtb-capabilities';
 import type { XtbSolvation } from '../xtb/contracts';
+import { isPesNetMethod } from '../pes/contracts';
+import { dispersionForNewNetRun, type NetDispersionSettings } from '../pes/dispersion';
+import { appliedNetSolvation, checkedNetSolvation, netMethodSupportsSolvation, type NetSolvation } from '../pes/net-solvation';
 import { mdHydrogenSettings, resolveMDConstraint } from './md-methods';
 import { BoundedDisplayQueue, createDisplayScheduler, DISPLAY_BYTE_LIMIT, DISPLAY_FRAME_LIMIT, DISPLAY_INTERVAL_MS, DISPLAY_MAX_WAIT_MS, serializedFrameBytes, type DisplayScheduler } from './display-queue';
 
 export type DynamicsStatus = 'idle' | 'starting' | 'running' | 'pausing' | 'paused' | 'stopping' | 'stopped' | 'completed' | 'error';
-export interface DynamicsConfig { temperatureK?: number; maxSteps?: number; maxWallTimeSeconds?: number; forcefield?: ForcefieldChoice; method?: MDMethod; integrator?: MDIntegrator; shakeHydrogenBonds?: boolean; movableAtomIds?: string[]; seed?: number; solvation?:XtbSolvation; frictionPerFs?: number }
+export interface DynamicsConfig { temperatureK?: number; maxSteps?: number; maxWallTimeSeconds?: number; forcefield?: ForcefieldChoice; method?: MDMethod; integrator?: MDIntegrator; shakeHydrogenBonds?: boolean; movableAtomIds?: string[]; seed?: number; solvation?:XtbSolvation; frictionPerFs?: number;
+  device?: 'cpu' | 'gpu'; dispersion?: NetDispersionSettings; netSolvation?: NetSolvation }
 export interface DisplayDynamicsFrame extends DynamicsFrame { physicalTimeFs: number; instantTemperatureK?: number }
 export interface DynamicsSnapshotObservation { step:number; timeFs:number; energyEV?:number; temperatureK?:number; targetTemperatureK?:number; forcefield?:string; nativeMD?:DynamicsEvent['nativeMD']; aseMD?:DynamicsEvent['aseMD']; engine?:string; engineVersion?:string; aseVersion?:string }
 export interface DynamicsSnapshot { structure: Structure; seq: number; sessionId?: string; detached?: true; workingSource?: {documentId:string;revision:number}; modelDocument?:ModelDocument; observation?:DynamicsSnapshotObservation }
@@ -62,7 +66,7 @@ function validateMDMetadata(event:DynamicsEvent,request:DynamicsRequest):void {
   }
   if (event.aseMD) throw new Error('原生MD运行收到ASE积分回执。');
   const metadata=event.nativeMD;
-  if(!metadata || metadata.method!==request.method || metadata.dtFs!==2 || metadata.thermostat!=='Berendsen' || metadata.hydrogenMassAmu!==(request.hydrogenMassAmu??(request.method==='gfnff'?4:null)) || metadata.shakeHydrogenBonds!==(request.shakeHydrogenBonds??(request.method!=='gfnff')) || !matches(metadata.protectedAtomIds,request.protectedAtomIds??[]) || metadata.protection!==((request.protectedAtomIds??[]).length?'pairwise-distance':'none') || metadata.forceConstantKJMolNm2!==500000 || !Number.isSafeInteger(metadata.segment) || metadata.segment<0 || metadata.velocityInitialization!==(metadata.segment===0?'fresh':'restart') || typeof metadata.nativeClosed!=='boolean' || stopped&&!metadata.nativeClosed)throw new Error('原生MD方法、保护或停止回执与运行请求不符。');
+  if(!isXtbMethod(request.method) || !metadata || metadata.method!==request.method || metadata.dtFs!==2 || metadata.thermostat!=='Berendsen' || metadata.hydrogenMassAmu!==(request.hydrogenMassAmu??(request.method==='gfnff'?4:null)) || metadata.shakeHydrogenBonds!==(request.shakeHydrogenBonds??(request.method!=='gfnff')) || !matches(metadata.protectedAtomIds,request.protectedAtomIds??[]) || metadata.protection!==((request.protectedAtomIds??[]).length?'pairwise-distance':'none') || metadata.forceConstantKJMolNm2!==500000 || !Number.isSafeInteger(metadata.segment) || metadata.segment<0 || metadata.velocityInitialization!==(metadata.segment===0?'fresh':'restart') || typeof metadata.nativeClosed!=='boolean' || stopped&&!metadata.nativeClosed)throw new Error('原生MD方法、保护或停止回执与运行请求不符。');
   const periodic=isPeriodic(request.structure), constraints=periodic?[]:request.constraints??[];
   if(Boolean(metadata.periodic)!==periodic)throw new Error('原生MD固定晶胞回执与运行请求不符。');
   if(metadata.effectiveSeed!==undefined&&(metadata.effectiveSeed!==request.seed||metadata.seedTreatment!=='verified'||request.method==='gxtb'))throw new Error('原生MD实际种子回执不匹配。');
@@ -221,7 +225,6 @@ export class DynamicsController {
 
   async start(mode: DynamicsOperation, config: DynamicsConfig = {}, capturedSource?:ModelDocument): Promise<void> {
     if (this.disposed) throw new Error('动态控制器已关闭。');
-    if(config.method!==undefined&&!isXtbMethod(config.method))throw Error('此版本提供 xTB 动力学，请重新选择计算级别。');
     this.connect();
     if (active(this.state.status)) throw new Error('请先停止当前动态会话。');
     const owner=this.deps.getWorkingSnapshot?.();
@@ -259,16 +262,23 @@ export class DynamicsController {
     if(operation&&!operation.isCurrent())throw new Error('启动期间模型或来源已变化，动态请求已取消。');
     const document = operation?.source??this.deps.getSnapshot(), structure = document.draft.structure;
     const constraints = effectiveModelCoordinates(document);
-    validateDynamicsAdmission(structure, mode, { ...config, method: config.method ?? 'gfn2', constraints, attachmentPorts: document.attachmentPorts });
+    const method = config.method ?? 'gfn2', periodicMD=isPeriodic(structure), net=isPesNetMethod(method);
+    const integrator = config.integrator ?? (net ? 'ase' : undefined);
+    validateDynamicsAdmission(structure, mode, { ...config, method, integrator, constraints, attachmentPorts: document.attachmentPorts });
     if (!structure.atoms.length) throw new Error('动态整理需要非空显式原子结构。');
     if (document.attachmentPorts?.length) throw new Error('当前模型含未完成的悬空端口，属于编辑状态；完成连接或移除端口后才能运行真实MD。');
-    const method = config.method ?? 'gfn2', periodicMD=isPeriodic(structure);
     if(temperatureK<=0) throw new Error('MD需要大于0 K的目标温度。');
-    const ase = config.integrator === 'ase';
+    const ase = integrator === 'ase';
     const documentMovable = getMovableAtomIds(document, 'all');
     const editorMovable = ase ? documentMovable : config.movableAtomIds ?? documentMovable;
-    const hydrogen = config.integrator ? mdHydrogenSettings(method, config.shakeHydrogenBonds) : undefined;
+    const hydrogen = integrator ? mdHydrogenSettings(method, config.shakeHydrogenBonds) : undefined;
     if(config.solvation&&(config.solvation.model!=='alpb'||!supportsXtbAlpb(method,config.solvation.solvent,periodicMD)))throw new Error('所选MD方法或周期条件不支持此溶剂，请明确改选。');
+    const netSolvation = checkedNetSolvation(config.netSolvation);
+    const device = net ? config.device ?? 'gpu' : undefined;
+    if (config.netSolvation && (!netSolvation || !netMethodSupportsSolvation(method, periodicMD)))
+      throw new Error('所选MD方法或周期条件不支持此NET溶剂，请明确改选。');
+    const solvation = net ? appliedNetSolvation(netSolvation) : config.solvation;
+    const dispersion = net ? dispersionForNewNetRun(method, config.dispersion) : undefined;
     if((ase||!periodicMD)&&constraints.some(row=>row.action!=='freeze'||!ase&&row.images?.some(image=>image.some(Boolean))))throw new Error(ase?'ASE MD可应用B/A/D冻结。请先停用内坐标扫描。':'原生MD只应用非周期B/A/D保护，不能执行内坐标扫描。');
     const runConstraints=ase||!periodicMD?constraints.map(row=>resolveMDConstraint(structure,row)):[];
     const protectedAtomIds = periodicMD||ase?[]:structure.atoms.map(atom=>atom.id!).filter(id=>!editorMovable.includes(id));
@@ -278,7 +288,7 @@ export class DynamicsController {
     const allowedMovable = new Set(documentMovable);
     if (editorMovable.some(id => !allowedMovable.has(id))) throw new Error('动态可动原子包含冻结或不存在的原子。');
     validateDynamicsStructure(structure, structure, movableAtomIds);
-    this.nativeMDPolicy = ase ? undefined : {kind:'native-gfn-md',method,dtFs:2,protectedAtomIds:[...protectedAtomIds],forceConstantKJMolNm2:500000,
+    this.nativeMDPolicy = ase || !isXtbMethod(method) ? undefined : {kind:'native-gfn-md',method,dtFs:2,protectedAtomIds:[...protectedAtomIds],forceConstantKJMolNm2:500000,
       ...hydrogen,...(periodicMD?{periodic:true as const}:{}),...(runConstraints.length?{internalConstraintMode:'native-harmonic' as const}:{})};
     const stamp = this.deps.getStamp(movableAtomIds,this.nativeMDPolicy,operation), sessionId = `${this.windowId}-${crypto.randomUUID()}`;
     const seed = method==='gxtb'?undefined:config.seed ?? crypto.getRandomValues(new Uint32Array(1))[0] % 2**31;
@@ -286,7 +296,8 @@ export class DynamicsController {
     this.request = { stamp, operation: mode, structure: clone(structure), movableAtomIds: [...movableAtomIds],
       constraints: clone(runConstraints),
       maxSteps, ...(config.maxWallTimeSeconds === undefined ? {} : {maxWallTimeSeconds: config.maxWallTimeSeconds}),
-      method, ...(config.integrator?{integrator:config.integrator,...hydrogen}:{}), ...(!ase?{protectedAtomIds}:{}), ...(config.solvation ? { solvation: clone(config.solvation) } : {}),
+      method, ...(integrator?{integrator,...hydrogen}:{}), ...(!ase?{protectedAtomIds}:{}), ...(solvation ? { solvation: clone(solvation) } : {}),
+      ...(device ? { device } : {}), ...(dispersion ? { dispersion } : {}),
       untilStopped: true, dtFs: 2, reportEvery: 10, temperatureK, seed };
     this.expectedStamp=clone(stamp);this.nextSeq=-1;this.coordinatesAccepted=false;this.terminationTask=undefined;this.startIssued=false;
     this.begin();this.preparing=undefined;

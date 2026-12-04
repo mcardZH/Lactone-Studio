@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ResultFrameSummary } from '../../results/contracts';
 import { buildEnergySeries, convertEnergy, defaultFrameEnergyDisplay, type EnergyReference, type EnergySeries,type EnergyUnit } from '../../results/energy';
 import type {OptimizationEnergyDisplay} from '../../results/scientific-plot-editing';
@@ -6,8 +6,185 @@ import { pathNodeFrames, type CoordinateTrace } from '../../results/scientific-a
 import { plotSourceFrameIndex as sourceFrame, trajectoryDisplayAxis, trajectoryEnergyPlotText, trajectoryPlotKind, type TrajectoryPlotSourceAxis, type TrajectoryPlotResult } from '../../results/optimization-plot-axis';
 import { confirmedStageCiFrame, confirmedStageTsFrame } from '../../results/trajectory-stages';
 import { useProjectState } from '../../projects/ui-state';
-import ScientificPlot from './ScientificPlot';
-import type { ScientificPlotPoint, ScientificPlotSeries } from '../../results/scientific-plot';
+import ScientificPlot, { type ScientificPlotProps } from './ScientificPlot';
+import type { ScientificPlotPoint, ScientificPlotSeries, ScientificPlotViewport } from '../../results/scientific-plot';
+
+export const DENSE_OPTIMIZATION_PLOT_THRESHOLD = 600;
+
+/** Lossless pixel-column min/max envelope decimation for dense trajectories.
+ * Always retains segment endpoints, gaps, landmark labels (TS/CI/Origin), and
+ * exact per-bucket min/max extrema in chronological order. */
+export function decimateOptimizationPoints(
+  points: readonly ScientificPlotPoint[],
+  maxBuckets = 360,
+): ScientificPlotPoint[] {
+  if (points.length <= DENSE_OPTIMIZATION_PLOT_THRESHOLD || maxBuckets < 16) return [...points];
+  const validIndices: number[] = [];
+  let minX = Infinity, maxX = -Infinity;
+  for (let i = 0; i < points.length; i++) {
+    const pt = points[i];
+    if (pt.y !== null && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+      validIndices.push(i);
+      if (pt.x < minX) minX = pt.x;
+      if (pt.x > maxX) maxX = pt.x;
+    }
+  }
+  if (validIndices.length <= maxBuckets * 2) return [...points];
+  const spanX = maxX - minX;
+  const keep = new Uint8Array(points.length);
+  // Retain gaps, labeled landmarks, and contiguous segment boundaries.
+  for (let i = 0; i < points.length; i++) {
+    const pt = points[i];
+    const valid = pt.y !== null && Number.isFinite(pt.x) && Number.isFinite(pt.y);
+    if (!valid || pt.markerLabel) {
+      keep[i] = 1;
+      continue;
+    }
+    const prev = points[i - 1], next = points[i + 1];
+    const prevValid = prev !== undefined && prev.y !== null && Number.isFinite(prev.x) && Number.isFinite(prev.y) && prev.segment === pt.segment;
+    const nextValid = next !== undefined && next.y !== null && Number.isFinite(next.x) && Number.isFinite(next.y) && next.segment === pt.segment;
+    if (!prevValid || !nextValid) keep[i] = 1;
+  }
+  const bucketMinIdx = new Int32Array(maxBuckets).fill(-1);
+  const bucketMaxIdx = new Int32Array(maxBuckets).fill(-1);
+  const bucketMinY = new Float64Array(maxBuckets).fill(Infinity);
+  const bucketMaxY = new Float64Array(maxBuckets).fill(-Infinity);
+  for (let k = 0; k < validIndices.length; k++) {
+    const i = validIndices[k];
+    const pt = points[i];
+    const b = spanX > 0
+      ? Math.min(maxBuckets - 1, Math.max(0, Math.floor(((pt.x - minX) / spanX) * maxBuckets)))
+      : Math.min(maxBuckets - 1, Math.floor((k / validIndices.length) * maxBuckets));
+    const y = pt.y!;
+    if (y < bucketMinY[b]) { bucketMinY[b] = y; bucketMinIdx[b] = i; }
+    if (y > bucketMaxY[b]) { bucketMaxY[b] = y; bucketMaxIdx[b] = i; }
+  }
+  for (let b = 0; b < maxBuckets; b++) {
+    if (bucketMinIdx[b] >= 0) keep[bucketMinIdx[b]] = 1;
+    if (bucketMaxIdx[b] >= 0) keep[bucketMaxIdx[b]] = 1;
+  }
+  const result: ScientificPlotPoint[] = [];
+  for (let i = 0; i < points.length; i++) if (keep[i]) result.push(points[i]);
+  return result;
+}
+
+function buildDenseOptimizationSource(seriesList: readonly ScientificPlotSeries[]): {
+  trajectorySource: NonNullable<ScientificPlotProps['trajectorySource']>;
+  resolvePointAtX: NonNullable<ScientificPlotProps['resolvePointAtX']>;
+} {
+  const bySeries = new Map<string, {
+    bySourceId: Map<string, ScientificPlotPoint>;
+    valid: ScientificPlotPoint[];
+    sortedByX: ScientificPlotPoint[];
+  }>();
+  for (const line of seriesList) {
+    const bySourceId = new Map<string, ScientificPlotPoint>();
+    const valid: ScientificPlotPoint[] = [];
+    for (let row = 0; row < line.points.length; row++) {
+      const pt = line.points[row];
+      const sid = pt.sourceId ?? String(pt.index ?? row);
+      bySourceId.set(sid, pt);
+      if (pt.y !== null && Number.isFinite(pt.x) && Number.isFinite(pt.y)) valid.push(pt);
+    }
+    const sortedByX = [...valid].sort((a, b) => a.x - b.x);
+    bySeries.set(line.id, { bySourceId, valid, sortedByX });
+  }
+  const lowerBoundX = (arr: readonly ScientificPlotPoint[], target: number) => {
+    let lo = 0, hi = arr.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (arr[mid].x < target) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const inRange = (pt: ScientificPlotPoint, range: ScientificPlotViewport) =>
+    pt.y !== null && pt.x >= range.x[0] && pt.x <= range.x[1] && pt.y >= range.y[0] && pt.y <= range.y[1];
+  return {
+    trajectorySource: {
+      dense: true,
+      pointById: (seriesId, sourceId) => bySeries.get(seriesId)?.bySourceId.get(sourceId),
+      pointNear(x, y, spanX, spanY, visibleSeries, range) {
+        if (!(spanX > 0 && spanY > 0)) return undefined;
+        let best: { id: string; point: ScientificPlotPoint } | undefined;
+        let bestDist = 1;
+        for (const id of visibleSeries) {
+          const entry = bySeries.get(id);
+          if (!entry?.sortedByX.length) continue;
+          const arr = entry.sortedByX;
+          const start = lowerBoundX(arr, Math.max(range.x[0], x - spanX));
+          const maxX = Math.min(range.x[1], x + spanX);
+          for (let i = start; i < arr.length && arr[i].x <= maxX; i++) {
+            const pt = arr[i];
+            if (pt.y === null || pt.y < range.y[0] || pt.y > range.y[1]) continue;
+            const d = Math.hypot((pt.x - x) / spanX, (pt.y - y) / spanY);
+            if (d <= bestDist) { bestDist = d; best = { id, point: pt }; }
+          }
+        }
+        return best;
+      },
+      pointAtY(y, visibleSeries, range, current) {
+        let best: ScientificPlotPoint | undefined;
+        let bestDelta = Infinity;
+        for (const id of visibleSeries) {
+          const entry = bySeries.get(id);
+          if (!entry) continue;
+          for (const pt of entry.valid) {
+            if (!inRange(pt, range)) continue;
+            const delta = Math.abs(pt.y! - y);
+            if (delta < bestDelta || (delta === bestDelta && best && Math.abs((pt.index ?? 0) - (current ?? 0)) < Math.abs((best.index ?? 0) - (current ?? 0)))) {
+              bestDelta = delta; best = pt;
+            }
+          }
+        }
+        return best;
+      },
+      move(key, visibleSeries, range, current) {
+        let best: ScientificPlotPoint | undefined;
+        for (const id of visibleSeries) {
+          const entry = bySeries.get(id);
+          if (!entry) continue;
+          const candidates = entry.valid.filter(pt => pt.index !== undefined && inRange(pt, range));
+          if (!candidates.length) continue;
+          let picked: ScientificPlotPoint | undefined;
+          if (key === 'Home') picked = candidates[0];
+          else if (key === 'End') picked = candidates[candidates.length - 1];
+          else if (key === 'ArrowRight') picked = candidates.find(pt => pt.index! > (current ?? -1)) ?? candidates[candidates.length - 1];
+          else {
+            for (let i = candidates.length - 1; i >= 0; i--) {
+              if (candidates[i].index! < (current ?? Infinity)) { picked = candidates[i]; break; }
+            }
+            picked ??= candidates[0];
+          }
+          if (picked && (!best || (key === 'ArrowLeft' || key === 'End' ? picked.index! > best.index! : picked.index! < best.index!))) best = picked;
+        }
+        return best;
+      },
+    },
+    resolvePointAtX(x, visibleSeries, xRange) {
+      let best: ScientificPlotPoint | undefined;
+      let bestDx = Infinity;
+      for (const id of visibleSeries) {
+        const entry = bySeries.get(id);
+        if (!entry?.sortedByX.length) continue;
+        const arr = entry.sortedByX;
+        const start = lowerBoundX(arr, xRange[0]);
+        const end = lowerBoundX(arr, xRange[1] + Number.EPSILON);
+        if (start >= end) continue;
+        let idx = lowerBoundX(arr, x);
+        if (idx < start) idx = start;
+        if (idx >= end) idx = end - 1;
+        const candidates = idx > start ? [arr[idx - 1], arr[idx]] : [arr[idx]];
+        for (const pt of candidates) {
+          if (pt.x < xRange[0] || pt.x > xRange[1]) continue;
+          const dx = Math.abs(pt.x - x);
+          if (dx < bestDx) { bestDx = dx; best = pt; }
+        }
+      }
+      return best;
+    },
+  };
+}
 import { AnalysisTaskLayout } from './AnalysisTaskLayout';
 import { EnergyPlotUnit, EnergyPlotZero, energyPlotUnits,plotEnergyUnit } from './EnergyPlotControls';
 import {settingEnum,settingText} from './analysis-mcp-settings';
@@ -157,14 +334,40 @@ function OptimizationPlotBody({result,currentIndex,currentConvergence,onSelectFr
   }, [plottedFrames, series, result, coordinateTrace, scan, scanOrdinal, unit, extension?.axis, extension?.gaps, extension?.scanPointNumbers,
     extension?.irc, irc, forward, reverse, downhill, marks]);
   const overlay=useMemo(()=>projectTrajectoryEnergyOverlays(extension?.overlays??[],series,result.frames.length),[extension?.overlays,series,result.frames.length]);
-  const plotSeries = useMemo<ScientificPlotSeries[]>(() => [
+  const rawPlotSeries = useMemo<ScientificPlotSeries[]>(() => [
     { id: 'energy', label: downhill ? 'Calculated Downhill Path' : 'Energy', points: chart.points },
     ...overlay.series,
     ...(downhill ? [{ id: 'downhill-mirror', label: 'Mirrored Downhill Path', dashed: true,
       points: chart.points.map(point => ({ x: -point.x, y: point.y })).reverse() }] : []),
   ], [chart.points, overlay.series, downhill]);
-  const selectPoint=(index:number)=>{const point=overlay.picks.get(index);if(point)extension?.onSelectOverlay?.(point.seriesId,point.frameId);else onSelectFrame(index);};
-  const zeroFromPoint = (point: ScientificPlotPoint):OptimizationEnergyDisplay['zeroPoint'] => {
+  const denseChart = chart.points.length > DENSE_OPTIMIZATION_PLOT_THRESHOLD;
+  const plotSeries = useMemo<ScientificPlotSeries[]>(() => {
+    if (!denseChart) return rawPlotSeries;
+    return rawPlotSeries.map(line => line.points.length > DENSE_OPTIMIZATION_PLOT_THRESHOLD
+      ? { ...line, points: decimateOptimizationPoints(line.points) }
+      : line);
+  }, [denseChart, rawPlotSeries]);
+  const denseSource = useMemo(() => denseChart ? buildDenseOptimizationSource(rawPlotSeries) : undefined, [denseChart, rawPlotSeries]);
+  const pointByIndex = useMemo(() => {
+    const map = new Map<number, EnergySeries['points'][number]>();
+    for (const pt of series.points) map.set(pt.index, pt);
+    return map;
+  }, [series.points]);
+  const chartPointByIndex = useMemo(() => {
+    const map = new Map<number, ScientificPlotPoint>();
+    for (const pt of chart.points) if (pt.index !== undefined && !map.has(pt.index)) map.set(pt.index, pt);
+    return map;
+  }, [chart.points]);
+  const onSelectFrameRef = useRef(onSelectFrame);
+  onSelectFrameRef.current = onSelectFrame;
+  const onSelectOverlayRef = useRef(extension?.onSelectOverlay);
+  onSelectOverlayRef.current = extension?.onSelectOverlay;
+  const selectPoint = useCallback((index: number) => {
+    const point = overlay.picks.get(index);
+    if (point) onSelectOverlayRef.current?.(point.seriesId, point.frameId);
+    else onSelectFrameRef.current(index);
+  }, [overlay.picks]);
+  const zeroFromPoint = useCallback((point: ScientificPlotPoint): OptimizationEnergyDisplay['zeroPoint'] => {
     if (point.index === undefined) return;
     const other = overlay.picks.get(point.index);
     const frame = result.frames[point.index];
@@ -173,14 +376,34 @@ function OptimizationPlotBody({result,currentIndex,currentConvergence,onSelectFr
         frameId: other.frameId, overlay: { seriesId: other.seriesId, energy: other.energy, frameNumber: other.frameNumber },
       };
     }
-    if(frame?.energy)return {frameId:frameIds?.[sourceFrame(frame)]??sourceFrame(frame)};
-  };
-  const setZeroFromPoint = (point: ScientificPlotPoint) => {
-    const zeroPoint=zeroFromPoint(point);if(!zeroPoint)return;
-    updateDisplay({relative:true,reference:'point',zeroPoint});
+    if (frame?.energy) return { frameId: frameIds?.[sourceFrame(frame)] ?? sourceFrame(frame) };
+  }, [overlay.picks, result.frames, frameIds]);
+  const updateDisplayRef = useRef(updateDisplay);
+  updateDisplayRef.current = updateDisplay;
+  const setZeroFromPoint = useCallback((point: ScientificPlotPoint) => {
+    const zeroPoint = zeroFromPoint(point);
+    if (!zeroPoint) return;
+    updateDisplayRef.current({ relative: true, reference: 'point', zeroPoint });
     setSelectingZero(false);
-  };
-  const selected = series.points.find(point => point.index === currentIndex);
+  }, [zeroFromPoint]);
+  const selected = currentIndex === undefined ? undefined : pointByIndex.get(currentIndex);
+  const selectedPlotPoint = currentIndex === undefined ? undefined : chartPointByIndex.get(currentIndex);
+  const hasAnyEnergy = useMemo(() => plottedFrames.some(frame => convertEnergy(frame.energy, unit) !== null), [plottedFrames, unit]);
+  const hasMissingEnergy = useMemo(() => series.points.some(point => point.value === null), [series.points]);
+  const plotMetadata = useMemo(() => ({
+    schema: 'sciyue.optimization-figure.v1',
+    source: result.source,
+    jobIndex: result.jobIndex,
+    display: { unit, relative, reference, referenceIndex: series.referenceIndex, referenceValue: series.referenceValue, zeroPoint },
+    range: { start: 0, end: result.frames.length - 1, stride: 1 },
+    plottedFrameIndices: plottedFrames.map(item => item.index),
+    frameIds: extension?.frameIds,
+    overlays: extension?.overlays,
+    gaps: extension?.gaps,
+    missingIndices: series.points.filter(point => point.value === null).map(point => point.index),
+    scope: '完整结果',
+    pathLayer: nodeLayer ? 'last-printed-per-node' : 'all-frames',
+  }), [result.source, result.jobIndex, result.frames.length, unit, relative, reference, series.referenceIndex, series.referenceValue, series.points, zeroPoint, plottedFrames, extension?.frameIds, extension?.overlays, extension?.gaps, nodeLayer]);
   const frame = currentIndex === undefined ? undefined : result.frames[currentIndex], convergence = currentConvergence ?? frame?.convergence ?? [];
   const rawCurrent = frame?.energy ? convertEnergy(frame.energy, unit) : null;
   const currentValue = selected ? selected.value : rawCurrent === null || relative && series.referenceValue === null ? null : rawCurrent - (relative ? series.referenceValue! : 0);
@@ -201,8 +424,8 @@ function OptimizationPlotBody({result,currentIndex,currentConvergence,onSelectFr
   useEffect(() => { if (hasChart) drawCallback.current?.(); }, [hasChart, result.id, result.frames]);
   const hasEnergy = (frame?: ResultFrameSummary) => frame !== undefined && convertEnergy(frame.energy, unit) !== null;
   const choices = [
-    { value: 'first', label: referenceNames.first, disabled: !plottedFrames.some(hasEnergy) },
-    { value: 'last', label: referenceNames.last, disabled: !plottedFrames.some(hasEnergy) },
+    { value: 'first', label: referenceNames.first, disabled: !hasAnyEnergy },
+    { value: 'last', label: referenceNames.last, disabled: !hasAnyEnergy },
     { value: 'min', label: referenceNames.min },
     { value: 'max', label: referenceNames.max },
     { value: 'current', label: referenceNames.current, disabled: !selected || !hasEnergy(frame) },
@@ -226,7 +449,7 @@ function OptimizationPlotBody({result,currentIndex,currentConvergence,onSelectFr
   return <>
     {currentIndex !== undefined && <div className="trajectory-energy-readout"><p className="trajectory-current-energy">帧 {currentIndex + 1} / {result.frames.length} · {currentValue === null ? '能量缺失' : `${relative ? 'ΔE' : 'E'} ${energySummaryValue(currentValue,unit)} ${unit}`}{!selected && nodeLayer ? ' · 点内迭代帧（未入节点曲线）' : ''}</p>
     {currentValue !== null && <details className="trajectory-energy-full-value"><summary>完整值</summary><span className="trajectory-energy-copy-value" aria-label="当前能量完整值" title="选择并复制完整数值" onCopy={event=>{event.clipboardData.setData('text/plain',precision(currentValue));event.preventDefault();}}>{precision(currentValue)}</span><span> {unit}</span></details>}</div>}
-    {hasChart ? <ScientificPlot appearanceKey={plotIdentity(result)} figureRecord={record} toolbar={toolbar} title={title} xLabel={chart.axis.label} yLabel={`${relative ? 'Relative Energy' : 'Energy'} / ${unitLabel}`} series={plotSeries} selectedIndex={currentIndex} onSelectIndex={selectPoint}
+    {hasChart ? <ScientificPlot appearanceKey={plotIdentity(result)} figureRecord={record} toolbar={toolbar} title={title} xLabel={chart.axis.label} yLabel={`${relative ? 'Relative Energy' : 'Energy'} / ${unitLabel}`} series={plotSeries} selectedIndex={currentIndex} selectedPoint={denseChart ? (selectedPlotPoint ?? null) : undefined} trajectorySource={denseSource?.trajectorySource} resolvePointAtX={denseSource?.resolvePointAtX} onSelectIndex={selectPoint}
       mcpConfigurations={scanAxisSettings?{'scan-axis':scanAxisSettings}:undefined}
       mcpConfiguration={{schema:objectSchema({unit:settingEnum(energyPlotUnits),zero:settingEnum(['original',...choices.filter(choice=>!choice.disabled).map(choice=>choice.value),'point']),
         seriesId:settingText,pointIndex:{type:'integer',minimum:0}}),
@@ -236,7 +459,7 @@ function OptimizationPlotBody({result,currentIndex,currentConvergence,onSelectFr
           const patch=values as {unit?:EnergyUnit;zero?:EnergyReference|'original';seriesId?:string;pointIndex?:number};
           const target=patch.zero??(patch.pointIndex===undefined?undefined:'point');
           if((patch.pointIndex!==undefined||patch.seriesId!==undefined)&&target!=='point')throw new Error('仅点参考使用曲线和点编号。');
-          const point=patch.pointIndex===undefined?undefined:plotSeries.find(row=>row.id===(patch.seriesId??'energy'))?.points[patch.pointIndex];
+          const point=patch.pointIndex===undefined?undefined:rawPlotSeries.find(row=>row.id===(patch.seriesId??'energy'))?.points[patch.pointIndex];
           const reference=target==='point'&&point?zeroFromPoint(point):undefined;
           if(target==='point'&&!reference)throw new Error('当前轨迹或对照曲线没有此点的已归属能量。');
           updateDisplay({...(patch.unit===undefined?{}:{unit:patch.unit}),...(target===undefined?{}:target==='original'?{relative:false,zeroPoint:undefined}:
@@ -247,11 +470,10 @@ function OptimizationPlotBody({result,currentIndex,currentConvergence,onSelectFr
       responsive={responsive} xDomain={chart.axis.range} resetKey={`${result.id}:${nodeLayer}`} testId="optimization-energy-svg" ariaLabel={`作业 ${(result.jobIndex??0)+1} · ${relative ? '相对' : '原始'}能量，单位${unit}；点击曲线横向位置选择结构帧`}
       exportLabel="能量图"
       exportFileName={`Ester-Studio-opt-energy-job-${(result.jobIndex ?? 0) + 1}`} exportText={{ fileName: `Ester-Studio-energy-job-${(result.jobIndex ?? 0) + 1}.txt`, text }}
-      metadata={{ schema: 'sciyue.optimization-figure.v1', source: result.source, jobIndex: result.jobIndex, display: { unit, relative, reference, referenceIndex: series.referenceIndex, referenceValue: series.referenceValue, zeroPoint },
-        range: { start: 0, end: result.frames.length - 1, stride: 1 }, plottedFrameIndices: plottedFrames.map(item => item.index), frameIds:extension?.frameIds,overlays:extension?.overlays,gaps:extension?.gaps,missingIndices: series.points.filter(point => point.value === null).map(point => point.index), scope: '完整结果', pathLayer: nodeLayer ? 'last-printed-per-node' : 'all-frames' }}/>
+      metadata={plotMetadata}/>
       : <><div className="optimization-plot-options">{toolbar}</div><p className="optimization-plot-empty">{relative && series.referenceValue === null ? '参考帧没有可换算能量；请选择其他参考。' : '没有已确认单位的目标能量；结构帧仍可浏览。'}</p></>}
     {direction && <p className="optimization-plot-note" data-irc-direction={direction}>{direction}</p>}
-      {(series.points.some(point => point.value === null)||!!extension?.gaps?.length) && <p className="optimization-plot-note">缺失或未知单位的能量保持空缺，曲线不跨缺项连线。</p>}
+      {(hasMissingEnergy||!!extension?.gaps?.length) && <p className="optimization-plot-note">缺失或未知单位的能量保持空缺，曲线不跨缺项连线。</p>}
       {nodeLayer && <p className="optimization-plot-note">各节点最后已打印帧，不代表该点收敛。</p>}
     {chart.axis.status && <p className="optimization-plot-note" role="status">{chart.axis.status}</p>}
     {currentIndex !== undefined && <details className="analysis-task-section optimization-convergence"><summary>当前帧收敛指标 · {frame?.label ?? `步 ${frame?.sourceStep ?? '未知'}`}</summary>

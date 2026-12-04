@@ -1,3 +1,6 @@
+import {netDispersionLabel} from '../../modeling/pes/dispersion';
+import {netSolvationLabel} from '../../modeling/pes/net-solvation';
+import {netModelChoiceLabel} from '../modeling/net-model-picker-data';
 import {isPeriodic} from '../../core/periodic';
 import {useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {useProjectState} from '../../projects/ui-state';
@@ -119,6 +122,14 @@ export function ConformerResultCard(p:ConformerStageResultsProps&{collection:Con
     };
   },[p.collection.frames,clusters]);
   const framesById=retainRows?indexRows.rows():undefined;
+  const selectedProcess=visible&&!view.optimized&&p.selectedFrameId?framesById?.get(p.selectedFrameId)?.frame.process:undefined;
+  const calculator=selectedProcess?.kind==='sampling'?selectedProcess.data.calculatorEvidence:undefined;
+  const potential=selectedResult?.sharedOptimization?.provenance ??
+    (calculator?.engine==='net'?calculator.identity as Record<string,unknown>|undefined:undefined);
+  const dispersion=netDispersionLabel(potential);
+  const solvation=netSolvationLabel(potential?.netSolvation);
+  const solventEnergy=potential?.netSolvation as {correctionEnergyHartree?:number}|undefined;
+  const dispersionEnergy=potential?.netDispersion as {dispersionEnergyHartree?:number}|undefined;
   useEffect(()=>{if(visible)orderCallback.current?.(p.collection.id,view.frames);},[visible,p.collection.id,frameOrder]);
   const table=useMemo(()=>clusters||allRows?view.projection:{...view.projection,rows:view.projection.rows.slice(0,CONFORMER_VISIBLE_ROWS)},[clusters,allRows,view.projection]);
   const frameCount=clusters?.clusters.length??p.collection.frames.length;
@@ -150,7 +161,9 @@ export function ConformerResultCard(p:ConformerStageResultsProps&{collection:Con
             activate:openEnergyPlot,close:()=>setShowEnergyPlot(false)}}}>
           <ConformerEnergyPlot collection={p.collection} selectedFrameId={p.selectedFrameId} onFrame={p.onFrame}/>
         </ResultsMcpPlotScope>}
-        {view.optimized&&optimizer&&<p className="conformer-energy-kind">优化算法 {optimizer.algorithm==='native-rf'?'xTB 原生 RF':ordinaryOptimizers[optimizer.algorithm]}{fixedCell?' · 固定晶胞':''}{stageMethod?.backend==='net'?` · ${netMethods[stageMethod.options.method]} · ${stageMethod.options.device.toUpperCase()}`:''}</p>}
+        {view.optimized&&optimizer&&<p className="conformer-energy-kind">优化算法 {optimizer.algorithm==='native-rf'?'xTB 原生 RF':ordinaryOptimizers[optimizer.algorithm]}{fixedCell?' · 固定晶胞':''}{stageMethod?.backend==='net'?` · ${netMethods[stageMethod.options.method]??netModelChoiceLabel(stageMethod.options.method)} · ${stageMethod.options.device.toUpperCase()}`:''}</p>}
+        {dispersion&&<p className="conformer-energy-kind">{dispersion}{Number.isFinite(dispersionEnergy?.dispersionEnergyHartree)&&` · ${dispersionEnergy!.dispersionEnergyHartree} Eh`}</p>}
+        {solvation&&<p className="conformer-energy-kind">{solvation}{Number.isFinite(solventEnergy?.correctionEnergyHartree)&&` · ${solventEnergy!.correctionEnergyHartree} Eh`}</p>}
         {!view.optimized&&<ConformerSamplingRunSettings run={p.run}/>}
         {view.optimized&&view.projection.columns.some(column=>column.key==='population')&&<InputSettingsRow><InputSettingsField label="布居温度" unit="K" controlWidth="number"><InputSettingsNumericControl ariaLabel={`${p.collection.label}布居温度`} min={.01} value={temperatureDraft} onValue={value=>{setTemperatureDraft(value);if(Number.isFinite(value)&&value>0)setTemperatureK(value);}}/></InputSettingsField></InputSettingsRow>}
         {p.expanded&&p.overlay}
@@ -201,7 +214,7 @@ function ConformerSamplingRunSettings({run}:{run?:AdvancedTaskRun}){
       const {method,integration,configuration}=event;
       if(!integration)return null;
       const engine=integration.driver==='ASE-Bussi'?'ASE':integration.driver==='ASE-Langevin'?'ASE Langevin':'xTB 原生';
-      const level=isPesNetMethod(method)?netMethods[method]:isXtbMethod(method)?XTB_METHOD_LABELS[method]:method;
+      const level=isPesNetMethod(method)?netMethods[method]??netModelChoiceLabel(method):isXtbMethod(method)?XTB_METHOD_LABELS[method]:method;
       const values=[level,engine,`${integration.dtFs} fs`,
         integration.thermostat==='Bussi'?'V-rescale':integration.thermostat,
         integration.thermostatTimeConstantFs===undefined?undefined:`耦合时间 ${integration.thermostatTimeConstantFs} fs`,

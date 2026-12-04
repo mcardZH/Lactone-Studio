@@ -62,7 +62,7 @@ export interface AnalysisRunPort {
   stop?():void|Promise<unknown>;
 }
 
-export type PlotExportFormat='svg'|'png'|'txt'|'raw';
+export type PlotExportFormat='svg'|'png'|'txt'|'raw'|'csv'|'tsv';
 export type PlotEdit = {operation:'undo'|'redo'} | {operation:'text';role:'title'|'x'|'y';text:string}
   | {operation:'insert-text';text:string;position?:PlotPosition}
   | {operation:'edit-text';textId:string;text?:string;position?:PlotPosition|null}

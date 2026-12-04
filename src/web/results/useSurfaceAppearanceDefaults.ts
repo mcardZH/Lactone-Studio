@@ -16,6 +16,14 @@ interface AppearanceDefaultsPorts {
   saveNamed?(snapshot: SurfaceDisplayPreferencesSnapshot, name: string, appearance: MeshAppearanceSnapshot): Promise<SurfaceDisplayPreferencesSnapshot>;
 }
 
+function formatAppearanceDefaultsError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/readSurfaceDisplayPreferences\s+is\s+not\s+a\s+function/i.test(message)) {
+    return '当前环境未连接本机外观默认存储，实时预览与参数编辑不受影响。';
+  }
+  return message;
+}
+
 /** Shared cache of defaults, never a store of active analysis display state. */
 export function createAppearanceDefaultsController(ports: AppearanceDefaultsPorts) {
   let state: AppearanceDefaultsState = { ready: false, snapshot: null, busy: false, status: '', error: '' };
@@ -27,7 +35,7 @@ export function createAppearanceDefaultsController(ports: AppearanceDefaultsPort
     if (reading) return reading;
     if (state.ready && !force) return Promise.resolve();
     const revision = acceptedRevision;
-    reading = ports.read().then(snapshot => { if (revision === acceptedRevision) publish({ ready: true, snapshot, error: snapshot.error ?? '', status: '' }); }).catch(error => { if (revision === acceptedRevision) publish({ ready: true, error: String(error), status: '' }); }).finally(() => { reading = null; });
+    reading = ports.read().then(snapshot => { if (revision === acceptedRevision) publish({ ready: true, snapshot, error: snapshot.error ?? '', status: '' }); }).catch(error => { if (revision === acceptedRevision) publish({ ready: true, error: formatAppearanceDefaultsError(error), status: '' }); }).finally(() => { reading = null; });
     return reading;
   };
   const update = (family: SurfaceDisplayFamily, mutate: (snapshot: SurfaceDisplayPreferencesSnapshot) => Promise<SurfaceDisplayPreferencesSnapshot>, status: string): Promise<void> => {

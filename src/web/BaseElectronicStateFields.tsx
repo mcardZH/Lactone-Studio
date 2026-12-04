@@ -8,6 +8,7 @@ import {electronicStateParameterError} from '../core/elements';
 import './base-electronic-state.css';
 import { InputSettingsAction } from './InputSettingsLayout';
 import { InputSettingsField, InputSettingsNumericControl, InputSettingsRow } from './InputSettingsFields';
+import { InputSectionIcon } from './InputSectionIcons';
 
 export function electronicStateIntegerInput({text,field,label,disabled,onChange,onBlur,onCommit,invalid}:{text:string;field:'charge'|'multiplicity';label:string;disabled?:boolean;onChange(text:string):void;onBlur?():void;onCommit?(text:string):void;invalid?:boolean}){
   const valid=/^[+-]?\d+$/.test(text)&&Number.isSafeInteger(Number(text));
@@ -16,7 +17,7 @@ export function electronicStateIntegerInput({text,field,label,disabled,onChange,
     aria-invalid={invalid||undefined} aria-valuenow={valid?Number(text):undefined} aria-valuemin={field==='multiplicity'?1:undefined}
     className="numeric-input-direct" onChange={event=>onChange(event.target.value)} onBlur={event=>{onCommit?.(event?.currentTarget.value??text);onBlur?.();}}
     onKeyDown={event=>{if(event.nativeEvent.isComposing)return;if(event.key==='Enter'){event.preventDefault();onCommit?.(event.currentTarget.value);}else if(event.key==='ArrowUp'||event.key==='ArrowDown'){event.preventDefault();step(event.key==='ArrowUp'?1:-1);}}}/>
-    <span className="numeric-adaptive-arrows"><button type="button" tabIndex={-1} aria-label={`增大${label}`} disabled={disabled||!valid} onPointerDown={event=>event.preventDefault()} onClick={()=>step(1)}>▴</button><button type="button" tabIndex={-1} aria-label={`减小${label}`} disabled={disabled||!valid||field==='multiplicity'&&Number(text)<=1} onPointerDown={event=>event.preventDefault()} onClick={()=>step(-1)}>▾</button></span></span>;
+    <span className="numeric-adaptive-arrows"><button type="button" tabIndex={-1} aria-label={`增大${label}`} disabled={disabled||!valid} onPointerDown={event=>event.preventDefault()} onClick={()=>step(1)}><span className="numeric-stepper-chevron is-up" aria-hidden="true"/></button><button type="button" tabIndex={-1} aria-label={`减小${label}`} disabled={disabled||!valid||field==='multiplicity'&&Number(text)<=1} onPointerDown={event=>event.preventDefault()} onClick={()=>step(-1)}><span className="numeric-stepper-chevron is-down" aria-hidden="true"/></button></span></span>;
 }
 
 export interface BaseElectronicStateFieldsProps {
@@ -96,11 +97,18 @@ export default function BaseElectronicStateFields(props:BaseElectronicStateField
   function rawField(field:'charge'|'multiplicity',label:string){
     return electronicStateIntegerInput({text:rawText![field],field,label,disabled,invalid:rawInvalid?.[field],onChange:text=>onRawTextChange?.(field,text),onBlur:()=>onRawTextBlur?.(field),onCommit:text=>onRawTextCommit?.(field,text)});
   }
+  const pendingState = !error && !disabled && !confirmed;
+  const pendingBadge = pendingState ? (
+    <span className="electronic-state-pending-badge" data-testid="electronic-state-pending-badge" title="请核对总电荷与自旋多重度并点击确认">
+      <i aria-hidden="true" />待确认
+    </span>
+  ) : null;
   return <section className={embedded?'base-electronic-state-card':'base-electronic-state-card shared-input-card'} aria-label="基础电荷与自旋多重度" data-input-section="electronic-state" data-state={error?'error':disabled?'unavailable':confirmed?'confirmed':'pending'}>
-    {!embedded&&<header className="shared-input-card-header"><h3 className="shared-input-card-title">电荷与自旋多重度</h3>{onReset&&<InputSettingsAction reset ariaLabel="恢复电子态默认" onClick={onReset}>恢复默认</InputSettingsAction>}</header>}
+    {!embedded&&<header className="shared-input-card-header"><div className="opus-card-header-top"><h3 className="shared-input-card-title"><InputSectionIcon sectionKey="electronic-state"/>电荷与自旋多重度</h3>{pendingBadge}{onReset&&<div className="shared-input-card-actions"><InputSettingsAction reset ariaLabel="恢复电子态默认" onClick={onReset}>恢复默认</InputSettingsAction></div>}</div></header>}
     <InputSettingsRow className="base-electronic-state-fields">
       <InputSettingsField label={chargeFieldLabel} controlWidth="short">{rawText?rawField('charge',chargeLabel):preserveNumericDraft?<InputSettingsNumericControl ariaLabel={chargeLabel} step={1} integer disabled={disabled} value={charge} onValue={value=>submitNumeric('charge',value)}/>:<NumericInput aria-label={chargeLabel} stepper step="1" disabled={disabled} value={shown(charge)} onChange={event => submitNumeric('charge',edited(event.target.value))} />}</InputSettingsField>
       <InputSettingsField label="自旋多重度" controlWidth="short">{rawText?rawField('multiplicity',multiplicityLabel):preserveNumericDraft?<InputSettingsNumericControl ariaLabel={multiplicityLabel} step={1} integer min={1} disabled={disabled} value={multiplicity} onValue={value=>submitNumeric('multiplicity',value)}/>:<NumericInput aria-label={multiplicityLabel} stepper step="1" min="1" disabled={disabled} value={shown(multiplicity)} onChange={event => submitNumeric('multiplicity',edited(event.target.value))} />}</InputSettingsField>
+      {embedded&&pendingBadge}
       {onConfirm&&<button type="button" className="button button-primary electronic-state-confirm" aria-label={confirmationLabel??'确认基础电子态'} disabled={disabled||confirmationDisabled||!!error||confirmed} onClick={()=>onConfirm()}>{confirmed?'已确认':confirmButtonText}</button>}
       <ElectronicStateWarning message={warning}/>
     </InputSettingsRow>

@@ -5,6 +5,7 @@ import { fractionalToCartesian } from "../../core/periodic";
 import weights from "../../data/atomic-weights.json";
 import NumericInput from "../NumericInput";
 import InteractiveSelectionField from "../InteractiveSelectionField";
+import SpatialDirectionPicker from "../geometry/SpatialDirectionPicker";
 import type { AnalysisSelectionPort } from "../analysis-selection-intent";
 import {
 	parseTransformNumber,
@@ -657,7 +658,21 @@ export default function GeometryTransformPanel(props: GeometryTransformPanelProp
 											["0 1 0", "Y"],
 											["0 0 1", "Z"]
 										])}
-									{draft.rotationMode === "vector" && vector("axis", "轴方向")}
+									{draft.rotationMode === "vector" && (
+										<>
+											{vector("axis", "轴方向")}
+											<SpatialDirectionPicker
+												label="快捷定向"
+												structure={structure}
+												value={(() => {
+													try { return parseTransformVector(draft.axis, "轴方向"); }
+													catch { return [0, 0, 1] as Vector3; }
+												})()}
+												disabled={props.disabled || preview.busy}
+												onChange={(dir) => set("axis", dir.map((v) => Number(v.toFixed(4))).join(" "))}
+											/>
+										</>
+									)}
 								</div>
 								{draft.rotationMode === "bond" && reference("bond", "旋转轴", 2)}
 								{draft.rotationMode === "matrix" ? (
@@ -764,7 +779,21 @@ export default function GeometryTransformPanel(props: GeometryTransformPanelProp
 										["normal", "自定义法向"],
 										["atoms", "三原子平面"]
 									])}
-									{draft.mirrorMode === "normal" && vector("axis", "镜面法向")}
+									{draft.mirrorMode === "normal" && (
+										<>
+											{vector("axis", "镜面法向")}
+											<SpatialDirectionPicker
+												label="快捷法向"
+												structure={structure}
+												value={(() => {
+													try { return parseTransformVector(draft.axis, "镜面法向"); }
+													catch { return [0, 0, 1] as Vector3; }
+												})()}
+												disabled={props.disabled || preview.busy}
+												onChange={(dir) => set("axis", dir.map((v) => Number(v.toFixed(4))).join(" "))}
+											/>
+										</>
+									)}
 								</div>
 								{draft.mirrorMode === "atoms" && reference("referenceAtoms", "镜面参考", 3)}
 							</>

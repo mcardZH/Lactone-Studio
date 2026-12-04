@@ -3,9 +3,12 @@ import type { Structure } from '../../core/types';
 import type { AttachmentPort, DocumentStamp, ForcefieldChoice, ModelCoordinate } from '../contracts';
 import type { XtbNativeMethod } from '../../core/xtb-capabilities';
 import type { XtbConstraintResult, XtbSolvation, XtbSolvationEvidence } from '../xtb/contracts';
+import type { PesNetMethod } from '../pes/contracts';
+import type { NetDispersionSettings } from '../pes/dispersion';
+import type { NetSolvation } from '../pes/net-solvation';
 
 export type DynamicsOperation = 'md';
-export type DynamicsMethod = XtbNativeMethod;
+export type DynamicsMethod = XtbNativeMethod | PesNetMethod;
 export type MDMethod = DynamicsMethod;
 export type MDIntegrator = 'xtb' | 'ase';
 export interface MDHydrogenSettings {
@@ -20,6 +23,8 @@ export interface DynamicsRequest {
   constraints?: ModelCoordinate[];
   forcefield?: ForcefieldChoice;
   method?: DynamicsMethod;
+  device?: 'cpu' | 'gpu';
+  dispersion?: NetDispersionSettings;
   /** An omitted integrator identifies a legacy native request. */
   integrator?: MDIntegrator;
   shakeHydrogenBonds?: boolean;
@@ -27,7 +32,7 @@ export interface DynamicsRequest {
   untilStopped?: true;
   /** Runtime soft protection; the editor's XYZ freezes remain unchanged. */
   protectedAtomIds?: string[];
-  solvation?: XtbSolvation;
+  solvation?: XtbSolvation | NetSolvation;
   maxSteps?: number;
   maxWallTimeSeconds?: number;
   temperatureK?: number;
@@ -62,7 +67,7 @@ export interface AseMDEvidence extends MDHydrogenSettings {
   effectiveSeed: number;
   seedTreatment: 'specified' | 'program-random';
   calculatorEvidence?: Record<string,unknown>;
-  solvation?: XtbSolvation;
+  solvation?: DynamicsRequest['solvation'];
   nativeClosed: boolean;
   physicalEnergyEV?: number;
   sphereBiasEV?: number;
@@ -121,7 +126,7 @@ export interface DynamicsEvent {
   displayFrames?: DynamicsFrame[];
   /** UTF-8 length of the validated worker record, supplied by the host. */
   displayByteLength?: number;
-  nativeMD?: { method: DynamicsMethod; dtFs: number; thermostat: 'Berendsen'; hydrogenMassAmu: 1 | 4 | null; shakeHydrogenBonds: boolean; protection: 'none' | 'pairwise-distance'; protectedAtomIds: string[]; forceConstantKJMolNm2: number; segment: number; velocityInitialization: 'fresh' | 'restart'; nativeClosed: boolean;
+  nativeMD?: { method: XtbNativeMethod; dtFs: number; thermostat: 'Berendsen'; hydrogenMassAmu: 1 | 4 | null; shakeHydrogenBonds: boolean; protection: 'none' | 'pairwise-distance'; protectedAtomIds: string[]; forceConstantKJMolNm2: number; segment: number; velocityInitialization: 'fresh' | 'restart'; nativeClosed: boolean;
     periodic?:true; internalConstraints?:XtbConstraintResult[]; solvation?:Omit<XtbSolvationEvidence,'temperatureKelvin'> & {temperatureKelvin:number;dielectricConstant?:number};
     seedTreatment?:'verified'|'program-random'|'native-internal-initialization'; effectiveSeed?:number; engineIdentity?:Record<string,unknown>;
     degreesOfFreedom?:number; restartInputSha256?:string;

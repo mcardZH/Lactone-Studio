@@ -2,7 +2,8 @@
 
 The desktop resolver supplies the verified runtime root. This module never
 searches the user PATH, imports a research installation, or spawns CLI E/G.
-Native Hessian and explicit bond-order requests keep their existing provider.
+Native Hessian keeps its existing provider. The locked GFN2 library can
+also supply the same sparse atom-pair inventory as the CLI WBO writer.
 """
 from __future__ import annotations
 
@@ -24,6 +25,12 @@ from pes_core import (BOHR_ANGSTROM, PesCancelled, PesError, atom_numbers, elect
                       native_electronic_failure, native_shared_failure, require)
 
 P = C.c_void_p
+QUIET_GFN2_LIBRARY_SHA256 = '7ab0810d1e9a309493b07026e380934ebf116cc8924227bbe6874434d7b49b3e'
+TBLITE_FORK_LIBRARY_SHA256S = frozenset({
+    '7d557b6293bf9808e214e71b7cac0874d794b05d2cad296658a002bcda5a6dcf',
+    '86b27dbfe59a162e9f37266ae082c284cdf737b37c613972b75758f97f962ac0',
+})
+WBO_THRESHOLD = .1
 _resident_api = None
 
 
@@ -136,6 +143,9 @@ class LibXtbApi:
         bind('xtb_singlepoint', None, [P, P, P, P])
         bind('xtb_getEnergy', None, [P, P, P])
         bind('xtb_getGradient', None, [P, P, P])
+        if self.identity['librarySha256'] == QUIET_GFN2_LIBRARY_SHA256:
+            bind('xtb_getBondOrders', None, [P, P, P])
+            bind('xtb_copyResults', P, [P])
 
     def _loaded_modules(self):
         if os.name != 'nt':
@@ -236,12 +246,16 @@ class LibXtbApi:
 
 
 class _Node:
-    def __init__(self, owner, key, positions):
+    def __init__(self, owner, key, positions, *, diagnostic=False, seed=None, previous_copy=None):
         self.owner, self.key, self.lib = owner, key, owner.api.lib
         self.env = self.mol = self.calc = self.res = None
         self.output_open = False
         self.calls = 0
         self.closed = False
+        self.seeded = seed is not None
+        self.last_geometry = self.last_result = None
+        self.quiet_scc = owner.quiet_scc and not diagnostic
+        self.capture_wbo = owner.resident_bond_orders and not diagnostic
         self.path = owner.log_directory / (hashlib.sha256(json.dumps(key).encode()).hexdigest() + '.log')
         self.numbers = owner.numbers
         # Each calculator parameterizes the same task reference, then updates
@@ -252,8 +266,9 @@ class _Node:
         try:
             self.env = P(self.lib.xtb_newEnvironment())
             require(bool(self.env), 'libxtb could not create an environment', 'PES_LIBXTB_FAILED')
-            self._output()
-            self.lib.xtb_setVerbosity(self.env, 2)
+            if not self.quiet_scc:
+                self._output()
+            self.lib.xtb_setVerbosity(self.env, 0 if self.quiet_scc else 2)
             method = owner.request['method']
             count, charge = C.c_int(len(self.numbers)), C.c_double(owner.request['charge'])
             solver_spin = owner.request.get('uhf') if method == 'gfnff' else owner.request['uhf']
@@ -264,7 +279,13 @@ class _Node:
                 owner.periodic.ctypes.data if owner.periodic is not None else None))
             self.check()
             self.calc = P(self.lib.xtb_newCalculator())
-            self.res = P(self.lib.xtb_newResults())
+            if seed is None:
+                self.res = P(self.lib.xtb_newResults())
+            else:
+                pointer = self.lib.xtb_copyResults(seed)
+                require(pointer and pointer != seed.value and pointer != previous_copy,
+                        'libxtb did not allocate an independent Hessian result', 'PES_LIBXTB_FAILED')
+                self.res = P(pointer)
             require(bool(self.mol) and bool(self.calc) and bool(self.res), 'libxtb native allocation failed', 'PES_LIBXTB_FAILED')
             loader = 'xtb_loadGFNFF' if method == 'gfnff' else 'xtb_loadGFN' + method[-1] + 'xTB'
             parameter = owner.api.parameter_files[method]
@@ -292,8 +313,12 @@ class _Node:
             text = C.create_string_buffer(length.value)
             self.lib.xtb_getError(self.env, text, C.byref(length))
             message = text.value.decode('utf-8', errors='replace')
-            failure = (native_electronic_failure(message, has_scc=self.owner.has_scc)
-                       if electronic and not native_shared_failure(message) else None)
+            failure = None
+            if electronic and not native_shared_failure(message):
+                failure = native_electronic_failure(message, has_scc=self.owner.has_scc)
+                if failure is None and self.owner.has_scc and re.search(
+                        r'\bSelf consistent charge iterator did not converge\b', message, re.I):
+                    failure = ('PES_XTB_SCC', message)
             raise PesError(message or 'libxtb reported a native calculation failure',
                            failure[0] if failure else 'PES_LIBXTB_FAILED')
 
@@ -309,9 +334,10 @@ class _Node:
 
     def evaluate(self, positions):
         self.owner.ctx.check_cancelled()
-        self._output()
+        if not self.quiet_scc:
+            self._output()
         started = time.perf_counter()
-        cold = self.calls == 0
+        cold = self.calls == 0 and not self.seeded
         try:
             self.positions[:] = positions / BOHR_ANGSTROM
             self.lib.xtb_updateMolecule(self.env, self.mol, self.positions.ctypes.data, None)
@@ -330,18 +356,46 @@ class _Node:
                     'libxtb returned nonfinite energy or gradient', 'PES_XTB_EVALUATION')
         finally:
             self._release_output()
-        log = self.path.read_text(encoding='utf-8', errors='replace')
-        iterations = re.findall(r'convergence criteria satisfied after\s+(\d+) iterations', log)
-        if self.owner.has_scc:
-            require(bool(iterations), 'libxtb did not confirm electronic convergence', 'PES_XTB_SCC')
+        iterations = None
+        criterion = 'environment-and-finite-eg'
+        if self.quiet_scc:
+            # The locked libxtb 6.8 GFN2 API flags SCC exhaustion as an
+            # environment error even with verbosity disabled.
+            criterion = 'native-environment-and-finite-eg'
+        elif self.owner.has_scc:
+            log = self.path.read_text(encoding='utf-8', errors='replace')
+            matches = re.findall(r'convergence criteria satisfied after\s+(\d+) iterations', log)
+            require(bool(matches), 'libxtb did not confirm electronic convergence', 'PES_XTB_SCC')
+            iterations = int(matches[-1])
+            criterion = 'scc-log-and-environment'
         self.calls += 1
         electronic = dict(provider='libxtb', nodeId=self.key[1], coldStart=cold,
-                          sccIterations=int(iterations[-1]) if self.owner.has_scc else None,
-                          convergenceCriterion='scc-log-and-environment' if self.owner.has_scc else 'environment-and-finite-eg',
+                          sccIterations=iterations, convergenceCriterion=criterion,
                           seconds=time.perf_counter() - started, settingsId=self.owner.settings_id)
         if self.owner.ff_model is not None:
             electronic['ffModelId'] = self.owner.ff_model['modelId']
-        return dict(energyHartree=float(energy.value), gradientHartreePerBohr=self.gradient.copy(), electronicState=electronic)
+        result = dict(energyHartree=float(energy.value), gradientHartreePerBohr=self.gradient.copy(),
+                      electronicState=electronic)
+        if self.capture_wbo:
+            self.last_geometry = positions.copy()
+            self.last_result = result
+        return result
+
+    def bond_orders(self):
+        self.owner.ctx.check_cancelled()
+        count = len(self.numbers)
+        orders = np.full((count, count), np.nan, order='F')
+        self.lib.xtb_getBondOrders(self.env, self.res, orders.ctypes.data)
+        self.check()
+        self.owner.ctx.check_cancelled()
+        require(np.isfinite(orders).all(), 'libxtb returned nonfinite atom-pair bond orders', 'PES_BOND_ORDERS_INVALID')
+        # The xTB 6.8.0 writer emits wbo(j, i) for j < i and wbo(j, i) > 0.1.
+        np.fill_diagonal(orders, 0.)
+        for right in range(1, count):
+            upper = orders[:right, right]
+            upper[upper <= WBO_THRESHOLD] = 0.
+            orders[right, :right] = upper
+        return orders
 
     def close(self):
         if self.closed:
@@ -365,11 +419,14 @@ class _Node:
 
 
 class LibXtbEvaluator:
-    def __init__(self, request, runtime, workspace, *, native=None):
+    def __init__(self, request, runtime, workspace, *, native=None, quiet_scc=None):
         from conformer_gfnff import ordinary_directory
         self.request, self.native = copy.deepcopy(request), native
         self.workspace = ordinary_directory(Path(workspace))
         require(request.get('method') in ('gfn0', 'gfn1', 'gfn2', 'gfnff'), 'Unsupported libxtb E/G method')
+        verified_gfn2 = request['method'] == 'gfn2' and bool(runtime.get('libxtbManifestSha256'))
+        require(not quiet_scc or verified_gfn2,
+                'Quiet SCC requires the host-verified GFN2 libxtb runtime', 'PES_LIBXTB_RUNTIME')
         self.has_scc = request['method'] in ('gfn1', 'gfn2')
         parameters = request.get('parameters', {})
         self.accuracy = electronic_accuracy(request)
@@ -413,6 +470,24 @@ class LibXtbEvaluator:
         self.shared_api = _resident_api is not None
         self.api = (prepare_resident_api(runtime) if self.shared_api else
                     LibXtbApi(runtime.get('libxtbRoot'), request['threads'], runtime.get('libxtbManifestSha256')))
+        qualified_library = (bool(runtime.get('libxtbManifestSha256'))
+                             and self.api.identity.get('librarySha256') == QUIET_GFN2_LIBRARY_SHA256)
+        qualified_gfn2 = qualified_library and verified_gfn2 and self.periodic is None
+        if quiet_scc is True and not qualified_gfn2:
+            if not self.shared_api:
+                self.api.close()
+            raise PesError('Quiet SCC requires the qualified GFN2 library binary', 'PES_LIBXTB_RUNTIME')
+        self.quiet_scc = qualified_gfn2 and quiet_scc is not False
+        self.resident_bond_orders = qualified_gfn2
+        self.can_fork_displacement_seed = qualified_library and self.has_scc and self.periodic is None
+        # GFN0 rebuilds its occupation, EEQ and geometry-dependent Hamiltonian
+        # on every E/G. GFN-FF has no electronic seed and its per-node force
+        # field is constructed from the same validated reference geometry.
+        self.displacement_probe_policy = (
+            'independent-fixed-model-evaluations' if qualified_library and not self.has_scc else None)
+        # Explicit quiet mode is used by Δ-ALPB. Its parent retains the
+        # cancellation policy and requests the diagnostic from the failed lane.
+        self.diagnose_quiet_failure = self.quiet_scc and quiet_scc is None
         if self.shared_api:
             self.api.set_current_threads(request['threads'])
         self.parameter_identity = dict(provider='libxtb', parameterSource='locked-runtime-file',
@@ -445,6 +520,7 @@ class LibXtbEvaluator:
         self.invocations = self.cancelled_calls = self.created_nodes = self.reset_nodes = 0
         self.last = None
         self.last_failure = None
+        self.bond_order_reads = 0
 
     def bind(self, context):
         self.ctx = context
@@ -459,29 +535,49 @@ class LibXtbEvaluator:
     def __call__(self, positions, *, need_bond_orders=False):
         return self.evaluate_node(positions, node_id=None, need_bond_orders=need_bond_orders)
 
+    def has_cached_bond_order_result(self, positions, node_id):
+        with self.lock:
+            if self.closed or not self.resident_bond_orders:
+                return False
+            key = ('default', None) if node_id is None else ('node', node_id)
+            node = self.nodes.get(key)
+            return (node is not None and not node.closed and node.last_result is not None
+                    and np.array_equal(node.last_geometry, positions))
+
     def evaluate_node(self, positions, *, node_id=None, need_bond_orders=False):
         with self.lock:
             require(not self.closed, 'libxtb evaluator is closed')
             self.ctx.check_cancelled()
-            if need_bond_orders:
+            if need_bond_orders and not self.resident_bond_orders:
                 require(self.request['method'] != 'gfnff', 'GFN-FF has no wavefunction bond orders', 'PES_BOND_ORDERS_INVALID')
                 require(self.native is not None, 'This task cannot read native wavefunction bond orders', 'PES_BOND_ORDERS_INVALID')
-                # WBO is still the independently validated native provider.
                 return self.native(positions, need_bond_orders=True)
             self.api.bind_current_thread()
+            xyz = np.asarray(positions, dtype=float)
             key = ('default', None) if node_id is None else ('node', node_id)
             node = self.nodes.get(key)
+            original_attempts = self.invocations
+            evaluated = False
             try:
                 if node is None:
-                    node = _Node(self, key, np.asarray(positions, dtype=float))
+                    node = _Node(self, key, xyz)
                     self.nodes[key] = node
                     self.created_nodes += 1
-                result = node.evaluate(np.asarray(positions, dtype=float))
-                state = result['electronicState']
-                self.calls += 1
-                self.cold_starts += int(state['coldStart'])
-                self.warm_starts += int(not state['coldStart'])
-                self.last = dict(state, energyHartree=result['energyHartree'])
+                if need_bond_orders and self.has_cached_bond_order_result(xyz, node_id):
+                    result = node.last_result
+                else:
+                    result = node.evaluate(xyz)
+                    evaluated = True
+                    state = result['electronicState']
+                    self.calls += 1
+                    self.cold_starts += int(state['coldStart'])
+                    self.warm_starts += int(not state['coldStart'])
+                    self.last = dict(state, energyHartree=result['energyHartree'])
+                if need_bond_orders:
+                    orders = node.bond_orders()
+                    self.bond_order_reads += 1
+                    return dict(result, bondOrders=orders, bondOrderMissingPairUpperBound=WBO_THRESHOLD,
+                                bondOrderSourceField='libxtb:xtb_getBondOrders')
                 return result
             except BaseException as error:
                 if isinstance(error, PesCancelled):
@@ -491,13 +587,30 @@ class LibXtbEvaluator:
                 if node is not None:
                     try:
                         if not isinstance(error, PesCancelled):
+                            if (self.diagnose_quiet_failure and not evaluated
+                                    and self.invocations > original_attempts):
+                                self._diagnose_failure(xyz, node_id, error)
                             self._retain_failure(node, positions, error)
                     finally:
                         self.nodes.pop(key, None)
-                        node.close()
+                        try:
+                            node.close()
+                        except Exception as cleanup:
+                            if isinstance(error, PesError):
+                                error.diagnostics = dict(error.diagnostics or {}, cleanupWarning=str(cleanup))
                         self.releases += 1
                         self.reset_nodes += 1
                 raise
+
+    def _diagnose_failure(self, positions, node_id, error):
+        try:
+            diagnostic = self.verbose_diagnostic(positions, node_id)
+        except PesCancelled:
+            raise
+        except Exception as failure:
+            diagnostic = dict(status='unavailable', message=str(failure))
+        if isinstance(error, PesError):
+            error.diagnostics = dict(error.diagnostics or {}, verboseDiagnostic=diagnostic)
 
     def _retain_failure(self, node, positions, error):
         # One latest failure per physical node, not a per-E/G coordinate/log
@@ -505,6 +618,9 @@ class LibXtbEvaluator:
         evidence = dict(nodeId=node.key[1], settings=self.settings, settingsId=self.settings_id,
                         positionsAngstrom=np.asarray(positions).tolist(), error=str(error),
                         code=getattr(error, 'code', 'PES_LIBXTB_FAILED'))
+        diagnostic = (getattr(error, 'diagnostics', None) or {}).get('verboseDiagnostic')
+        if diagnostic is not None:
+            evidence['verboseDiagnostic'] = diagnostic
         self.last_failure = evidence
         target = node.path.with_suffix('.failure.json')
         try:
@@ -515,16 +631,75 @@ class LibXtbEvaluator:
             if isinstance(error, PesError):
                 error.diagnostics = dict(error.diagnostics or {}, recoveryWarning=str(storage))
 
+    def verbose_diagnostic(self, positions, node_id):
+        """Capture native output once, from a fresh diagnostic electronic state."""
+        with self.lock:
+            self.ctx.check_cancelled()
+            node = None
+            key = ('diagnostic', node_id)
+            original_attempts = self.invocations
+            detail = dict(status='completed')
+            try:
+                self.api.bind_current_thread()
+                node = _Node(self, key, positions, diagnostic=True)
+                node.evaluate(positions)
+            except PesCancelled:
+                raise
+            except Exception as error:
+                detail = dict(status='error', code=getattr(error, 'code', 'PES_LIBXTB_FAILED'), message=str(error))
+            finally:
+                self.invocations = original_attempts
+                if node is not None:
+                    node.close()
+            file = self.log_directory / (hashlib.sha256(json.dumps(key).encode()).hexdigest() + '.log')
+            if file.is_file():
+                detail['logPath'] = str(file)
+                with file.open('rb') as stream:
+                    stream.seek(max(0, file.stat().st_size - 8192))
+                    detail['nativeLogTail'] = stream.read(8192).decode('utf-8', errors='replace')
+            return detail
+
     def release_node(self, node_id):
         with self.lock:
             node = self.nodes.pop(('node', node_id), None)
             if node is not None:
                 node.close()
                 self.releases += 1
+                if not self.quiet_scc:
+                    try:
+                        node.path.unlink(missing_ok=True)
+                    except OSError:
+                        pass  # The owned task cache still holds this rebuildable log.
+
+    def fork_displacement_seed(self, seed_id, plus_id, minus_id):
+        """Clone two native wavefunctions without updating the central result."""
+        if not self.can_fork_displacement_seed:
+            return False
+        with self.lock:
+            self.ctx.check_cancelled()
+            seed = self.nodes.get(('node', seed_id))
+            keys = (('node', plus_id), ('node', minus_id))
+            require(not self.closed and seed is not None and seed.calls > 0
+                    and plus_id != minus_id and all(key not in self.nodes for key in keys),
+                    'Invalid libxtb Hessian seed or displacement node identity', 'PES_LIBXTB_FAILED')
+            self.api.bind_current_thread()
+            reference = seed.positions * BOHR_ANGSTROM
+            plus = _Node(self, keys[0], reference, seed=seed.res)
+            minus = None
+            try:
+                self.ctx.check_cancelled()
+                minus = _Node(self, keys[1], reference, seed=seed.res, previous_copy=plus.res.value)
+                self.ctx.check_cancelled()
+            except BaseException:
                 try:
-                    node.path.unlink(missing_ok=True)
-                except OSError:
-                    pass  # The owned task cache still holds this rebuildable log.
+                    plus.close()
+                finally:
+                    if minus is not None:
+                        minus.close()
+                raise
+            self.nodes[keys[0]], self.nodes[keys[1]] = plus, minus
+            self.created_nodes += 2
+            return True
 
     def physical_hessian(self, positions, step):
         if self.native is None or self.request['method'] in ('gfn0', 'gfnff'):
@@ -542,6 +717,7 @@ class LibXtbEvaluator:
                     activeElectronicNodes=len(self.nodes), releasedElectronicNodes=self.releases,
                     failedElectronicEvaluations=self.failures, lastEvaluation=self.last,
                     lastElectronicFailure=self.last_failure,
+                    bondOrderReads=self.bond_order_reads,
                     nativeHessianCalls=getattr(self.native, 'hessian_evaluations', 0),
                     attemptedNativeHessianCalls=getattr(self.native, 'hessian_attempts', 0),
                     solvationEvidence=(dict(model='alpb', solvent=self.request['solvation']['solvent'],
@@ -555,6 +731,8 @@ class LibXtbEvaluator:
                 parameterIdentity=self.parameter_identity,
                 referenceSha256=hashlib.sha256(json.dumps(self.ff_model['reference'], sort_keys=True,
                     separators=(',', ':')).encode()).hexdigest())
+        if self.displacement_probe_policy is not None:
+            result['displacementProbePolicy'] = self.displacement_probe_policy
         return result
 
     def close(self):
@@ -594,6 +772,7 @@ class TbliteEvaluator:
         self.dll_directory = os.add_dll_directory(str(library.parent)) if os.name == 'nt' else None
         self.handles = {}
         self.node_results = {}
+        self.converged_nodes = set()
         self.identity = {'librarySha256': actual_hash}
         try:
             self.dll = C.CDLL(str(library))
@@ -636,6 +815,8 @@ class TbliteEvaluator:
         self._function('get_singlepoint', None, p, p, p, p)
         self._function('get_result_energy', None, p, p, C.POINTER(d))
         self._function('get_result_gradient', None, p, p, p)
+        if self.identity['librarySha256'] in TBLITE_FORK_LIBRARY_SHA256S:
+            self._function('copy_result', p, p)
 
     def _own(self, kind, pointer):
         if not pointer:
@@ -687,6 +868,7 @@ class TbliteEvaluator:
     def evaluate_node(self, positions, *, node_id=None, on_start=None):
         result = self.result
         if node_id is not None:
+            self.converged_nodes.discard(node_id)
             result = self.node_results.get(node_id)
             if result is None:
                 pointer = self.new_result()
@@ -706,9 +888,33 @@ class TbliteEvaluator:
         self._check('tblite energy')
         self.get_result_gradient(self.error, result, self.gradient.ctypes.data)
         self._check('tblite gradient')
+        if node_id is not None and math.isfinite(energy.value) and np.isfinite(self.gradient).all():
+            self.converged_nodes.add(node_id)
         return {'energyHartree': energy.value, 'gradientHartreePerBohr': self.gradient}
 
+    def fork_displacement_seed(self, seed_id, plus_id, minus_id):
+        copy_result = getattr(self, 'copy_result', None)
+        if copy_result is None:
+            return False
+        seed = self.node_results.get(seed_id)
+        require(seed is not None and seed_id in self.converged_nodes and plus_id != minus_id
+                and plus_id not in self.node_results and minus_id not in self.node_results,
+                'Invalid tblite Hessian seed or displacement node identity', 'PES_XTB_FAILED')
+        plus = copy_result(seed)
+        require(plus and plus != seed.value, 'tblite did not allocate an independent Hessian result',
+                'PES_XTB_FAILED')
+        try:
+            minus = copy_result(seed)
+            require(minus and minus not in (seed.value, plus), 'tblite did not allocate an independent Hessian result',
+                    'PES_XTB_FAILED')
+        except BaseException:
+            self.delete_result(C.byref(P(plus)))
+            raise
+        self.node_results[plus_id], self.node_results[minus_id] = P(plus), P(minus)
+        return True
+
     def release_node(self, node_id):
+        self.converged_nodes.discard(node_id)
         result = self.node_results.pop(node_id, None)
         if result is not None:
             self.delete_result(C.byref(result))

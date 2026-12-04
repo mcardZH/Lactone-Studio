@@ -8,6 +8,7 @@ import { compilePesExpression, nextCoordinateName, renameCoordinate, renameScanC
 import { parameterValue } from '../../modeling/pes/request';
 import { editScanRange, scanRangeNumber, scanRangeValues, settleScanStep, type ScanRangeField } from '../../modeling/pes/scan-range';
 import { DismissibleNotice } from '../DismissibleNotice';
+import { formatGeometryDisplay, formatNumericInputDefault } from '../geometry-number-format';
 import { InputSettingsField, InputSettingsRow, InputSettingsStack } from '../InputSettingsFields';
 import { SelectionAddButton, SelectionGroupHeader, SelectionRemoveButton } from '../InteractiveSelectionField';
 import { PesDetails, PesSelect, PesSelectionField, PesText, pesMessage, type PesSelectionScope } from './pes-fields';
@@ -101,13 +102,13 @@ function ScanAxisEditor({card,axis,index,scope,update}:{card:PesCard;axis:PesAxi
   let current:number|undefined,unit='',issue='';
   try{const compiled=compilePesExpression(definition,scope.target.structure);current=compiled.value;unit=compiled.unit;}catch(cause){if(definition.expression.trim())issue=pesMessage(cause);}
   const automatic=axis.lowerMode==='automatic'||axis.lowerMode===undefined&&!axis.lower;
-  const lower=automatic?(current===undefined?'':String(current)):axis.lower;
+  const lower=automatic?(current===undefined?'':formatNumericInputDefault(current)):axis.lower;
   const edit=(patch:Partial<PesAxis>)=>update(previous=>{const next=sharedScanCard(previous),axes=[...next.axes] as PesCard['axes'];axes[index]={...axes[index],...patch};return {...next,axes};});
   const expression=(text:string)=>edit({definition:{...definition,expression:text}});
   function insert(token:string){const node=input.current,start=node?.selectionStart??axis.definition.expression.length,end=node?.selectionEnd??start;expression(axis.definition.expression.slice(0,start)+token+axis.definition.expression.slice(end));requestAnimationFrame(()=>{node?.focus();node?.setSelectionRange(start+token.length,start+token.length);});}
   const {start,end,points,actualStep}=scanRangeValues(axis,current);
   const validPoints=points!==undefined&&Number.isSafeInteger(points)&&points>=2;
-  const step=axis.rangeDriver==='step'?axis.step??'':actualStep===undefined?'':String(actualStep);
+  const step=axis.rangeDriver==='step'?axis.step??'':actualStep===undefined?'':formatNumericInputDefault(actualStep);
   const enteredStep=scanRangeNumber(step),validStep=enteredStep!==undefined&&enteredStep>0;
   const range=(field:ScanRangeField,text:string)=>update(previous=>{const next=sharedScanCard(previous),axes=[...next.axes] as PesCard['axes'];axes[index]=editScanRange(axes[index],field,text,current);return {...next,axes};});
   useEffect(()=>{
@@ -116,15 +117,17 @@ function ScanAxisEditor({card,axis,index,scope,update}:{card:PesCard;axis:PesAxi
     if(next.points!==axis.points)edit({points:next.points});
   },[automatic,current,axis.lower,axis.upper,axis.step,axis.rangeDriver,axis.points]);
   const blur=(field:ScanRangeField)=>update(previous=>{const next=sharedScanCard(previous),axes=[...next.axes] as PesCard['axes'];const row={...axes[index],rangeTouched:{...axes[index].rangeTouched,[field]:true}};axes[index]=field==='step'?settleScanStep(row,current):row;return {...next,axes};});
-  const rangeField=(field:ScanRangeField,label:string,value:string,invalid:boolean)=><InputSettingsField label={label} controlWidth="number" className={field==='points'?'pes-scan-range-count':'pes-scan-range-number'}><input aria-label={`q${label}`} type="text" inputMode={field==='points'?'numeric':'decimal'} value={value} aria-invalid={touched[field]&&invalid||undefined} onChange={event=>range(field,event.target.value)} onBlur={()=>blur(field)}/>{field!=='points'&&unit&&<span>{unit}</span>}</InputSettingsField>;
+  const rangeField=(field:ScanRangeField,label:string,value:string,invalid:boolean)=><InputSettingsField label={label} unit={field!=='points'&&unit?unit:undefined} controlWidth="number" className={field==='points'?'pes-scan-range-count':'pes-scan-range-number'}><input aria-label={`q${label}`} type="text" inputMode={field==='points'?'numeric':'decimal'} value={value} aria-invalid={touched[field]&&invalid||undefined} onChange={event=>range(field,event.target.value)} onBlur={()=>blur(field)}/></InputSettingsField>;
   return <InputSettingsStack className="pes-scan-axis">
-    <InputSettingsField label="q =" controlWidth="full"><input ref={input} aria-label="q表达式" placeholder="例如 2*B1-3*B2" value={axis.definition.expression} aria-invalid={!!issue||undefined} onChange={event=>expression(event.target.value)}/></InputSettingsField>
-    <InputSettingsRow>{definition.coordinates.map(row=><button key={row.id} type="button" className="button" onClick={()=>insert(row.name)}>{row.name}</button>)}{['+','−','×','÷'].map(token=><button key={token} type="button" className="button" aria-label={`q插入${token}`} onClick={()=>insert(token==='×'?'*':token==='÷'?'/':token==='−'?'-':token)}>{token}</button>)}{current!==undefined&&<output>当前 q {Number(current.toPrecision(8))} {unit}</output>}</InputSettingsRow>
+    <div className="pes-scan-formula-box">
+      <InputSettingsField label="q =" controlWidth="full" className="pes-scan-q-field"><input ref={input} aria-label="q表达式" placeholder="例如 2*B1-3*B2" value={axis.definition.expression} aria-invalid={!!issue||undefined} onChange={event=>expression(event.target.value)}/></InputSettingsField>
+      <InputSettingsRow className="pes-scan-formula-strip"><span className="pes-scan-tokens">{definition.coordinates.map(row=><button key={row.id} type="button" className="button pes-token-btn" onClick={()=>insert(row.name)}>{row.name}</button>)}{['+','−','×','÷'].map(token=><button key={token} type="button" className="button pes-op-btn" aria-label={`q插入${token}`} onClick={()=>insert(token==='×'?'*':token==='÷'?'/':token==='−'?'-':token)}>{token}</button>)}</span>{current!==undefined&&<output className="pes-scan-current-readout opus-copyable-value">当前 q {formatGeometryDisplay(current, { decimals: 5, zeroEpsilon: 1e-6 })} {unit}</output>}</InputSettingsRow>
+    </div>
     <div className="pes-scan-range-row">
       <div className="pes-scan-range-pair">{rangeField('lower','起点',lower,start===undefined)}{rangeField('upper','终点',axis.upper,end===undefined)}</div>
       <div className="pes-scan-range-pair">{rangeField('points','点数',axis.points,!validPoints)}{rangeField('step','步长',step,!validStep)}</div>
     </div>
-    {axis.rangeDriver==='step'&&actualStep!==undefined&&validStep&&enteredStep!==actualStep&&<output>实际步长 {actualStep} {unit}</output>}
+    {axis.rangeDriver==='step'&&actualStep!==undefined&&validStep&&enteredStep!==actualStep&&<output>实际步长 {formatNumericInputDefault(actualStep)} {unit}</output>}
     <DismissibleNotice identity={issue}>{issue}</DismissibleNotice>
   </InputSettingsStack>;
 }

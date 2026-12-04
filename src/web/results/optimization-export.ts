@@ -1,9 +1,21 @@
 import { assertResultNotAborted } from '../../results/contracts';
 import { canvasPng } from './export-image';
+import { injectPngDpi } from './png-dpi';
 import { plotFontCss } from './ScientificPlotSettings';
 
+export interface PlotSvgExportOptions {
+  transparent?: boolean;
+}
+export interface PlotPngExportOptions {
+  /** Print DPI (e.g. 150 | 300 | 600); overrides default 2x raster scale and embeds PNG pHYs metadata. */
+  dpi?: number;
+  /** Explicit pixel scale multiplier when dpi is omitted (defaults to 2 for backward compatibility). */
+  scale?: number;
+  transparent?: boolean;
+}
+
 /** Export the actual visible vector figure, including its title/axes/reference metadata. */
-export function serializeOptimizationSvg(svg: SVGSVGElement): string {
+export function serializeOptimizationSvg(svg: SVGSVGElement, options?: PlotSvgExportOptions): string {
   const copy = svg.cloneNode(true) as SVGSVGElement;
   copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
   const viewBox = svg.getAttribute('viewBox')?.trim().split(/[\s,]+/).map(Number);
@@ -14,6 +26,18 @@ export function serializeOptimizationSvg(svg: SVGSVGElement): string {
   copy.setAttribute('width', String(pxFromMm('data-plot-page-mm') || viewBox?.[2] || Number(svg.getAttribute('width')) || 900));
   copy.setAttribute('height', String(pxFromMm('data-plot-page-height-mm') || viewBox?.[3] || Number(svg.getAttribute('height')) || 330));
   copy.removeAttribute('class'); copy.removeAttribute('data-testid');
+  if (options?.transparent) {
+    // Strip only the full-canvas opaque white background rectangle; keep plot frame & series fills intact.
+    for (const child of Array.from(copy.children)) {
+      if ((child.tagName ?? '').toLowerCase() !== 'rect') continue;
+      if (child.getAttribute('data-plot-frame')) continue;
+      const fill = (child.getAttribute('fill') ?? '').trim().toLowerCase();
+      const x = child.getAttribute('x'), y = child.getAttribute('y');
+      if ((!x || x === '0') && (!y || y === '0') && (fill === 'white' || fill === '#fff' || fill === '#ffffff')) {
+        child.setAttribute('fill', 'none');
+      }
+    }
+  }
   if (!svg.getAttribute('font-family')) copy.setAttribute('font-family', 'Arial, Microsoft YaHei, sans-serif');
   const fontNodes = Array.from(copy.querySelectorAll('[font-family]'));
   const font = /(?:SciYue|Ester Studio) DejaVu Sans/;
@@ -33,9 +57,9 @@ export function serializeOptimizationSvg(svg: SVGSVGElement): string {
   return '<?xml version="1.0" encoding="UTF-8"?>\n' + new Serializer().serializeToString(copy);
 }
 
-/** Rasterize a captured SVG at 2x resolution on an owned, detached canvas.
+/** Rasterize a captured SVG at configured DPI/scale on an owned, detached canvas.
  * Copy an optional live raster layer onto that canvas before decoding the SVG. */
-export async function optimizationSvgPng(svgText: string, ownerDocument: Document, signal?: AbortSignal, underlay?: HTMLCanvasElement): Promise<Blob> {
+export async function optimizationSvgPng(svgText: string, ownerDocument: Document, signal?: AbortSignal, underlay?: HTMLCanvasElement, options?: PlotPngExportOptions): Promise<Blob> {
   assertResultNotAborted(signal);
   const realm = ownerDocument.defaultView;
   if (!realm) throw new Error('图像导出窗口已关闭。');
@@ -45,7 +69,18 @@ export async function optimizationSvgPng(svgText: string, ownerDocument: Documen
   // rasterized above its intrinsic dimensions. Compensate only those strokes;
   // ordinary axes and text already scale with the PNG canvas.
   const parsed = new realm.DOMParser().parseFromString(svgText, 'image/svg+xml'), root = parsed.documentElement;
-  const scaleHint = 2;
+  const dpi = options?.dpi && Number.isFinite(options.dpi) && options.dpi >= 72 ? Math.round(options.dpi) : undefined;
+  const scaleHint = dpi ? dpi / 96 : (options?.scale && Number.isFinite(options.scale) && options.scale > 0 ? options.scale : 2);
+  if (options?.transparent) {
+    for (const child of Array.from(root.children)) {
+      if ((child.tagName ?? '').toLowerCase() !== 'rect' || child.getAttribute('data-plot-frame')) continue;
+      const fill = (child.getAttribute('fill') ?? '').trim().toLowerCase();
+      const x = child.getAttribute('x'), y = child.getAttribute('y');
+      if ((!x || x === '0') && (!y || y === '0') && (fill === 'white' || fill === '#fff' || fill === '#ffffff')) {
+        child.setAttribute('fill', 'none');
+      }
+    }
+  }
   root.querySelectorAll('[vector-effect="non-scaling-stroke"]').forEach(node => {
     const width = Number(node.getAttribute('stroke-width')); if (Number.isFinite(width) && width > 0) node.setAttribute('stroke-width', String(width * scaleHint));
   });
@@ -61,7 +96,7 @@ export async function optimizationSvgPng(svgText: string, ownerDocument: Documen
     if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) throw new Error('当前浏览器无法创建完整 PNG 画布。');
     const context = canvas.getContext('2d');
     if (!context) throw new Error('PNG 画布不可用。');
-    context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height);
+    if (!options?.transparent) { context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height); }
     return context;
   }
   try {
@@ -82,12 +117,12 @@ export async function optimizationSvgPng(svgText: string, ownerDocument: Documen
     assertResultNotAborted(signal);
     const context = rasterContext ?? outputContext(image.naturalWidth || 900, image.naturalHeight || 330);
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return await canvasPng(canvas, signal);
+    return await injectPngDpi(await canvasPng(canvas, signal), dpi);
   } finally { urls.revokeObjectURL(url); image.src = ''; canvas.width = 0; canvas.height = 0; }
 }
 
 /** Reuse the figure's vector snapshot and PNG size for either destination. */
-export function captureScientificSvgPng(svg: SVGSVGElement | null, ownerDocument: Document, signal?: AbortSignal, underlay?: HTMLCanvasElement): Promise<Blob> {
+export function captureScientificSvgPng(svg: SVGSVGElement | null, ownerDocument: Document, signal?: AbortSignal, underlay?: HTMLCanvasElement, options?: PlotPngExportOptions): Promise<Blob> {
   if (!svg?.isConnected || svg.ownerDocument !== ownerDocument) throw new Error('当前图不可用或已切换窗口。');
-  return optimizationSvgPng(serializeOptimizationSvg(svg), ownerDocument, signal, underlay);
+  return optimizationSvgPng(serializeOptimizationSvg(svg, { transparent: options?.transparent }), ownerDocument, signal, underlay, options);
 }

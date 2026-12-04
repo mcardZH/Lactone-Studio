@@ -1,3 +1,6 @@
+import { NetDispersionFields } from '../modeling/NetDispersionFields';
+import { NetSolvationFields } from '../modeling/NetSolvationFields';
+import { netMethodSupportsSolvation } from '../../modeling/pes/net-solvation';
 import {isPeriodic} from '../../core/periodic';
 import {GxtbAvailability,useGxtbBackend,gxtbMethodLabel} from '../results/GxtbPathControl';
 import NumericInput from '../NumericInput';
@@ -15,7 +18,7 @@ import ConformerSolventField from './ConformerSolventField';
 import {applyConformerSamplingPreset,conformerSamplingPresetId,CONFORMER_SAMPLING_PRESETS} from './conformer-sampling-presets';
 import {changeSamplingMethod,NATIVE_MD_CORE_UNAVAILABLE,type SamplingDraft} from './process-config';
 import {protectionStrengthToDisplay,protectionStrengthToNative} from './protection-units';
-import {ConformerMethodField} from './ConformerMethodFields';
+import {ConformerDeviceField,ConformerMethodField,conformerNetMethods} from './ConformerMethodFields';
 
 export default function ConformerMolecularSamplingControls(p:{value:SamplingDraft;onChange(value:SamplingDraft):void;source:AdvancedFrameSource|null;renderRegion(label:string,ids:string[],onConfirm:(ids:string[])=>void):ReactNode;spherePreview?:boolean;onToggleSphere?():void;progress?:ReactNode;actions?:ReactNode;frameSummary?:ReactNode;sphereControls?:ReactNode;embedded?:boolean;sharedConstraints?:boolean}){
   const gxtbBackend=useGxtbBackend();
@@ -26,6 +29,8 @@ export default function ConformerMolecularSamplingControls(p:{value:SamplingDraf
   const time=(key:keyof SamplingDraft,label:string)=> <InputSettingsField label={label} unit="ps" controlWidth="number"><InputSettingsNumericControl ariaLabel={`${label} / ps`} min={0} value={Number(d[key])} scale={1000} onValue={value=>update({[key]:value})}/></InputSettingsField>;
   const duration=d.operation==='md'?['molecularDurationFs','molecularSampleEveryFs'] as const:['durationFs','sampleEveryFs'] as const;
   const periodic=isPeriodic(p.source?.structure),net=isPesNetMethod(d.method);
+  const netSolvation=netMethodSupportsSolvation(d.method,periodic)?d.netSolvation:undefined;
+  const device=d.device??'gpu';
   const capability=getConformerSamplingCapability({...d,periodic});
   const native=capability.driver==='native-xtb-md',choices=['gfnff','gfn0','gfn1','gfn2','gxtb'];
   const hasCore=Boolean(p.source&&effectiveSharedFreezes(p.source.constraints).frozenAtomIds.length)||!p.sharedConstraints&&d.coreProtectionEnabled!==false&&d.coreIds.length>0;
@@ -43,9 +48,17 @@ export default function ConformerMolecularSamplingControls(p:{value:SamplingDraf
   const content=<>
     {p.progress}<GxtbAvailability method={d.method}/>
     <InputSettingsRow>
-      <ConformerMethodField method={d.method} ariaLabel="采样方法" xtb={methods} onChange={method=>p.onChange(changeSamplingMethod(d,method as SamplingDraft['method'],periodic))}/>
-      {!net&&!periodic&&conformerAlpbPresets(d.method).length>0&&<ConformerSolventField method={d.method} value={d} onChange={value=>update(value)} ariaLabel="采样溶剂"/>}
+      <ConformerMethodField method={d.method} ariaLabel="采样方法" xtb={methods} periodic={periodic}
+        ownerKey={JSON.stringify([p.source?.ref,p.source?.structure.multiplicity,d.operation,device])} multiplicity={p.source?.structure.multiplicity??undefined} device={device}
+        net={d.operation==='md'?conformerNetMethods(periodic,true):[]}
+        onChange={method=>p.onChange(changeSamplingMethod(d,method as SamplingDraft['method'],periodic))}/>
+      {net?<ConformerDeviceField device={device} onChange={device=>update({device})} ariaLabel="采样设备"/>:
+        !periodic&&conformerAlpbPresets(d.method).length>0&&<ConformerSolventField method={d.method} value={d} onChange={value=>update(value)} ariaLabel="采样溶剂"/>}
     </InputSettingsRow>
+    {net&&<>
+      <NetDispersionFields method={d.method} value={d.dispersion} onChange={dispersion=>update({dispersion})}/>
+      <NetSolvationFields method={d.method} periodic={periodic} value={netSolvation} onChange={netSolvation=>update({netSolvation})}/>
+    </>}
     <InputSettingsRow>
       <InputSettingsField label="采样档位" controlWidth="select"><select aria-label="采样档位" value={preset} onChange={event=>{setCustom(event.target.value==='custom');const selected=applyConformerSamplingPreset(d,event.target.value as Parameters<typeof applyConformerSamplingPreset>[1]);p.onChange(selected.draft);}}><option value="random">随缘</option>{CONFORMER_SAMPLING_PRESETS.map(row=><option key={row.id} value={row.id}>{row.label}</option>)}<option value="custom">自定义</option></select></InputSettingsField>
       <InputSettingsField label="步长" unit="fs" controlWidth="short">{native&&(!hasCore||d.dtFs!==2)?

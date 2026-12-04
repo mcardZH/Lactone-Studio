@@ -1,5 +1,5 @@
 import { type CalculationRangeFeedback } from '../../results/calculation-range';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { claimTransientCanvasDismiss } from '../TransientLayer';
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import type { DisplaySettings, InteractionState, MeasurementRecord, MeasurementState, ModelCommand, ModelDocument, ModelSelection, PickResult, ScreenPoint, SelectionCaptureRequest } from '../../modeling/contracts';
@@ -13,6 +13,11 @@ import {ScientificEditCancelledError} from '../../core/modeling/analysis-binding
 import type { ViewerHighlights } from '../../core/display-highlights';
 import { createRenderAdapter,requiresCooperativeDisplay, type RenderAdapter, type RenderFeedbackOptions, type ViewportVibrationVector, type ViewportAtomScalarValue, type ViewportDipoleVector, type ViewportCameraControls } from './render/adapter';
 import { CAMERA_ROTATION_DEGREES_PER_PIXEL } from './render/camera';
+import CanvasOverlay, { type FingertipCanvasOptions } from './fingertip/CanvasOverlay';
+import { buildFingertipRenderScene } from './render/fingertip-geometry-layer';
+import type { FingertipReadonlyProjection } from './fingertip/CanvasGeometry';
+import { useCanvasDrag } from './fingertip/CanvasDrag';
+import type { FingertipLiveSceneReader } from './fingertip/live-scene';
 import {cameraRotationDrag} from './render/display-settings';
 import {viewportSamplingSphere} from './render/sampling-sphere-preview';
 import type {CipDisplayUsage,CipLabelWarning} from './render/stereochemistry';
@@ -30,6 +35,7 @@ import { emptyObservationView, updateObservationView, identityTransform, type Ri
 import { multiframeDisplayDiagnostics, type MultiframeDisplayPlan, type SamplingSphereDisplay } from '../../modeling/view-multiframe';
 import { add, centroid, coordinates, planeDelta, scale, selectionAfterPick, ViewportProjectionError, type DragPlane } from './render/geometry';
 import { resolveFinitePeriodicFragment } from '../../core/modeling/periodic-modeling';
+import { latticeImagePosition } from '../../modeling/fingertip/geometry';
 import './modeling-viewport.css';
 import { molecularFormula } from '../../core/elements';
 import { molecularMass } from '../../core/molecular-mass';
@@ -59,6 +65,10 @@ import type { CellPresentationOptions } from '../../core/modeling/cell-presentat
 import type { CellEditorViewportDraft } from './CellEditorPanel';
 import SamplingSphereOverlay from './SamplingSphereOverlay';
 import type {SamplingSphereViewportDraft,SamplingSphereRadiusChange} from '../../modeling/advanced/sampling-sphere';
+import GridViewOverlay from '../grid-processing/grid-view-overlay';
+import { gridSceneCurrent, gridViewportAtomIdentity, gridViewportAtomKey, type GridViewportScene } from '../grid-processing/grid-view';
+import { getOpusCellAccent, useOpusVisualEdition } from '../opus-review-edition';
+import { useInterfaceParadigm, useViewportBackdrop } from '../interface-paradigm-preferences';
 
 /** Temporary box/rope overlays share the exact client-space hit surface. */
 export function viewportBondRopeBounds(drawing: boolean, surface: Pick<Element, 'getBoundingClientRect'> | null | undefined): DOMRect | undefined {
@@ -82,11 +92,20 @@ export function viewportBoxAtomIds(atoms: Atom[], start: ScreenPoint, end: Scree
 /** Independent, display-only analysis draft; never an input or model selection. */
 export interface AnalysisAtomCapture {
   requestId: string; ownerId: string; contextKey: string; atomIds: readonly string[]; kind?:'atoms'|'coordinate';
+  periodicImages?: boolean;
+  orderedAtoms?: boolean;
+  images?: readonly Vector3[];
+  acceptsAtom?(id: string): boolean;
+  boxSelection?: boolean;
+  removeByPointer?: boolean;
   assertCurrent(): void;
-  onPick(atomId: string | null): void;
-  onBox(atomIds: string[]): void;
+  onPick(atomId: string | null, image?: Vector3): void;
+  onBox(atomIds: string[], action?: 'add' | 'remove'): void;
   onCoordinate?(atomIds: string[],images?:Vector3[]): void;
   onCancel(): void;
+}
+function supportsAnalysisBox(capture?: AnalysisAtomCapture): boolean {
+  return Boolean(capture && capture.kind !== 'coordinate' && !capture.orderedAtoms && capture.boxSelection !== false);
 }
 export function analysisCaptureCurrent(captured: Pick<AnalysisAtomCapture, 'requestId' | 'ownerId' | 'contextKey'>, current?: AnalysisAtomCapture): boolean {
   if (!current || captured.requestId !== current.requestId || captured.ownerId !== current.ownerId || captured.contextKey !== current.contextKey) return false;
@@ -125,24 +144,74 @@ export function finishAnalysisAtomCapture(
   coordinateAtoms?: (id:string) => readonly string[] | {atomIds:readonly string[];images?:readonly Vector3[]} | undefined,
   projectMany?: RenderAdapter['projectMany'], hiddenAtomIds?: readonly string[],
 ): void {
-  if (!analysisCaptureCurrent(captured, current) || gesture.button !== 0) return;
+  if (!current || !analysisCaptureCurrent(captured, current) || (gesture.button !== 0 && !(gesture.button === 2 && current.removeByPointer))) return;
+  const action = gesture.button === 2 ? 'remove' : 'add';
   if (gesture.kind === 'box' && gesture.moved) {
-    if(current!.kind==='coordinate')return;
+    if (!supportsAnalysisBox(current)) return;
     const { start, end } = gesture;
-    current!.onBox(viewportBoxAtomIds(atoms, start, end, project, projectMany, hiddenAtomIds));
+    const eligible = current.acceptsAtom ? atoms.filter(atom => atom.id && current.acceptsAtom!(atom.id)) : atoms;
+    const ids=viewportBoxAtomIds(eligible,start,end,project,projectMany,hiddenAtomIds);
+    if(current.removeByPointer)current.onBox(ids,action);else current.onBox(ids);
   } else if (!gesture.moved && (sameViewportPick(gesture.pick, releasePick) || (gesture.pick.kind === 'none' && releasePick.kind === 'none'))) {
-    if (gesture.pick.kind === 'atom') current!.onPick(gesture.pick.atomId);
-    else if (gesture.pick.kind === 'none') current!.onPick(null);
-    else if (current!.kind === 'coordinate' && gesture.pick.kind === 'bond') captureCoordinate(current!,gesture.pick.atomIds,gesture.pick.image?[[0,0,0],gesture.pick.image]:undefined);
-    else if (current!.kind === 'coordinate' && gesture.pick.kind === 'coordinate') {
+    if (gesture.pick.kind === 'atom') {
+      if (current.acceptsAtom && !current.acceptsAtom(gesture.pick.atomId)) return;
+      if (!current.periodicImages && isReadOnlyImagePick(gesture.pick)) return;
+      if (action==='remove') current.onBox([gesture.pick.atomId], action);
+      else if (current.periodicImages) current.onPick(gesture.pick.atomId, gesture.pick.image);
+      else current.onPick(gesture.pick.atomId);
+    } else if (action==='remove') return;
+    else if (gesture.pick.kind === 'none') current.onPick(null);
+    else if (current.kind === 'coordinate' && gesture.pick.kind === 'bond') captureCoordinate(current,gesture.pick.atomIds,gesture.pick.image?[[0,0,0],gesture.pick.image]:undefined);
+    else if (current.kind === 'coordinate' && gesture.pick.kind === 'coordinate') {
       const object=coordinateAtoms?.(gesture.pick.coordinateId);
-      if(object&&'atomIds' in object)captureCoordinate(current!,object.atomIds,object.images);
-      else if(object)captureCoordinate(current!,object);
+      if(object&&'atomIds' in object)captureCoordinate(current,object.atomIds,object.images);
+      else if(object)captureCoordinate(current,object);
     }
   }
 }
 
+function projectImageCaptureMarkers(structure: Structure, capture: AnalysisAtomCapture, hidden: ReadonlySet<string>,
+  project: (position: Vector3) => ScreenPoint, offset: ScreenPoint) {
+  const atoms = new Map(structure.atoms.map(atom => [atom.id, atom]));
+  return capture.atomIds.flatMap((atomId, i) => {
+    const atom = atoms.get(atomId), image = capture.images?.[i];
+    if (!atom || !image || hidden.has(atomId)) return [];
+    const screen = project(latticeImagePosition(structure, coordinates(atom), image));
+    return [screen.x, screen.y].every(Number.isFinite)
+      ? [{ atomId, ordinal: i + 1, x: screen.x - offset.x, y: screen.y - offset.y }] : [];
+  });
+}
+
+function gridCaptureKey(scene: GridViewportScene | undefined) {
+  const capture = scene?.atomCapture;
+  return scene && capture && JSON.stringify([scene.documentId, scene.geometryRevision, scene.contextKey,
+    capture.requestId, capture.materialId, capture.sourceRevision, capture.frameIndex]);
+}
+
+function gridCaptureMaterialFor(scene: GridViewportScene | undefined) {
+  const capture = scene?.atomCapture;
+  if (!capture) return;
+  const materialId = capture.materialId ?? scene?.focusedMaterialId ?? (scene?.structures?.length === 1 ? scene.structures[0].materialId : undefined);
+  return scene?.structures?.find(row => row.materialId === materialId
+    && (capture.sourceRevision === undefined || row.sourceRevision === capture.sourceRevision)
+    && (capture.frameIndex === undefined || (row.frameIndex ?? null) === capture.frameIndex));
+}
+
+function gridCaptureAccepts(scene: GridViewportScene | undefined, key: string) {
+  if (!scene?.atomCapture) return false;
+  const identity = gridViewportAtomIdentity(key);
+  if (!identity) return !scene.structures?.length && !scene.atomCapture.materialId;
+  const material = gridCaptureMaterialFor(scene);
+  return material && material.materialId === identity.materialId && material.sourceRevision === identity.sourceRevision
+    && (material.frameIndex ?? null) === identity.frameIndex;
+}
+
 export interface ModelViewportProps extends CalculationRangeFeedback {
+  fingertipLiveScene?: FingertipLiveSceneReader;
+  onFingertipSceneSubmitted?: (identity: ViewportRenderIdentity) => void;
+  onFingertipSceneComplete?: ViewportRenderObserver;
+  fingertip?: FingertipCanvasOptions;
+  fingertipProjection?: FingertipReadonlyProjection;
   previewGuides?: TransformPreviewGuides;
   previewCell?: PeriodicCell;
   hiddenAtomIds?:readonly string[];
@@ -178,6 +247,9 @@ export interface ModelViewportProps extends CalculationRangeFeedback {
   surfaceLayer?: ViewportSurfaceLayer;
   /** Explicit e/h array takes precedence over the legacy single layer. */
   surfaceLayers?: readonly ViewportSurfaceLayer[];
+  gridScene?: GridViewportScene;
+  gridSceneChannel?: import('../grid-processing/grid-scene-channel').GridSceneChannel;
+  showGridBounds?: boolean;
   surfaceExtrema?: ViewportSurfaceExtrema;
   onSurfaceExtremumHover?(id: string | null): void;
   onSurfaceExtremumPick?(id: string): void;
@@ -238,7 +310,9 @@ export interface ModelViewportProps extends CalculationRangeFeedback {
   /** Select current drawing objects without granting atom/geometry editing. */
   readonlyDrawing?:boolean;
   resetViewRequest?: number;
+  fitAllGridRangesRequest?: number;
   persistentTool?: 'hydrogen' | 'delete' | 'fragment' | null;
+  placementAnchor?: Vector3;
   fragmentTool?: { templateId: string; activeAtomIndex?: number };
   captureRequest?: SelectionCaptureRequest;
   analysisAtomCapture?: AnalysisAtomCapture;
@@ -313,6 +387,7 @@ interface Gesture {
   command?: Extract<ModelCommand, { type: 'transform-fragment' }>;
   cameraOnly?:boolean;
   cameraMode?: 'rotate' | 'pan';
+  observedSelectionSource?: { atoms: readonly Atom[]; identity?: ViewportRenderIdentity };
   captureRequestId?: string;
   persistentTool?: ModelViewportProps['persistentTool'];
   fragmentTool?: ModelViewportProps['fragmentTool'];
@@ -330,6 +405,11 @@ export function viewportEditingBlocked(props: Pick<ModelViewportProps,'readOnly'
 }
 export function observationSelectionGesture(props:Pick<ModelViewportProps,'readOnly'|'observationSelection'|'interaction'>,mode:'select'|'freeze'|null,button:number):boolean {
   return Boolean(props.readOnly&&props.observationSelection&&(mode==='select'||props.interaction.box)&&[0,2].includes(button));
+}
+export function observedSelectionSourceCurrent(source: Gesture['observedSelectionSource'],
+  props: Pick<ModelViewportProps, 'document' | 'renderIdentity' | 'observationSelection'>): boolean {
+  return !source || Boolean(props.observationSelection && source.atoms === props.document.draft.structure.atoms
+    && (source.identity === props.renderIdentity || sameViewportRenderIdentity(source.identity, props.renderIdentity)));
 }
 /** A prepared observation may remove its yellow selection decoration without
  * obtaining permission to edit atoms, coordinates or scientific constraints. */
@@ -350,6 +430,15 @@ export function viewportInitializationRequested(requested: boolean, active?: boo
 // Match the orbital mesh's 500 ms warm period for a rapid return to a tab.
 // Only the rebuildable physical renderer expires. The document stays mounted.
 const VIEWPORT_HIDDEN_GRACE_MS = 500;
+const SURFACE_RECT_CACHE_TTL_MS = 150;
+function setDatasetIfChanged(target: HTMLElement, key: string, value: string) {
+  if (target.dataset[key] !== value) target.dataset[key] = value;
+}
+function sameShallowArray(a: readonly unknown[], b: readonly unknown[]) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 function hasViewportArea(node: Element | null): boolean {
   const bounds = node?.getBoundingClientRect();
   return !!bounds && bounds.width > 0 && bounds.height > 0;
@@ -385,8 +474,18 @@ export function projectViewportAssignmentBadges(regions: readonly AssignmentDisp
   }));
 }
 /** Native centroid labels are replaced by interactive atom-attached badges;
- * the user's saved display preference itself is never rewritten. */
-export function viewportRenderDisplay(display: DisplaySettings): DisplaySettings { return display.regionLabels ? { ...display, regionLabels: false } : display; }
+ * theme-coordinated cell color is injected presentation-only when the user has
+ * not customized display.cellStyle, never rewriting saved preferences. */
+export function viewportRenderDisplay(display: DisplaySettings, themeCellColor?: string): DisplaySettings {
+  const needsRegion = Boolean(display.regionLabels);
+  const needsCellColor = Boolean(themeCellColor && !display.cellStyle);
+  if (!needsRegion && !needsCellColor) return display;
+  return {
+    ...display,
+    ...(needsRegion ? { regionLabels: false } : {}),
+    ...(needsCellColor ? { cellStyle: { lineStyle: 'solid', width: 1.1, color: themeCellColor! } } : {}),
+  };
+}
 
 /** Prepared frames share their raw atom array. Connectivity can still arrive
  * later at the same revision, so it needs its own constant-time identity. */
@@ -395,10 +494,84 @@ export function viewportConnectivityStamp(structure:Pick<Structure,'bonds'|'bond
   return [stamp(structure.bonds),stamp(structure.bondPerceptionIssues)];
 }
 
-export default function ModelViewport(props: ModelViewportProps) {
+const noGridSubscription = () => () => {};
+const emptyGridSnapshot = () => undefined;
+const noFingertipDrag = () => false;
+export default function ModelViewport(input: ModelViewportProps) {
+  const channel = input.gridSceneChannel;
+  const sceneSnapshot = useSyncExternalStore(channel?.subscribe ?? noGridSubscription,
+    channel?.getSnapshot ?? emptyGridSnapshot, emptyGridSnapshot);
+  const fingerprint = input.fingertipLiveScene;
+  const fingertipScene = useSyncExternalStore(fingerprint?.subscribe ?? noGridSubscription,
+    fingerprint?.getSnapshot ?? emptyGridSnapshot, emptyGridSnapshot);
+  const gridProps = useMemo(() => {
+    const gridScene = channel ? sceneSnapshot : input.gridScene;
+    return gridScene && input.showGridBounds !== undefined
+      ? {...input, gridScene:{...gridScene,showGridBounds:input.showGridBounds}}
+      : channel ? {...input,gridScene} : input;
+  }, [input, channel, sceneSnapshot]);
+  let props = useMemo(() => {
+    if (gridProps.active === false || fingertipScene?.documentId !== gridProps.document.id) return gridProps;
+    return { ...gridProps, document: { ...gridProps.document, draft: { ...gridProps.document.draft, structure: fingertipScene.structure } },
+      fingertip: fingertipScene.canvas, renderIdentity: fingertipScene.identity, observationFixedFrame: true,
+      onSceneSubmitted: input.onFingertipSceneSubmitted, onRenderComplete: input.onFingertipSceneComplete };
+  }, [gridProps, fingertipScene, input.onFingertipSceneSubmitted, input.onFingertipSceneComplete]);
   // Multi-frame geometry is a read-only observation, not a modeling selection.
   if (props.multiframeDisplay && !props.readOnly) props = { ...props, readOnly: true };
-  const latest = useRef(props); latest.current = props;
+  const latest = useRef(props);
+  const scene = gridSceneCurrent(props.gridScene, props.document) && props.active !== false ? props.gridScene : undefined;
+  const gridCapture = scene?.atomCapture;
+  const gridCaptureOwner = gridCaptureKey(scene);
+  const gridCaptureMaterial = gridCaptureMaterialFor(scene);
+  const gridCaptureAtoms = useMemo(() => {
+    if (!gridCapture || !gridCaptureMaterial) return gridCapture?.atomIds ?? [];
+    const keys=new Map<string,string>();
+    gridCaptureMaterial.structure.atoms.forEach((atom,index)=>{
+      const key=gridViewportAtomKey(gridCaptureMaterial,atom,index);
+      keys.set(atom.id??String(index+1),key);keys.set(key,key);
+    });
+    return gridCapture.atomIds.flatMap(id=>keys.has(id)?[keys.get(id)!]:[]);
+  },[gridCapture,gridCaptureMaterial]);
+  const gridCapturePresentation = useMemo<AnalysisAtomCapture | undefined>(() => gridCapture && gridCaptureOwner && scene ? {
+    requestId: gridCaptureOwner, ownerId: scene.documentId, contextKey: scene.contextKey, atomIds: gridCaptureAtoms,
+    kind: gridCapture.onMaterialBondPick?'coordinate':'atoms',
+    acceptsAtom(id) { return Boolean(gridCaptureAccepts(latest.current.gridScene, id)); },
+    boxSelection:Boolean(gridCapture.onBox),
+    removeByPointer: Boolean(gridCapture.onBox && !gridCapture.onMaterialBondPick),
+    assertCurrent() {
+      const active = latest.current.gridScene;
+      if (latest.current.active === false || gridCaptureKey(active) !== gridCaptureOwner) throw new ScientificEditCancelledError();
+    },
+    onPick(atomId) {
+      const active=latest.current.gridScene, capture=active?.atomCapture;
+      if(!atomId||!capture||!gridCaptureAccepts(active,atomId))return;
+      const pick=gridViewportAtomIdentity(atomId);
+      if(pick&&capture.onMaterialPick)capture.onMaterialPick(pick);
+      else capture.onPick(pick?.atomId??atomId);
+    },
+    onCoordinate(ids,images){
+      const active=latest.current.gridScene, capture=active?.atomCapture;
+      if(!capture?.onMaterialBondPick||ids.length!==2||ids.some(id=>!gridCaptureAccepts(active,id)))return;
+      const first=gridViewportAtomIdentity(ids[0]),second=gridViewportAtomIdentity(ids[1]);
+      if(!first||!second||first.materialId!==second.materialId||first.sourceRevision!==second.sourceRevision||first.frameIndex!==second.frameIndex)return;
+      capture.onMaterialBondPick([first,second],images);
+    },
+    onBox(ids, action='add') {
+      const active=latest.current.gridScene;
+      active?.atomCapture?.onBox?.(ids.filter(id=>gridCaptureAccepts(active,id))
+        .map(id=>gridViewportAtomIdentity(id)?.atomId??id),action);
+    },
+    onCancel() { latest.current.gridScene?.atomCapture?.onCancel?.(); },
+  } : undefined, [gridCapture, gridCaptureOwner,gridCaptureAtoms]);
+  if (gridCapturePresentation) props = { ...props, analysisAtomCapture: gridCapturePresentation };
+  latest.current = props;
+  const opusEdition = useOpusVisualEdition();
+  const [interfaceParadigm] = useInterfaceParadigm();
+  const [viewportBackdrop] = useViewportBackdrop();
+  const darkCellCanvas = viewportBackdrop !== 'white' && interfaceParadigm === 'dark-studio';
+  const resolvedThemeCellColor = !props.display.cellStyle && !props.multiframeDisplay ? getOpusCellAccent(opusEdition, darkCellCanvas) : undefined;
+  const themeCellColorRef = useRef<string | undefined>(resolvedThemeCellColor);
+  themeCellColorRef.current = resolvedThemeCellColor;
   const container = useRef<HTMLDivElement>(null), hitSurface = useRef<HTMLDivElement>(null), adapter = useRef<RenderAdapter | null>(null);
   const recoveryFront = useRef<HTMLDivElement>(null);
   const savedViewportCamera = useRef<{documentId:string;view:number[]} | null>(null);
@@ -411,8 +584,28 @@ export default function ModelViewport(props: ModelViewportProps) {
   const cameraJoinsFrame = useRef(false);
   const [moveScheduler] = useState(() => createLatestMoveScheduler<PointerMoveSample>(callback => window.requestAnimationFrame(callback), id => window.cancelAnimationFrame(id), sample => applyMove(sample)));
   const rawCameraMove = useRef<{ gesture: Gesture; at: number; immediateAt: number } | null>(null);
-  const lastDraw = useRef<string | null>(null), lastProjectionView = useRef<string | null>(null);
+  const lastDraw = useRef<string | null>(null), lastDrawDeps = useRef<readonly unknown[] | null>(null), lastProjectionView = useRef<string | null>(null);
   const lastDrawDocument = useRef<string | null>(null);
+  const clearLastDraw = (value: string | null = null) => { lastDraw.current = value; lastDrawDeps.current = null; };
+  const lastEmptySurfaceMesh = useRef(false);
+  const surfaceRectCache = useRef<{ node: Element; rect: DOMRect; at: number } | null>(null);
+  const containerRectCache = useRef<{ node: Element; rect: DOMRect; at: number } | null>(null);
+  const resizeObserverSeen = useRef(false);
+  const invalidateRectCaches = () => { surfaceRectCache.current = null; containerRectCache.current = null; };
+  const readCachedRect = (node: Element | null, cache: typeof surfaceRectCache): DOMRect | null => {
+    if (!node) return null;
+    if (resizeObserverSeen.current) {
+      const hit = cache.current;
+      const now = performance.now();
+      if (hit && hit.node === node && hit.rect.width > 0 && hit.rect.height > 0 && now - hit.at < SURFACE_RECT_CACHE_TTL_MS) {
+        return hit.rect;
+      }
+      const rect = node.getBoundingClientRect();
+      cache.current = rect.width > 0 && rect.height > 0 ? { node, rect, at: now } : null;
+      return rect;
+    }
+    return node.getBoundingClientRect();
+  };
   const acknowledgedScene = useRef<ViewportRenderIdentity|undefined>(undefined);
   const renderSource = useRef<{owner:string; source:string}|undefined>(undefined);
   const asynchronousDraw=useRef<{signature:string;controller:AbortController}|null>(null);
@@ -436,7 +629,20 @@ export default function ModelViewport(props: ModelViewportProps) {
   }
   const [ready, setReady] = useState(false), [failure, setFailure] = useState<ViewportFailure | null>(null);
   const [cipWarning,setCipWarning]=useState<(CipLabelWarning&{documentId:string;structure:ModelDocument['draft']['structure'];projected?:Structure|null})|null>(null),dismissedCipWarnings=useRef(new Set<string>());
-  const [overlayTick,setOverlayTick]=useState(0);
+  const overlayChannel = useMemo(() => {
+    let version = 0;
+    const listeners = new Set<() => void>();
+    return {
+      get: () => version,
+      bump: () => { version += 1; for (const listener of listeners) listener(); },
+      subscribe(listener: () => void) {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+    };
+  }, []);
+  const [fingertipPresentedDocId, setFingertipPresentedDocId] = useState<string | null>(null);
+  const [gridNotice,setGridNotice]=useState('');
   const failureRef = useRef<ViewportFailure | null>(null);
   const [initializationRequested, setInitializationRequested] = useState(() => viewportInitializationRequested(false, props.active));
   const [rendererGeneration, setRendererGeneration] = useState(0);
@@ -459,9 +665,28 @@ export default function ModelViewport(props: ModelViewportProps) {
   const [hoverAtomLabel, setHoverAtomLabel] = useProjectedState<{ label: string; readOnlyImage?: true; atomId?: string; x: number; y: number; bond?: boolean; bondPick?: Extract<PickResult,{kind:'bond'}>;auxiliaryId?:string } | null>(null,projectionCounters.current);
   const handledCameraRequest = useRef<number | null>(null);
   const handledResetViewRequest = useRef<number | null>(null);
+  const handledGridFitAllRequest = useRef<number | null>(null);
   const { document: model, display, interaction, highlights = EMPTY } = props;
   const resultPresentation=useMemo(()=>resultSelectionPresentation(model.draft.structure,props.resultHighlights),[model.draft.structure,props.resultHighlights]);
   const captureDisplay = captureViewportDisplay(display, props.captureRequest);
+  const fingertipOwner = JSON.stringify([model.id, props.fingertip?.ownerKey]);
+  const fingertipPresented = useRef<{ documentId: string; revision: number; structure: Structure; options?: FingertipCanvasOptions } | null>(null);
+  const fingertipObjectPointer = useRef(false);
+  const fingertipCanvasAvailable = (p: ModelViewportProps) => Boolean(p.fingertip && p.active !== false && !p.captureRequest
+    && !p.analysisAtomCapture && !p.onAtomNumberPick && !vibrationAnimationFor(p.displayAtoms));
+  const hasFingertip = Boolean(props.fingertip);
+  const fingertipFrozen = useMemo(() => hasFingertip ? props.effectiveFrozenAtomIds ?? getFrozenAtomIds(model) : [],
+    [hasFingertip, props.effectiveFrozenAtomIds, model]);
+  const fingertipDrag = useCanvasDrag(hitSurface, {
+    owner: fingertipOwner,
+    enabled: ready && fingertipCanvasAvailable(props) && Boolean(props.fingertip?.dragEnabled),
+    options: props.fingertip,
+    selection: model.selection.atomIds,
+    frozenIds: fingertipFrozen,
+    onError: report,
+  });
+  const fingertipDragging = useSyncExternalStore(fingertipDrag.presentation.subscribe,
+    fingertipDrag.presentation.isActive, noFingertipDrag);
   const pointerMode = (p: ModelViewportProps) => {const mode=p.getPointerMode ? p.getPointerMode() : p.temporaryPointerMode ?? null;return mode==='freeze'&&p.freezeEditingAllowed===false?null:mode;};
   const assignmentActivation = useRef({ documentId: model.id, active: props.active !== false, epoch: 0 });
   if (assignmentActivation.current.documentId !== model.id || assignmentActivation.current.active !== (props.active !== false)) assignmentActivation.current = { documentId: model.id, active: props.active !== false, epoch: assignmentActivation.current.epoch + 1 };
@@ -469,38 +694,88 @@ export default function ModelViewport(props: ModelViewportProps) {
   const bondOrders = useMemo(() => indexHoverBondOrders(props.bondOrderEntries), [props.bondOrderEntries]);
   useEffect(() => {
     const node = viewportElement.current; if (!node) return;
-    const update = () => { const width = node.getBoundingClientRect().width; if (width > 0) setNarrowLegend(width < 300); };
-    update(); const Observer = node.ownerDocument.defaultView?.ResizeObserver; if (!Observer) return;
-    const observer = new Observer(update); observer.observe(node); return () => observer.disconnect();
+    const doc = node.ownerDocument, win = doc.defaultView;
+    const update = () => {
+      resizeObserverSeen.current = true;
+      invalidateRectCaches();
+      const width = node.getBoundingClientRect().width;
+      if (width > 0) setNarrowLegend(width < 300);
+    };
+    const invalidate = () => { invalidateRectCaches(); };
+    update();
+    const Observer = win?.ResizeObserver;
+    const observer = Observer ? new Observer(update) : null;
+    observer?.observe(node);
+    if (hitSurface.current) observer?.observe(hitSurface.current);
+    win?.addEventListener('resize', invalidate, { passive: true });
+    doc.addEventListener('scroll', invalidate, { capture: true, passive: true });
+    return () => {
+      observer?.disconnect();
+      win?.removeEventListener('resize', invalidate);
+      doc.removeEventListener('scroll', invalidate, true);
+    };
   }, []);
   function replaceFailure(value: ViewportFailure | null) { failureRef.current = value; setFailure(value); }
   function observeRenderCounters(submitted=false) {
     const node = container.current;if(!node)return;
     const counters=adapter.current?.diagnostics?.(),target=viewportElement.current??node;
-    if(submitted)renderSerial.current++;target.dataset.renderSerial=String(renderSerial.current);target.dataset.renderRevision=String(latest.current.document.revision);
-    for(const key of RENDER_DIAGNOSTIC_KEYS)target.dataset['renderer'+key[0].toUpperCase()+key.slice(1)]=counters?String(counters[key]??''):key.startsWith('gpu')?'':'0';
+    if(submitted)renderSerial.current++;
+    setDatasetIfChanged(target,'renderSerial',String(renderSerial.current));
+    setDatasetIfChanged(target,'renderRevision',String(latest.current.document.revision));
+    for(const key of RENDER_DIAGNOSTIC_KEYS)setDatasetIfChanged(target,'renderer'+key[0].toUpperCase()+key.slice(1),counters?String(counters[key]??''):key.startsWith('gpu')?'':'0');
+  }
+  function observeGridViewport() {
+    const section = viewportElement.current;
+    if (!section) return;
+    const p = latest.current;
+    const state = p.active !== false && gridSceneCurrent(p.gridScene, p.document) ? adapter.current?.gridViewportState?.() : undefined;
+    if (state) {
+      setDatasetIfChanged(section, 'gridRangeCount', String(state.rangeCount));
+      setDatasetIfChanged(section, 'gridSurfaceStates', JSON.stringify(state.surfaces));
+      setDatasetIfChanged(section, 'gridRenderPerformance', JSON.stringify(state.diagnostics));
+    } else {
+      if (section.dataset.gridRangeCount !== undefined) delete section.dataset.gridRangeCount;
+      if (section.dataset.gridSurfaceStates !== undefined) delete section.dataset.gridSurfaceStates;
+      if (section.dataset.gridRenderPerformance !== undefined) delete section.dataset.gridRenderPerformance;
+    }
+    const notice = state?.errors.join('；') ?? '';
+    setGridNotice(current => current === notice ? current : notice);
   }
   function observeSurfaceMesh(submitted=false) {
+    if (latest.current.gridScene) observeGridViewport();
     const node = container.current, state = adapter.current?.surfaceMeshState?.(); if (!node) return;
     observeRenderCounters(submitted);
     const states = adapter.current?.surfaceMeshStates?.() ?? [];
-    node.dataset.surfaceMeshLayers = JSON.stringify(states);
-    latest.current.onSurfaceMeshStates?.(states, latest.current.document);
     const ntoState = adapter.current?.ntoMeshState?.();
-    node.dataset.ntoMeshState = ntoState?.status ?? 'empty';
-    node.dataset.ntoMesh = JSON.stringify(ntoState ?? null);
+    if (!state && !ntoState && states.length === 0) {
+      latest.current.onSurfaceMeshStates?.(states, latest.current.document);
+      if (!lastEmptySurfaceMesh.current) {
+        setDatasetIfChanged(node, 'surfaceMeshLayers', '[]');
+        setDatasetIfChanged(node, 'ntoMeshState', 'empty');
+        setDatasetIfChanged(node, 'ntoMesh', 'null');
+        for (const key of Object.keys(node.dataset)) if (key.startsWith('surfaceMesh') && key !== 'surfaceMeshLayers' && key !== 'surfaceMeshState') delete node.dataset[key];
+        setDatasetIfChanged(node, 'surfaceMeshState', 'empty');
+        lastEmptySurfaceMesh.current = true;
+      }
+      return;
+    }
+    lastEmptySurfaceMesh.current = false;
+    setDatasetIfChanged(node, 'surfaceMeshLayers', JSON.stringify(states));
+    latest.current.onSurfaceMeshStates?.(states, latest.current.document);
+    setDatasetIfChanged(node, 'ntoMeshState', ntoState?.status ?? 'empty');
+    setDatasetIfChanged(node, 'ntoMesh', JSON.stringify(ntoState ?? null));
     if (ntoState) latest.current.onNtoMeshState?.(ntoState, latest.current.document);
     if (!state) {
-      for (const key of Object.keys(node.dataset)) if (key.startsWith('surfaceMesh')) delete node.dataset[key];
-      node.dataset.surfaceMeshState = 'empty'; return;
+      for (const key of Object.keys(node.dataset)) if (key.startsWith('surfaceMesh') && key !== 'surfaceMeshLayers' && key !== 'surfaceMeshState') delete node.dataset[key];
+      setDatasetIfChanged(node, 'surfaceMeshState', 'empty'); return;
     }
-    node.dataset.surfaceMeshState = state.status; node.dataset.surfaceMeshKey = state.attemptKey ?? '';
-    node.dataset.surfaceMeshCommittedKey = state.committedKey ?? ''; node.dataset.surfaceMeshSourceId = state.sourceId ?? '';
-    node.dataset.surfaceMeshSourceRevision = state.sourceRevision ?? ''; node.dataset.surfaceMeshShapeId = state.shapeId ?? '';
-    node.dataset.surfaceMeshMappingId = state.mappingId ?? ''; node.dataset.surfaceMeshShapes = String(state.shapeCount);
-    node.dataset.surfaceMeshVertices = String(state.vertexCount); node.dataset.surfaceMeshTriangles = String(state.triangleCount);
-    node.dataset.surfaceMeshColored = String(state.colored); node.dataset.surfaceMeshError = state.error ?? '';
-    node.dataset.surfaceMeshSubmitted = String(state.submitted);
+    setDatasetIfChanged(node, 'surfaceMeshState', state.status); setDatasetIfChanged(node, 'surfaceMeshKey', state.attemptKey ?? '');
+    setDatasetIfChanged(node, 'surfaceMeshCommittedKey', state.committedKey ?? ''); setDatasetIfChanged(node, 'surfaceMeshSourceId', state.sourceId ?? '');
+    setDatasetIfChanged(node, 'surfaceMeshSourceRevision', state.sourceRevision ?? ''); setDatasetIfChanged(node, 'surfaceMeshShapeId', state.shapeId ?? '');
+    setDatasetIfChanged(node, 'surfaceMeshMappingId', state.mappingId ?? ''); setDatasetIfChanged(node, 'surfaceMeshShapes', String(state.shapeCount));
+    setDatasetIfChanged(node, 'surfaceMeshVertices', String(state.vertexCount)); setDatasetIfChanged(node, 'surfaceMeshTriangles', String(state.triangleCount));
+    setDatasetIfChanged(node, 'surfaceMeshColored', String(state.colored)); setDatasetIfChanged(node, 'surfaceMeshError', state.error ?? '');
+    setDatasetIfChanged(node, 'surfaceMeshSubmitted', String(state.submitted));
     latest.current.onSurfaceMeshState?.(state, latest.current.document);
   }
   function report(error: unknown, fatal = false) {
@@ -532,7 +807,7 @@ export default function ModelViewport(props: ModelViewportProps) {
     adapter.current?.hover(mirror?{kind:'none'}:pick); latest.current.onHover(pick);
     const document=latest.current.document, atoms=document.draft.structure.atoms;
     const atomIndex = pick.kind === 'atom'&&!mirror ? viewportAtomOrder(atoms).get(pick.atomId)??-1 : -1;
-    const bounds = hitSurface.current?.getBoundingClientRect();
+    const bounds = screen ? readCachedRect(hitSurface.current, surfaceRectCache) : null;
     if(pick.kind==='bond'||pick.kind==='auxiliary'){
       const previous=hoverDetail.current;
       if(!previous||previous.document!==document||!sameViewportPick(previous.pick,pick)){
@@ -545,13 +820,16 @@ export default function ModelViewport(props: ModelViewportProps) {
     setHoverAtomLabel(screen && bounds && label ? { label, ...(mirror ? { readOnlyImage: true as const } : pick.kind === 'atom' ? { atomId: pick.atomId } : {}), x: screen.x - bounds.left, y: screen.y - bounds.top - 24, ...(bondLength&&pairPick?{bond:true,bondPick:pairPick,...pick.kind==='auxiliary'?{auxiliaryId:pick.relationId}:{}}:{}) } : null);
     if (screen) recoverProjection();
   }
-  function refreshProjection(previewAtoms?: Atom[], documentOverride?: ModelDocument) {
+  function refreshProjection(previewAtoms?: Atom[], documentOverride?: ModelDocument, premeasuredSurface?: DOMRect | null) {
     if(adapter.current?.presentationReady?.()===false)return;
-    if(latest.current.cellEditorDraft||latest.current.samplingSphereDraft)setOverlayTick(value=>value+1);
+    if(latest.current.cellEditorDraft||latest.current.samplingSphereDraft||latest.current.fingertip||latest.current.gridScene)overlayChannel.bump();
     const instance = adapter.current, surface = hitSurface.current;
     if (!instance || !surface || latest.current.active === false) return;
-    if (!hasViewportArea(container.current)) return;
-    const p = { ...latest.current, document: documentOverride ?? latest.current.document }, bounds = surface.getBoundingClientRect(), offset = { x: bounds.left, y: bounds.top };
+    const containerRect = premeasuredSurface ?? readCachedRect(container.current, containerRectCache);
+    if (!containerRect || containerRect.width <= 0 || containerRect.height <= 0) return;
+    const bounds = premeasuredSurface ?? readCachedRect(surface, surfaceRectCache);
+    if (!bounds) return;
+    const p = { ...latest.current, document: documentOverride ?? latest.current.document }, offset = { x: bounds.left, y: bounds.top };
     const atoms = previewAtoms ?? vibrationAnimationFor(p.displayAtoms)?.readPresented()?.atoms ?? p.document.draft.structure.atoms;
     const plan=projectionPlans.current.read([p.document,p.display,p.measurement,p.resultHighlights,p.captureRequest,p.captureAtomIds,p.analysisAtomCapture,p.hiddenAtomIds,p.stateMarkers,p.effectiveFrozenAtomIds,p.displayFrozenAtomIds,p.resultBondValues,p.resultAtomLabels,p.readOnly,p.resultBondLabels,p.resultBondColor,p.highlights],()=>{
       const hidden=new Set(p.hiddenAtomIds),visible=(ids:readonly string[])=>ids.every(id=>!hidden.has(id));
@@ -570,8 +848,11 @@ export default function ModelViewport(props: ModelViewportProps) {
         ...(h.scan ?? []).map(coordinate => ({ id: `scan:${coordinate.id}`, coordinateId: coordinate.id, kind: 'scan' as const, atomIds: coordinate.atoms.map(i => atoms[i]?.id ?? ''), label: `移除${coordinate.type}扫描` })),
       ]),
       ].filter(marker=>marker.kind==='selection'||(marker.kind==='freeze'?p.display.frozenMarks:p.display.scanMarks));
+      const imageCapture = p.analysisAtomCapture?.periodicImages && p.analysisAtomCapture.images && analysisCaptureCurrent(p.analysisAtomCapture,p.analysisAtomCapture) ? p.analysisAtomCapture : undefined;
+      if (imageCapture) capture.markers = [];
       return {hidden,analysis,records:p.display.measurementMarks?(state?.records??[]).filter(row=>visible(row.atomIds)):[],transient:p.display.measurementMarks&&pending&&visible(pending.atomIds)?pending:null,
-        orderedIds:p.analysisAtomCapture?.kind==='coordinate'?capture.atomIds:p.captureRequest&&p.captureRequest.kind!=='atoms'?capture.atomIds:[],
+        imageCapture,orderedIds:p.analysisAtomCapture?.kind==='coordinate'||p.analysisAtomCapture?.orderedAtoms||p.gridScene?.atomCapture
+          ?capture.atomIds:p.captureRequest&&p.captureRequest.kind!=='atoms'?capture.atomIds:[],
         regions:visibleViewportAssignmentRegions(p.document,captureViewportDisplay(p.display,p.captureRequest)).filter(region=>region.atomIds.some(id=>!hidden.has(id))),
         markers:captureVisibleStateMarkers(markers,capture).filter(row=>visible(row.atomIds)),
         bondLabels:p.readOnly&&p.resultBondLabels?(p.resultBondValues??[]).filter(row=>visible(row.atomIds)&&!analysis.records.some(record=>record.atomIds.every(id=>row.atomIds.includes(id)))):[],
@@ -580,7 +861,8 @@ export default function ModelViewport(props: ModelViewportProps) {
     resultProjectionOwner.current={documentId:p.document.id,revision:p.document.revision,highlights:p.resultHighlights};
     setRecordLabels([...(plan.records.length?projectMeasurementLabels(atoms,plan.records,instance.project,offset,p.document.draft.structure):[]),...(plan.analysis.records.length?projectResultMeasurementLabels({...p.document.draft.structure,atoms},plan.analysis.records,instance.project,offset):[])]);
     setTransientLabel(plan.transient?projectMeasurementLabels(atoms,[plan.transient],instance.project,offset,p.document.draft.structure)[0]??null:null);
-    setCaptureMarkers(plan.orderedIds.length?projectCaptureMarkers(atoms.filter(atom=>!plan.hidden.has(atom.id!)),plan.orderedIds,instance.project,offset):[]);
+    setCaptureMarkers(plan.imageCapture ? projectImageCaptureMarkers({...p.document.draft.structure,atoms},plan.imageCapture,plan.hidden,instance.project,offset)
+      : plan.orderedIds.length?projectCaptureMarkers(atoms.filter(atom=>!plan.hidden.has(atom.id!)),plan.orderedIds,instance.project,offset):[]);
     setAssignmentBadges(plan.regions.length?projectViewportAssignmentBadges(plan.regions,atoms,instance.project,offset).filter(row=>!plan.hidden.has(row.atomId)):[]);
     setStateMarkerLabels(plan.markers.length?projectStateMarkers(atoms,plan.markers,instance.project,offset,p.document.draft.structure,instance.projectMany):[]);
     setAxes(p.showAxes ? instance.axes() : []);
@@ -594,7 +876,7 @@ export default function ModelViewport(props: ModelViewportProps) {
       ? { documentId:p.document.id, revision:p.document.revision, values:p.resultAtomLabels, rows:projectedAtoms }
       : previous.rows.length ? { documentId:'', revision:-1, values:undefined, rows:[] } : previous);
     setSurfaceLabels({layer:p.surfaceExtrema,items:p.surfaceExtrema?.visible?projectSurfaceExtremaLabels(p.surfaceExtrema,p.document,instance.project,offset,p.display.fontSize):[]});
-    const stats=projectionCounters.current,node=viewportElement.current;if(node){node.dataset.overlayProjectionPlans=String(stats.plans);node.dataset.overlayStateAttempts=String(stats.attempts);node.dataset.overlayStateCommits=String(stats.commits);}
+    const stats=projectionCounters.current,node=viewportElement.current;if(node){setDatasetIfChanged(node,'overlayProjectionPlans',String(stats.plans));setDatasetIfChanged(node,'overlayStateAttempts',String(stats.attempts));setDatasetIfChanged(node,'overlayStateCommits',String(stats.commits));}
   }
   /** Reproject only the moving overlay members; their static rows retain identity. */
   function refreshFragmentProjection(current:Gesture, atoms:Atom[]) {
@@ -631,11 +913,11 @@ export default function ModelViewport(props: ModelViewportProps) {
     const surface = hitSurface.current;
     if (surface?.hasPointerCapture(current.pointerId)) surface.releasePointerCapture(current.pointerId);
     const p = latest.current;
-    const document=p.getDocument?.()??p.document;
-    if (commit && !viewportEditingBlocked(p) && !pointerMode(p) && !p.captureRequest && !p.analysisAtomCapture && !p.onAtomNumberPick && p.active !== false && adapter.current) {
+    const document=(p.readonlyDrawing?p.editingDocument:undefined)??p.getDocument?.()??p.document;
+    if (commit && (p.readonlyDrawing || !viewportEditingBlocked(p)) && !pointerMode(p) && !p.captureRequest && !p.analysisAtomCapture && !p.onAtomNumberPick && p.active !== false && adapter.current) {
       const pick = event ? adapter.current.hitTest({ x: event.clientX, y: event.clientY },true) : null;
       const moved = current.moved || Boolean(event && Math.hypot(event.clientX - current.pointerStart.x, event.clientY - current.pointerStart.y) >= DRAG_THRESHOLD);
-      const command = moved ? controlDragBondCommand(document, current, pick?.kind === 'atom'&&!isReadOnlyImagePick(pick) ? pick.atomId : null, Boolean(p.structureLocked)) : null;
+      const command = moved ? controlDragBondCommand(document, current, pick?.kind === 'atom'&&!isReadOnlyImagePick(pick) ? pick.atomId : null, Boolean(p.structureLocked&&!p.readonlyDrawing)) : null;
       if (command) try { p.onCommand(command); } catch (error) { report(error); }
     }
     updateHover(null);
@@ -748,8 +1030,9 @@ export default function ModelViewport(props: ModelViewportProps) {
     const samplingSphere=viewportSamplingSphere(document,p.samplingSphereDraft,p.samplingSphere);
     const vibration = vibrationAnimationFor(p.displayAtoms);
     atoms ??= vibration?.readPresented()?.atoms ?? p.displayAtoms;
-    const viewportBounds = container.current?.getBoundingClientRect();
+    const viewportBounds = readCachedRect(container.current, containerRectCache);
     if (!viewportBounds || viewportBounds.width <= 0 || viewportBounds.height <= 0) return;
+    const surfaceBounds = readCachedRect(hitSurface.current, surfaceRectCache);
     const fixedCellView=Boolean(p.fixedCellView&&document.draft.structure.cell?.pbc.some(Boolean));
     if (!fixedCellView && !p.multiframeDisplay && p.viewTransform && (p.observationReference || p.observationEpoch || p.observationFrame !== undefined || p.observationTransform)) { report('显式视图叠合与动态观察叠合不能同时启用。'); return; }
     const frozen = p.observationReference ? modelHighlights(document, p.highlights).frozenAtoms ?? [] : [];
@@ -772,10 +1055,7 @@ export default function ModelViewport(props: ModelViewportProps) {
     const vectors=p.vibrationVectors;
     if(vectors&&!previewStamps.current.has(vectors))previewStamps.current.set(vectors,++previewSerial.current);
     const vibrationVectorStamp=vectors&&previewStamps.current.get(vectors);
-    const analysis=resultSelectionPresentation(document.draft.structure,p.resultHighlights);
-    const capture=captureSelectionPresentation(document,p.analysisAtomCapture?analysisCaptureCurrent(p.analysisAtomCapture,p.analysisAtomCapture)?p.analysisAtomCapture.atomIds:[]:p.captureRequest?p.captureRequest.documentId===document.id&&p.captureRequest.revision===document.revision?p.captureAtomIds??[]:[]:undefined);
-    const signature=JSON.stringify([capture.active,analysis.atomIds,analysis.records,document.id,document.revision,document.selection,document.draft.assignments,document.sharedConstraints,document.coordinateObjects,document.gaussianBoundCoordinates,captureViewportDisplay(p.display,p.captureRequest),p.highlights,p.measurement,drawTransform,fixedCellView,multiframeStamp,p.calculationRanges,p.hiddenAtomIds,
-       p.captureRequest&&[p.captureRequest.requestId,p.captureRequest.purpose],capture.atomIds,p.previewGuides,p.previewCell,p.cellGuides,p.linkedAtomsActive,p.stateMarkers,p.effectiveFrozenAtomIds,p.displayFrozenAtomIds,vibrationVectorStamp,p.atomScalarValues,p.atomScalarColor,p.atomScalarLabels,p.dipoleVector,p.observationFrame,p.observationEpoch,previewStamp,geometryStamp,connectivityStamp,cipStamp,p.sceneOwnerEpoch]);
+    const themeCellColor = !p.display.cellStyle && !p.multiframeDisplay ? themeCellColorRef.current : undefined;
     const view=viewportProjectionSignature(adapter.current?.getView(),p);
     const resultInputs={bondValues:p.resultBondValues,atomLabels:p.resultAtomLabels,highlights:p.resultHighlights};
     const acknowledge=(identity:ViewportRenderIdentity|undefined) => {
@@ -783,7 +1063,33 @@ export default function ModelViewport(props: ModelViewportProps) {
       acknowledgedScene.current=identity;
       latest.current.onSceneSubmitted(identity);
     };
+    const fastDrawDeps: readonly unknown[] = [
+      document, p.resultHighlights, p.analysisAtomCapture, p.captureRequest, p.captureAtomIds,
+      p.display, themeCellColor, p.highlights, p.measurement,
+      fixedCellView, p.viewTransform, p.multiframeDisplay, multiframeStamp, alignment.current.transform,
+      p.calculationRanges, p.hiddenAtomIds, p.previewGuides, p.previewCell, p.cellGuides,
+      p.linkedAtomsActive, p.stateMarkers, p.effectiveFrozenAtomIds, p.displayFrozenAtomIds,
+      vibrationVectorStamp, p.atomScalarValues, p.atomScalarColor, p.atomScalarLabels, p.dipoleVector,
+      p.observationFrame, p.observationEpoch, previewStamp, geometryStamp, connectivityStamp, cipStamp, p.sceneOwnerEpoch, p.renderIdentity?.requestId,
+    ];
+    if(lastDraw.current!==null&&lastDrawDeps.current!==null&&sameShallowArray(lastDrawDeps.current,fastDrawDeps)&&instance.presentationReady?.()!==false&&!sceneUnavailable.current){
+      instance.observeScene?.(document,p.renderIdentity,p.onRenderComplete);
+      acknowledge(p.renderIdentity);
+      if(lastProjectionView.current===view&&sameResultProjectionInputs(lastResultProjectionInputs.current,resultInputs))return;
+      refreshProjection(atoms,atoms?{...document,draft:{...document.draft,structure:{...document.draft.structure,atoms}}}:document,surfaceBounds);
+      lastResultProjectionInputs.current=resultInputs;
+      lastProjectionView.current=viewportProjectionSignature(adapter.current?.getView(),p);
+      if (!gesture.current && hoverScreen.current) updateHover(hoverScreen.current);
+      return;
+    }
+    const analysis=resultSelectionPresentation(document.draft.structure,p.resultHighlights);
+    const analysisCapture=p.analysisAtomCapture;
+    const capture=captureSelectionPresentation(document,analysisCapture?analysisCaptureCurrent(analysisCapture,analysisCapture)&&
+      !(analysisCapture.periodicImages&&analysisCapture.images?.some(image=>image.some(Boolean)))?analysisCapture.atomIds:[]:p.captureRequest?p.captureRequest.documentId===document.id&&p.captureRequest.revision===document.revision?p.captureAtomIds??[]:[]:undefined);
+    const signature=JSON.stringify([capture.active,analysis.atomIds,analysis.records,document.id,document.revision,document.selection,document.draft.assignments,document.sharedConstraints,document.coordinateObjects,document.gaussianBoundCoordinates,captureViewportDisplay(p.display,p.captureRequest),themeCellColor,p.highlights,p.measurement,drawTransform,fixedCellView,multiframeStamp,p.calculationRanges,p.hiddenAtomIds,
+       p.captureRequest&&[p.captureRequest.requestId,p.captureRequest.purpose],capture.atomIds,p.previewGuides,p.previewCell,p.cellGuides,p.linkedAtomsActive,p.stateMarkers,p.effectiveFrozenAtomIds,p.displayFrozenAtomIds,vibrationVectorStamp,p.atomScalarValues,p.atomScalarColor,p.atomScalarLabels,p.dipoleVector,p.observationFrame,p.observationEpoch,previewStamp,geometryStamp,connectivityStamp,cipStamp,p.sceneOwnerEpoch]);
     if(lastDraw.current===signature&&instance.presentationReady?.()!==false&&!sceneUnavailable.current){
+      lastDrawDeps.current=fastDrawDeps;
       instance.observeScene?.(document,p.renderIdentity,p.onRenderComplete);
       acknowledge(p.renderIdentity);
       if(lastProjectionView.current===view&&sameResultProjectionInputs(lastResultProjectionInputs.current,resultInputs))return;
@@ -793,8 +1099,16 @@ export default function ModelViewport(props: ModelViewportProps) {
       // no workspace registry lease. Use the same scene reuse in both routes.
       const displayOwner=JSON.stringify([p.sceneOwnerEpoch??null,p.observationEpoch??null,document.id]);
       if(displayOwner&&p.renderIdentity)renderSource.current={owner:displayOwner,source:JSON.stringify([p.renderIdentity.sourceId,p.renderIdentity.sourceRevision,p.renderIdentity.generation??null])};
-      const feedback:RenderFeedbackOptions={...viewportCaptureFeedback(document,p.captureRequest,p),sceneOwnerEpoch:JSON.stringify([displayOwner,renderSource.current?.owner===displayOwner?renderSource.current.source:null]),displayFrozenAtomIds:p.displayFrozenAtomIds,hiddenAtomIds:p.hiddenAtomIds,multiframeDisplay:p.multiframeDisplay,fixedCellView,initialFixedCellCamera:p.cameraView,samplingSphere,calculationRanges:p.calculationRanges,displayCaptureAtomIds:capture.active?capture.atomIds:undefined,previewGuides:p.previewGuides,previewCell:p.previewCell,cellGuides:p.cellGuides,displayHighlightAtomIds:analysis.atomIds,displayMeasurementRecords:analysis.records,renderIdentity:p.renderIdentity,onRenderComplete:p.onRenderComplete};
-      const renderDocument=captureRenderDocument(document,p.captureRequest,p.captureAtomIds),renderDisplay=viewportRenderDisplay(captureViewportDisplay(p.display,p.captureRequest));
+      const fingertipScene = p.fingertip && !p.captureRequest
+        ? buildFingertipRenderScene(
+            p.fingertip,
+            atoms && atoms !== document.draft.structure.atoms ? { ...document.draft.structure, atoms } : document.draft.structure,
+            fingertipLivePreview.current.draft,
+            fingertipLivePreview.current.visualLengths,
+          )
+        : undefined;
+      const feedback:RenderFeedbackOptions={...viewportCaptureFeedback(document,p.captureRequest,p),sceneOwnerEpoch:JSON.stringify([displayOwner,renderSource.current?.owner===displayOwner?renderSource.current.source:null]),displayFrozenAtomIds:p.displayFrozenAtomIds,hiddenAtomIds:p.hiddenAtomIds,multiframeDisplay:p.multiframeDisplay,fixedCellView,initialFixedCellCamera:p.cameraView,samplingSphere,fingertipScene,calculationRanges:p.calculationRanges,displayCaptureAtomIds:capture.active?capture.atomIds:undefined,previewGuides:p.previewGuides,previewCell:p.previewCell,cellGuides:p.cellGuides,displayHighlightAtomIds:analysis.atomIds,displayMeasurementRecords:analysis.records,renderIdentity:p.renderIdentity,onRenderComplete:p.onRenderComplete};
+      const renderDocument=captureRenderDocument(document,p.captureRequest,p.captureAtomIds),renderDisplay=viewportRenderDisplay(captureViewportDisplay(p.display,p.captureRequest),themeCellColor);
       const activation=assignmentActivation.current.epoch,structure=renderDocument.draft.structure;
       const submitted=()=>{
         const identity=p.renderIdentity,live=latest.current,now=live.renderIdentity;
@@ -802,7 +1116,13 @@ export default function ModelViewport(props: ModelViewportProps) {
           live.document.id===p.document.id&&live.document.revision===p.document.revision&&live.document.draft.structure.atoms===p.document.draft.structure.atoms&&
           live.displayAtoms===p.displayAtoms){
           if(instance.presentationReady?.()===false)return;
+          // For a fingertip frame, the request distinguishes the moving
+          // graph from the exact graph on the same accepted coordinates.
+          if(p.fingertip&&identity&&now&&!sameViewportRenderIdentity(identity,now))return;
           lastDrawDocument.current=document.id;
+          fingertipPresented.current = { documentId: document.id, revision: document.revision,
+            structure: atoms && atoms !== structure.atoms ? { ...structure, atoms } : structure, options: p.fingertip };
+          setFingertipPresentedDocId(prev => prev === document.id ? prev : document.id);
           recoveryAttempted.current=false;
           if(failureRef.current?.kind==='context')replaceFailure(null);
           recoveryFront.current?.replaceChildren();
@@ -854,7 +1174,7 @@ export default function ModelViewport(props: ModelViewportProps) {
           instance.updateSamplingSphere?.(viewportSamplingSphere(latest.current.document,latest.current.samplingSphereDraft,latest.current.samplingSphere),latest.current.document);
           restoreCamera();
           if(instance.presentationReady?.()===false)return;
-          lastDraw.current=signature;observeSurfaceMesh(true);refreshProjection(atoms,atoms?{...document,draft:{...document.draft,structure:{...document.draft.structure,atoms}}}:document);
+          lastDraw.current=signature;lastDrawDeps.current=fastDrawDeps;observeSurfaceMesh(true);refreshProjection(atoms,atoms?{...document,draft:{...document.draft,structure:{...document.draft.structure,atoms}}}:document);
           lastResultProjectionInputs.current=resultInputs;lastProjectionView.current=viewportProjectionSignature(instance.getView(),latest.current);
           submitted();
         }).catch(error=>{if(!own.controller.signal.aborted&&asynchronousDraw.current===own&&error?.name!=='AbortError')drawFailed(error);}).finally(()=>{if(asynchronousDraw.current===own){asynchronousDraw.current=null;container.current?.removeAttribute('data-render-preparing');}});return;
@@ -867,10 +1187,10 @@ export default function ModelViewport(props: ModelViewportProps) {
       try{instance.draw(renderDocument,renderDisplay,p.highlights,atoms,drawTransform,p.measurement,feedback);restoreCamera();}
       catch(error){drawFailed(error);return;}
       if(instance.presentationReady?.()===false)return;
-      observeSurfaceMesh(true);lastDraw.current=signature;
+      observeSurfaceMesh(true);lastDraw.current=signature;lastDrawDeps.current=fastDrawDeps;
       submitted();
     }
-    refreshProjection(atoms,atoms?{...document,draft:{...document.draft,structure:{...document.draft.structure,atoms}}}:document);
+    refreshProjection(atoms,atoms?{...document,draft:{...document.draft,structure:{...document.draft.structure,atoms}}}:document,surfaceBounds);
     lastResultProjectionInputs.current=resultInputs;
     lastProjectionView.current=viewportProjectionSignature(adapter.current?.getView(),p);
     if (!gesture.current && hoverScreen.current) updateHover(hoverScreen.current);
@@ -883,6 +1203,7 @@ export default function ModelViewport(props: ModelViewportProps) {
     if (successfulFirstPointerPlacement(before, after, command)) adapter.current?.preserveEmptyPlacementView(before.id, before.revision, after.revision);
   }
   function finish(commit: boolean, event?: ReactPointerEvent<HTMLDivElement>) {
+    if (!commit) fingertipDrag.finish();
     cancelPendingMove();
     const current = gesture.current; if (!current) return;
     gesture.current = null; preview.current = undefined; setBox(null); setMoving(null);
@@ -891,23 +1212,31 @@ export default function ModelViewport(props: ModelViewportProps) {
     if (target?.hasPointerCapture(current.pointerId)) target.releasePointerCapture(current.pointerId);
     const p = latest.current, live = current.cameraOnly ? p.document : p.getDocument?.()??p.document;
     const vibrating = Boolean(vibrationAnimationFor(p.displayAtoms));
-    const valid = gestureLeaseCurrent(current.contextDelete?{...current,kind:'edit'}:current,live,p.captureRequest) && (current.kind !== 'fragment' || !p.structureLocked && !viewportEditingBlocked(p)) && (!current.analysisCapture || (live.id === current.documentId && live.revision === current.revision && analysisCaptureCurrent(current.analysisCapture,p.analysisAtomCapture)));
+    const valid = gestureLeaseCurrent(current.contextDelete?{...current,kind:'edit'}:current,live,p.captureRequest) && observedSelectionSourceCurrent(current.observedSelectionSource,p) && (current.kind !== 'fragment' || !p.structureLocked && !viewportEditingBlocked(p)) && (!current.analysisCapture || (live.id === current.documentId && live.revision === current.revision && analysisCaptureCurrent(current.analysisCapture,p.analysisAtomCapture)));
+    const canCommit=commit&&valid&&p.active!==false&&!current.cameraOnly&&!vibrating;
+    const presentationReady=()=>adapter.current?.presentationReady?.()!==false;
+    const fragmentCommit=current.kind==='fragment'&&canCommit&&presentationReady()&&current.moved&&Boolean(current.command);
+    const restoreFragment=()=>{
+      if(adapter.current?.previewFragment)adapter.current.previewFragment(null);
+      else clearLastDraw();
+      lastProjectionView.current=null;
+      redraw();
+    };
     try {
-      const fragmentCommit=current.kind==='fragment'&&commit&&valid&&p.active!==false&&current.moved&&Boolean(current.command);
-      if(current.kind==='fragment'&&!fragmentCommit){adapter.current?.previewFragment?.(null);lastProjectionView.current=null;}
       // Keep the last complete preview visible until the accepted Store revision
-      // is ready. Do not restore the old scene and then submit the new one.
-      if(!fragmentCommit&&!current.cameraOnly)redraw();
-      if (commit && valid && p.active !== false && !current.cameraOnly && !vibrating && adapter.current?.presentationReady?.()!==false) {
-        if(!current.moved&&isReadOnlyImagePick(current.pick))return;
+      // is ready. A guarded edit may instead defer the command for a new tab.
+      if(current.kind==='fragment'&&!fragmentCommit)restoreFragment();
+      else if(!fragmentCommit&&!current.cameraOnly)redraw();
+      if (canCommit&&presentationReady()&&(current.kind!=='fragment'||fragmentCommit)) {
         if (current.analysisCapture) {
            if (adapter.current) finishAnalysisAtomCapture(current.analysisCapture, p.analysisAtomCapture,
             { ...current, end: event ? { x: event.clientX, y: event.clientY } : current.end },
              p.document.draft.structure.atoms, adapter.current.project,
-             !current.moved&&event ? adapter.current.hitTest({ x: event.clientX, y: event.clientY }) : { kind: 'none' },
+            !current.moved&&event ? adapter.current.hitTest({ x: event.clientX, y: event.clientY },p.analysisAtomCapture?.periodicImages) : { kind: 'none' },
              id => coordinateSelectionObjects(p.document).find(object=>object.id===id),adapter.current.projectMany,p.hiddenAtomIds);
           return;
         }
+        if(!current.moved&&isReadOnlyImagePick(current.pick))return;
         if(current.captureRequestId){
            if(adapter.current)finishInputCaptureGesture(live,p.captureRequest,p.captureAtomIds??[],{...current,end:event?{x:event.clientX,y:event.clientY}:current.end},adapter.current.project,p,!current.moved&&event?adapter.current.hitTest({x:event.clientX,y:event.clientY}):{kind:'none'},p.hiddenAtomIds,adapter.current.projectMany);
           return;
@@ -952,7 +1281,8 @@ export default function ModelViewport(props: ModelViewportProps) {
         } else if (current.kind === 'fragment') {
           if (current.moved && current.command) {
             const accepted = p.onGestureCommand ? p.onGestureCommand(current.command) : p.onCommand(current.command);
-            if (accepted) redraw(undefined,accepted);
+            if(accepted&&(accepted.id!==live.id||accepted.revision!==live.revision))redraw(undefined,accepted);
+            else restoreFragment();
           }
         }
         else if (!current.moved && current.button === 0) {
@@ -982,12 +1312,15 @@ export default function ModelViewport(props: ModelViewportProps) {
           } else if (current.pick.kind === 'none') p.onMeasurementPick?.(null);
         }
       }
-    } catch (error) { report(error); }
+    } catch (error) {
+      if(fragmentCommit)try{restoreFragment();}catch(cause){report(cause);}
+      if(!(error instanceof ScientificEditCancelledError))report(error);
+    }
     finally { if (commit && valid && p.active !== false && current.kind === 'camera' && current.moved && adapter.current) p.onCameraViewChange?.(adapter.current.getView()); p.onGestureEnd(commit && valid); }
   }
   function placementPoint(screen: ScreenPoint): Vector3 {
     if (!adapter.current) throw new ViewportProjectionError('viewport-unavailable', '视口尚未就绪。');
-    const position = adapter.current.worldPoint(screen); recoverProjection(true); return position;
+    const position = adapter.current.worldPoint(screen, latest.current.placementAnchor); recoverProjection(true); return position;
   }
   function saveViewportCamera() {
     if(!adapter.current||!lastDrawDocument.current)return;
@@ -1017,7 +1350,7 @@ export default function ModelViewport(props: ModelViewportProps) {
         releaseTimer=undefined;
         if(hasViewportArea(node))return;
         saveViewportCamera();
-        lastDraw.current=null;
+        clearLastDraw();
         lastDrawDocument.current=null;
         lastProjectionView.current=null;
         sceneUnavailable.current=true;
@@ -1054,7 +1387,7 @@ export default function ModelViewport(props: ModelViewportProps) {
       recoveryAttempted.current=true;
       preserveFront=Boolean(lastDrawDocument.current);
       if(preserveFront)saveViewportCamera();
-      lastDraw.current=null;
+      clearLastDraw();
       lastProjectionView.current=null;
       replaceFailure({kind:'context',message:'WebGL 绘制环境已失活，正在恢复当前结构。'});
       recoveryFrame=win.requestAnimationFrame(()=>{
@@ -1066,7 +1399,11 @@ export default function ModelViewport(props: ModelViewportProps) {
     };
     requestContextRecovery.current=recover;
     if(recoveryFront.current?.firstChild)node.style.visibility='hidden';
-    void createRenderAdapter(node,{asyncMeshes:true,onAsyncMeshState:()=>observeSurfaceMesh(),onAsyncMeshError:report,onContextLost:()=>recover()}).then(instance => {
+    void createRenderAdapter(node,{asyncMeshes:true,onAsyncMeshState:()=>observeSurfaceMesh(),onAsyncMeshError:report,
+      onAsyncGridFit:()=>{
+        if(latest.current.active===false||!adapter.current)return;
+        refreshProjection();latest.current.onCameraViewChange?.(adapter.current.getView());
+      },onContextLost:()=>recover()}).then(instance => {
       if (cancelled) { instance.dispose(); return; }
       adapter.current = instance;
       if(instance.presentationContextAvailable?.()===false) {
@@ -1128,7 +1465,7 @@ export default function ModelViewport(props: ModelViewportProps) {
       if(latest.current.fixedCellView&&asynchronousDraw.current)sceneUnavailable.current=true;
       else if(!waitingForScene&&!sceneUnavailable.current&&latest.current.active!==false)latest.current.onViewReady?.(() => instance.getView());
       const Observer = (win as unknown as { ResizeObserver: typeof ResizeObserver }).ResizeObserver;
-      resizeQueue=createViewportResizeQueue(callback=>win.requestAnimationFrame(callback),id=>win.cancelAnimationFrame(id),()=>{try { instance.resize(true,error=>{try{if(error)throw error;if (latest.current.active === false) return; if (gesture.current) finish(false); finishRope(false); updateHover(null); refreshProjection(); recoverProjection();}catch(error){report(error);}}); } catch (error) { report(error); }});
+      resizeQueue=createViewportResizeQueue(callback=>win.requestAnimationFrame(callback),id=>win.cancelAnimationFrame(id),()=>{try { instance.resize(true,error=>{try{if(error)throw error;if (latest.current.active === false) return; if (gesture.current || fingertipDrag.pointer.current) finish(false); finishRope(false); updateHover(null); refreshProjection(); recoverProjection();}catch(error){report(error);}}); } catch (error) { report(error); }});
       resize = new Observer(() => resizeQueue?.request()); resize.observe(node);
     }).catch(error => {
       if(cancelled)return;
@@ -1153,17 +1490,54 @@ export default function ModelViewport(props: ModelViewportProps) {
       observeSurfaceMesh();
     };
   }, [initializationRequested,rendererGeneration]);
-    useEffect(() => { if (!ready) return; const rope = bondRope.current; if (rope && (rope.documentId !== model.id || rope.revision !== model.revision || props.structureLocked || viewportEditingBlocked(props))) finishRope(false); const own = gesture.current; if (own && (own.documentId !== model.id || ((own.kind !== 'camera' || own.analysisCapture) && own.revision !== model.revision) || (own.analysisCapture ? !analysisCaptureCurrent(own.analysisCapture,props.analysisAtomCapture) : (viewportEditingBlocked(props) && own.kind !== 'camera')))) finish(false); hoverScreen.current = null; redraw(preview.current); updateHover(null); }, [ready, model.id, model.revision, model.draft.structure, props.structureLocked, props.captureRequest, props.readOnly, props.allowModelEditing, props.viewTransform, props.multiframeDisplay, props.analysisAtomCapture?.requestId, props.analysisAtomCapture?.contextKey]);
+  useEffect(()=>{analysisBoxHeld.current=false;},[props.analysisAtomCapture?.requestId]);
+  useEffect(() => {
+    if (!ready) return;
+    const rope=bondRope.current;
+    const displayAtoms=props.readonlyDrawing?(props.editingDocument??props.document).draft.structure.atoms:undefined;
+    if (rope&&(rope.documentId!==model.id||rope.revision!==model.revision||props.analysisAtomCapture
+      ||(displayAtoms?!displayAtoms.some(atom=>atom.id===rope.atomId):props.structureLocked||viewportEditingBlocked(props)))) finishRope(false);
+    const own=gesture.current;
+    if(own&&(own.documentId!==model.id||((own.kind!=='camera'||own.analysisCapture)&&own.revision!==model.revision)
+      ||(own.analysisCapture?!analysisCaptureCurrent(own.analysisCapture,props.analysisAtomCapture):viewportEditingBlocked(props)&&own.kind!=='camera')))finish(false);
+    if (hoverScreen.current) updateHover(null);
+  }, [ready,model.id,model.revision,model.draft.structure,props.structureLocked,props.captureRequest,props.readOnly,props.allowModelEditing,
+    props.readonlyDrawing,props.editingDocument?.draft.structure,props.viewTransform,props.multiframeDisplay,
+    props.analysisAtomCapture?.requestId,props.analysisAtomCapture?.contextKey]);
   useEffect(()=>{if(!display.stereochemistry)dismissedCipWarnings.current.clear();},[display.stereochemistry]);
-  useEffect(() => { if (ready) redraw(preview.current); }, [ready, display, highlights, model.selection, model.draft.assignments, props.observationReference, props.observationEpoch, props.observationFrame, props.observationFixedFrame, props.observationAnchorAtomIds, props.observationTransform, props.measurement, props.captureRequest, props.captureAtomIds, props.analysisAtomCapture, props.showAxes, props.viewTransform, props.fixedCellView, props.stateMarkers, props.effectiveFrozenAtomIds, props.displayFrozenAtomIds, props.linkedAtomsActive,  props.vibrationVectors, props.atomScalarValues, props.atomScalarColor, props.atomScalarLabels, props.dipoleVector,props.multiframeDisplay,props.calculationRanges,props.hiddenAtomIds,props.cipStructure]);
-  useEffect(()=>{if(!ready||props.active===false)return;try{const p=latest.current,instance=adapter.current;if(!instance?.updateSamplingSphere){lastDraw.current=null;redraw(preview.current);}else if(!instance.updateSamplingSphere(viewportSamplingSphere(p.document,p.samplingSphereDraft,p.samplingSphere),p.document))redraw(preview.current);observeRenderCounters();}catch(error){report(error);}},[ready,props.active,props.samplingSphere,props.samplingSphereDraft]);
+  useEffect(()=>{if(!ready||props.active===false)return;try{const p=latest.current,instance=adapter.current;if(!instance?.updateSamplingSphere){clearLastDraw();redraw(preview.current);}else if(!instance.updateSamplingSphere(viewportSamplingSphere(p.document,p.samplingSphereDraft,p.samplingSphere),p.document))redraw(preview.current);observeRenderCounters();}catch(error){report(error);}},[ready,props.active,props.samplingSphere,props.samplingSphereDraft]);
+  const fingertipLivePreview = useRef<{ draft?: import('./fingertip/CanvasGeometry').CanvasObjectPreview; visualLengths?: ReadonlyMap<string, number> }>({});
+  const syncFingertipWebGL = useCallback(() => {
+    const p = latest.current, instance = adapter.current;
+    if (!instance?.updateFingertipScene || p.active === false) return;
+    try {
+      const activeStruct = p.displayAtoms && p.displayAtoms !== p.document.draft.structure.atoms
+        ? { ...p.document.draft.structure, atoms: p.displayAtoms }
+        : p.document.draft.structure;
+      const scene = p.fingertip && !p.captureRequest
+        ? buildFingertipRenderScene(p.fingertip, activeStruct, fingertipLivePreview.current.draft, fingertipLivePreview.current.visualLengths)
+        : undefined;
+      instance.updateFingertipScene(scene, p.document);
+    } catch (error) { report(error); }
+  }, []);
+  useEffect(() => { if (!ready || props.active === false) return; syncFingertipWebGL(); }, [ready, props.active, props.fingertip, props.displayAtoms, props.document, props.captureRequest, syncFingertipWebGL]);
   const immediateObservation = Boolean(props.readOnly || props.observationFixedFrame || props.onSceneSubmitted);
+  const sceneInputs = [ready, props.active, immediateObservation, model.id, model.revision, model.draft.structure,
+    props.structureLocked, props.readOnly, props.allowModelEditing, props.renderIdentity, props.onRenderComplete, props.sceneOwnerEpoch, props.displayAtoms,
+    display, highlights, model.selection, model.draft.assignments, props.observationReference, props.observationEpoch,
+    props.observationFrame, props.observationFixedFrame, props.observationAnchorAtomIds, props.observationTransform, props.measurement,
+    props.captureRequest, props.captureAtomIds, props.analysisAtomCapture, props.showAxes, props.viewTransform, props.fixedCellView,
+    props.stateMarkers, props.effectiveFrozenAtomIds, props.displayFrozenAtomIds, props.linkedAtomsActive,
+    props.vibrationVectors, props.atomScalarValues, props.atomScalarColor, props.atomScalarLabels, props.dipoleVector,
+    props.multiframeDisplay, props.calculationRanges, props.hiddenAtomIds, props.cipStructure, resolvedThemeCellColor,
+    props.previewGuides, props.previewCell, props.cellGuides, props.resultHighlights,
+    props.resultBondValues, props.resultBondLabels, props.resultAtomLabels, props.resultBondColor];
   useLayoutEffect(() => {
     if (ready && props.active !== false && immediateObservation) redraw(preview.current);
-  }, [ready, props.active, model.draft.structure, props.renderIdentity, props.onRenderComplete, props.sceneOwnerEpoch, props.displayAtoms, immediateObservation]);
+  }, sceneInputs);
   useEffect(() => {
-    if(ready&&!immediateObservation)redraw(preview.current);
-  },[ready,immediateObservation,props.renderIdentity,props.onRenderComplete,props.sceneOwnerEpoch,props.displayAtoms]);
+    if (ready && props.active !== false && !immediateObservation) redraw(preview.current);
+  }, sceneInputs);
   useEffect(() => {
     const surface = hitSurface.current;
     if (!ready || !surface) return;
@@ -1200,7 +1574,6 @@ export default function ModelViewport(props: ModelViewportProps) {
       drawVibration.current(atoms);
     });
   }, [ready, props.active, props.displayAtoms]);
-  useEffect(() => { if (ready) redraw(preview.current); }, [ready, props.previewGuides, props.previewCell, props.cellGuides, props.resultHighlights]);
   useEffect(() => { if (gesture.current?.kind === 'fragment') finish(false); }, [props.fragmentCancelEpoch]);
   useEffect(() => { if (ready) try {
     if (props.ntoLayer !== undefined) adapter.current?.setNtoLayer(props.active === false ? null : props.ntoLayer);
@@ -1210,13 +1583,30 @@ export default function ModelViewport(props: ModelViewportProps) {
     if (props.surfaceLayers !== undefined) adapter.current?.setSurfaceLayers?.(props.active === false ? [] : props.surfaceLayers);
     else adapter.current?.setSurfaceLayer?.(props.active === false ? null : props.surfaceLayer ?? null);
   } catch (error) { report(error); } finally { observeSurfaceMesh(); } }, [ready, props.active, props.surfaceLayer, props.surfaceLayers]);
+  useEffect(() => {
+    if (!ready) return;
+    try { if (adapter.current?.setGridScene?.(scene)) refreshProjection(); }
+    catch (error) { report(error); }
+    finally { observeGridViewport(); }
+  }, [ready, scene]);
   useEffect(() => { if (ready) try { adapter.current?.setSurfaceExtrema?.(props.active===false?null:props.surfaceExtrema??null); refreshProjection(); } catch (error) { report(error); } }, [ready, props.active, props.surfaceExtrema, display.fontSize]);
-  useEffect(()=>{if(ready)redraw(preview.current);},[ready,props.resultBondValues,props.resultBondLabels,props.resultAtomLabels,props.resultHighlights,props.resultBondColor]);
-  useEffect(()=>{if(ready)redraw(preview.current);},[ready,props.previewGuides,props.previewCell]);
-  useEffect(() => { if (!ready) return; if (props.active === false) { analysisBoxHeld.current=false;cancelOverlayPress();setCursor(null);updateHover(null); latest.current.onStateMarkerHover?.(null); finishRope(false); finish(false); } else { try { adapter.current?.resize(); redraw(); recoverProjection(); } catch (error) { report(error); } } }, [ready, props.active]);
+  useEffect(() => { if (!ready) return; invalidateRectCaches(); if (props.active === false) { analysisBoxHeld.current=false;cancelOverlayPress();setCursor(null);updateHover(null); latest.current.onStateMarkerHover?.(null); finishRope(false); finish(false); } else { try { adapter.current?.resize(); redraw(); recoverProjection(); } catch (error) { report(error); } } }, [ready, props.active]);
   useEffect(() => { if (!ready || props.active === false || !props.cameraView || !adapter.current) return; try { if (JSON.stringify(adapter.current.getView()) !== JSON.stringify(props.cameraView)) { finishRope(false); finish(false); adapter.current.setView(props.cameraView); refreshProjection(); recoverProjection(); } } catch (error) { report(error); } }, [ready, props.active, props.cameraView]);
-  useEffect(() => { if (ready && props.active === false) { asynchronousDraw.current?.controller.abort();asynchronousDraw.current=null;container.current?.removeAttribute('data-render-preparing');adapter.current?.cancelDraw?.();adapter.current?.clearObservationLayers(); lastDraw.current = ''; } }, [ready, props.active]);
-  useEffect(() => { if (ready && props.active !== false && props.resetViewRequest && handledResetViewRequest.current!==props.resetViewRequest) { handledResetViewRequest.current=props.resetViewRequest;try { finishRope(false); finish(false); adapter.current?.resetView(); updateHover(null); refreshProjection(); recoverProjection(); if (adapter.current) props.onCameraViewChange?.(adapter.current.getView()); } catch (error) { report(error); } } }, [ready, props.active, props.resetViewRequest]);
+  useEffect(() => { if (ready && props.active === false) { asynchronousDraw.current?.controller.abort();asynchronousDraw.current=null;container.current?.removeAttribute('data-render-preparing');adapter.current?.cancelDraw?.();adapter.current?.clearObservationLayers(); clearLastDraw(''); } }, [ready, props.active]);
+  useEffect(() => {
+    const instance = adapter.current;
+    if (!ready || props.active === false || !instance) return;
+    const all = Boolean(props.fitAllGridRangesRequest && props.fitAllGridRangesRequest !== handledGridFitAllRequest.current);
+    const reset = Boolean(props.resetViewRequest && props.resetViewRequest !== handledResetViewRequest.current);
+    if (!all && !reset) return;
+    handledGridFitAllRequest.current = props.fitAllGridRangesRequest ?? null;
+    handledResetViewRequest.current = props.resetViewRequest ?? null;
+    try {
+      finishRope(false); finish(false); instance.resetView(all);
+      updateHover(null); refreshProjection(); recoverProjection();
+      props.onCameraViewChange?.(instance.getView());
+    } catch (error) { report(error); }
+  }, [ready, props.active, props.resetViewRequest, props.fitAllGridRangesRequest]);
   useEffect(() => {
     const request = props.cameraRequest, instance = adapter.current;
     if (!ready || props.active === false || !instance || !request || handledCameraRequest.current === request.serial) return;
@@ -1235,13 +1625,13 @@ export default function ModelViewport(props: ModelViewportProps) {
     const win = container.current!.ownerDocument.defaultView!;
     const key = (event: KeyboardEvent) => {
       const p=latest.current; if(p.active===false)return;
-      if(event.key==='Escape'){analysisBoxHeld.current=false;p.analysisAtomCapture?.onCancel();cancelOverlayPress();finishRope(false);finish(false);}
+      if(event.key==='Escape'){analysisBoxHeld.current=false;if(!event.defaultPrevented)p.analysisAtomCapture?.onCancel();cancelOverlayPress();finishRope(false);finish(false);}
       const target=event.target as Element|null;
-      if(p.analysisAtomCapture&&event.key.toLowerCase()==='r'&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!target?.closest?.('input,textarea,select,[contenteditable="true"]')){
+      if(supportsAnalysisBox(p.analysisAtomCapture)&&event.key.toLowerCase()===(p.selectionShortcut??'R').toLowerCase()&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!target?.closest?.('input,textarea,select,[contenteditable="true"]')){
         analysisBoxHeld.current=true;event.preventDefault();
       }
     };
-    const release=(event:KeyboardEvent)=>{if(event.key.toLowerCase()==='r')analysisBoxHeld.current=false;};
+    const release=(event:KeyboardEvent)=>{if(event.key.toLowerCase()===(latest.current.selectionShortcut??'R').toLowerCase())analysisBoxHeld.current=false;};
     const settleHover=(event:KeyboardEvent)=>{
       if(latest.current.active===false||gesture.current||bondRope.current)return;
       if(event.key==='Escape')cancelPendingMove();
@@ -1269,7 +1659,7 @@ export default function ModelViewport(props: ModelViewportProps) {
         }
         return;
       }
-      if (!gesture.current && !bondRope.current) { try { adapter.current?.zoom(event.deltaY); refreshProjection(); recoverProjection(); if (!pending&&hoverScreen.current) updateHover(hoverScreen.current); if (adapter.current) latest.current.onCameraViewChange?.(adapter.current.getView()); } catch (error) { report(error); } }
+      if (!gesture.current && !bondRope.current && !fingertipDrag.pointer.current && !fingertipObjectPointer.current) { try { adapter.current?.zoom(event.deltaY); refreshProjection(); recoverProjection(); if (!pending&&hoverScreen.current) updateHover(hoverScreen.current); if (adapter.current) latest.current.onCameraViewChange?.(adapter.current.getView()); } catch (error) { report(error); } }
     };
     surface.addEventListener('wheel', wheel, { passive: false });
     const win = surface.ownerDocument.defaultView!, scroll = () => { try { updateHover(null); refreshProjection(); } catch (error) { report(error); } };
@@ -1279,11 +1669,18 @@ export default function ModelViewport(props: ModelViewportProps) {
   }, []);
   function down(event: ReactPointerEvent<HTMLDivElement>) {
     const instance=adapter.current, latestProps=latest.current;
-    if (!instance || latestProps.active === false || gesture.current || bondRope.current) return;
+    if (!instance || latestProps.active === false || gesture.current || bondRope.current || fingertipDrag.pointer.current || fingertipObjectPointer.current) return;
     cancelPendingMove();
     try {
     const vibrating = Boolean(vibrationAnimationFor(latestProps.displayAtoms));
     const preparing = instance.presentationReady?.() === false;
+    const presented = fingertipPresented.current;
+    const samePresentedDocument = presented?.documentId === latestProps.document.id && presented.revision === latestProps.document.revision;
+    if (preparing && !vibrating && samePresentedDocument && presented.options?.canRegrabDisplayed?.() &&
+        event.button === 1 && event.ctrlKey && instance.cameraInputReady?.(presented.documentId)) {
+      const hit = instance.hitTest({ x: event.clientX, y: event.clientY }, true);
+      if (fingertipDrag.begin(event, hit, instance.plane, presented.structure, presented.options)) { updateHover(null); return; }
+    }
     // A vibration phase belongs to the displayed document. The same camera
     // path used during preparation avoids picking through that transient pose.
     if(vibrating || preparing){
@@ -1298,18 +1695,23 @@ export default function ModelViewport(props: ModelViewportProps) {
       setMoving('camera');event.currentTarget.setPointerCapture(event.pointerId);return;
     }
     const screen={x:event.clientX,y:event.clientY}, hit=instance.hitTest(screen,true);
+    if (samePresentedDocument && fingertipDrag.begin(event, hit, instance.plane, presented.structure, presented.options)) {
+      updateHover(null); return;
+    }
     if (!latest.current.captureRequest && !latest.current.analysisAtomCapture && !latest.current.onAtomNumberPick && event.button === 0 && event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
       event.preventDefault();
       const p = latest.current;
-      if (viewportEditingBlocked(p) || p.structureLocked || pointerMode(p) || hit.kind !== 'atom' || isReadOnlyImagePick(hit)) return;
-      p.onBeginModelInteraction?.();
+      if ((!p.readonlyDrawing&&(viewportEditingBlocked(p)||p.structureLocked)) || pointerMode(p) || hit.kind !== 'atom' || isReadOnlyImagePick(hit)) return;
+      if (!p.readonlyDrawing) p.onBeginModelInteraction?.();
+      const editableAtoms=(p.readonlyDrawing?p.editingDocument??p.document:p.document).draft.structure.atoms;
+      if(!editableAtoms.some(atom=>atom.id===hit.atomId))return;
       const atoms=p.document.draft.structure.atoms, index=viewportAtomOrder(atoms).get(hit.atomId), atom=index===undefined?undefined:atoms[index]; if (!atom) return;
       const rope: BondRope = { pointerId: event.pointerId, documentId: p.document.id, revision: p.document.revision, atomId: hit.atomId, start: instance.project(coordinates(atom)), pointerStart: screen, end: screen, targetAtomId: null, moved: false };
       bondRope.current = rope; setRopeDrawing(rope); updateHover(null); event.currentTarget.setPointerCapture(event.pointerId); p.onGestureStart('box'); return;
     }
     if (![0, 1, 2].includes(event.button)) return;
-    if (event.button === 2 && viewportEditingBlocked(latest.current)&&!observationSelectionGesture(latest.current,pointerMode(latest.current),event.button)) { event.preventDefault(); return; }
-    if (event.button !== 1 && latest.current.structureLocked && !latest.current.readOnly && !latest.current.viewTransform && (event.shiftKey || event.altKey || latest.current.interaction.alt)) { event.preventDefault(); return; }
+    if (event.button === 2 && viewportEditingBlocked(latest.current)&&!latest.current.analysisAtomCapture?.removeByPointer&&!observationSelectionGesture(latest.current,pointerMode(latest.current),event.button)) { event.preventDefault(); return; }
+    if (event.button !== 1 && latest.current.structureLocked && !latest.current.readOnly && !latest.current.analysisAtomCapture && !latest.current.viewTransform && (event.shiftKey || event.altKey || latest.current.interaction.alt)) { event.preventDefault(); return; }
     event.preventDefault();
     const shown = latest.current,p=shown.allowModelEditing&&shown.editingDocument?{...shown,document:shown.editingDocument}:shown;
     if(claimTransientCanvasDismiss(event.nativeEvent,hit.kind==='none')){event.preventDefault();event.stopPropagation();return;}
@@ -1317,7 +1719,11 @@ export default function ModelViewport(props: ModelViewportProps) {
       if(p.analysisAtomCapture){
         p.analysisAtomCapture.assertCurrent();
         current.analysisCapture={requestId:p.analysisAtomCapture.requestId,ownerId:p.analysisAtomCapture.ownerId,contextKey:p.analysisAtomCapture.contextKey};
-        if(event.button===0&&(analysisBoxHeld.current||event.shiftKey)){current.kind='box';setBox({start:screen,end:screen});}
+        if(supportsAnalysisBox(p.analysisAtomCapture)
+          &&(event.button===0||event.button===2&&p.analysisAtomCapture.removeByPointer)
+          &&(analysisBoxHeld.current||pointerMode(p)==='select'||event.shiftKey)){
+          current.kind='box';setBox({start:screen,end:screen});
+        }
       }
       else if(p.readOnly&&event.button===0)current.surfaceExtremumId=instance.surfaceExtremumAt?.(screen)??undefined;
       if(p.captureRequest&&!current.analysisCapture){
@@ -1327,6 +1733,7 @@ export default function ModelViewport(props: ModelViewportProps) {
       if(current.analysisCapture||p.captureRequest){ /* Capture gestures only affect their own draft. */ }
       else if(p.onAtomNumberPick){current.numberingPick=true;}
       else if (observationSelectionGesture(p,pointerMode(p),event.button)) {
+        if (p.fingertip) current.observedSelectionSource = { atoms: shown.document.draft.structure.atoms, identity: shown.renderIdentity };
         current.kind='box';current.stateAction=event.button===2?'select-remove':'select-add';setBox({start:screen,end:screen});
       }
       else if (viewportEditingBlocked(p)) { /* Display-only observations do not own model commands. */ }
@@ -1342,10 +1749,12 @@ export default function ModelViewport(props: ModelViewportProps) {
         current.contextDelete = true;
       }
       else if (event.shiftKey && !(event.altKey || p.interaction.alt)) {
-        const selected = new Set(p.document.selection.atomIds);
+        const source = p.onBeginModelInteraction?.() ?? p.document;
+        const selected = new Set(source.selection.atomIds);
+        current.source = source.draft.structure.atoms;
         current.atomIds = current.source.flatMap(atom => selected.has(atom.id!) ? [atom.id!] : []);
         if (!current.atomIds.length) return;
-        const frozen = new Set(p.effectiveFrozenAtomIds ?? getFrozenAtomIds(p.document));
+        const frozen = new Set(source === p.document ? p.effectiveFrozenAtomIds ?? getFrozenAtomIds(source) : getFrozenAtomIds(source));
         if (current.atomIds.some(id => frozen.has(id))) throw new Error('选区含冻结原子，不能拖动；请先调整选区或明确解除冻结。');
         current.kind = 'fragment';
         current.previewSource = createFragmentPreviewSource(current.source,current.atomIds);
@@ -1357,11 +1766,13 @@ export default function ModelViewport(props: ModelViewportProps) {
       else if (event.altKey || p.interaction.alt) {
         const id = hit.kind === 'atom' ? hit.atomId : hit.kind === 'bond' ? hit.atomIds[0] : undefined;
         if (!id || isReadOnlyImagePick(hit)) return;
-        const fragment=resolveFinitePeriodicFragment(p.document.draft.structure,id);
+        const source = p.onBeginModelInteraction?.() ?? p.document;
+        const fragment = resolveFinitePeriodicFragment(source.draft.structure, id);
+        current.source = source.draft.structure.atoms;
         current.kind = 'fragment'; current.atomIds = [id,...fragment.atomIds.filter(atomId=>atomId!==id)];
-        current.unwrapPeriodic=Boolean(p.document.draft.structure.cell?.pbc.some(Boolean));
+        current.unwrapPeriodic=Boolean(source.draft.structure.cell?.pbc.some(Boolean));
         if (!current.atomIds.length) return;
-        const frozen = new Set(p.effectiveFrozenAtomIds ?? getFrozenAtomIds(p.document));
+        const frozen = new Set(source === p.document ? p.effectiveFrozenAtomIds ?? getFrozenAtomIds(source) : getFrozenAtomIds(source));
         if (current.atomIds.some(atomId => frozen.has(atomId))) throw new Error('片段含冻结原子，不能拖动；请先明确解除冻结。');
         current.previewSource = createFragmentPreviewSource(current.source,current.atomIds,fragment.positions);
         current.pivot = centroid(current.previewSource.atoms);
@@ -1370,7 +1781,6 @@ export default function ModelViewport(props: ModelViewportProps) {
       }
       if(current.kind==='fragment'){
         current.gestureId=++previewSerial.current;current.sampleGeneration=0;
-        p.onBeginModelInteraction?.();
         // One full projection shell at press time; RAF only replaces selected slots.
         current.previewAtoms = current.source.slice();
          current.previewIndices = viewportAtomOrder(current.source);
@@ -1386,6 +1796,7 @@ export default function ModelViewport(props: ModelViewportProps) {
     moveScheduler.flush(event?{pointerId:event.pointerId,clientX:event.clientX,clientY:event.clientY,currentTarget:event.currentTarget}:undefined);
   }
   function move(event: ReactPointerEvent<HTMLDivElement>){
+     if (fingertipDrag.move(event) || fingertipObjectPointer.current) return;
      const owner=bondRope.current??gesture.current;
      if(owner&&owner.pointerId!==event.pointerId)return;
     const raw = rawCameraMove.current;
@@ -1403,19 +1814,21 @@ export default function ModelViewport(props: ModelViewportProps) {
     if (rope) {
       if (rope.pointerId !== event.pointerId) return;
       const p = latest.current;
-      const document=p.getDocument?.()??p.document;
-      if (p.structureLocked || document.id !== rope.documentId || document.revision !== rope.revision) { finishRope(false); return; }
-      const hit = instance.hitTest(screen,true), mirror=isReadOnlyImagePick(hit), targetAtomId = hit.kind === 'atom'&&!mirror&&hit.atomId !== rope.atomId ? hit.atomId : null;
+      const document=(p.readonlyDrawing?p.editingDocument:undefined)??p.getDocument?.()??p.document;
+      if (p.structureLocked&&!p.readonlyDrawing || document.id !== rope.documentId || document.revision !== rope.revision) { finishRope(false); return; }
+      const hit = instance.hitTest(screen,true), mirror=isReadOnlyImagePick(hit);
+      const targetAtomId = hit.kind==='atom'&&!mirror&&hit.atomId!==rope.atomId
+        &&(!p.readonlyDrawing||document.draft.structure.atoms.some(atom=>atom.id===hit.atomId))?hit.atomId:null;
       const atoms=p.document.draft.structure.atoms,index=targetAtomId?viewportAtomOrder(atoms).get(targetAtomId):undefined;
       const target = index===undefined?undefined:atoms[index];
       const next = { ...rope, end: target ? instance.project(coordinates(target)) : screen, targetAtomId, moved: rope.moved || Math.hypot(screen.x - rope.pointerStart.x, screen.y - rope.pointerStart.y) >= DRAG_THRESHOLD };
-      bondRope.current = next; setRopeDrawing(next); instance.hover(mirror?{kind:'none'}:hit); return;
+      bondRope.current = next; setRopeDrawing(next); instance.hover(mirror||p.readonlyDrawing&&!targetAtomId?{kind:'none'}:hit); return;
     }
     if (!current) { if(instance.presentationReady?.()===false)return; try { updateHover(screen); } catch (error) { report(error); } return; }
     if (current.pointerId !== event.pointerId) return;
     const live=current.cameraOnly?p.document:p.getDocument?.()??p.document;
     if(current.kind!=='camera'&&vibrationAnimationFor(p.displayAtoms)){finish(false);return;}
-    if(!gestureLeaseCurrent(current,live,latest.current.captureRequest)||(current.analysisCapture&&(live.id!==current.documentId||live.revision!==current.revision||!analysisCaptureCurrent(current.analysisCapture,latest.current.analysisAtomCapture)))){finish(false);return;}
+    if(!gestureLeaseCurrent(current,live,latest.current.captureRequest)||!observedSelectionSourceCurrent(current.observedSelectionSource,p)||(current.analysisCapture&&(live.id!==current.documentId||live.revision!==current.revision||!analysisCaptureCurrent(current.analysisCapture,latest.current.analysisAtomCapture)))){finish(false);return;}
     if(current.end.x===screen.x&&current.end.y===screen.y)return;
     current.end = screen; const dx = screen.x - current.start.x, dy = screen.y - current.start.y;
     current.moved ||= Math.hypot(dx, dy) >= DRAG_THRESHOLD;
@@ -1436,7 +1849,7 @@ export default function ModelViewport(props: ModelViewportProps) {
         if (!step) {
            const wasPreviewing=Boolean(preview.current);
            current.command=undefined;preview.current=undefined;
-           if(wasPreviewing){if(instance.previewFragment){instance.previewFragment(null);refreshProjection();}else{lastDraw.current=null;redraw();}}
+           if(wasPreviewing){if(instance.previewFragment){instance.previewFragment(null);refreshProjection();}else{clearLastDraw();redraw();}}
            return;
         }
         const { stepX, stepY } = step;
@@ -1451,21 +1864,51 @@ export default function ModelViewport(props: ModelViewportProps) {
         for(const atom of frame.preview)current.previewAtoms![current.previewIndices!.get(atom.id!)!]=atom;
         preview.current = current.previewAtoms;
         if(instance.previewFragment){current.sampleGeneration=(current.sampleGeneration??0)+1;instance.previewFragment(frame.preview,{documentId:current.documentId,revision:current.revision,gestureId:current.gestureId,sampleGeneration:current.sampleGeneration,rotation:current.command.rotation});observeRenderCounters(true);refreshFragmentProjection(current,frame.preview);}
-        else { lastDraw.current=null;redraw(preview.current); }
+        else { clearLastDraw();redraw(preview.current); }
       }
     } catch (error) { finish(false); report(error); }
   }
   const elementLegend = useMemo(()=>presentElementColors(model.draft.structure.atoms, display.elementColors),[model.draft.structure.atoms,display.elementColors]);
   const hasLegend = display.legend && props.legendVisible !== false;
   const assignmentInteractionDisabled = Boolean(props.active === false || viewportEditingBlocked(props) || props.captureRequest || props.analysisAtomCapture || props.onAtomNumberPick || props.structureLocked || props.temporaryPointerMode || interaction.box);
-  const currentAssignmentBadges = assignmentBadges.flatMap(badge => {
-    const region = assignmentRegions.find(region => assignmentDisplayKey(region) === assignmentDisplayKey(badge.region) && region.atomIds.length === badge.region.atomIds.length && region.atomIds.every(id => badge.region.atomIds.includes(id)));
-    return region && (captureDisplay.regionLabels || captureDisplay.colorMode === region.category) ? [{ ...badge, region }] : [];
-  });
-  const selectedAssignment = assignmentRegions.find(region => region.atomIds.length > 0 && region.atomIds.length === model.selection.atomIds.length && region.atomIds.every(id => model.selection.atomIds.includes(id)));
+  const currentAssignmentBadges = useMemo(() => {
+    if (!assignmentBadges.length || !assignmentRegions.length) return [];
+    const byKey = new Map<string, AssignmentDisplayRegion[]>();
+    for (const region of assignmentRegions) {
+      const key = assignmentDisplayKey(region);
+      const list = byKey.get(key);
+      if (list) list.push(region);
+      else byKey.set(key, [region]);
+    }
+    return assignmentBadges.flatMap(badge => {
+      const candidates = byKey.get(assignmentDisplayKey(badge.region));
+      if (!candidates) return [];
+      const badgeSet = new Set(badge.region.atomIds);
+      const region = candidates.find(candidate => candidate.atomIds.length === badge.region.atomIds.length && candidate.atomIds.every(id => badgeSet.has(id)));
+      return region && (captureDisplay.regionLabels || captureDisplay.colorMode === region.category) ? [{ ...badge, region }] : [];
+    });
+  }, [assignmentBadges, assignmentRegions, captureDisplay.regionLabels, captureDisplay.colorMode]);
+  const selectedAssignment = useMemo(() => {
+    const selectedIds = model.selection.atomIds;
+    if (!selectedIds.length || !assignmentRegions.length) return undefined;
+    const selectedSet = new Set(selectedIds);
+    return assignmentRegions.find(region => region.atomIds.length === selectedIds.length && region.atomIds.every(id => selectedSet.has(id)));
+  }, [assignmentRegions, model.selection.atomIds]);
   const resultProjectionCurrent=resultProjectionOwner.current?.documentId===model.id&&resultProjectionOwner.current?.revision===model.revision&&resultProjectionOwner.current?.highlights===props.resultHighlights;
   const vibrating = Boolean(vibrationAnimationFor(props.displayAtoms));
-  const helpText = vibrating ? `振动播放：${props.observationTool==='pan'?'拖动平移':'左拖旋转 · 中键平移'} · 滚轮缩放` : props.analysisAtomCapture ? props.analysisAtomCapture.kind === 'coordinate' ? '有序内坐标选择：依次点选原子 · 拖动旋转 · Esc取消' : '原子区域选择：点选原子 · R / Shift框选 · 拖动旋转 · Esc取消' : viewportEditingBlocked(props) ? '观察：拖动旋转 · 滚轮缩放' : props.structureLocked ? '观察：左拖旋转 · 平移工具 · 滚轮缩放' : `左拖旋转 · 平移工具 · 滚轮缩放 · ${props.selectionShortcut??'R'}框选 · Shift选区 · Alt片段`;
+  const selectionKey = props.selectionShortcut ?? 'R';
+  const gridHelp = gridCapture?.onMaterialBondPick ? '依次点选键的两端，或直接点键 · Esc取消'
+    : gridCapture?.onBox ? `点选参考原子 · ${selectionKey} / Shift框选 · 左键加选、右键减选 · Esc取消` : '依次点选参考原子 · Esc取消';
+  const helpText = vibrating ? `振动播放：${props.observationTool==='pan'?'拖动平移':'左拖旋转 · 中键平移'} · 滚轮缩放`
+    : gridCapture ? gridHelp
+    : props.analysisAtomCapture?.kind === 'coordinate' ? '有序内坐标选择：依次点选原子 · 拖动旋转 · Esc取消'
+    : props.analysisAtomCapture?.orderedAtoms ? '依次点选参考原子 · 拖动旋转 · Esc取消'
+    : props.analysisAtomCapture ? `原子区域选择：点选原子 · ${selectionKey} / Shift框选 · 拖动旋转 · Esc取消`
+    : viewportEditingBlocked(props) ? '观察：拖动旋转 · 滚轮缩放'
+    : props.structureLocked ? '观察：左拖旋转 · 平移工具 · 滚轮缩放'
+    : `左拖旋转 · 平移工具 · 滚轮缩放 · ${selectionKey}框选 · Shift选区 · Alt片段`;
+  const gridCaptureStatus = gridCapturePresentation ? `取样参考原子 · ${gridCapturePresentation.atomIds.length} 个原子` : undefined;
+  const footerHelpText = gridCaptureStatus ? `${gridCaptureStatus} · ${helpText}` : helpText;
   const bounds = viewportBondRopeBounds(Boolean(ropeDrawing||box), hitSurface.current);
   const {summaryFormula,summaryMass}=useMemo(()=>({summaryFormula:molecularFormula(model.draft.structure.atoms),summaryMass:molecularMass(model.draft.structure.atoms)}),[model.draft.structure.atoms]);
   // Clearing current results updates an existing label without another move.
@@ -1474,7 +1917,11 @@ export default function ModelViewport(props: ModelViewportProps) {
   const hoverLabel = hoverAtomLabel?.auxiliaryId&&hoverAtomLabel.bondPick ? [hoverBondLength(model.draft.structure,hoverAtomLabel.bondPick),'辅助关系 0.5'].filter(Boolean).join('\n') : hoverAtomLabel?.bondPick ? props.readOnly&&props.resultBondValues!==undefined ? resultBondHoverText(hoverAtomLabel.bondPick,props.resultBondValues??[])??[hoverBondLength(model.draft.structure,hoverAtomLabel.bondPick),resultBond].filter(Boolean).join(' · ') : hoverBondLabel(model.draft.structure, hoverAtomLabel.bondPick, bondOrders) : hoverAtomLabel?.atomId ? hoveredAnalysisAtom??atomHoverLabel(model.draft.structure.atoms, hoverAtomLabel.atomId, props.atomScalarValues) : hoverAtomLabel?.label;
   // atomHoverLabel's first line is its existing C1 identity. Keep its scientific
   // body and let the common formatter supply the same 1C header as fixed/PNG.
-  const completeHoverLabel=hoverAtomLabel?.readOnlyImage?hoverLabel:hoverAtomLabel?.atomId?resultTargetLabel(model.draft.structure,[hoverAtomLabel.atomId],hoveredAnalysisAtom??(hoverLabel?.split('\n').slice(1).join('\n')??'')):hoverLabel?.split('\n').filter(line=>/\d/.test(line)&&!/(未知|配位|辅助关系)/.test(line)).map(line=>line.replace(/（来源）|（聚合）|^原子对键级\s*/g,'')).join('\n');
+  const gridHoverAtom=hoverAtomLabel?.atomId?gridViewportAtomIdentity(hoverAtomLabel.atomId):undefined;
+  const gridHoverSource=gridHoverAtom&&scene?.structures?.find(row=>row.materialId===gridHoverAtom.materialId&&row.sourceRevision===gridHoverAtom.sourceRevision);
+  const gridHoverLabel=gridHoverSource&&gridHoverAtom
+    ?`${gridHoverSource.name} · ${gridHoverSource.structure.atoms.find(atom=>atom.id===gridHoverAtom.atomId)?.element??''}${gridHoverAtom.sourceIndex}` : undefined;
+  const completeHoverLabel=gridHoverLabel??(hoverAtomLabel?.readOnlyImage?hoverLabel:hoverAtomLabel?.atomId?resultTargetLabel(model.draft.structure,[hoverAtomLabel.atomId],hoveredAnalysisAtom??(hoverLabel?.split('\n').slice(1).join('\n')??'')):hoverLabel?.split('\n').filter(line=>/\d/.test(line)&&!/(未知|配位|辅助关系)/.test(line)).map(line=>line.replace(/（来源）|（聚合）|^原子对键级\s*/g,'')).join('\n'));
   const hoverPresentation=hoverAtomLabel&&completeHoverLabel?resultLabelPresentation(completeHoverLabel,hoverAtomLabel,'center',display.fontSize):null;
   const visibleResultLabels:ResultLabelItem[]=[];
   if(props.active!==false&&surfaceLabels.layer===props.surfaceExtrema&&props.surfaceExtrema?.documentId===model.id&&props.surfaceExtrema.geometryRevision===model.revision)visibleResultLabels.push(...surfaceLabels.items);
@@ -1501,16 +1948,32 @@ export default function ModelViewport(props: ModelViewportProps) {
     <div className="model-viewport-stage">
       <div className="model-viewport-canvas" ref={recoveryFront} aria-hidden="true" />
       <div className="model-viewport-canvas" ref={container} data-testid="model-render-canvas" />
-      {ready&&props.active!==false&&props.cellEditorDraft&&adapter.current&&<CellEditorOverlay draft={props.cellEditorDraft} cellGuides={props.cellGuides} fontSize={display.fontSize} project={adapter.current.project} viewport={container.current} projectionVersion={overlayTick}/>}
-      {ready&&props.active!==false&&!props.cellEditorDraft&&(props.cellGuides||display.cell)&&model.draft.structure.cell&&adapter.current&&<ReadOnlyCellOverlay cell={model.draft.structure.cell} cellGuides={props.cellGuides} documentId={model.id} fontSize={display.fontSize} project={adapter.current.project} viewport={container.current} projectionVersion={overlayTick}/>}
-      {ready&&props.active!==false&&props.samplingSphereDraft&&props.onSamplingSphereRadiusChange&&adapter.current&&<SamplingSphereOverlay draft={props.samplingSphereDraft} project={adapter.current.project} projectSphere={adapter.current.projectSphere} viewport={container.current} projectionVersion={overlayTick} onRadiusChange={props.onSamplingSphereRadiusChange}/>}
-      <div ref={hitSurface} className="model-viewport-interaction" data-testid="model-interaction-surface" data-vibration-playing={vibrating||undefined} data-gesture={bondRope.current ? 'bond-rope' : moving ?? 'none'} data-element={interaction.element ?? ''} onPointerDown={down} onPointerMove={move} onPointerUp={event => { if (bondRope.current?.pointerId === event.pointerId) { flushMove(event);finishRope(true, event); } else if (gesture.current?.pointerId === event.pointerId) { flushMove(event); finish(true, event); } }} onPointerCancel={() => { finishRope(false); finish(false); }} onLostPointerCapture={() => { finishRope(false); finish(false); }} onPointerLeave={() => { if (!gesture.current && !bondRope.current) { cancelPendingMove();setCursor(null); updateHover(null); } }} onContextMenu={event => event.preventDefault()}>
+      {ready&&props.active!==false&&props.cellEditorDraft&&adapter.current&&<CellEditorOverlay draft={props.cellEditorDraft} cellGuides={props.cellGuides} fontSize={display.fontSize} project={adapter.current.project} viewport={container.current} projectionChannel={overlayChannel}/>}
+      {ready&&props.active!==false&&!props.cellEditorDraft&&(props.cellGuides||display.cell)&&model.draft.structure.cell&&adapter.current&&<ReadOnlyCellOverlay cell={model.draft.structure.cell} cellGuides={props.cellGuides} documentId={model.id} fontSize={display.fontSize} project={adapter.current.project} viewport={container.current} projectionChannel={overlayChannel}/>}
+      {ready&&props.active!==false&&props.samplingSphereDraft&&props.onSamplingSphereRadiusChange&&adapter.current&&<SamplingSphereOverlay draft={props.samplingSphereDraft} project={adapter.current.project} projectSphere={adapter.current.projectSphere} viewport={container.current} projectionChannel={overlayChannel} onRadiusChange={props.onSamplingSphereRadiusChange}/>}
+      {ready&&scene&&adapter.current&&<GridViewOverlay scene={scene} adapter={adapter.current} viewport={container.current}/>}
+      <div ref={hitSurface} className="model-viewport-interaction" data-testid="model-interaction-surface" data-vibration-playing={vibrating||undefined} data-gesture={fingertipDragging ? 'fingertip' : bondRope.current ? 'bond-rope' : moving ?? 'none'} data-element={interaction.element ?? ''} onPointerDown={event => { invalidateRectCaches(); down(event); }} onPointerMove={move} onPointerUp={event => { if (fingertipDrag.finish(event.pointerId, 'release')) return; if (bondRope.current?.pointerId === event.pointerId) { flushMove(event);finishRope(true, event); } else if (gesture.current?.pointerId === event.pointerId) { flushMove(event); finish(true, event); } }} onPointerCancel={event => { if (!fingertipDrag.finish(event.pointerId) && !fingertipDrag.pointer.current) { finishRope(false); finish(false); } }} onLostPointerCapture={event => { if (!fingertipDrag.finish(event.pointerId) && !fingertipDrag.pointer.current) { finishRope(false); finish(false); } }} onPointerLeave={() => { if (!gesture.current && !bondRope.current) { cancelPendingMove();setCursor(null); updateHover(null); } }} onContextMenu={event => event.preventDefault()}>
+        {ready && props.active !== false && props.fingertip && adapter.current && hitSurface.current
+          && (fingertipPresentedDocId === model.id || fingertipPresented.current?.documentId === model.id) && fingertipPresented.current?.documentId === model.id && <CanvasOverlay key={fingertipOwner}
+            options={props.fingertip} adapter={adapter.current} viewport={hitSurface.current} structure={fingertipPresented.current.structure}
+            getStructure={() => fingertipPresented.current?.documentId === model.id ? fingertipPresented.current.structure : model.draft.structure}
+            atomRadius={element => adapter.current?.atomRadius(element, display) ?? 0}
+            editable={fingertipCanvasAvailable(props) && !props.temporaryPointerMode && !interaction.box}
+            native3D={Boolean(adapter.current?.updateFingertipScene)}
+            canInteract={() => fingertipCanvasAvailable(latest.current) && !pointerMode(latest.current) && !latest.current.interaction.box
+              && adapter.current?.presentationReady?.() !== false}
+            busy={Boolean(moving || ropeDrawing || fingertipDragging)} projectionVersion={overlayChannel.get()} projectionChannel={overlayChannel}
+            onGesture={owned => { fingertipObjectPointer.current = owned; if (owned) { cancelPendingMove(); updateHover(null); } }}
+            onLiveGeometryPreview={(draft, visualLengths) => { fingertipLivePreview.current = { draft, visualLengths }; syncFingertipWebGL(); }}
+            onError={report} drag={fingertipDrag.presentation} />}
         {ropeDrawing && bounds && <svg className="model-bond-rope" data-testid="model-bond-rope" data-source-atom-id={ropeDrawing.atomId} data-target-atom-id={ropeDrawing.targetAtomId ?? ''}><line x1={ropeDrawing.start.x - bounds.left} y1={ropeDrawing.start.y - bounds.top} x2={ropeDrawing.end.x - bounds.left} y2={ropeDrawing.end.y - bounds.top}/></svg>}
         {box && bounds && <div className="model-selection-box" data-testid="model-selection-box" style={{ left: Math.min(box.start.x, box.end.x) - bounds.left, top: Math.min(box.start.y, box.end.y) - bounds.top, width: Math.abs(box.end.x - box.start.x), height: Math.abs(box.end.y - box.start.y) }} />}
         {!viewportEditingBlocked(props) && props.active !== false && !props.structureLocked && !props.measurement?.mode && !props.temporaryPointerMode && !interaction.box && !hoverAtomLabel && !ropeDrawing && cursor && (interaction.element || props.persistentTool) && <span className="model-element-cursor" data-testid="model-element-cursor" style={{ left: cursor.x + 15, top: cursor.y + 15 }}>{props.persistentTool === 'hydrogen' ? '加H' : props.persistentTool === 'delete' ? '删除' : props.persistentTool === 'fragment' ? props.fragmentTool?.templateId ?? '片段' : interaction.element}</span>}
         <ResultLabelLayer items={[...visibleLabels,...pointerLabels]} surface={hitSurface}/>
         {props.readOnly&&props.resultBondColor&&<svg className="result-analysis-colors" aria-hidden="true" style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none'}}>{resultBondColors.map(row=><line key={JSON.stringify(row.atomIds)} x1={row.x1} y1={row.y1} x2={row.x2} y2={row.y2} stroke={row.color} strokeWidth={4} opacity=".85"/>)}</svg>}
-        {props.readOnly&&props.resultColorbar&&<AnalysisColorbarOverlay colorbar={props.resultColorbar} onLayoutChange={props.onResultColorbarLayoutChange} contextKey={`${model.id}:${model.revision}:${props.resultColorbarOwnerKey??''}`}/>}
+        {scene?.colorbar
+          ? <AnalysisColorbarOverlay colorbar={scene.colorbar} onLayoutChange={scene.onColorbarLayoutChange} contextKey={scene.contextKey}/>
+          : props.readOnly&&props.resultColorbar&&<AnalysisColorbarOverlay colorbar={props.resultColorbar} onLayoutChange={props.onResultColorbarLayoutChange} contextKey={`${model.id}:${model.revision}:${props.resultColorbarOwnerKey??''}`}/>}
         <AssignmentBadges badges={currentAssignmentBadges} onRegionSelect={selectAssignmentRegion} contextKey={`${model.id}:${assignmentActivation.current.epoch}:${model.revision}`} selectedRegionKey={selectedAssignment && assignmentDisplayKey(selectedAssignment)} disabled={assignmentInteractionDisabled} fontSize={display.fontSize} />
         {stateMarkerLabels.filter(marker=>!marker.id.startsWith('result-')||resultProjectionCurrent&&resultPresentation.markers.some(current=>current.id===marker.id)).map(marker => <button key={marker.id} type="button" className="model-state-marker" data-testid={marker.id.startsWith('result-atom:')?'result-highlight-atom':marker.id.startsWith('result-coordinate:')?'result-highlight-bond':'model-state-marker'} data-analysis-marker={marker.id.startsWith('result-')?true:undefined} data-state-marker-id={marker.id} data-state-kind={marker.kind} data-freeze-state={marker.kind==='freeze'?marker.inactive?'inactive':'applied':undefined} data-coordinate-id={marker.coordinateId} data-removable={marker.removable !== false} aria-disabled={marker.removable === false&&!(props.analysisAtomCapture?.kind==='coordinate'&&marker.atomIds.length>1)} aria-label={marker.label ?? marker.kind} title={marker.label} style={{ left: marker.x, top: marker.y,pointerEvents:props.analysisAtomCapture&&(props.analysisAtomCapture.kind!=='coordinate'||marker.atomIds.length<2)?'none':undefined }} onPointerDown={event => beginOverlayPress(event, marker.id, marker)} onPointerMove={moveOverlayPress} onPointerUp={event => endOverlayPress(event, marker.id, () => removeStateMarker(marker))} onPointerCancel={cancelOverlayPress} onLostPointerCapture={cancelOverlayPress} onContextMenu={event => { event.preventDefault(); event.stopPropagation(); }} onClick={event=>{event.stopPropagation();const p=latest.current,capture=p.analysisAtomCapture;if(p.active!==false&&capture?.kind==='coordinate'&&marker.atomIds.length>1)try{capture.assertCurrent();captureCoordinate(capture,marker.atomIds,marker.images);}catch(cause){report(cause);}}} onPointerEnter={() => { updateHover(null); latest.current.onStateMarkerHover?.(marker); }} onPointerLeave={() => latest.current.onStateMarkerHover?.(null)} onFocus={() => latest.current.onStateMarkerHover?.(marker)} onBlur={() => latest.current.onStateMarkerHover?.(null)}>{marker.kind === 'freeze' ? <FreezeStateIcon inactive={marker.inactive}/> : <span aria-hidden="true">{marker.kind === 'selection' ? '✓' : 'S'}</span>}<span className="model-state-marker-detail">{marker.label ?? (marker.kind === 'selection' ? '选区' : marker.kind === 'freeze' ? '冻结' : '扫描')}</span></button>)}
         {recordLabels.filter(row=>!row.analysis).map(({ record, valueLabel, displayLabel, detail, x, y }) => {
@@ -1543,19 +2006,26 @@ export default function ModelViewport(props: ModelViewportProps) {
             }catch(error){report(error);}
           }}>{displayLabel??valueLabel}</button>;})}
         {transientLabel && <output className="model-measurement model-measurement-scalar" data-testid="model-measurement" title={transientLabel.detail} aria-label={transientLabel.detail} style={{ left: transientLabel.x, top: transientLabel.y, fontSize:display.fontSize }}><span className="model-visually-hidden">{transientLabel.label}</span>{transientLabel.valueLabel}</output>}
-        {captureMarkers.map(marker => <span key={marker.atomId} data-testid="model-capture-marker" data-atom-id={marker.atomId} aria-label={`选取顺序 ${marker.ordinal}`} style={{position:'absolute',pointerEvents:'none',zIndex:5,left:marker.x+12,top:marker.y+8,color:'#946b00',font:`600 ${display.fontSize}px system-ui`}}>{marker.ordinal}</span>)}
+        {captureMarkers.map(marker => {
+          const ordered = Boolean(gridCapturePresentation) || props.analysisAtomCapture?.kind !== 'atoms' || props.analysisAtomCapture.orderedAtoms;
+          return <span key={marker.ordinal + ':' + marker.atomId} data-testid="model-capture-marker" data-atom-id={marker.atomId} aria-label={ordered ? `选取顺序 ${marker.ordinal}` : '本次选择'} style={{position:'absolute',pointerEvents:'none',zIndex:5,left:marker.x+12,top:marker.y+8,color:'#946b00',font:`600 ${display.fontSize}px system-ui`}}>{ordered ? marker.ordinal : '✓'}</span>;
+        })}
       </div>
-      {!model.draft.structure.atoms.length && ready && <div className="model-empty-hint">{viewportEmptyHint(props.readOnly)}</div>}
+      {!model.draft.structure.atoms.length && ready && !scene?.fields?.length && !props.fingertip?.walls?.length && !props.fingertip?.arrows?.length && <div className="model-empty-hint">{viewportEmptyHint(props.readOnly)}</div>}
       {!ready && !failure && <div className="model-empty-hint">正在载入三维视口…</div>}
       <DismissibleNotice identity={failure} className="model-viewport-error" data-error-kind={failure?.kind}>{failure?.message}{failure?.kind==='context'&&<button type="button" style={{pointerEvents:'auto'}} onClick={()=>requestContextRecovery.current?.(true)}>重试绘制</button>}</DismissibleNotice>
+      {scene&&<DismissibleNotice identity={scene.contextKey} className="model-viewport-error" data-testid="grid-view-render-notice">{gridNotice}</DismissibleNotice>}
       {display.stereochemistry&&cipWarning&&cipWarning.documentId===model.id&&cipWarning.structure.atoms===model.draft.structure.atoms&&cipWarning.structure.bonds===model.draft.structure.bonds&&cipWarning.structure.bondPerceptionIssues===model.draft.structure.bondPerceptionIssues&&cipWarning.projected===props.cipStructure&&<div className="model-stereochemistry-warning" data-testid="model-stereochemistry-warning"><details><summary aria-label={cipWarning.partial?'部分立体化学标注失败':'立体化学标注失败'} title="立体化学标注">⚠</summary><div><strong>{cipWarning.partial?'部分立体化学标注失败':'立体化学标注失败'}</strong><pre>{cipWarning.reason}</pre><button type="button" onClick={()=>adapter.current?.retryCip?.()}>重试标注</button></div></details><button type="button" aria-label="关闭立体化学标注警告" onClick={()=>{dismissedCipWarnings.current.add(cipWarning.identity);setCipWarning(null);}}>×</button></div>}
       {props.captureRequest && <output className="model-capture-status" data-testid="model-capture-status">输入选择 · {props.captureRequest.kind} · {(props.captureAtomIds ?? []).length} 个原子</output>}
-      {props.analysisAtomCapture && <output className="model-capture-status" data-testid="analysis-atom-capture-status">{props.analysisAtomCapture.kind === 'coordinate' ? '有序内坐标选择' : '原子区域选择'} · {props.analysisAtomCapture.atomIds.length} 个原子</output>}
+      {props.analysisAtomCapture && !gridCaptureStatus && <output className="model-capture-status" data-testid="analysis-atom-capture-status">{props.analysisAtomCapture.kind === 'coordinate' ? '有序内坐标选择' : '原子区域选择'} · {props.analysisAtomCapture.atomIds.length} 个原子</output>}
       {props.multiframeDisplay && !props.analysisAtomCapture && <output className="model-capture-status" data-testid="multiframe-display-status">叠合 {props.multiframeDisplay.frameCount} 帧 · {props.multiframeDisplay.atomInstances} 原子实例{multiframeDisplayDiagnostics(props.multiframeDisplay).map(text => ' · '+text)}</output>}
       {props.showAxes && axes.length > 0 && <PhysicalAxesOverlay axes={axes} display={display}/>}
       <div className="model-metadata-overlay model-metadata-inline" data-testid="model-metadata-overlay" aria-label="分子结构信息"><span aria-label={'化学式 '+summaryFormula}>{summaryFormula.split(/(\d+)/).map((part,index)=>/^\d+$/.test(part)?<sub key={index}>{part}</sub>:part)}</span><span data-testid="structure-atom-count">N={model.draft.structure.atoms.length}</span><span data-testid="structure-molecular-mass" title={summaryMass.unknownElements.length?'无标准原子量：'+summaryMass.unknownElements.join('、'):'分子量，单位 g/mol'}>M={summaryMass.value===null?'未知':summaryMass.value.toFixed(3)}</span></div>
       {!props.onLegendSurfaceChange&&legendNode}
     </div>
-    <footer className="model-viewport-help" aria-label={helpText} title={narrowLegend ? helpText : undefined} tabIndex={narrowLegend ? 0 : undefined}><span className="model-viewport-help-text">{helpText}</span><span className="model-viewport-unit">Å</span></footer>
+    <footer className="model-viewport-help" aria-label={footerHelpText} title={narrowLegend ? footerHelpText : undefined} tabIndex={narrowLegend ? 0 : undefined}>
+      <span className="model-viewport-help-text">{gridCaptureStatus && <><output data-testid="analysis-atom-capture-status">{gridCaptureStatus}</output> · </>}{helpText}</span>
+      <span className="model-viewport-unit">Å</span>
+    </footer>
   </section>;
 }

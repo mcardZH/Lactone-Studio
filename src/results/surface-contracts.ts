@@ -21,9 +21,10 @@ export interface CubeAtom {
   sourceIndex: number; atomicNumber: number; nuclearCharge: number; position: Vector3;
 }
 export interface SurfaceFieldSource {
-  id: string; name: string; revision: string; kind: 'external-cube' | 'generated-cube';
-  producer: 'gaussian' | 'orca' | 'multiwfn' | 'unknown';
-  datasetId?: number; comments?: readonly [string, string];
+  id: string; name: string; revision: string; kind: 'external-cube' | 'generated-cube' | 'derived-cube';
+  producer: 'gaussian' | 'orca' | 'multiwfn' | 'cp2k' | 'quantum-espresso' | 'ester-studio' | 'unknown';
+  datasetId?: number; datasetOrdinal?: number; comments?: readonly [string, string];
+  coordinateUnitEvidence?: string;
   /** Explicit metadata only; neither geometry nor nuclear charges establish it. */
   electronicState?: { charge?: number; multiplicity?: number; method?: string; basis?: string; stateLabel?: string };
 }
@@ -131,9 +132,11 @@ export interface SurfaceCapability {
 export interface SurfaceCubeReceipt { token: string; name: string; bytes: number; sourceRevision: string; knownDomain?: { sourceRevision: string; validDomain: SurfaceValidDomain; coordinateUnit?: SurfaceLengthUnit } }
 export interface SurfaceImportedCube extends SurfaceCubeReceipt { text: string }
 export interface SurfaceCubeSourceRef { token: string; fieldMetadata: Omit<SurfaceScalarField, 'values'> }
+export interface SurfaceProjectMaterialSourceRef extends SurfaceCubeSourceRef { materialId: string; payloadRevision: string }
 export type SurfaceSourceRequest =
   | { kind: 'wavefunction'; text?: string; sourceToken?: string; name: string; sourceId: string; sourceRevision?: string; context: SurfaceContext }
-  | { kind: 'cubes'; shape: SurfaceCubeSourceRef; mapping: SurfaceCubeSourceRef | null; context: SurfaceContext };
+  | { kind: 'cubes'; shape: SurfaceCubeSourceRef; mapping: SurfaceCubeSourceRef | null; context: SurfaceContext }
+  | { kind: 'project-material'; shape: SurfaceProjectMaterialSourceRef; mapping: SurfaceProjectMaterialSourceRef; context: SurfaceContext };
 export interface SurfaceOpenRequest { sessionId: string; source: SurfaceSourceRequest }
 export interface SurfaceSessionInfo { sessionId: string; context: SurfaceContext; capabilities: readonly SurfaceCapability[] }
 export interface SurfaceAnalyzeRequest {

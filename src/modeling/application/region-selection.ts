@@ -50,15 +50,27 @@ export function remainingRegionAtomIds(structure: Structure, rows: readonly Regi
 }
 /** Regions accept range syntax; coordinates preserve the typed/clicked order.
  * Neither path repairs duplicate or stale stable identities. */
-export function parseInteractiveSelection(text: string, structure: Structure, kind: TaskSelectionIntent['kind'] = 'atoms'): string[] {
+export interface OrderedAtomSelection { min: number; max?: number }
+
+export function parseInteractiveSelection(text: string, structure: Structure, kind: TaskSelectionIntent['kind'] = 'atoms',
+  order?: boolean | OrderedAtomSelection): string[] {
   let indices: number[];
-  if (kind === 'atoms') indices = parseAtomSelection(text, structure.atoms.length);
+  if (kind === 'atoms') indices = order === true
+    ? text.trim().replace(/\s*-\s*/g, '-').split(/[,，\s]+/).filter(Boolean).flatMap(token => parseAtomSelection(token, structure.atoms.length))
+    : parseAtomSelection(text, structure.atoms.length);
   else {
     const tokens = text.trim().split(/[\s,，]+/).filter(Boolean);
     if (tokens.some(token => !/^\d+$/.test(token))) throw new Error('请填写有序原子编号，以逗号或空格分隔。');
     indices = tokens.map(token => Number(token) - 1);
     const required = kind === 'coordinate' ? null : { B: 2, A: 3, D: 4 }[kind];
-    if (required === null ? indices.length < 2 || indices.length > 4 : indices.length !== required) throw new Error(required === null ? '请按顺序选择2、3或4个不同原子。' : `请按顺序选择${required}个不同原子。`);
+    if (required === null && typeof order === 'object') {
+      const {min,max}=order;
+      if (indices.length < min || max !== undefined && indices.length > max) {
+        throw Error('请按顺序选择'+(max===undefined ? '至少 '+min : min+' 至 '+max)+' 个不同原子。');
+      }
+    } else if (required === null ? indices.length < 2 || indices.length > 4 : indices.length !== required) {
+      throw new Error(required === null ? '请按顺序选择2、3或4个不同原子。' : `请按顺序选择${required}个不同原子。`);
+    }
   }
   if (!indices.length) throw new Error('请先选择原子。');
   const ids = inputSelectionIds(structure, indices);

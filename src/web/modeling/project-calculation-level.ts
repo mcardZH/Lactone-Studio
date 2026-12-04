@@ -1,6 +1,8 @@
 import { createContext } from 'react';
 import { isXtbMethod } from '../../core/xtb-capabilities';
 import { isPesNetMethod, type PesMethodDraft, type PesProjectSnapshot } from '../../modeling/pes/contracts';
+import { checkedNetDispersion } from '../../modeling/pes/dispersion';
+import { checkedNetSolvation } from '../../modeling/pes/net-solvation';
 import { defaultPesMethod } from '../../modeling/pes/defaults';
 import { defaultWorkspaceOptimizationPreferences, type WorkspaceOptimizationPreferences } from './tool-session';
 
@@ -21,8 +23,12 @@ export function checkedProjectCalculationLevel(value: unknown): PesMethodDraft |
   const solvationModel = row.solvationModel;
   if (solvationModel !== 'none' && solvationModel !== 'alpb' && solvationModel !== 'gbsa') return;
   if (typeof row.solvent !== 'string' || (solvationModel !== 'none' && !row.solvent.trim())) return;
+  const dispersion = checkedNetDispersion(row.dispersion);
+  if (row.dispersion !== undefined && !dispersion) return;
+  const netSolvation = checkedNetSolvation(row.netSolvation);
   return { method, solvationModel, solvent: solvationModel === 'none' ? '' : row.solvent,
-    ...(row.device === 'gpu' || row.device === 'cpu' ? { device: row.device } : {}) };
+    ...(row.device === 'gpu' || row.device === 'cpu' ? { device: row.device } : {}), ...(dispersion ? { dispersion } : {}),
+    ...(netSolvation ? { netSolvation } : {}) };
 }
 
 export function newProjectOptimization(level = defaultPesMethod()): ProjectOptimization {

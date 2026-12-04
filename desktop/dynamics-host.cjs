@@ -142,7 +142,7 @@ function createDynamicsHost({ spawn, sendToWindow, resolveRuntime, resolveXtbRun
     const threads = String(context.aseContext?.threads ?? 1);
     const child = spawn(runtime.executable, runtime.args, { cwd: runtime.cwd, windowsHide: true, shell: false, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1', OMP_NUM_THREADS: threads, OPENBLAS_NUM_THREADS: threads, MKL_NUM_THREADS: threads, ...runtime.env } });
     const timestamp = now();
-    const session = { key, owner, sessionId, request, child, releaseAdmission, aseBackend:context.aseContext?.backend, effectiveResources:releaseAdmission?.resources?structuredClone(releaseAdmission.resources):undefined, graph: graph(request.structure), movable: new Set(request.movableAtomIds), lastSeq: -1, lastStep: 0, lastTimeFs: 0, state: 'starting', ready: false, createdAt: timestamp, heartbeatAt: timestamp, progressAt: timestamp, previousTick: timestamp, runningMs: 0, lastFrameAt: -Infinity, pendingFrame: undefined, frameTimer: undefined, done: false, buffer: '', stderr: '', decoder: new StringDecoder('utf8') };
+    const session = { key, owner, sessionId, request, child, releaseAdmission, aseContext:context.aseContext, aseBackend:context.aseContext?.backend, effectiveResources:releaseAdmission?.resources?structuredClone(releaseAdmission.resources):undefined, graph: graph(request.structure), movable: new Set(request.movableAtomIds), lastSeq: -1, lastStep: 0, lastTimeFs: 0, state: 'starting', ready: false, createdAt: timestamp, heartbeatAt: timestamp, progressAt: timestamp, previousTick: timestamp, runningMs: 0, lastFrameAt: -Infinity, pendingFrame: undefined, frameTimer: undefined, done: false, buffer: '', stderr: '', decoder: new StringDecoder('utf8') };
     sessions.set(key, session);
     workers.add(session);
     ownedChildren.add(session);
@@ -184,6 +184,7 @@ function createDynamicsHost({ spawn, sendToWindow, resolveRuntime, resolveXtbRun
         fail(session, 'DYNAMICS_UNEXPECTED_EXIT', message);
       }
       finish(session);
+      context.aseContext?.net?.release?.();
       if(!session.releaseAdmission && !context.aseContext){
         ownedChildren.delete(session);
         session.resolveClosed();
@@ -218,7 +219,7 @@ function createDynamicsHost({ spawn, sendToWindow, resolveRuntime, resolveXtbRun
     const previous = [...ownedChildren].filter(session => session.owner === owner);
     assert(previous.every(session => !session.ownerClosed && (session.terminal || session.failing || session.done)), 'Dynamics previous child is not retired');
     if (!previous.length&&!resolveResources&&!admit&&!request.method) { beforeStart(); return startNow(owner, request, sessionId,undefined,true); }
-    const pending = {sessionId,documentId:request.stamp.documentId,abort:new AbortController()};let release,aseWorkspace;
+    const pending = {sessionId,documentId:request.stamp.documentId,abort:new AbortController()};let release,aseWorkspace,releaseNet;
     pending.cancel=message=>{pending.abort.abort();pending.error=new Error(message);pending.reject?.(pending.error);};
     pendingStarts.set(owner, pending);
     try {
@@ -245,6 +246,7 @@ function createDynamicsHost({ spawn, sendToWindow, resolveRuntime, resolveXtbRun
           assert(typeof resolveAseContext==='function','ASE MD runtime is unavailable');
           context.aseContext=await resolveAseContext(request,resources,workspacePath,pending.abort.signal);
           assert(context.aseContext,'ASE MD requires a trusted calculator context');
+          releaseNet=context.aseContext.net?.release;
         } else {
           const runtime=await resolveXtbRuntime({...request,periodic:request.structure.cell?.pbc.some(Boolean)===true,signal:pending.abort.signal});
           assert(runtime,'Native MD requires a trusted xTB runtime');
@@ -254,11 +256,12 @@ function createDynamicsHost({ spawn, sendToWindow, resolveRuntime, resolveXtbRun
       assert(!pending.abort.signal.aborted&&!disposed&&!closedOwners.has(owner),'DYNAMICS_CANCELLED: native runtime resolve cancelled');
       beforeStart();
       pendingStarts.delete(owner);
-      const result=startNow(owner,request,sessionId,release,true,context);release=undefined;aseWorkspace=undefined;return result;
+      const result=startNow(owner,request,sessionId,release,true,context);release=undefined;aseWorkspace=undefined;releaseNet=undefined;return result;
     } catch(error) {
       throw pending.error ?? error;
     } finally {
       clearLater(pending.timer);
+      releaseNet?.();
       if(release)await release();
       if(aseWorkspace)try{await cleanTaskDirectory(aseWorkspace);}catch(error){console.warn('MD_TASK_CACHE_RETAINED',error.message);}
       if (pendingStarts.get(owner) === pending) pendingStarts.delete(owner);

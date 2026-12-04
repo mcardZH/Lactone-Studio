@@ -4,7 +4,7 @@ const syncFS = require('node:fs');
 const path = require('node:path');
 const {createHash,randomUUID} = require('node:crypto');
 const {assert, within} = require('./security.cjs');
-const {readRecord,writeRecord} = require('./conformer-recovery-store.cjs');
+const {readRecord,writeRecord} = require('./portable-record.cjs');
 const {storageOwnerIdentity,ownerState} = require('./storage-owner-identity.cjs');
 const token = stat => `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}`;
 async function directory(target, io = fs) {

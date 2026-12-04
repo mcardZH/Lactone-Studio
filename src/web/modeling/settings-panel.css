@@ -90,7 +90,7 @@
   display:grid; grid-template-columns:minmax(0,1.45fr) minmax(220px,1fr);
   align-items:start; gap:10px;
 }
-.settings-display-controls,.settings-display-controls>div:not(.sy-settings-card) {
+.settings-display-controls,.settings-display-controls>div:not(.sy-settings-card):not(.dismissible-notice) {
   display:grid; gap:8px; min-width:0;
 }
 .settings-appearance-preview {
@@ -104,7 +104,7 @@
 .settings-appearance-preview .model-physical-axes { right:4px; bottom:4px; }
 .settings-appearance-tabs { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
 .sy-settings-panel .appearance-preset-grid {
-  grid-template-columns:repeat(auto-fill,minmax(min(102px,100%),1fr)); margin:0; max-width:none;
+  grid-template-columns:repeat(auto-fill,minmax(min(112px,100%),1fr)); margin:10px 0 0; max-width:none;
 }
 .sy-settings-panel .appearance-preset-preview { height:65px; object-fit:contain; background:transparent; }
 .settings-appearance-empty { color:var(--ui-control-muted); grid-column:1/-1; }
@@ -197,6 +197,66 @@
 .settings-tool-status { color:var(--ui-note-ink); font-size:var(--ui-control-small-font); overflow-wrap:anywhere; }
 .settings-tool-status[data-state=ready] { color:var(--ui-section-ink); }
 .settings-tool-status[data-state=error] { color:var(--ui-control-invalid); }
+.settings-transfer-progress { display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0; }
+.settings-transfer-progress progress { flex:1 1 100px; min-width:0; accent-color:var(--ui-section-ink); }
+.settings-release-notes { white-space:pre-wrap; overflow-wrap:anywhere; }
+.portable-update-backdrop { backdrop-filter:blur(1px); }
+.dialog-shell.portable-update-progress { display:grid; gap:11px; width:min(490px,100%); }
+.portable-update-progress header p { margin:0; }
+.portable-update-progress header h2 { margin:4px 0 0; }
+.portable-update-version, .portable-update-progress-meta { color:var(--ui-note-ink); }
+.portable-update-progress-meta { display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px 10px; }
+.portable-update-progress-meta span:last-child { flex:0 0 auto; font-variant-numeric:tabular-nums; }
+.portable-update-progress .settings-transfer-progress { display:grid; position:relative; overflow:hidden; border-radius:999px; }
+.portable-update-progress .settings-transfer-progress progress {
+  appearance:none; width:100%; height:.72em; border:0; border-radius:inherit; background:var(--ui-sidebar-bg);
+}
+.portable-update-progress .settings-transfer-progress progress::-webkit-progress-bar {
+  background:color-mix(in srgb,var(--ui-section-ink) 12%,var(--ui-page-bg));
+}
+.portable-update-progress .settings-transfer-progress:has(progress:indeterminate)::after {
+  content:''; position:absolute; inset-block:0; inset-inline-start:-32%; width:32%; background:var(--ui-section-ink);
+  border-radius:inherit; animation:portable-update-sweep 1.6s ease-in-out infinite;
+}
+@keyframes portable-update-sweep { to { transform:translateX(415%); } }
+@media (prefers-reduced-motion:reduce) {
+  .portable-update-progress .settings-transfer-progress:has(progress:indeterminate)::after { animation:none; inset-inline-start:0; }
+}
+.portable-update-stages {
+  display:flex; flex-wrap:wrap; gap:7px; list-style:none; margin:4px 0 0; padding:10px 0 0;
+  border-top:1px solid var(--ui-surface-border);
+}
+.portable-update-stages li { padding:4px 8px; color:var(--ui-note-ink); }
+.portable-update-stages [aria-current=step] {
+  background:var(--ui-control-selected-bg); color:var(--ui-control-selected-ink);
+  border-radius:var(--ui-control-radius); font-weight:600;
+}
+.net-install-controls { display:grid; gap:6px; min-width:0; }
+.net-install-controls:empty { display:none; }
+.net-install-controls>button { justify-self:start; }
+.net-install-controls label { display:flex; align-items:center; gap:6px; }
+.net-install-controls output,.net-install-controls span[role=status] { align-self:center; }
+.net-settings-group, .net-settings-card { display:grid; gap:10px; min-width:0; }
+.net-settings-models .shared-input-action[aria-pressed=true] {
+  color:var(--ui-control-accent); box-shadow:inset 0 0 0 1px var(--ui-control-accent);
+}
+.net-settings-status { padding:3px 8px; border-radius:var(--ui-control-radius); background:var(--ui-sidebar-bg); }
+.net-settings-status[data-state=ready] { color:var(--ui-control-selected-ink); background:var(--ui-control-selected-bg); }
+.net-settings-group p, .net-settings-card h4, .net-install-part p { margin:0; }
+.net-settings-row, .net-settings-confirm { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px; }
+.net-settings-row>div:first-child { flex:1 1 13em; min-width:0; }
+.net-settings-main { color:var(--ui-control-ink); font-weight:600; padding-block-start:3px; }
+.net-settings-device label { display:flex; align-items:center; gap:6px; }
+.net-settings-device p { align-self:center; }
+.net-settings-facts { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:5px 10px; margin:7px 0 0; }
+.net-settings-facts dd { margin:0; overflow-wrap:anywhere; }
+.net-settings-confirm { padding:8px 10px; border-radius:var(--ui-control-radius); background:var(--ui-sidebar-bg); }
+.net-install-part { display:grid; gap:6px; min-width:0; padding-block:8px; }
+.net-install-part:last-child { padding-block-end:0; }
+.net-picker-model-detail .net-install-controls { justify-self:stretch; max-inline-size:40rem; }
+@media (max-width:430px) { .net-settings-facts { grid-template-columns:minmax(0,1fr); } }
+.workspace-update-notice { flex:none; }
+.workspace-update-notice .dismissible-notice-content { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .settings-tool-actions { display:flex; flex-wrap:wrap; align-items:stretch; gap:6px; min-width:0; }
 .settings-tool-actions>button { min-height:var(--ui-control-height); }
 .settings-tool-actions:has(>.button-primary)>button { min-height:var(--ui-control-primary-height); }

@@ -83,13 +83,35 @@ export const ANALYSIS_ENTRIES = [
   { id: 'vibrations', label: '振动', icon: Waves }, { id: 'excited', label: '激发', icon: Zap }, { id: 'surface', label: '分子表面', icon: Layers },
   { id: 'interaction', label: '相互作用', icon: Link2 }, { id: 'geometry', label: '几何', icon: Ruler, pending: true }, { id: 'reactivity', label: '反应性', icon: FlaskConical }, { id: 'magnetic', label: '磁性响应', icon: Magnet, pending: true },
 ] as const;
+function setPostprocessSlotCue(role: 'output' | 'wavefunction' | null) {
+  if (typeof document === 'undefined') return;
+  document.querySelectorAll<HTMLElement>('.postprocess-file-slot[data-opus-slot-cue]').forEach((el) => {
+    delete el.dataset.opusSlotCue;
+  });
+  if (!role) return;
+  document.querySelectorAll<HTMLElement>(`.postprocess-file-slot[data-slot-role="${role}"]`).forEach((el) => {
+    el.dataset.opusSlotCue = 'true';
+  });
+}
+
 export function AnalysisCardDeck(p: AnalysisCardDeckProps) {
   const {notify,feedback}=useAnalysisFeedback();
   const request=(page:AnalysisPage,add=false)=>{const reason=p.unavailableReason?.(page);if(reason){notify(reason);return;}if(p.disabled){notify('请先载入计算来源。');return;}(add?p.onAdd??p.onSelect:p.onSelect)(page);};
   return <InputSettingsLayout>{feedback}<div className="analysis-entry-grid analysis-entry-grid-compact" role="group" aria-label="分析功能">{ANALYSIS_ENTRIES.filter(item=>!p.allowedPages||p.allowedPages.includes(item.id as AnalysisPage)).map(item => {
     const pending = 'pending' in item && item.pending,reason=!pending?p.unavailableReason?.(item.id as AnalysisPage):undefined, enabled = !pending && !p.disabled&&!reason;
-    return <div key={item.id} className="analysis-entry-card" draggable={enabled && Boolean(p.onCardDrag)} onDragStart={event => {const reason=!pending?p.unavailableReason?.(item.id as AnalysisPage):undefined;if(reason){event.preventDefault();notify(reason);return;} if (enabled) p.onCardDrag?.(item.id as AnalysisPage, event); }}>
-      <InputTaskChoice label={item.label} code={pending ? '待开发' : ''} icon={<item.icon size={16}/>} selected={p.activeId === item.id} disabled={pending||Boolean(reason)} title={pending ? '待开发' : reason} onSelect={() => pending?notify(`${item.label}暂未开放。`):request(item.id as AnalysisPage)}/>
+    const entryState = pending ? 'pending' : enabled ? 'ready' : 'locked';
+    const needRole: 'output' | 'wavefunction' | null =
+      entryState !== 'locked'
+        ? null
+        : reason?.includes('波函数') || ['charges', 'bonds', 'orbitals', 'reactivity'].includes(item.id)
+          ? 'wavefunction'
+          : 'output';
+    const codeLabel = pending ? '待开发' : entryState === 'locked' ? (needRole === 'wavefunction' ? '需波函数' : '需结果') : '';
+    return <div key={item.id} className="analysis-entry-card" data-entry-id={item.id} data-entry-state={entryState} data-entry-need={needRole ?? undefined}
+      onMouseEnter={needRole ? () => setPostprocessSlotCue(needRole) : undefined}
+      onMouseLeave={needRole ? () => setPostprocessSlotCue(null) : undefined}
+      draggable={enabled && Boolean(p.onCardDrag)} onDragStart={event => {const reason=!pending?p.unavailableReason?.(item.id as AnalysisPage):undefined;if(reason){event.preventDefault();notify(reason);return;} if (enabled) p.onCardDrag?.(item.id as AnalysisPage, event); }}>
+      <InputTaskChoice label={item.label} code={codeLabel} icon={<item.icon size={16}/>} selected={p.activeId === item.id} disabled={pending||Boolean(reason)} title={pending ? '待开发' : reason} onSelect={() => pending?notify(`${item.label}暂未开放。`):request(item.id as AnalysisPage)}/>
       {p.onAdd && !pending && <button type="button" className="shared-input-action analysis-card-add" disabled={Boolean(reason)} aria-label={`打开${item.label}分析`} title={reason??'打开或激活唯一分析面板'} onClick={event => { event.stopPropagation();request(item.id as AnalysisPage,true); }}>+</button>}
     </div>;
   })}</div></InputSettingsLayout>;

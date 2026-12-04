@@ -1,5 +1,6 @@
 import type { Vector3 } from '../core/types';
 import { convertEnergy, type EnergyUnit } from './energy';
+import { createGridCellInterpolator } from './grid-processing/grid-geometry';
 import type { SurfaceAnalysisResult, SurfaceAreaDistribution, SurfaceContext, SurfaceCubeQuality, SurfaceFieldPair, SurfaceFunction, SurfaceGrid, SurfaceMetric, SurfaceQuantitativeGrid, SurfaceScalarField, SurfaceStamp } from './surface-contracts';
 
 export const SURFACE_FUNCTIONS = Object.freeze({
@@ -140,13 +141,14 @@ export function createSurfaceFieldSampler(field: SurfaceScalarField): (position:
   const numerator = [cross(b, c), cross(c, a), cross(a, b)], denominator = a.reduce((sum, value, i) => sum + value * numerator[0][i], 0);
   const inverse = numerator.map(row => row.map(value => value / denominator));
   if (!inverse.flat().every(Number.isFinite)) throw new Error('表面仿射逆矩阵超出有限数范围。');
-  const [, ny, nz] = field.grid.dimensions, origin = field.grid.origin, domain = field.validDomain;
+  const origin = field.grid.origin;
+  const interpolate = createGridCellInterpolator(field, true);
   return (position, crossingCell) => {
     if (!finiteVector(position)) return null;
     const local = position.map((value, i) => value - origin[i]);
     const coordinates = inverse.map(row => row.reduce((sum, value, i) => sum + value * local[i], 0));
     if (coordinates.some(value => !Number.isFinite(value))) return null;
-    let base: number[], fraction: number[];
+    let base: Vector3, fraction: Vector3;
     if (crossingCell) {
       // A renderer may retain the known original crossing cell at an exact
       // grid edge. This resolves affine roundoff only, never domain coverage.
@@ -157,19 +159,13 @@ export function createSurfaceFieldSampler(field: SurfaceScalarField): (position:
           inverse[i].reduce((sum, coefficient, axis) => sum + Math.abs(coefficient) * (Math.abs(position[axis]) + Math.abs(origin[axis])), 0));
         if (raw < -roundoff || raw > 1 + roundoff) throw new Error('表面插值单元提示不包含实际坐标。');
         return Math.max(0, Math.min(1, raw));
-      });
+      }) as Vector3;
     } else {
       if (coordinates.some((value, i) => value < 0 || value > field.grid.dimensions[i] - 1)) return null;
-      base = coordinates.map((value, i) => Math.min(Math.floor(value), field.grid.dimensions[i] - 2));
-      fraction = coordinates.map((value, i) => value - base[i]);
+      base = coordinates.map((value, i) => Math.min(Math.floor(value), field.grid.dimensions[i] - 2)) as Vector3;
+      fraction = coordinates.map((value, i) => value - base[i]) as Vector3;
     }
-    let result = 0;
-    for (let x = 0; x < 2; x++) for (let y = 0; y < 2; y++) for (let z = 0; z < 2; z++) {
-      const index = ((base[0] + x) * ny + base[1] + y) * nz + base[2] + z;
-      if (domain.kind === 'node-mask' && domain.mask[index] !== 1) return null;
-      result += field.values[index] * (x ? fraction[0] : 1 - fraction[0]) * (y ? fraction[1] : 1 - fraction[1]) * (z ? fraction[2] : 1 - fraction[2]);
-    }
-    return Number.isFinite(result) ? result : null;
+    return interpolate({ lower: base, upper: [base[0] + 1, base[1] + 1, base[2] + 1], fraction });
   };
 }
 

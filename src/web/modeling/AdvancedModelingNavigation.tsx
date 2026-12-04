@@ -1,13 +1,16 @@
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronRight } from 'lucide-react';
 import type { ReactNode } from 'react';
 import SoftwareChooser, { type SoftwareChoice } from '../SoftwareChooser';
+import OpusInfoBadge from '../OpusInfoBadge';
 import { WorkflowContentCard } from '../WorkflowPresentation';
+import { AdvancedModelingTaskIcon } from '../WorkflowEntryEmblems';
 import { geometryTransformTasks, type GeometryTransformTask } from './GeometryTransformPanel';
 import { periodicModelingTasks, type PeriodicModelingTask } from './PeriodicModelingPanel';
 
 export type AdvancedModelingRoute =
   | { category: 'geometry'; task: GeometryTransformTask | null }
   | { category: 'periodic'; task: PeriodicModelingTask | null }
+  | { category: 'fingertip'; task: 'fingertip' }
   | null;
 
 /** Navigation shares the task-card presentation, not a computational wizard. */
@@ -18,25 +21,43 @@ export default function AdvancedModelingNavigation({ route, onChange, disabled =
   renderTask?(task: PeriodicModelingTask | GeometryTransformTask, active: boolean): ReactNode;
   onWrap?(): void; onDeleteCell?(): void; hasCell?: boolean;
 }) {
+  if (route?.category === 'fingertip') return null;
   const categoryLabel = route?.category === 'periodic' ? '周期建模' : '几何变换';
   const tasks = route?.category === 'periodic' ? periodicModelingTasks : geometryTransformTasks;
   const current = tasks.find(task => task.id === route?.task);
   const choices: SoftwareChoice<string>[] = tasks.map(task => ({
-    id: task.id, symbol: task.title.slice(0, 1), label: task.title, action: '进入设置 →',
+    id: task.id, symbol: <AdvancedModelingTaskIcon taskId={task.id}/>, label: task.title, action: '进入设置 →',
   }));
   return <div className="advanced-modeling-navigation ui-control-surface" data-testid="advanced-modeling-navigation">
-    <nav className="breadcrumb" aria-label="高级建模导航">
-      <button type="button" className="shared-input-action" disabled={disabled || !route} onClick={() => onChange(null)}>高级建模</button>
-      {route && <><ChevronRight size={13}/><button type="button" className="shared-input-action" disabled={disabled || !route.task}
-        onClick={() => onChange({ ...route, task: null })}>{categoryLabel}</button></>}
-      {current && <><ChevronRight size={13}/><strong aria-current="page">{current.title}</strong></>}
-    </nav>
+    {!route ? <header className="opus-subpage-header">
+      <strong className="opus-subpage-title">高级建模</strong>
+    </header> : <nav className="breadcrumb opus-subpage-nav" aria-label="高级建模导航">
+      <button type="button" className="shared-input-action opus-subpage-back-btn" aria-label="高级建模" disabled={disabled}
+        onClick={() => onChange(null)}><ArrowLeft size={14} aria-hidden="true"/><span>返回高级建模</span></button>
+      <span className="opus-subpage-sep" aria-hidden="true"><ChevronRight size={13}/></span>
+      {route.task && !renderTask ? <>
+        <button type="button" className="shared-input-action opus-subpage-crumb-btn" disabled={disabled}
+          onClick={() => onChange({ ...route, task: null })}>{categoryLabel}</button>
+        {current && <><span className="opus-subpage-sep" aria-hidden="true"><ChevronRight size={13}/></span><strong aria-current="page">{current.title}</strong></>}
+      </> : <strong className="opus-subpage-current" aria-current="page">{categoryLabel}</strong>}
+    </nav>}
     {!route ? <WorkflowContentCard title="高级建模" heading={false}>
       <SoftwareChooser choices={[
         { id: 'periodic', symbol: '晶', label: '周期建模', description: '晶胞、对称性、切面与周期结构整理。', action: '选择任务 →' },
         { id: 'geometry', symbol: '形', label: '几何变换', description: '位置、朝向、几何与原子整理。', action: '选择任务 →' },
-      ] as const} title="选择分类" description="" ariaLabel="高级建模分类" testId="advanced-modeling-categories"
-        disabled={disabled} onChoose={category => onChange({ category, task: null })}/>
+        { id: 'fingertip', symbol: '触', label: '指尖建模', description: '受控形变与分步拖动。', action: '进入设置 →' },
+      ] as const} title="选择分类" titleBadge={
+        <OpusInfoBadge
+          testId="opus-adv-modeling-summary"
+          label="当前晶胞状态"
+          tone={hasCell ? 'present' : 'accent'}
+          align="left"
+          dot
+          dotPresent={hasCell}
+          items={[hasCell ? '当前结构含完整周期晶胞，可直接扩胞、切面与对称性分析' : '当前为非周期分子结构，可在「周期建模 → 赋予/编辑晶胞」一键加盒']}
+        />
+      } description="" ariaLabel="高级建模分类" testId="advanced-modeling-categories"
+        disabled={disabled} onChoose={category => onChange(category === 'fingertip' ? { category, task: 'fingertip' } : { category, task: null })}/>
     </WorkflowContentCard> : renderTask ? <div className="advanced-modeling-accordion">
       {route.category === 'periodic' && <div className="advanced-modeling-actions">
         <button type="button" className="shared-input-action" disabled={disabled || !hasCell} onClick={onWrap}>回卷晶胞</button>
@@ -53,10 +74,10 @@ export default function AdvancedModelingNavigation({ route, onChange, disabled =
           onChange(route.category === 'periodic' ? { category: 'periodic', task: chosen as PeriodicModelingTask | null }
             : { category: 'geometry', task: chosen as GeometryTransformTask | null });
         };
-        return <section key={task.id} className="advanced-modeling-function-card" data-active={active || undefined}>
+        return <section key={task.id} className="advanced-modeling-function-card" data-active={active || undefined} data-task-id={task.id}>
           <header className="advanced-modeling-card-heading">
           <button type="button" className="advanced-modeling-function-toggle" aria-expanded={expanded}
-            disabled={disabled} onClick={toggle}>{expanded ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}<span>{task.title}</span></button>
+            disabled={disabled} onClick={toggle}>{expanded ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}<span className="opus-adv-task-ico"><AdvancedModelingTaskIcon taskId={task.id}/></span><span>{task.title}</span></button>
           {expanded && <button type="button" className="advanced-modeling-card-close" disabled={disabled} aria-label={`收起${task.title}`} onClick={toggle}>×</button>}
           </header>
           {expanded && <div className="advanced-modeling-function-body"

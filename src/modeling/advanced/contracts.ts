@@ -1,3 +1,5 @@
+import type { NetDispersionSettings } from '../pes/dispersion';
+import type { NetSolvation } from '../pes/net-solvation';
 import type { Structure } from '../../core/types';
 import type { ForcefieldChoice } from '../contracts';
 import type { XtbBridge, XtbMethod, XtbMetadata, XtbRequest, XtbElectronicArtifactBundle, XtbSolvation } from '../xtb/contracts';
@@ -46,8 +48,8 @@ export interface ConformerOptimizerSettings {
 
 export type AdvancedOptimizationMethod =
   | { backend: 'xtb'; options: AdvancedXtbOptions; optimizer?: ConformerOptimizerSettings }
-  | { backend: 'net'; options: { method: import('../pes/contracts').PesNetMethod; device: 'cpu' | 'gpu';
-      maxSteps: number; threads: number; internalConstraintsConfirmed?: boolean; netGpuBatchLimit?: NetGpuBatchLimit }; optimizer?: ConformerOptimizerSettings }
+  | { backend: 'net'; options: { method: import('../pes/contracts').PesNetMethod; device: 'cpu' | 'gpu'; dispersion?: NetDispersionSettings; netSolvation?: NetSolvation;
+      netRecipeVersion?: 1; maxSteps: number; threads: number; internalConstraintsConfirmed?: boolean; netGpuBatchLimit?: NetGpuBatchLimit }; optimizer?: ConformerOptimizerSettings }
   // Saved projects can carry the retired method identity for result history.
   | { backend: 'forcefield'; forcefield: ForcefieldChoice; threads: number; maxSteps?: number; solvent: string; optimizationStepPolicy?: 'native-default' };
 export interface AdvancedOptimizationStageConfig {
@@ -171,7 +173,8 @@ export interface AdvancedDiscardConformerPlan {
   taskId:string;revision:string;scope:'task'|'initial'|'sampling'|'stage';initialIds:string[];collectionIds:string[];stageIds:string[];frameIds:string[];
 }
 export type AdvancedTaskSpec =
-  | (AdvancedTaskBase & { kind: 'singlepoint'; options: AdvancedXtbOptions })
+  | (AdvancedTaskBase & { kind: 'singlepoint'; backend?: 'xtb'; options: AdvancedXtbOptions })
+  | (AdvancedTaskBase & { kind: 'singlepoint'; backend: 'net'; options: import('./singlepoint').AdvancedNetSinglepointOptions })
   | (AdvancedTaskBase & { kind: 'optimization'; method: AdvancedOptimizationMethod })
   | (AdvancedTaskBase & { kind: 'path'; path: AdvancedPathTaskOptions; productSource?: AdvancedFrameSource })
   | (AdvancedTaskBase & { kind: 'sampling'; sampling: AdvancedSamplingTaskOptions;
@@ -206,6 +209,7 @@ export interface AdvancedCalculationResult {
   originalInput?:AdvancedFrameSource;
   candidateId: string; stageId: string; status: 'completed' | 'unconverged' | 'failed' | 'stopped';
   input: AdvancedFrameSource; frameId?: string; energyHartree?: number;
+  netSinglepoint?: import('./singlepoint').NetSinglepointEvidence;
   identity?: ConformerCalculationIdentity; metadata?: XtbMetadata; forcefieldOptimization?: AdvancedForcefieldOptimization;
   sharedOptimization?: import('./conformer-shared-optimization').ConformerSharedOptimizationEvidence;
   error?: string;
@@ -331,11 +335,13 @@ export interface AdvancedControllerDependencies {
   /** Bounded A/B switch; scientific settings and cache identity are unchanged. */
   optimizationScheduling?: 'serial' | 'parallel';
   bridge: XtbBridge | null;
+  netSinglepointBridge?: import('./singlepoint').NetSinglepointBridge | null;
   pathBridge?: AdvancedPathBridge | null; samplingBridge?: ConformerSamplingBridge | null;
   aissBridge?: AissBridge | null;
   /** Getter of the current cached global snapshot at NEW subjob submission.
    * Never mutates a running request or a task's retained scientific settings. */
   resolveResources?(): ComputeResourceSnapshot;
+  projectNetDispersion?(): NetDispersionSettings | undefined;
   /** New task capture only. Existing task start/resume/retry and background
    * results do not depend on an open/current original document. */
   currentSourceGuard?(source: AdvancedFrameSource): void;

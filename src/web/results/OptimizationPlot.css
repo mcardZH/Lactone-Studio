@@ -47,7 +47,7 @@
 .scientific-plot-resize::after { content:'';position:absolute;background:#8aa399;border:1px solid #fff;border-radius:3px;box-sizing:border-box; }
 .scientific-plot-resize::after { opacity:.55; transition:opacity .12s; }
 .scientific-plot-stage:hover .scientific-plot-resize::after,.scientific-plot-stage:focus-within .scientific-plot-resize::after,.scientific-plot-resize:active::after { opacity:1; }
-.scientific-plot-resize:hover::after { background:#2e7d57; }
+.scientific-plot-resize:hover::after { background:var(--ui-action-primary-bg, #0f8772); }
 .scientific-plot-resize[data-plot-resize=n]::after,.scientific-plot-resize[data-plot-resize=s]::after { width:28px;height:5px;left:calc(50% - 14px);top:1px; }
 .scientific-plot-resize[data-plot-resize=e]::after,.scientific-plot-resize[data-plot-resize=w]::after { height:28px;width:5px;top:calc(50% - 14px);left:1px; }
 .scientific-plot-resize[data-plot-resize=ne]::after,.scientific-plot-resize[data-plot-resize=nw]::after,.scientific-plot-resize[data-plot-resize=se]::after,.scientific-plot-resize[data-plot-resize=sw]::after { width:8px;height:8px;top:2px;left:2px; }

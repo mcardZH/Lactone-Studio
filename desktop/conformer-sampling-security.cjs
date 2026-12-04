@@ -1,4 +1,8 @@
 'use strict';
+
+const { validateNetDispersion } = require('./net-dispersion.cjs');
+const { validateNetSolvation } = require('./pes-security.cjs');
+const { validateNetMdMethod, validateAseNetCalculator } = require('./dynamics-security.cjs');
 const {isDeepStrictEqual:same}=require('node:util');
 const {assert,plain,boundedJSON,validateStructure}=require('./security.cjs');
 const {validSourceStampFingerprints}=require('./native-source-stamp.cjs');
@@ -6,8 +10,10 @@ const {sessionIdentity,SOLVATION_SOLVENTS}=require('./xtb-security.cjs');
 const {cpuResourceSnapshot}=require('./cpu-resources.cjs');
 const {nativeAlpbSupported,validateNativeSolvationEvidence}=require('./conformer-solvation.cjs');
 const {XTB_METHOD_IDS,supportsXtbOperation}=require('./xtb-capabilities.cjs');
+const {METHODS:NET_ENTRIES}=require('./net-model-registry.cjs');
 const ELEMENTS='H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn'.split(' ');
-const METHODS=Object.freeze([...XTB_METHOD_IDS]);
+const NET_METHODS=[...NET_ENTRIES].filter(([,entry])=>entry.sampling&&!entry.retired).map(([id])=>id);
+const METHODS=Object.freeze([...XTB_METHOD_IDS,...NET_METHODS]);
 const OPERATIONS=Object.freeze(['md','metadynamics']);
 const DEFAULTS=Object.freeze({threads:2,maxSteps:100000,maxEvaluations:200001,maxFrames:2000,seed:731,dtFs:2,frictionPerFs:.01,reportEvery:20,shakeHydrogenBonds:true});
 const ANNEAL_DEFAULTS=Object.freeze({lowTemperatureK:0,highTemperatureK:600,cycleDurationFs:10000,cycles:5});
@@ -48,7 +54,7 @@ function validateSegmentProgress(value,request){
 function annealingSegments(a){const lo=a.lowTemperatureK,hi=a.highTemperatureK;return a.cycleDurationFs===undefined?[['heating',a.heatingFs,lo,hi],['high-hold',a.highHoldFs,hi,hi],['cooling',a.coolingFs,hi,lo],['low-hold',a.lowHoldFs,lo,lo]]:[['heating',a.cycleDurationFs*.1,lo,hi],['high-hold',a.cycleDurationFs*.7,hi,hi],['cooling',a.cycleDurationFs*.2,hi,lo]];}
 function isPeriodic(request){return Boolean(request.structure?.cell?.pbc.some(Boolean));}
 function samplingDriver(request){
-  if(request.operation==='md'&&(request.integrator==='ase'||isPeriodic(request)))
+  if(request.operation==='md'&&(request.integrator==='ase'||isPeriodic(request)||NET_METHODS.includes(request.method)))
     return {driver:'ase-bussi',reason:'ase-bussi-ordinary-md'};
   if(['md','metadynamics'].includes(request.operation)&&supportsXtbOperation(request.method,request.operation))
     return {driver:'native-xtb-md',reason:request.operation==='metadynamics'?'native-rmsd-metadynamics':'native-ordinary-md'};
@@ -59,17 +65,19 @@ function requiresXtbRuntime(request){
   return driver==='native-xtb-md'||driver==='ase-langevin'&&['gfnff','gfn0'].includes(request.method);
 }
 function samplingBackend(request){
+  if (NET_METHODS.includes(request.method)) return 'net';
   return isPeriodic(request)&&['gfn1','gfn2'].includes(request.method)?'tblite':'libxtb';
 }
 function validateStart(raw,cpu=cpuResourceSnapshot()){
-  boundedJSON(raw);keys(raw,['schema','stamp','runIdentity','segment','operation','structure','method','integrator','device','charge','uhf','frozenAtomIds','constraints','calculator','solvation','annealing','metadynamics','molecularMD','sphericalMD','sphere','coreProtection','nativeProtection','memoryBudgetBytes','driver','driverReason','hydrogenMassAmu','maxWallTimeSeconds',...Object.keys(DEFAULTS)]);
+  boundedJSON(raw);keys(raw,['schema','stamp','runIdentity','segment','operation','structure','method','integrator','device','dispersion','charge','uhf','frozenAtomIds','constraints','calculator','solvation','annealing','metadynamics','molecularMD','sphericalMD','sphere','coreProtection','nativeProtection','memoryBudgetBytes','driver','driverReason','hydrogenMassAmu','maxWallTimeSeconds',...Object.keys(DEFAULTS)]);
+  validateNetDispersion(raw.method,raw.dispersion);
   assert(raw.schema===1&&OPERATIONS.includes(raw.operation)&&METHODS.includes(raw.method),'Unsupported sampling operation/method');
   if(raw.segment!==undefined){keys(raw.segment,['id','previousSegmentId','completedStepsBefore']);assert(['md','metadynamics'].includes(raw.operation),'Fresh continuation segments belong only to MD/MTD');sessionIdentity(raw.segment.id);if(raw.segment.previousSegmentId!==undefined){sessionIdentity(raw.segment.previousSegmentId);assert(raw.segment.previousSegmentId!==raw.segment.id,'Sampling segment cannot be its own predecessor');}assert(integer(raw.segment.completedStepsBefore,0,Number.MAX_SAFE_INTEGER),'Invalid previously completed integration steps');}
   const stamp=raw.stamp;keys(stamp,['documentId','revision','activationEpoch','graphFingerprint','coordinatesFingerprint','constraintsFingerprint']);
   assert(typeof stamp.documentId==='string'&&stamp.documentId.length>0&&integer(stamp.revision,0,Number.MAX_SAFE_INTEGER)&&validSourceStampFingerprints(stamp)&&(stamp.activationEpoch===undefined||integer(stamp.activationEpoch,0,Number.MAX_SAFE_INTEGER)),'Invalid sampling source stamp');
   keys(raw.runIdentity,['taskId','runId']);sessionIdentity(raw.runIdentity.taskId);sessionIdentity(raw.runIdentity.runId);
   const ids=validateStructure(raw.structure),atoms=raw.structure.atoms;
-  const periodic=isPeriodic(raw),route=samplingDriver(raw);
+  const periodic=isPeriodic(raw),net=NET_METHODS.includes(raw.method),route=samplingDriver(raw);
   const ordinaryNative=route.driver==='native-xtb-md',bussi=route.driver==='ase-bussi';
   assert(ids.size>0&&(raw.structure.dimension??3)===3&&raw.structure.periodicSource?.completeness!=='partial','Sampling requires complete 3D source geometry');
   assert(raw.integrator===undefined||raw.integrator===(bussi?'ase':'xtb'),'Sampling integrator differs from the available route');
@@ -77,7 +85,11 @@ function validateStart(raw,cpu=cpuResourceSnapshot()){
     assert(bussi&&raw.structure.cell.pbc.every(Boolean)&&raw.structure.cell.pbcProvenance?.kind!=='unconfirmed','Periodic MD uses ASE with a confirmed fixed XYZ cell');
     assert(raw.sphere===undefined&&raw.solvation===undefined&&raw.nativeProtection===undefined&&raw.coreProtection===undefined,'Periodic MD only uses fixed-cell geometry and its exact freezes');
   }else assert(!raw.structure.bonds?.some(b=>b.image?.some(Boolean)),'Nonperiodic sampling cannot use image connections');
-  assert(raw.device===undefined,'This sampling method uses its CPU evaluator');
+  if(net){
+    assert(bussi,'NET sampling requires the ASE integrator');
+    validateNetMdMethod(raw.method,periodic,raw.device,raw.charge,raw.uhf+1);
+  }
+  else assert(raw.device===undefined,'Only NET sampling accepts an accelerator device');
   assert(atoms.every(a=>ELEMENTS.includes(a.element)&&integer(a.formalCharge??0,-100,100)&&[a.x,a.y,a.z].every(v=>finite(v,-1e6,1e6))),'Invalid sampling atom');
   assert(integer(raw.charge,-100,100),'Explicit integer sampling charge required');const electrons=atoms.reduce((s,a)=>s+ELEMENTS.indexOf(a.element)+1,0)-raw.charge;
   const {charge:sourceCharge,multiplicity}=raw.structure;
@@ -88,7 +100,8 @@ function validateStart(raw,cpu=cpuResourceSnapshot()){
       &&(electrons-(multiplicity-1))%2===0),'Sampling source multiplicity/electron parity mismatch');
   }else{
     assert(integer(raw.uhf,0,Number.MAX_SAFE_INTEGER-1),'Invalid sampling UHF');
-    assert(false||electrons>0&&raw.uhf<=electrons&&(electrons-raw.uhf)%2===0,
+    const trained=NET_ENTRIES.get(raw.method)?.electronicState==='trained'&&(raw.method!=='pet-mad-1.6-xs'||periodic);
+    assert(trained||electrons>0&&raw.uhf<=electrons&&(electrons-raw.uhf)%2===0,
       'Sampling UHF/electron parity mismatch');
     assert(multiplicity===undefined||multiplicity===raw.uhf+1,'Source multiplicity differs from sampling request');
   }
@@ -135,11 +148,15 @@ function validateStart(raw,cpu=cpuResourceSnapshot()){
   const calc={accuracy:2,maxIterations:250,electronicTemperatureK:300,...raw.calculator,...(explicitMd?{accuracy:2}:{})};keys(calc,['accuracy','maxIterations','electronicTemperatureK']);
   assert(finite(calc.accuracy,.001,10)&&integer(calc.maxIterations,1,2000)&&finite(calc.electronicTemperatureK,0,10000),'Invalid sampling calculator settings');value.calculator=calc;
   if(value.solvation!==undefined){
-    const sol=value.solvation;keys(sol,['model','solvent']);
-    assert(ordinaryNative||bussi
-      ? !periodic&&sol.model==='alpb'&&nativeAlpbSupported(value.method,value.operation,sol.solvent)
-      : ['gfn1','gfn2'].includes(value.method)&&SOLVATION_SOLVENTS[sol.model]?.[value.method]?.includes(sol.solvent),
-    'Unsupported sampling solvation model/solvent');
+    const sol=value.solvation;
+    if (net) validateNetSolvation(value.method, sol, value.structure);
+    else {
+      keys(sol,['model','solvent']);
+      assert(ordinaryNative||bussi
+        ? !periodic&&sol.model==='alpb'&&nativeAlpbSupported(value.method,value.operation,sol.solvent)
+        : ['gfn1','gfn2'].includes(value.method)&&SOLVATION_SOLVENTS[sol.model]?.[value.method]?.includes(sol.solvent),
+      'Unsupported sampling solvation model/solvent');
+    }
   }
   if(value.coreProtection!==undefined){const c=value.coreProtection;keys(c,['atomIds','forceConstantEVPerAngstrom2']);assert(selected(c.atomIds,ids),'Invalid protected core identity');c.forceConstantEVPerAngstrom2??=10;assert(finite(c.forceConstantEVPerAngstrom2,1e-6,1000),'Invalid core protection strength');}
   const op=value.operation,dt=value.dtFs;
@@ -174,8 +191,9 @@ function validateCoordinates(values,request){
   }
   return frozen;
 }
-function validateAseFrame(value,request){
-  const evidence=value.aseMD,calculator=value.calculatorEvidence,backend=samplingBackend(request);
+function validateAseFrame(value,request,context){
+  const evidence=value.aseMD,calculator=value.calculatorEvidence;
+  const backend=!context&&request.device&&calculator?.engine==='net'?'net':samplingBackend(request);
   assert(value.driver==='ase-bussi'&&plain(evidence)&&evidence.driver==='ase-bussi'&&evidence.method===request.method
     &&evidence.backend===backend&&evidence.dtFs===2&&evidence.thermostat==='Bussi'&&evidence.thermostatTimeConstantFs===500
     &&evidence.hydrogenMassAmu===request.hydrogenMassAmu&&evidence.shakeHydrogenBonds===request.shakeHydrogenBonds,
@@ -183,6 +201,8 @@ function validateAseFrame(value,request){
   assert(plain(calculator)&&same(calculator,evidence.calculatorEvidence)&&calculator.engine===backend&&calculator.method===request.method
     &&typeof calculator.version==='string'&&calculator.version.length>0&&integer(calculator.evaluations,1,request.maxEvaluations),
     'Missing task-owned ASE calculator evidence');
+  if (backend === 'net' && (context || calculator.energyHartree !== undefined))
+    validateAseNetCalculator(calculator, request, value.physicalEnergyEV, context);
   if(request.method==='gfnff')assert(typeof calculator.identity?.ffModelId==='string'&&calculator.identity.ffModelId.length>0,
     'Missing fixed GFN-FF model identity');
   assert(finite(evidence.fixedPositionResidualAngstrom,0,1e-6)&&finite(evidence.fixedVelocityResidualAngstromPerFs,0,1e-7),
@@ -224,7 +244,7 @@ function validateNativeProtectionEvidence(evidence,request){
   }
   const offset=wanted?.sphere?wanted.sphere.centerAngstrom.map(v=>-v):[0,0,0],transform=evidence.coordinateTransform;assert(plain(transform)&&transform.kind===(wanted?.sphere?'translation':'identity')&&Array.isArray(transform.offsetAngstrom)&&transform.offsetAngstrom.length===3&&transform.offsetAngstrom.every((v,i)=>v===offset[i]),'Native source-coordinate transformation changed');
 }
-function validateFrame(value,request){
+function validateFrame(value,request,context){
   validateSegmentProgress(value,request);
   const native=request.driver==='native-xtb-md';assert((value.driver??'ase-langevin')===(request.driver??'ase-langevin'),'Sampling frame driver changed');
   if(native&&request.operation==='metadynamics'){
@@ -246,7 +266,7 @@ function validateFrame(value,request){
   if([value.physicalEnergyEV,value.coreBiasEV,value.metaBiasEV,value.sphereBiasEV,value.sampledPotentialEV].every(v=>v!==null)){const total=value.physicalEnergyEV+value.coreBiasEV+value.metaBiasEV+value.sphereBiasEV;assert(Math.abs(total-value.sampledPotentialEV)<=1e-9*Math.max(1,Math.abs(total)),'Biased and physical energy identities differ');}
   assert(value.optimizationPerformed===false&&value.requiresUnbiasedOptimization===(value.role==='sampled-candidate'),'Sampling cannot claim optimized candidates');
   assert(plain(value.diagnostics)&&finite(value.diagnostics.maxWallPenetrationAngstrom,0),'Missing sphere penetration diagnostic');
-  if(bussi)validateAseFrame(value,request);
+  if(bussi)validateAseFrame(value,request,context);
   if(request.coreProtection){const c=value.diagnostics.core;assert(plain(c)&&finite(c.rmsdAngstrom,0)&&finite(c.maxResidualAngstrom,0)&&integer(c.rank,0,3)&&c.orientationUnique===(c.rank>=2)&&['none','single-atom','collinear-or-coincident'].includes(c.degeneracy),'Invalid core relative-geometry diagnostic');}
   const internal=request.constraints??[];
   if(native&&(request.nativeProtection||internal.length)){assert(value.physicalEnergyEV===null&&value.coreBiasEV===(request.nativeProtection?.core?null:0)&&value.sphereBiasEV===(request.nativeProtection?.sphere?null:0),'Native total potential cannot be relabelled physical energy or split into invented bias components');}
@@ -298,7 +318,7 @@ function validateEvent(value,session){
   assert(['stage','frame','progress','bias','native-started','native-closed',...TERMINAL].includes(value.kind),'Unknown sampling event');
   if(value.kind==='progress')assert(value.phase===(session.request.driver==='ase-bussi'?'ase-bussi':'native-md')&&integer(value.step,0,session.request.maxSteps)&&integer(value.frameCount,0,session.request.maxFrames)&&(value.candidateCount===undefined||integer(value.candidateCount,0,value.frameCount)),'Invalid observed MD progress');
   if(value.kind.startsWith('native-'))assert(requiresXtbRuntime(session.request)&&integer(value.pid,1,Number.MAX_SAFE_INTEGER)&&(value.kind==='native-started'||Number.isSafeInteger(value.code)),'Invalid native sampling child event');
-  if(value.kind==='frame')validateFrame(value,session.request);
+  if(value.kind==='frame')validateFrame(value,session.request,session.aseContext);
   const resolved=session.xtbRuntime,actual=value.nativeMD??value.lastFrame?.nativeMD;
   if(resolved&&actual&&(actual.engineIdentity!==undefined||session.request.method==='gxtb'||/^6\.8\./.test(resolved.version)))
     assert(actual.version===resolved.version&&same(actual.engineIdentity,resolved.engineIdentity),'Native sampling frame runtime identity differs from the selected runtime');
@@ -314,6 +334,7 @@ function validateEvent(value,session){
       assert(c.hydrogenMassAmu===r.hydrogenMassAmu&&c.shakeHydrogenBonds===r.shakeHydrogenBonds&&c.dtFs===r.dtFs,'Sampling configuration mass, constraint or timestep changed');
       assert(c.method===r.method&&c.charge===r.charge&&c.uhf===r.uhf&&c.structure?.charge===r.structure.charge
         &&c.structure?.multiplicity===r.structure.multiplicity,'Sampling configuration electronic state changed');
+      assert(c.device===r.device&&same(c.dispersion,r.dispersion)&&same(c.solvation,r.solvation),'Sampling configuration NET recipe changed');
     }
     if(value.integration){
       const {hydrogenMassAmu,hydrogenMassMode,shakeHydrogenBonds,dtFs,driver}=value.integration;
@@ -331,7 +352,7 @@ function validateEvent(value,session){
   }
   if(value.kind==='bias')validateHistory(value.historyEntry,session.request);
   if(value.kind==='completed'){const native=session.request.driver==='native-xtb-md';assert(value.samplingCompleted===true&&value.optimizationPerformed===false&&value.requiresUnbiasedOptimization===true&&integer(value.candidateCount,1,session.request.maxFrames)&&integer(value.frameCount,value.candidateCount,session.request.maxFrames)&&integer(value.step,1,session.request.maxSteps)&&(native?value.driver==='native-xtb-md'&&value.evaluations===null&&value.evaluationCountSource==='not-reported-native-md'&&value.budgetEvaluationUpperBound===steps((session.request.operation==='metadynamics'?session.request.metadynamics:session.request.molecularMD).durationFs,session.request.dtFs)+2:integer(value.evaluations,1,session.request.maxEvaluations))&&same(value.postSamplingPotentials,{core:false,metadynamics:false,sphere:false})&&Array.isArray(value.biasHistory),'Invalid sampling completion identity');if(session.request.operation==='metadynamics'){value.biasHistory.forEach((h,i)=>{validateHistory(h,session.request);assert(h.index===i,'Incomplete RMSD bias history');});}else assert(value.biasHistory.length===0,'Unexpected bias history');}
-  if(value.lastFrame!=null)validateFrame(value.lastFrame,session.request);
+  if(value.lastFrame!=null)validateFrame(value.lastFrame,session.request,session.aseContext);
   if(value.nativeTemperatureObservations!==undefined){
     const observations=value.nativeTemperatureObservations,seen=new Set(),request=session.request;
     const sourceCommit=session.xtbRuntime?.engineIdentity?.sourceCommit??'5071a8869720fb0ecd788af977159869b64a277c';

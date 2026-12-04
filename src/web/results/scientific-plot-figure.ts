@@ -1,6 +1,6 @@
 import {useEffect, useMemo, useRef, useSyncExternalStore} from 'react';
 import {useProjectState, useProjectUiScope, type ProjectUiStore} from '../../projects/ui-state';
-import {builtinPlotPresets, plotStyleForPreset, type PlotFamily, type PlotFigureEdits, type PlotPaneEdits, type PlotStyle} from '../../results/scientific-plot-editing';
+import {builtinPlotPresets, canonicalHeatmapPalette, defaultHeatmapPalette, plotStyleForPreset, type PlotFamily, type PlotFigureEdits, type PlotPaneEdits, type PlotStyle} from '../../results/scientific-plot-editing';
 import type {PlotAppearance} from './ScientificPlotSettings';
 import type {ScientificPlotViewport} from '../../results/scientific-plot';
 
@@ -123,11 +123,16 @@ function read(raw: string | null): PlotPresetPreferences {
   } catch { return {presets: []}; }
 }
 
+export function heatmapPresetId(id?:string) {
+  return id==='source' ? defaultHeatmapPalette : canonicalHeatmapPalette(id) ?? id;
+}
+
 export function usePlotPresetLibrary(family: PlotFamily, defaultScope?: string) {
   const raw = useSyncExternalStore(subscribePresets, () => readPresetText(family), () => null);
   const preferences = useMemo(() => read(raw), [raw]);
   const builtins = builtinPlotPresets(family);
-  const wanted = defaultScope ? preferences.defaults?.[defaultScope] ?? preferences.defaultId : preferences.defaultId;
+  const storedDefault = defaultScope ? preferences.defaults?.[defaultScope] ?? preferences.defaultId : preferences.defaultId;
+  const wanted = family==='heatmap' ? heatmapPresetId(storedDefault) : storedDefault;
   const defaultId = [...builtins, ...preferences.presets].find(preset => preset.id === wanted)?.id ?? builtins[0].id;
   function store(value: PlotPresetPreferences) {
     window.localStorage.setItem(preferenceKey(family), JSON.stringify(value));
@@ -164,7 +169,9 @@ export function plotPresetSnapshot(style: PlotStyle, pane: PlotPaneEdits): PlotS
 
 export function applyPlotPreset(pane: PlotPaneEdits, presetId: string, style: PlotStyle): Partial<PlotPaneEdits> {
   const text = {...pane.text};
-  for (const role of Object.keys(style.fonts)) if (text[role]?.font) text[role] = {...text[role], font: undefined};
+  for (const role of [...Object.keys(style.fonts), 'color-legend']) {
+    if (text[role]?.font) text[role] = {...text[role], font: undefined};
+  }
   return {presetId, style, text, series: {}, showLegend:undefined, showZero:undefined};
 }
 

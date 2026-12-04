@@ -1,6 +1,6 @@
 # 对模型或帧生成 XTB2 波函数
 
-要对指定构象或轨迹帧做 GFN2-xTB 单点时，通常可直接用 `es_xtb2_generate({method:"gfn2",target:{frameRef}})`。画布显示其他帧时，仍以明确传入的帧为计算来源。已有同几何、电子态和级别的可用波函数时，可直接[做分析](postprocessing.md)。
+要对指定构象或轨迹帧生成 GFN2-xTB 波函数时，可用 `es_xtb2_generate({method:"gfn2",target:{frameRef}})`。画布显示其他帧时，仍以明确传入的帧为计算来源。已有同几何、电子态和级别的可用波函数时，可直接[做分析](postprocessing.md)。只需要当前几何的能量时，用[通用单点](neural-potentials.md#单点能与能量比较)。
 
 也可对当前结构调用 `es_xtb2_generate({method:"gfn2"})`，指定模型用 `target:{modelRef}`。批量用 `items`，每项设置实际来源与级别。要求 XTB2 时显式写 `method:"gfn2"`，省略时沿用工作台的方法设置，可能是 g-xTB。电子态和溶剂按真实来源或用户设定。
 

@@ -1,2 +1,2 @@
-.analysis-feedback-toast{position:relative;display:block;margin:5px 0;padding:8px 12px;background:#eef7f1;border:1px solid #8ab29b;border-radius:5px;color:#234b39;font-size:14px;line-height:1.4;animation:analysis-feedback-fade 2.8s ease forwards;z-index:3}
+.analysis-feedback-toast{position:relative;display:block;margin:5px 0;padding:8px 12px;background:var(--ui-action-tonal-bg,#e4f5ec);border:1px solid var(--ui-action-tonal-border,#afd6c2);border-radius:6px;color:var(--ui-action-tonal-ink,#17644b);font-size:13px;line-height:1.4;animation:analysis-feedback-fade 2.8s ease forwards;z-index:3}
 @keyframes analysis-feedback-fade{0%,75%{opacity:1}100%{opacity:0}}

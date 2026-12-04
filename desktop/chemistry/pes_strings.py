@@ -9,7 +9,7 @@ from __future__ import annotations
 import numpy as np
 from scipy.optimize import minimize
 
-from pes_core import BOHR_ANGSTROM, PesError
+from pes_core import BOHR_ANGSTROM, PesError, path_energy_components
 from pes_coordinates import CoordinateError
 
 
@@ -109,6 +109,7 @@ class FSMNormalChart:
 def optimize_fsm_node(seed, tangent, ctx, node_steps, line_search, box, *, node_id, observe=None):
     chart = FSMNormalChart(seed, tangent, ctx.constraints, box)
     last = None
+    last_components = {}
     evaluations = 0
     accepted_iterations = 0
 
@@ -117,12 +118,13 @@ def optimize_fsm_node(seed, tangent, ctx, node_steps, line_search, box, *, node_
         accepted_iterations += 1
 
     def objective(variables):
-        nonlocal last, evaluations
+        nonlocal last, last_components, evaluations
         ctx.check_cancelled()
         xyz, derivative = chart.positions_and_jacobian(variables)
         raw = ctx.evaluate(xyz, node_id=node_id)
         evaluations += 1
         last = (xyz.copy(), float(raw['energyHartree']))
+        last_components = path_energy_components(raw)
         if observe is not None:
             observe(*last)
         gradient = derivative.T @ np.asarray(raw['gradientHartreePerBohr']).ravel() / BOHR_ANGSTROM
@@ -152,4 +154,4 @@ def optimize_fsm_node(seed, tangent, ctx, node_steps, line_search, box, *, node_
                             localEvaluations=evaluations, normalVariables=chart.dimension,
                             derivative='physical-energy pullback through fixed normal equality chart',
                             localBoundary=boundary,
-                            maximumComponentShiftAngstrom=float(np.max(np.abs(xyz - seed))))
+                            maximumComponentShiftAngstrom=float(np.max(np.abs(xyz - seed))), **last_components)

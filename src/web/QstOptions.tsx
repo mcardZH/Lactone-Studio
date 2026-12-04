@@ -4,6 +4,7 @@ import type { GaussianQstSettings, InputStructureSource, JobRequest } from '../c
 import { confirmQstMapping, defaultGaussianQstSettings, isQstTask, qstInputErrors, qstTargetContext } from '../core/gaussian-qst';
 import MultiStructureSourcePicker, { inputStructureSourceIsCurrent } from './MultiStructureSourcePicker';
 import type { MultiStructureSourceActions } from './MultiStructureSourcePicker';
+import OpusInfoBadge from './OpusInfoBadge';
 
 export interface QstOptionsProps extends MultiStructureSourceActions {
   request:JobRequest;sourceCandidates:InputStructureSource[];onChange(value:GaussianQstSettings):void;
@@ -27,14 +28,17 @@ export default function QstOptions({request,sourceCandidates,onChange,onReactant
   const mapCurrentNumbers=()=>{if(!numberedMappingReady)return;change({mapping:reactantAtoms.map((atom,index)=>({reactantId:atom.id!,productId:q.product!.structure.atoms[index].id!,...(third?{tsGuessId:q.tsGuess!.structure.atoms[index].id!}:{})}))});};
   const pair=(id:string,key:'productId'|'tsGuessId',value:string)=>change({mapping:[...q.mapping.filter(p=>p.reactantId!==id),{...(q.mapping.find(p=>p.reactantId===id)??{reactantId:id,productId:''}),[key]:value}]});
   return <section className="qst-options" data-field="qst" aria-label={`${request.settings.task.toUpperCase()}多结构来源`}>
-    <h4>{request.settings.task.toUpperCase()} · 独立同一势能面搜索</h4><p className="muted-note">首批仅有限、非周期、普通单层DFT及同电子态。所有结构按确认映射输出同序，不删除或重排来源原件。{third?'第三结构是TS猜测，不要求冒称已验TS。':''}不叠加Opt=TS、不生成Link1。</p>
-    <details open><summary>选择结构</summary><p className="muted-note">每个角色独立选择真实结构快照；选择反应物只改变本任务来源，不替换所属文档模型或迁移任务。各结构须采用本任务相同的电荷与多重度。</p>
+    <div className="opus-inline-label-group"><h4>{request.settings.task.toUpperCase()} · 独立同一势能面搜索</h4><OpusInfoBadge label="QST 适用范围说明" items={[`首批仅有限、非周期、普通单层DFT及同电子态。所有结构按确认映射输出同序，不删除或重排来源原件。${third?'第三结构是TS猜测，不要求冒称已验TS。':''}不叠加Opt=TS、不生成Link1。`,'每个角色独立选择真实结构快照；选择反应物只改变本任务来源，不替换所属文档模型或迁移任务。各结构须采用本任务相同的电荷与多重度。']} align="left"/></div>
+    <details open><summary>选择结构</summary>
       <MultiStructureSourcePicker {...sourceActions} label={`${taskLabel} · 反应物来源`} value={q.reactantSource} candidates={sourceCandidates} onChange={source=>{change({reactantSource:source,mapping:[]});onReactantSourceChange?.(source);}}/>
       <MultiStructureSourcePicker {...sourceActions} label={`${taskLabel} · 产物来源`} value={q.product} candidates={sourceCandidates} onChange={source=>change({product:source,mapping:[]})}/>
       {third&&<MultiStructureSourcePicker {...sourceActions} label={`${taskLabel} · 过渡态初猜来源`} value={q.tsGuess} candidates={sourceCandidates} onChange={source=>change({tsGuess:source,mapping:[]})}/>}
     </details>
-    <details open><summary>逐原子一一对应（界面编号从1开始）</summary><p className="muted-note">同元素次序不是物理身份；逐项选择对应，或在逐位元素一致时明确按当前编号填入，再核对并确认。</p>
-      <button type="button" className="text-button" disabled={!numberedMappingReady} onClick={mapCurrentNumbers}>按当前编号对应</button>
+    <details open><summary>逐原子一一对应（界面编号从1开始）</summary>
+      <div className="opus-inline-action-group">
+        <button type="button" className="text-button" disabled={!numberedMappingReady} onClick={mapCurrentNumbers}>按当前编号对应</button>
+        <OpusInfoBadge label="逐原子映射说明" items={['同元素次序不是物理身份；逐项选择对应，或在逐位元素一致时明确按当前编号填入，再核对并确认。']} align="left"/>
+      </div>
       {!numberedMappingReady&&<p className="muted-note">需先选齐当前有效来源，且原子数量和逐位元素一致；编号不一致时请逐项选择映射。</p>}
       {reactantAtoms.map((atom,index)=><div className="two-fields" key={atom.id??index}>
         <label className="field">R {index+1} {atom.element} → Product<select aria-label={`QST反应物${index+1}的Product映射`} value={q.mapping.find(p=>p.reactantId===atom.id)?.productId??''} onChange={event=>pair(atom.id!,'productId',event.target.value)}><option value="">请选择对应原子</option>{q.product?.structure.atoms.map((a,j)=><option key={a.id} value={a.id}>{j+1} {a.element}</option>)}</select></label>

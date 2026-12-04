@@ -99,11 +99,15 @@ export async function refreshPesProductRuntime({ sourceRoot = defaultRoot, stagi
   const beforeBytes = await readFile(manifestPath), manifest = JSON.parse(beforeBytes);
   assert.equal(manifest.schema, lock.schema);
   const currentLockSha256 = digest(lockBytes), upgrading = manifest.lockSha256 !== currentLockSha256;
+  const previousLockSha256 = manifest.lockSha256;
   if (upgrading) {
-    assert(lock.baseRuntime, 'The copied third-party PES closure belongs to another lock');
-    assert.equal(manifest.lockSha256, lock.baseRuntime.lockSha256, 'The copied third-party PES closure belongs to another lock');
-    assert.equal(beforeBytes.length, lock.baseRuntime.runtimeManifest.bytes, 'Accepted PES base manifest size differs');
-    assert.equal(digest(beforeBytes), lock.baseRuntime.runtimeManifest.sha256, 'Accepted PES base manifest identity differs');
+    const matchingLocks = [lock.baseRuntime, ...(lock.compatibleBaseRuntimes ?? [])]
+      .filter(base => base?.lockSha256 === previousLockSha256);
+    assert(matchingLocks.length, 'The copied third-party PES closure belongs to another lock');
+    const matchingSizes = matchingLocks.filter(base => base.runtimeManifest.bytes === beforeBytes.length);
+    assert(matchingSizes.length, 'Accepted PES base manifest size differs');
+    const previousManifestSha256 = digest(beforeBytes);
+    assert(matchingSizes.some(base => base.runtimeManifest.sha256 === previousManifestSha256), 'Accepted PES base manifest identity differs');
   }
   assert.equal(dependencies.pes.lock.sha256, manifest.lockSha256, 'Dependency summary PES lock differs');
   assert.equal(dependencies.pes.runtimeManifest.sha256, digest(beforeBytes), 'Staged PES manifest anchor differs');
@@ -210,7 +214,7 @@ export async function refreshPesProductRuntime({ sourceRoot = defaultRoot, stagi
     lock: identity(lockPath, lockBytes), refreshed, retired: { removed: retireExisting, alreadyAbsent },
     manifestChanged, dependencySummaryChanged, members: dependencies.pes.members,
     bytes: dependencies.pes.bytes, ...(residentLibrary?{residentLibrary}:{}),
-    ...(upgrading?{upgradedFromLockSha256:lock.baseRuntime.lockSha256}:{}),scientificProcessesStarted: 0 };
+    ...(upgrading?{upgradedFromLockSha256:previousLockSha256}:{}),scientificProcessesStarted: 0 };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

@@ -2,7 +2,7 @@ import { VibronicSha256 } from '../core/gaussian-vibronic/sha256-stream';
 
 export type ProjectAssetCategory = 'models' | 'sources' | 'trajectories' | 'results';
 export type ProjectOpaqueState = unknown;
-const PROJECT_FORMAT_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] as const;
+const PROJECT_FORMAT_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24] as const;
 export type ProjectFormatVersion = typeof PROJECT_FORMAT_VERSIONS[number];
 export interface ProjectAsset { assetId: string; sha256: string; bytes: number; relativePath: string; category: ProjectAssetCategory; originalName?: string }
 export interface ProjectManifest {

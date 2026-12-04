@@ -1,9 +1,9 @@
 import {DismissibleNotice} from '../DismissibleNotice';
 import {ProjectUiScope,ProjectNativeDetailsBoundary,useProjectUiScope,projectUiSourceIdentity,useProjectState,useProjectUiRestored} from '../../projects/ui-state';
-import {isRestoredAnalysisData} from '../../projects/analysis-state';
+import {AnalysisCitationContext,isRestoredAnalysisData} from '../../projects/analysis-state';
 import {matchingSliderRange} from '../numeric-step';
 import NumericInput from '../NumericInput';
-import { useMemo, useRef, useState, useEffect, type ReactNode } from 'react';
+import { useContext, useMemo, useRef, useState, useEffect, type ReactNode } from 'react';
 import type { OrbitalField, OrbitalGridSpec, OrbitalResourceInfo, WavefunctionMetadata } from '../../results/orbital-contracts';
 import type { DesktopBridge } from '../../modeling/contracts';
 import { exportBlob } from './export-image';
@@ -12,12 +12,13 @@ import AnalysisControls, { type AnalysisControlsContext, type AnalysisHighlightP
 import { useAnalysisFeedback } from './AnalysisFeedback';
 import OrbitalList, { type OrbitalListProps } from './OrbitalList';
 import { ORBITAL_QUALITY_LEVELS, orbitalElectronMark } from './orbital-list-presentation';
-import { DEFAULT_ORBITAL_SAMPLING, orbitalGridFor, useOrbitalField, projectOrbitalCubeField, type OrbitalBridge, type OrbitalSampling } from './useOrbitalField';
+import { DEFAULT_ORBITAL_SAMPLING, orbitalGridFor, useOrbitalField, projectOrbitalCubeField, projectOrbitalScalarField, type OrbitalBridge, type OrbitalSampling } from './useOrbitalField';
 import {ResultsMcpPortRegistration} from './results-mcp-context';
 import {patchMeshFinish,settingBool,settingColor,settingDecimals,settingEnum,settingFraction,settingMeshFinish,settingPositive} from './analysis-mcp-settings';
 import {analysisCube,analysisText} from './analysis-mcp-assets';
 import {objectSchema} from '../mcp/types';
 import { exportSavedCube } from './export-saved-cube';
+import { PostprocessCubeActions } from './PostprocessCubeActions';
 import { MULTIWFN_CONFIGURATION_CHANGED } from './MultiwfnPathControl';
 import {useComputeResources} from '../useComputeResources';
 import type {ComputeResourcePreferencesBridge} from '../../modeling/resource-preferences';
@@ -127,6 +128,7 @@ export function OrbitalDrawOptions({value,onChange,qualityControl,embedded=false
   return embedded?<div className="orbital-draw-options is-embedded" aria-label="轨道绘制选项">{controls}</div>:<AnalysisPlotSettings><div className="orbital-draw-options is-embedded" aria-label="轨道绘制选项">{controls}</div></AnalysisPlotSettings>;
 }
 function OrbitalControlsInner(props: OrbitalControlsProps) {
+  const cubeOwner=useContext(AnalysisCitationContext);
   const appearanceDefaults=useSurfaceAppearanceDefaults(),appearanceInitialized=useRef(useProjectUiRestored());
   const { notify, feedback } = useAnalysisFeedback();
   const [localDecimals,setLocalDecimals]=useProjectState('OrbitalControls.localDecimals', 2),decimals=props.decimals??localDecimals;
@@ -184,6 +186,13 @@ function OrbitalControlsInner(props: OrbitalControlsProps) {
   const spacing=orbitalQualitySpacing(quality,customSpacing);
   const sampling=useMemo(()=>({...resources,spacingAngstrom:spacing}),[resources,spacing]);
   const {controller,state,field}=useOrbitalField({bridge,metadata:canCompute?props.metadata:null,sessionId:canCompute?props.nativeSessionId:null,selectedKey,active:props.active!==false,cancelOnInactive:props.cancelOnInactive,computeIntent:computeRequest?.identity===identity?computeRequest.token:null,sampling:computeRequest?.identity===identity?computeRequest.sampling:sampling,onError:setLocalError});
+  const cubeField=useMemo(()=>{
+    const metadata=props.metadata;
+    return field&&metadata&&field.orbitalKey===selectedKey?projectOrbitalScalarField(field,metadata,{
+      sourceId:metadata.sourceId,sourceRevision:field.sourceRevision,jobIndex:props.sourceResult?.jobIndex??null,
+      sourceFrameIndex:props.sourceFrameIndex??null,generation:0,documentId:cubeOwner?.documentId,
+    }):null;
+  },[field,props.metadata,props.sourceResult?.jobIndex,props.sourceFrameIndex,cubeOwner?.documentId,selectedKey]);
   useEffect(()=>{callbacks.current.onField(field);return()=>callbacks.current.onField(null);},[field,identity]);
   useEffect(()=>{callbacks.current.onLayerSettings(layer);},[layer,identity]);
   const gridResult=useMemo(()=>{if(!props.metadata)return{grid:null,error:''};try{return{grid:orbitalGridFor(props.metadata,sampling),error:''};}catch(error){return{grid:null,error:message(error)};}},[props.metadata,sampling]);
@@ -299,7 +308,7 @@ function OrbitalControlsInner(props: OrbitalControlsProps) {
         orbitalDisplayOffset={props.sourceResult?.engine==='orca'?1:0}
         onSelectOrbital={({spin,index})=>choose(`printed:${spin}:${index}`)}/>
     </AnalysisTaskSection>}
-    {canCompute&&<AnalysisTaskSection title="轨道绘图" onRestore={()=>{const saved=appearanceDefaults.snapshot?.value.orbital,base={...DEFAULT_LAYER,phase:layer.phase,isovalue:layer.isovalue};changeLayer(saved && 'colors' in saved ? restoreOrbitalAppearance(base,saved):base);}}><OrbitalDrawOptions embedded value={layer} onChange={changeLayer}/><details className="orbital-export-menu"><summary>导出</summary><InputSettingsAction disabled={exporting||!field} onClick={()=>void exportCube()}>当前轨道 Cube</InputSettingsAction>{props.onExportImage&&<InputSettingsAction disabled={!field} onClick={()=>void props.onExportImage?.()}>当前视图图片</InputSettingsAction>}</details></AnalysisTaskSection>}
+    {canCompute&&<AnalysisTaskSection title="轨道绘图" onRestore={()=>{const saved=appearanceDefaults.snapshot?.value.orbital,base={...DEFAULT_LAYER,phase:layer.phase,isovalue:layer.isovalue};changeLayer(saved && 'colors' in saved ? restoreOrbitalAppearance(base,saved):base);}}><OrbitalDrawOptions embedded value={layer} onChange={changeLayer}/><details className="orbital-export-menu"><summary>导出</summary><InputSettingsAction disabled={exporting||!field} onClick={()=>void exportCube()}>当前轨道 Cube</InputSettingsAction>{props.onExportImage&&<InputSettingsAction disabled={!field} onClick={()=>void props.onExportImage?.()}>当前视图图片</InputSettingsAction>}<PostprocessCubeActions analysisId={props.ownerId??cubeOwner?.analysisId} fields={cubeField?[{field:cubeField,name:cubeField.functionLabel}]:[]} onStatus={notify}/></details></AnalysisTaskSection>}
     {!canCompute?<p className="postprocess-note">{list?'当前帧缺少匹配波函数，轨道数值仍可查看；轨道格点与组成计算不可用。':'当前帧没有可靠轨道数值；请补入来源或匹配波函数。'}</p>:<>
       {taskError&&<MultiwfnErrorNotice message={taskError} identity={errorRevision}/>}{gridResult.error&&<DismissibleNotice role="alert">{gridResult.error}</DismissibleNotice>}
     </>}{diagnostics}{feedback}</AnalysisTaskLayout>

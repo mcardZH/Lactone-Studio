@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { developmentNative } = require('./current-runtime.cjs');
+const { pythonEnvironment, resolvePesRuntime } = require('./pes-runtime.cjs');
 
 const ALLOWED_PTH_STDLIB_BY_PLATFORM = Object.freeze({
   'win32-x64': new Set(['.', 'Lib', 'DLLs', 'python312.zip']),
@@ -156,5 +157,16 @@ function chemistryRuntime({
     );
   }
 }
-
-module.exports = { chemistryRuntime, validateToolchainStartupPaths };
+function surfaceRuntime(location, bundledSource) {
+  if (!location.packaged || !bundledSource) {
+    const runtime = chemistryRuntime(location);
+    return { ...runtime, args: [...runtime.args, '--surface'] };
+  }
+  const { executable, args, cwd } = resolvePesRuntime(location);
+  const entry = path.join(location.appPath, 'desktop', 'chemistry', 'portable_surface.py');
+  if (!fs.lstatSync(entry).isFile() || path.relative(entry, fs.realpathSync.native(entry)) !== '') {
+    throw new Error('BUNDLED_RUNTIME_MISSING: 便携包的格点分析入口不可用。');
+  }
+  return { executable, args: ['-I', '-B', entry, args[2]], cwd, env: pythonEnvironment(executable, location.platform) };
+}
+module.exports = { chemistryRuntime, surfaceRuntime, validateToolchainStartupPaths };

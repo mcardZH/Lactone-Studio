@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {ProjectUiScope,ProjectNativeDetailsBoundary,useProjectUiScope,useProjectUiRestored,projectUiSourceIdentity} from '../../projects/ui-state';
-import {useAnalysisProjectSnapshot,loadAnalysisProjectSnapshot} from '../../projects/analysis-state';
+import {loadAnalysisProjectSnapshot,notifyAnalysisProjectStateChanged,useAnalysisProjectSnapshot} from '../../projects/analysis-state';
 import type { Structure } from '../../core/types';
 import type {MeasurementRecord} from '../../core/modeling/contracts';
 import {coordinateAnnotation} from '../modeling/coordinate-annotations';
@@ -20,6 +20,8 @@ import './TrajectoryAnalysisControls.css';
 
 export interface TrajectoryAnalysisControlsProps {
   result: TrajectoryResult; currentIndex: number; structure: Structure | null; active: boolean;
+  frameReady?: boolean;
+  snapshotOwner?: { documentId: string; analysisId: string };
   /** Native workflow content stays inside the shared trajectory panel. */
   extension?: { controls?:ReactNode; energyPlot?:ReactNode; plot?:OptimizationPlotExtension; details?:ReactNode };
   capturePort?: AnalysisSelectionPort;
@@ -28,6 +30,7 @@ export interface TrajectoryAnalysisControlsProps {
   onSeek(index: number): void; onPause(): void; onError(message: string): void;
 }
 interface TraceEntry { id: string; trace: CoordinateTrace }
+interface TraceSnapshot { entries: TraceEntry[]; scanX: string; defaultTrace: CoordinateTrace | null; editor: boolean }
 const traceId = (trace: Pick<CoordinateTrace, 'kind' | 'atomIndices'>) => `${trace.kind}:${trace.atomIndices.join(',')}`;
 const traceLabel = (trace: CoordinateTrace) => `${{ B: '键长', A: '键角', D: '二面角' }[trace.kind]} (${trace.atomIndices.map(index => index + 1).join(', ')}) / ${trace.unit === 'angstrom' ? 'Å' : '°'}`;
 
@@ -44,8 +47,12 @@ export async function traceTrajectorySelection(result: TrajectoryResult, structu
 }
 
 function TrajectoryAnalysisControlsInner(p: TrajectoryAnalysisControlsProps) {
-  const snapshotKey=`controls:coordinate-traces:${projectUiSourceIdentity(p)}`;
-  const [restoring,setRestoring]=useState(useProjectUiRestored());
+  // The traces describe the whole trajectory in this analysis panel. The
+  // current playback cursor only indexes a value within each trace.
+  const snapshotKey=`controls:coordinate-traces:${projectUiSourceIdentity({result:p.result,metadata:{documentId:p.snapshotOwner?.documentId},ownerId:p.snapshotOwner?.analysisId})}`;
+  const restored=useProjectUiRestored();
+  const [restoredKey,setRestoredKey]=useState<string>();
+  const restoring=restored&&restoredKey!==snapshotKey;
   const [traceOwner, setTraceOwner] = useState(p.result);
   const [editor, setEditor] = useState(false);
   const [entries, setEntries] = useState<TraceEntry[]>([]), [scanX, setScanX] = useState('source');
@@ -67,14 +74,39 @@ function TrajectoryAnalysisControlsInner(p: TrajectoryAnalysisControlsProps) {
     setDefaultTrace(null); setEditor(false); setTracing(false);
   }, [p.result]);
   useEffect(() => { if (!p.active) { traceController.current?.abort(); defaultController.current?.abort(); setEditor(false); setTracing(false); } }, [p.active]);
-  useAnalysisProjectSnapshot(snapshotKey,()=>({entries,scanX,defaultTrace,editor}),saved=>{setEntries(saved.entries);setScanX(saved.scanX);setDefaultTrace(saved.defaultTrace);setEditor(saved.editor);setTraceOwner(p.result);setTracing(false);},p.onError,()=>null);
-  useEffect(()=>{if(restoring)void loadAnalysisProjectSnapshot(snapshotKey).then(()=>setRestoring(false),()=>setRestoring(false));},[snapshotKey,restoring]);
+  const restoreTrace=(saved:TraceSnapshot)=>{
+    setEntries(saved.entries);setScanX(saved.scanX);setDefaultTrace(saved.defaultTrace);setEditor(saved.editor);setTraceOwner(p.result);setTracing(false);
+  };
+  useAnalysisProjectSnapshot(snapshotKey,()=>({entries,scanX,defaultTrace,editor}),restoreTrace,p.onError,()=>null);
+  const legacyRead=useMemo(()=>({started:false}),[snapshotKey,p.result]);
+  const currentLegacyRead=useRef(legacyRead);currentLegacyRead.current=legacyRead;
+  useEffect(()=>{
+    if(!restoring||!p.active||p.frameReady===false||legacyRead.started)return;
+    legacyRead.started=true;
+    // Older projects keyed these snapshots by the visible frame. Use the
+    // restored frame's entry only when the panel has no trajectory entry.
+    const legacyKey=`controls:coordinate-traces:${projectUiSourceIdentity({result:p.result,currentIndex:latest.current.currentIndex})}`;
+    const current=()=>mounted.current&&currentLegacyRead.current===legacyRead&&latest.current.result===p.result;
+    void loadAnalysisProjectSnapshot<TraceSnapshot>(snapshotKey).then(saved=>{
+      if(saved===undefined&&current())return loadAnalysisProjectSnapshot<TraceSnapshot>(legacyKey);
+    }).then(saved=>{
+      if(!current())return;
+      if(saved)restoreTrace(saved);
+      setRestoredKey(snapshotKey);
+    },error=>{
+      if(!current())return;
+      setRestoredKey(snapshotKey);
+      latest.current.onError(error instanceof Error?error.message:'内坐标统计恢复失败。');
+    });
+  },[snapshotKey,restoring,p.active,p.frameReady,p.result,legacyRead]);
   useEffect(() => {
     if (restoring || !p.active || traceOwner === p.result && defaultTrace || nativeScanAxis) return;
     const definition = scanDefinition; if (!definition) return;
     const result = p.result, controller = new AbortController(); defaultController.current = controller;
     void traceInternalCoordinate(result, definition.kind, definition.atomIndices, controller.signal).then(trace => {
-      if (mounted.current && latest.current.result === result && latest.current.active && !controller.signal.aborted) setDefaultTrace(trace);
+      if (mounted.current && latest.current.result === result && latest.current.active && !controller.signal.aborted) {
+        setDefaultTrace(trace);notifyAnalysisProjectStateChanged();
+      }
     }).catch(error => {
       if(controller.signal.aborted||!mounted.current||latest.current.result!==result||!latest.current.active)return;
       const message=error instanceof Error?error.message:'扫描坐标读取失败。';
@@ -100,6 +132,10 @@ function TrajectoryAnalysisControlsInner(p: TrajectoryAnalysisControlsProps) {
   const sourceState=sourceScanAxis?'ready':scanDefinition&&!currentFailure?'preparing':'unavailable';
   const axisOptions=['ordinal',...(sourceState!=='unavailable'?['source']:[]),...visibleEntries.map(entry=>entry.id)];
   const effectiveAxis=scanAxis==='source'&&!sourceScanAxis?'ordinal':scanAxis;
+  const chooseScanAxis=(value:string)=>{
+    if(value===scanX)return;
+    setScanX(value);notifyAnalysisProjectStateChanged();
+  };
   const scanAxisSettings=scan?{
     schema:objectSchema({axis:{type:'string',enum:axisOptions}},['axis']),
     read:()=>{
@@ -109,11 +145,11 @@ function TrajectoryAnalysisControlsInner(p: TrajectoryAnalysisControlsProps) {
     },
     apply(patch:Record<string,unknown>){
       if(!latest.current.active||!axisOptions.includes(String(patch.axis)))throw new Error('当前扫描图不支持此横轴。');
-      setScanX(String(patch.axis));
+      chooseScanAxis(String(patch.axis));
     },
   }:undefined;
   const scanAxisControl = scan && (sourceScanAxis || visibleEntries.length > 0) ? <label>横轴 <select aria-label="扫描横轴"
-    value={scanAxis === 'source' && !sourceScanAxis ? 'ordinal' : scanAxis} onChange={event => setScanX(event.target.value)}>
+    value={scanAxis === 'source' && !sourceScanAxis ? 'ordinal' : scanAxis} onChange={event => chooseScanAxis(event.target.value)}>
     {sourceScanAxis && <option value="source">来源扫描坐标</option>}
     <option value="ordinal">扫描点序号</option>
     {visibleEntries.map(entry => <option key={entry.id} value={entry.id}>{traceLabel(entry.trace)}</option>)}
@@ -130,7 +166,7 @@ function TrajectoryAnalysisControlsInner(p: TrajectoryAnalysisControlsProps) {
       const position = replaceId ? values.findIndex(entry => entry.id === replaceId) : values.length;
       const remaining = values.filter(entry => entry.id !== id && entry.id !== replaceId);
       remaining.splice(Math.min(Math.max(position, 0), remaining.length), 0, { id, trace }); return remaining;
-    }); if (replaceId && scanX === replaceId) setScanX(id); setEditor(false); };
+    }); if (replaceId && scanX === replaceId) setScanX(id); setEditor(false);notifyAnalysisProjectStateChanged(); };
     const existing = entries.find(entry => entry.id === id);
     if (existing) { commit(existing.trace); return; }
     if (traceOwner === current.result && defaultTrace && traceId(defaultTrace) === id) { commit(defaultTrace); return; }
@@ -141,7 +177,11 @@ function TrajectoryAnalysisControlsInner(p: TrajectoryAnalysisControlsProps) {
     }).catch(error => { if (!controller.signal.aborted && sourceCurrent(result)) latest.current.onError(error instanceof Error ? error.message : '内坐标统计失败。'); })
       .finally(() => { if (traceController.current === controller) { traceController.current = null; if (mounted.current) setTracing(false); } });
   };
-  const remove = (id?: string) => { if (!id) { traceController.current?.abort(); setTracing(false); setEditor(false); return; } setEntries(values => values.filter(entry => entry.id !== id)); if (scanX === id) setScanX('source'); };
+  const remove = (id?: string) => {
+    if (!id) { traceController.current?.abort(); setTracing(false); setEditor(false); }
+    else { setEntries(values => values.filter(entry => entry.id !== id)); if (scanX === id) setScanX('source'); }
+    notifyAnalysisProjectStateChanged();
+  };
   const selectionField = (entry?: TraceEntry) => {
     const label = entry ? `内坐标${visibleEntries.indexOf(entry) + 1}` : `内坐标${visibleEntries.length + 1}`;
     const atomIds = entry?.trace.atomIndices.map(index => p.result.initialStructure.atoms[index].id!) ?? [];
@@ -160,7 +200,7 @@ function TrajectoryAnalysisControlsInner(p: TrajectoryAnalysisControlsProps) {
     </ResultsMcpInlinePlotSource>}
     {p.extension?.details}
     <AnalysisTaskLayout variant="card" title="内坐标变化" className="trajectory-coordinate-task"
-      headerActions={<SelectionAddButton label="添加内坐标" disabled={!p.active || !p.structure || tracing || editor} onClick={() => { p.onPause(); setEditor(true); }}/>}
+      headerActions={<SelectionAddButton label="添加内坐标" disabled={!p.active || !p.structure || tracing || editor} onClick={() => { p.onPause(); setEditor(true);notifyAnalysisProjectStateChanged(); }}/>}
       progress={tracing ? <div className="trajectory-read-progress"><span role="status">读取来源结构…</span><button type="button" onClick={() => { traceController.current?.abort(); setTracing(false); }}>取消统计</button></div> : null}>
     {visibleEntries.map((entry, index) => <AnalysisTaskSection key={entry.id} title={`内坐标${index + 1} · ${{B:'键长',A:'键角',D:'二面角'}[entry.trace.kind]}`} controls={<SelectionRemoveButton label={`删除内坐标${index + 1}`} disabled={tracing} onClick={() => remove(entry.id)}/>}>
       {selectionField(entry)}

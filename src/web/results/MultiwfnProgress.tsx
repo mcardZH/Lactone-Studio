@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {useOpusComputeBusy} from '../opus-review-edition';
 import {MULTIWFN_PHASE_LABELS,multiwfnElapsedText,multiwfnProgressIdentityKey,multiwfnProgressMeasureText,multiwfnProgressPercent,multiwfnProgressTerminal,type MultiwfnProgressIdentity,type MultiwfnProgressSnapshot} from '../../results/multiwfn-progress';
 import './multiwfn-progress.css';
 const clock=()=>typeof performance==='undefined'?Date.now():performance.now();
@@ -6,6 +7,7 @@ export interface MultiwfnProgressProps {progress:MultiwfnProgressSnapshot|null;o
 /** Elapsed ticks never advance the measured stage progress or schedule science. */
 export default function MultiwfnProgress({progress,operationLabel='Multiwfn',onStop,className='',showFailureReason=true}:MultiwfnProgressProps){
  const [tick,setTick]=useState(0),key=progress?multiwfnProgressIdentityKey(progress.identity):'',active=!!progress&&!multiwfnProgressTerminal(progress.phase);
+ useOpusComputeBusy(active);
  const received=useRef({key:'',seq:-1,at:0});if(progress&&(received.current.key!==key||received.current.seq!==progress.seq))received.current={key,seq:progress.seq,at:clock()};
  useEffect(()=>{if(!active)return;const timer=setInterval(()=>setTick(value=>value+1),1000);return()=>clearInterval(timer);},[active,key]);
  if(!progress||progress.phase==='completed'||progress.phase==='stopped')return null;

@@ -1,13 +1,11 @@
 'use strict';
 const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const { assert, plain } = require('./security.cjs');
-const { isXtbMethod } = require('./xtb-capabilities.cjs');
 const { createConformerBatchStore } = require('./conformer-batch-store.cjs');
 const { captureScope, createRecoveryAccess } = require('./conformer-recovery-store.cjs');
 const token = value => typeof value === 'string' && /^[A-Za-z0-9_:-]{1,200}$/.test(value);
 const failure = error => ({ code: token(error?.code) ? error.code : 'CONFORMER_BATCH_FAILED', message: String(error?.message ?? error).slice(0, 8192) });
 const recordHash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const canRunMethod = method => method?.backend === 'xtb' && isXtbMethod(method.options?.method);
 
 /** Scheduling only: all scientific validation stays in the trusted existing
  * engine adapters. launch.promise observes actual native close; release runs
@@ -24,6 +22,7 @@ function createConformerOptimizationBatch({ root, store = createConformerBatchSt
     const processed = c.succeeded + c.discarded - (b.baseline ?? 0), remaining = c.pending + c.running;
     return { schema: 1, batchId: b.id, identity: structuredClone(b.request.identity), seq: b.seq, phase: b.phase, total: b.request.total, ...c,
       elapsedMs, etaMs: processed > 0 && b.startedAt !== undefined ? Math.max(0, now() - b.startedAt) / processed * remaining : null,
+      ...(b.actualGpuBatchWidth === undefined ? {} : { actualGpuBatchWidth: b.actualGpuBatchWidth }),
       ...(['completed', 'stopped', 'error'].includes(b.phase) && b.request.resources ? { requestedResources: structuredClone(b.request.resources) } : {}),
       ...(b.diagnosticWarning ? { diagnosticWarning: { ...b.diagnosticWarning } } : {}),
       ...(b.error ? { error: { ...b.error } } : {}) };
@@ -35,7 +34,7 @@ function createConformerOptimizationBatch({ root, store = createConformerBatchSt
     producerEpoch, createdAt: b.createdAt, updatedAt: new Date().toISOString(), ...(b.scope ? { scope: b.scope } : {}),
     ...(b.recoverySource ? { recoverySource: b.recoverySource } : {}),
     phase: b.phase, seq: b.seq, elapsedMs: b.elapsedMs, error: b.error,
-    diagnosticWarning: b.diagnosticWarning, runResources: b.runResources }; }
+    diagnosticWarning: b.diagnosticWarning, runResources: b.runResources, actualGpuBatchWidth: b.actualGpuBatchWidth }; }
   const runtimeRequest = b => ({ ...structuredClone(b.request), requestedResources: structuredClone(b.request.resources), resources: structuredClone(b.runResources) });
   const save = b => store.write(b.id, 'manifest.json', manifest(b));
   // Serialize metadata publications while candidate work remains concurrent.
@@ -44,7 +43,7 @@ function createConformerOptimizationBatch({ root, store = createConformerBatchSt
     assert(!disposed && !disposing && Number.isSafeInteger(owner) && owner >= 0 && !closedOwners.has(owner) && !closingOwners.has(owner) && plain(request), 'Invalid batch owner/request');
     const identity = request.identity;
     assert(plain(identity) && ['taskId', 'runId', 'stageId'].every(key => token(identity[key])) && Number.isSafeInteger(identity.revision) && identity.revision >= 0, 'Invalid batch identity');
-    assert(Number.isSafeInteger(request.total) && request.total > 0 && canRunMethod(request.method), 'Invalid batch input/method');
+    assert(Number.isSafeInteger(request.total) && request.total > 0 && ['xtb', 'net'].includes(request.method?.backend), 'Invalid batch input/method');
     assert(request.total <= 0xffffffff, 'Candidate count exceeds the batch index representation');
     assert(Buffer.byteLength(JSON.stringify(request)) <= policy.maxUploadBytes, 'Batch metadata exceeds bound');
     assertCurrent(owner, request);
@@ -110,6 +109,19 @@ function createConformerOptimizationBatch({ root, store = createConformerBatchSt
     if (b.phase === 'running') { b.phase = 'stopping'; b.runtimeAbort?.abort(); emit(b); }
     for (const record of b.active.values()) void Promise.resolve().then(() => record.job?.stop()).catch(error => { b.error ??= failure(error); });
   }
+  function observeNetBatch(b, index, record, value) {
+    if (b.active.get(index) !== record || !['running', 'stopping'].includes(b.phase) ||
+      b.request.method.backend !== 'net' || b.request.method.options.device !== 'gpu') return;
+    const { size, batchSequence } = value;
+    const limit = b.request.method.options.netGpuBatchLimit;
+    if (!Number.isSafeInteger(size) || size < 1 || size > (Number.isInteger(limit) ? limit : 32)) return;
+    if (batchSequence !== undefined && (!Number.isSafeInteger(batchSequence) || batchSequence < 1)) return;
+    if (b.netBatchSequence !== undefined && (batchSequence === undefined || batchSequence <= b.netBatchSequence)) return;
+    if (batchSequence !== undefined) b.netBatchSequence = batchSequence;
+    if (size === b.actualGpuBatchWidth) return;
+    b.actualGpuBatchWidth = size;
+    emit(b);
+  }
   function checkpointCandidateLaunch(b, record) {
     return transaction(b, async () => {
       if (record.launchRecorded || b.phase !== 'running') return;
@@ -126,7 +138,8 @@ function createConformerOptimizationBatch({ root, store = createConformerBatchSt
       assertCurrent(b.owner, b.request);
       await checkpointCandidateLaunch(b, record);
       if (b.phase !== 'running') { b.states[index] = 'pending'; return; }
-      job = record.job = launchCandidate(b.owner, { batchId: b.id, ...runtimeRequest(b), capturedRuntime:b.capturedRuntime, input, index });
+      job = record.job = launchCandidate(b.owner, { batchId: b.id, ...runtimeRequest(b), capturedRuntime:b.capturedRuntime, input, index,
+        onNetBatch: value => observeNetBatch(b, index, record, value) });
       assert(job && job.promise && typeof job.stop === 'function', 'Invalid native batch adapter');
       if (b.phase !== 'running') void Promise.resolve(job.stop()).catch(error => halt(b, error));
       const outcome = await job.promise;
@@ -172,7 +185,10 @@ function createConformerOptimizationBatch({ root, store = createConformerBatchSt
       // Renderer resources are provenance/request hints only. A trusted host
       // snapshot is captured once for this start and passed to every child.
       if(captureRuntime){b.runtimeAbort=new AbortController();b.capturedRuntime = await captureRuntime(b.owner, structuredClone(b.request),{signal:b.runtimeAbort.signal});}
-      b.runResources = await resolveResources?.(b.owner, structuredClone(b.request));
+      const firstPending = b.states.indexOf('pending');
+      const netInput = b.request.method.backend === 'net' && firstPending >= 0
+        ? await readRegisteredInput(b.id, firstPending, b.inputHashes[firstPending]) : undefined;
+      b.runResources = await resolveResources?.(b.owner, structuredClone(b.request), netInput?.source.structure);
       if (b.phase !== 'running') return;
       if(b.runResources) { assert(Number.isSafeInteger(b.runResources.threads) && b.runResources.threads > 0 && Number.isSafeInteger(b.runResources.memoryBudgetBytes) && b.runResources.memoryBudgetBytes > 0, 'Invalid trusted batch resources'); b.runResources = structuredClone(b.runResources); }
       releaseStage = await onRunStart?.(b.owner, runtimeRequest(b));
@@ -205,13 +221,13 @@ function createConformerOptimizationBatch({ root, store = createConformerBatchSt
   async function start(owner, id) {
     const b = owned(owner, id);
     return transaction(b, async () => {
-      assert(canRunMethod(b.request.method), 'This historical conformer batch is available for reading only');
       assert(!disposing && !closingOwners.has(owner) && batches.get(id) === b && b.sealed && b.received === b.request.total
         && ['ready', 'stopped', 'error'].includes(b.phase) && !b.runTask && !b.uncommitted.size && !b.states.includes('running'), 'Batch not ready to start; recover the uncommitted terminal first'); assertCurrent(owner, b.request);
-      const previous = b.phase, previousError = b.error;
+      const previous = b.phase, previousError = b.error, previousWidth = b.actualGpuBatchWidth;
       b.error = undefined; b.baseline = b.states.filter(status => status === 'succeeded' || status === 'discarded').length;
+      b.actualGpuBatchWidth = undefined; b.netBatchSequence = undefined;
       b.phase = 'running'; b.startedAt = now();
-      try { await save(b); } catch (error) { b.phase = previous; b.error = previousError; b.startedAt = undefined; throw error; }
+      try { await save(b); } catch (error) { b.phase = previous; b.error = previousError; b.actualGpuBatchWidth = previousWidth; b.startedAt = undefined; throw error; }
       b.runTask = run(b).finally(() => { b.runTask = undefined; }); return emit(b);
     });
   }

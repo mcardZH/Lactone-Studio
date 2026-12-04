@@ -6,12 +6,15 @@ import {zeroCenteredColorStops, zeroCenteredFraction} from '../../results/zero-c
 import {formatResultValue, normalizeResultNumberFormat, resultDecimals, type ResultNumberFormatMode} from '../../results/numeric-format';
 import NumericInput from '../NumericInput';
 import {PlotNumber} from './ScientificPlotEditor';
+import {plotFontFamily} from './ScientificPlotSettings';
 import {ANALYSIS_COLORBAR_LIMITS, moveAnalysisColorbarLayout, resizeAnalysisColorbarLayout, type AnalysisColorbarLayout} from './analysis-colorbar-layout';
 import './ScientificScatterPlot.css';
 import './scientific-scatter-color-scale.css';
 
 export type ScatterScaleChange = (patch: Partial<ScatterColorScaleValue>, group?: string) => void;
 export interface ScatterScaleFrame {
+  compactColorScale?: boolean;
+  xCaptionBottom?: number;
   width: number;
   height: number;
   left: number;
@@ -66,26 +69,45 @@ export function scatterScaleLabel(scalar: number, value: Pick<ScatterColorScaleV
   return text.startsWith('-') ? '−' + text.slice(1) : text;
 }
 
-function geometry(value: ScatterColorScaleValue, f: ScatterScaleFrame) {
+let scaleLabelMeasure: CanvasRenderingContext2D | null | undefined;
+function scatterScaleType(value:ScatterColorScaleValue,compact=false){
+  const font=value.numberPt*pxPerPoint,titleFont=(value.title.size??value.numberPt)*pxPerPoint;
+  const showTitle=value.title.visible&&Boolean(value.title.content);
+  const labels=scatterScaleTicks(value).map(scalar=>({scalar,name:scatterScaleLabel(scalar,value)}));
+  if (compact && scaleLabelMeasure === undefined && typeof document !== 'undefined')
+    scaleLabelMeasure = document.createElement('canvas').getContext('2d');
+  const context = compact ? scaleLabelMeasure : undefined;
+  if (context) context.font = `${font}px ${plotFontFamily(value.font)}`;
+  const numberWidth=Math.max(0,...labels.map(({name})=>context?Math.ceil(context.measureText(name).width):name.length*font*.62));
+  return {font,titleFont,showTitle,labels,numberWidth,titleRoom:showTitle?titleFont+(compact?3:9):0,
+    frameGap:compact?9:21, edge:compact?6:8, tickRoom:numberWidth+(compact?8:9)};
+}
+
+export function scatterScaleGutter(value:ScatterColorScaleValue,compact=false) {
+  const {font,frameGap,titleRoom,tickRoom,edge}=scatterScaleType(value,compact);
+  return value.direction==='vertical'
+    ? {reserveRight:Math.ceil(frameGap+value.thickness+tickRoom+titleRoom+edge)}
+    : {footer:Math.ceil(63+value.thickness+font+8+titleRoom+edge)};
+}
+
+type ScalePosition = (scalar:number, mapping:ScatterScaleMapping) => number;
+function geometry(value: ScatterColorScaleValue, f: ScatterScaleFrame, position:ScalePosition = scalarFraction) {
   const vertical = value.direction === 'vertical';
   const plotSpan = vertical ? f.bottom - f.top : f.right - f.left;
   const span = vertical ? f.height : f.width;
-  const font = value.numberPt * pxPerPoint, titleFont = (value.title.size ?? value.numberPt) * pxPerPoint;
-  const showTitle = value.title.visible && Boolean(value.title.content);
-  const labels = scatterScaleTicks(value).map(scalar => ({scalar, position: scalarFraction(scalar, value), name: scatterScaleLabel(scalar, value)}));
-  const numberWidth = Math.max(0, ...labels.map(row => row.name.length * font * .62));
-  const tickRoom = vertical ? numberWidth + 9 : font + 8;
-  const titleRoom = showTitle ? titleFont + 9 : 0;
+  const {font,titleFont,showTitle,numberWidth,titleRoom,edge,frameGap,tickRoom:verticalTickRoom,labels:tickLabels}=scatterScaleType(value,f.compactColorScale);
+  const labels=tickLabels.map(row=>({...row,position:position(row.scalar,value)}));
+  const tickRoom = vertical ? verticalTickRoom : font + 8;
   const padding = vertical ? font / 2 + 3 : numberWidth / 2 + 3;
-  const length = clamp(plotSpan * value.length / 100, 14, span - 2 * (8 + padding));
+  const length = clamp(plotSpan * value.length / 100, 14, span - 2 * (edge + padding));
   const extent = vertical ? {width: value.thickness + tickRoom + titleRoom, height: length + padding * 2}
     : {width: length + padding * 2, height: value.thickness + tickRoom + titleRoom};
-  const nominalX = vertical ? f.right + 21 : (f.left + f.right - length) / 2;
-  const nominalY = vertical ? (f.top + f.bottom - length) / 2 : f.bottom + 63;
-  const x = clamp(nominalX + value.dx * f.width, 8 + (vertical ? 0 : padding),
-    f.width - extent.width - 8 + (vertical ? 0 : padding));
-  const y = clamp(nominalY + value.dy * f.height, 8 + (vertical ? padding : 0),
-    f.height - extent.height - 8 + (vertical ? padding : 0));
+  const nominalX = vertical ? f.right + frameGap : (f.left + f.right - length) / 2;
+  const nominalY = vertical ? (f.top + f.bottom - length) / 2 : Math.max(f.bottom + 63, (f.xCaptionBottom ?? 0) + 8);
+  const x = clamp(nominalX + value.dx * f.width, edge + (vertical ? 0 : padding),
+    f.width - extent.width - edge + (vertical ? 0 : padding));
+  const y = clamp(nominalY + value.dy * f.height, edge + (vertical ? padding : 0),
+    f.height - extent.height - edge + (vertical ? padding : 0));
   const cx = x + (vertical ? value.thickness : length) / 2, cy = y + (vertical ? length : value.thickness) / 2;
   return {x, y, cx, cy, length, span, plotSpan, vertical, labels, font, titleFont, showTitle,
     width: vertical ? value.thickness : length, height: vertical ? length : value.thickness,
@@ -102,6 +124,9 @@ interface ScatterColorScaleProps {
   onOpenTitle(at: Point, editText?: boolean): void;
   onDeleteTitle?(): void;
   titleSelected?: boolean;
+  caption?: string;
+  /** Optional physical tick coordinate for consumers with a custom transform. */
+  positionForScalar?: ScalePosition;
 }
 type DragPart = 'move' | 'start' | 'end' | 'side-start' | 'side-end' | 'title';
 type ScaleGeometry = ReturnType<typeof geometry>;
@@ -117,14 +142,14 @@ interface Drag {
 
 /** SVG scale for the ES scatter figure. The outer owner retains undo and source identity. */
 export function ScientificScatterColorScale({
-  value, frame, onChange, onOpenSettings, onOpenTitle, onDeleteTitle, titleSelected,
+  value, frame, onChange, onOpenSettings, onOpenTitle, onDeleteTitle, titleSelected, caption, positionForScalar,
 }: ScatterColorScaleProps) {
   const gradientId = 'scatter-scale-' + useId().replace(/[^a-zA-Z0-9-]/g, '');
   const root = useRef<SVGGElement>(null), drag = useRef<Drag | null>(null);
   const bar = useRef<SVGRectElement>(null);
   const [draft, setDraft] = useState<Partial<ScatterColorScaleValue>>();
   const current = draft ? {...value, ...draft} : value;
-  const rect = geometry(current, frame);
+  const rect = geometry(current, frame, positionForScalar);
   const {x, y, vertical, length} = rect;
   const sideHit = Math.min(4, current.thickness / 3), endHit = Math.min(5, length / 4);
   const at = (event: MouseEvent<SVGElement>) => {
@@ -148,7 +173,7 @@ export function ScientificScatterColorScale({
     event.preventDefault();
     (part === 'title' ? object : bar.current)?.focus({preventScroll: true});
     drag.current = {id:event.pointerId,part,origin:point,screen:{x:event.clientX,y:event.clientY},
-      initial:value,rect:geometry(value,frame),moved:false};
+      initial:value,rect:geometry(value,frame,positionForScalar),moved:false};
     event.currentTarget.setPointerCapture(event.pointerId);
   }
   function patchFor(active: Drag, dx: number, dy: number): Partial<ScatterColorScaleValue> {
@@ -178,7 +203,7 @@ export function ScientificScatterColorScale({
       length:box.length / box.span,orientation:initial.direction};
     if (move) {
       const next = moveAnalysisColorbarLayout(anchored, {x:dx,y:dy}, frame, box.extent);
-      const original = geometry({...initial,dx:0,dy:0},frame);
+      const original = geometry({...initial,dx:0,dy:0},frame,positionForScalar);
       return {dx:(box.x-original.x) / frame.width + next.x - anchored.x,
         dy:(box.y-original.y) / frame.height + next.y - anchored.y};
     }
@@ -232,6 +257,8 @@ export function ScientificScatterColorScale({
     <defs><linearGradient id={gradientId} x1="0%" y1={vertical ? '100%' : '0%'} x2={vertical ? '0%' : '100%'} y2="0%">
       {scatterScaleStops(current).map(stop => <stop key={stop.offset} offset={stop.offset} stopColor={stop.color}/>)}
     </linearGradient></defs>
+    {caption&&<text x={rect.cx} y={Math.max(7,y-5)} fill={current.ink} fontFamily={current.font}
+      fontSize={Math.min(rect.font,9)} textAnchor="middle" pointerEvents="none">{caption}</text>}
     <rect ref={bar} x={x} y={y} width={rect.width} height={rect.height} fill={'url(#' + gradientId + ')'}
       stroke="currentColor" strokeWidth={.7} data-scatter-scale-gradient="true" data-scatter-scale-part="move"
       tabIndex={0} role="button" aria-label="色尺设置"/>
@@ -313,7 +340,7 @@ export function ScatterColorScaleFields({value, onChange, endEdit}: ScatterColor
   };
   const updateTitle = (title: Partial<ScatterScaleTitle>, group?: string) => onChange({title:{...value.title,...title}}, group);
   return <section className="scatter-color-scale-fields" aria-label="色尺设置" onBlur={event => {
-    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) endEdit();
+    if (event.target.matches('input,select')) endEdit();
   }}>
     <div className="scatter-color-scale-colors">
       {value.colors.map((color, index) => {
@@ -350,6 +377,10 @@ export function ScatterColorScaleFields({value, onChange, endEdit}: ScatterColor
         }}/></label>}
     </div>
     <details className="plot-edit-position"><summary>尺寸与字体</summary><div className="plot-edit-fields">
+      <PlotNumber label="色尺 X 偏移 / %" value={100*value.dx} step={1}
+        onChange={dx => onChange({dx:dx/100}, 'color-scale-offset-x')}/>
+      <PlotNumber label="色尺 Y 偏移 / %" value={100*value.dy} step={1}
+        onChange={dy => onChange({dy:dy/100}, 'color-scale-offset-y')}/>
       <PlotNumber label="长度 / %" value={Math.round(value.length)} min={12} max={100} step={1}
         onChange={length => onChange({length}, 'color-scale-length')}/>
       <PlotNumber label="厚度 / px" value={value.thickness} {...ANALYSIS_COLORBAR_LIMITS.thickness} step={1}

@@ -87,6 +87,10 @@ export interface OrbitalGenerationProgress {
 }
 export interface OrbitalBackendInfo {
   configured: boolean; path?: string; message?: string;
+  source?: 'bundled' | 'configured';
+  version?: string;
+  updateDate?: string;
+  licensePath?: string;
   workDirectory?: string;
   status?: 'ready' | 'unconfigured' | 'configuration-invalid' | 'program-unavailable' | 'work-directory-unavailable';
   details?: string;

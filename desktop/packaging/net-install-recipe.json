@@ -1,0 +1,2363 @@
+{
+  "profiles": {
+    "win32-x64": {
+      "archive": {
+        "aimnet-0.2.6": {
+          "bytes": 698536,
+          "license": "OSI Approved :: MIT License",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/aimnet-0.2.6.dist-info/METADATA",
+          "package": "aimnet",
+          "sha256": "7a847bed8e908953cbe0c185d579f81488089ac83821632e12cd9f382fd64ebc",
+          "url": "https://files.pythonhosted.org/packages/26/cc/b3b28ce99ffc609e77988b6cf2766e923dc14a6d1026a1f7562aae1f283b/aimnet-0.2.6-py3-none-any.whl",
+          "version": "0.2.6"
+        },
+        "annotated-doc-0.0.6": {
+          "bytes": 5293,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/annotated_doc-0.0.6.dist-info/METADATA",
+          "package": "annotated-doc",
+          "sha256": "361ca0950cc7082f53fa69e9328409f40a62c61e57e0a47e1825a08078a58a53",
+          "url": "https://files.pythonhosted.org/packages/cd/f5/3dd85d583e55be76cd02b1fc9bbec771b12d63124b01661d9535ccf8721f/annotated_doc-0.0.6-py3-none-any.whl",
+          "version": "0.0.6"
+        },
+        "annotated-types-0.8.0": {
+          "bytes": 13427,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/annotated_types-0.8.0.dist-info/METADATA",
+          "package": "annotated-types",
+          "sha256": "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0",
+          "url": "https://files.pythonhosted.org/packages/99/91/8acff4f5e50511b911bbccb72b8628a49c68ce14148cd9f6431094859a90/annotated_types-0.8.0-py3-none-any.whl",
+          "version": "0.8.0"
+        },
+        "antlr4-python3-runtime-4.9.3": {
+          "bytes": 117034,
+          "format": "tar.gz",
+          "license": "BSD",
+          "licenseFiles": [],
+          "metadataPath": "pet/antlr4_python3_runtime-4.9.3.dist-info/METADATA",
+          "package": "antlr4-python3-runtime",
+          "sha256": "f224469b4168294902bb1efa80a8bf7855f24c99aef99cbefc1bcd3cce77881b",
+          "url": "https://files.pythonhosted.org/packages/3e/38/7859ff46355f76f8d19459005ca000b6e7012f2f1ca597746cbcd1fbfe5e/antlr4-python3-runtime-4.9.3.tar.gz",
+          "version": "4.9.3"
+        },
+        "anyio-4.16.0": {
+          "bytes": 134521,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/anyio-4.16.0.dist-info/METADATA",
+          "package": "anyio",
+          "sha256": "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026",
+          "url": "https://files.pythonhosted.org/packages/a9/16/7757fb84c819accc7d7e9af5291b261e4abb8627ee040f99e7d35ef2457a/anyio-4.16.0-py3-none-any.whl",
+          "version": "4.16.0"
+        },
+        "anysolv-0.1.0": {
+          "bytes": 23757128,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "solvent/anysolv-0.1.0.dist-info/METADATA",
+          "package": "anysolv",
+          "sha256": "2babc7499e2529ca57b9ce0d07ab8eba4dbb94cb64f969daad555868e88c25c1",
+          "url": "https://files.pythonhosted.org/packages/6c/76/d5290708cac139fb534320907f135919e5452f80367edbc6933c5545db18/anysolv-0.1.0-py3-none-any.whl",
+          "version": "0.1.0"
+        },
+        "asciitree-1.0.0": {
+          "bytes": 5255,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/asciitree-1.0.0.dist-info/METADATA",
+          "package": "asciitree",
+          "sha256": "4ec3e9dbf093e4b52577325071c11c669ad6fb180a78f168962d35b535d3f430",
+          "url": "https://files.pythonhosted.org/packages/3b/6a/6683d280e053ab42276234ba73e648ce0db8dce40adc5d409e7e27aaa037/asciitree-1.0.0-py3-none-any.whl",
+          "version": "1.0.0"
+        },
+        "ase-3.29.0": {
+          "bytes": 3014724,
+          "license": "LGPL-2.1-or-later",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/ase-3.29.0.dist-info/METADATA",
+          "package": "ase",
+          "sha256": "7b9dd103f007810339c24acfee2f6b677c0c48443b21d3c98e52959246cf4ebf",
+          "url": "https://files.pythonhosted.org/packages/66/a6/a3d29378618d3d9ba0962473f8bbf09a5ad15eb8b210c5153fb88d0b8aad/ase-3.29.0-py3-none-any.whl",
+          "version": "3.29.0"
+        },
+        "attrs-25.4.0": {
+          "bytes": 67615,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "pet/attrs-25.4.0.dist-info/METADATA",
+          "package": "attrs",
+          "sha256": "adcf7e2a1fb3b36ac48d97835bb6d8ade15b8dcce26aba8bf1d14847b57a3373",
+          "url": "https://files.pythonhosted.org/packages/3a/2a/7cc015f5b9f5db42b7d48157e23356022889fc354a2813c15934b7cb5c0e/attrs-25.4.0-py3-none-any.whl",
+          "version": "25.4.0"
+        },
+        "boto3-1.44.3": {
+          "bytes": 140155,
+          "license": "Apache-2.0",
+          "licenseFiles": [
+            "LICENSE",
+            "NOTICE"
+          ],
+          "metadataPath": "orb/boto3-1.44.3.dist-info/METADATA",
+          "package": "boto3",
+          "sha256": "8c9c4844c7ce184494b102983696d6cdb09f5307ec7f238ca4ad5849fb14e26b",
+          "url": "https://files.pythonhosted.org/packages/9a/b5/2807516d854b60f430917590fcfe470bc60c5383cd6b27dc57aa6dc6afea/boto3-1.44.3-py3-none-any.whl",
+          "version": "1.44.3"
+        },
+        "botocore-1.44.3": {
+          "bytes": 16368633,
+          "license": "Apache-2.0",
+          "licenseFiles": [
+            "LICENSE.txt",
+            "NOTICE"
+          ],
+          "metadataPath": "orb/botocore-1.44.3.dist-info/METADATA",
+          "package": "botocore",
+          "sha256": "793eac2a7ca167e9376b136cf000e1675e9ffe8d7ec609160cc1ee00b93ace28",
+          "url": "https://files.pythonhosted.org/packages/20/65/e39cc0e0d16cf9efe0afab0edef48b89491b548e2c7d7ddc23bbb2c6422c/botocore-1.44.3-py3-none-any.whl",
+          "version": "1.44.3"
+        },
+        "cached-path-1.8.10": {
+          "bytes": 37932,
+          "license": "OSI Approved :: Apache Software License",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "orb/cached_path-1.8.10.dist-info/METADATA",
+          "package": "cached_path",
+          "sha256": "a7a80c4a77859e40080ed3450bc1ca5434a74fc51566361677a75fd2f5b8fea8",
+          "url": "https://files.pythonhosted.org/packages/7b/db/ccb08109c7056b0670384fc5042be5eacd1391eb12485188e92ca97ced21/cached_path-1.8.10-py3-none-any.whl",
+          "version": "1.8.10"
+        },
+        "certifi-2026.10.23": {
+          "bytes": 135082,
+          "license": "MPL-2.0",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/certifi-2026.10.23.dist-info/METADATA",
+          "package": "certifi",
+          "sha256": "e9b54de76e530bb6cf0ccd036787103acb58fd42ba930ea8bf948ddbaa2f61d1",
+          "url": "https://files.pythonhosted.org/packages/32/d1/a3652fe2c19134d0d15922177821d863cbd7e842d53a21bbe7e8e3a1b5ac/certifi-2026.10.23-py3-none-any.whl",
+          "version": "2026.10.23"
+        },
+        "cffi-2.1.1": {
+          "bytes": 185919,
+          "license": "MIT-0",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "orb/cffi-2.1.1.dist-info/METADATA",
+          "package": "cffi",
+          "sha256": "f53e442b08449d42821fa4a4fba000095af9f62742a500f978a9f557ec44339a",
+          "url": "https://files.pythonhosted.org/packages/d9/79/615cc094e2fb508cade7de88d3b4f6c4ec2bab695c97bce9153dc65aadf5/cffi-2.1.1-cp312-cp312-win_amd64.whl",
+          "version": "2.1.1"
+        },
+        "charset-normalizer-3.5.2": {
+          "bytes": 207486,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/charset_normalizer-3.5.2.dist-info/METADATA",
+          "package": "charset-normalizer",
+          "sha256": "780fbe7cab297b81dad9fb8dc5eb003c0468ffb0d9e5f65068c53a34661a96bc",
+          "url": "https://files.pythonhosted.org/packages/eb/e6/e6e083884cbcfd49c64865af05027fe7011be7b2d9179524f099a1b611f3/charset_normalizer-3.5.2-cp312-cp312-win_amd64.whl",
+          "version": "3.5.2"
+        },
+        "click-8.5.1": {
+          "bytes": 126163,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE.txt"
+          ],
+          "metadataPath": "aimnet/click-8.5.1.dist-info/METADATA",
+          "package": "click",
+          "sha256": "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37",
+          "url": "https://files.pythonhosted.org/packages/31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl",
+          "version": "8.5.1"
+        },
+        "colorama-0.4.6": {
+          "bytes": 25335,
+          "license": "OSI Approved :: BSD License",
+          "licenseFiles": [
+            "LICENSE.txt"
+          ],
+          "metadataPath": "aimnet/colorama-0.4.6.dist-info/METADATA",
+          "package": "colorama",
+          "sha256": "4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6",
+          "url": "https://files.pythonhosted.org/packages/d1/d6/3965ed04c63042e047cb6a3e6ed1a63a35087b6a609aa3a15ed8ac56c221/colorama-0.4.6-py2.py3-none-any.whl",
+          "version": "0.4.6"
+        },
+        "configargparse-1.9.0": {
+          "bytes": 37381,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/configargparse-1.9.0.dist-info/METADATA",
+          "package": "ConfigArgParse",
+          "sha256": "e4ecc54d821ca97c43e6152403f40e158aff79d809c3447746fa92b136dc1e31",
+          "url": "https://files.pythonhosted.org/packages/bd/de/f7fe2171f2b650ef7dd455c4c7f6dbaf53cc942430a2e0ff6b2450e728b5/configargparse-1.9.0-py3-none-any.whl",
+          "version": "1.9.0"
+        },
+        "contourpy-1.4.0": {
+          "bytes": 234083,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/contourpy-1.4.0.dist-info/METADATA",
+          "package": "contourpy",
+          "sha256": "6e697d94e69f499ff6bebb899cae97a58d5d14f0e1fe9568b43a0248d2f9af8c",
+          "url": "https://files.pythonhosted.org/packages/50/a9/dab08786bb4d77ef9a046b3c1be923be4e73c5d07d91f5a54e8ea9b09e41/contourpy-1.4.0-cp312-cp312-win_amd64.whl",
+          "version": "1.4.0"
+        },
+        "cryptography-50.0.2": {
+          "bytes": 3824692,
+          "license": "Apache-2.0 OR BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE",
+            "LICENSE.APACHE",
+            "LICENSE.BSD"
+          ],
+          "metadataPath": "orb/cryptography-50.0.2.dist-info/METADATA",
+          "package": "cryptography",
+          "sha256": "7afa5a6602a9f29af1f3a2965f831bae7c9d5d597b7cbb716d41ab3b7d89879c",
+          "url": "https://files.pythonhosted.org/packages/9a/4f/adfc442765721292fff86d314ce385d3249d22db42295c0dd057727b60f3/cryptography-50.0.2-cp311-abi3-win_amd64.whl",
+          "version": "50.0.2"
+        },
+        "ctypes-dlpack-0.1.1": {
+          "bytes": 11607,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "pet/ctypes_dlpack-0.1.1.dist-info/METADATA",
+          "package": "ctypes-dlpack",
+          "sha256": "14618b7340b6dd2c431280511258ec0ad24eeace31881abbc7af0e9c1cbc2433",
+          "url": "https://files.pythonhosted.org/packages/54/ab/400b43f21ab083f586e834266132bd7f2004d88968d8e9bdda1a10df959c/ctypes_dlpack-0.1.1-py3-none-any.whl",
+          "version": "0.1.1"
+        },
+        "cycler-0.12.1": {
+          "bytes": 8321,
+          "license": "OSI Approved :: BSD License",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/cycler-0.12.1.dist-info/METADATA",
+          "package": "cycler",
+          "sha256": "85cef7cff222d8644161529808465972e51340599459b8ac3ccbac5a854e0d30",
+          "url": "https://files.pythonhosted.org/packages/e7/05/c19819d5e3d95294a6f5947fb9b9629efb316b96de511b418c53d245aae6/cycler-0.12.1-py3-none-any.whl",
+          "version": "0.12.1"
+        },
+        "deprecated-3.0.1": {
+          "bytes": 22191,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE.md"
+          ],
+          "metadataPath": "aimnet/deprecated-3.0.1.dist-info/METADATA",
+          "package": "Deprecated",
+          "sha256": "eda314c115e8bc0fe52b90a6869e19240ac3cedb7449adfdba5981cf9ef693e1",
+          "url": "https://files.pythonhosted.org/packages/82/f0/07de837adfa09d592747b82fd74316e88285d2d7057551f30e4b5ef81bd8/deprecated-3.0.1-py3-none-any.whl",
+          "version": "3.0.1"
+        },
+        "dm-tree-0.1.8": {
+          "bytes": 101754,
+          "license": "Apache 2.0",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "orb/dm_tree-0.1.8.dist-info/METADATA",
+          "package": "dm-tree",
+          "sha256": "96a548a406a6fb15fe58f6a30a57ff2f2aafbf25f05afab00c8f5e5977b6c715",
+          "url": "https://files.pythonhosted.org/packages/ad/e3/96f5267fe5a47c882dce7f3d06b26ddd756681fc4fbedd55d51b78b08bca/dm_tree-0.1.8-cp312-cp312-win_amd64.whl",
+          "version": "0.1.8"
+        },
+        "e3nn-0.4.4": {
+          "bytes": 387707,
+          "license": "MIT",
+          "licenseFiles": [],
+          "metadataPath": "aimnet/e3nn-0.4.4.dist-info/METADATA",
+          "package": "e3nn",
+          "sha256": "87d99876abb362a6e07d555d10752ff2e20c2b7731d8928ebe5d9121fb019f84",
+          "url": "https://files.pythonhosted.org/packages/9a/b6/c8327065d1dd8bca28521fe65ff72b649ed17ca8a1f0c1f498006d7567b7/e3nn-0.4.4-py3-none-any.whl",
+          "version": "0.4.4"
+        },
+        "fasteners-0.20": {
+          "bytes": 18702,
+          "license": "Apache-2.0",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/fasteners-0.20.dist-info/METADATA",
+          "package": "fasteners",
+          "sha256": "9422c40d1e350e4259f509fb2e608d6bc43c0136f79a00db1b49046029d0b3b7",
+          "url": "https://files.pythonhosted.org/packages/51/ac/e5d886f892666d2d1e5cb8c1a41146e1d79ae8896477b1153a21711d3b44/fasteners-0.20-py3-none-any.whl",
+          "version": "0.20"
+        },
+        "filelock-3.32.7": {
+          "bytes": 100157,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "orb/filelock-3.32.7.dist-info/METADATA",
+          "package": "filelock",
+          "sha256": "65ff0d0190ea42038b32bda4b77834fb05be2cad4c5b9b01aa4dfb3614536e52",
+          "url": "https://files.pythonhosted.org/packages/15/df/31098c5aeb4d966b553641472bd55fcf5fdfac953549894b8a765ba44e91/filelock-3.32.7-py3-none-any.whl",
+          "version": "3.32.7"
+        },
+        "filelock-4.2.10": {
+          "bytes": 218040,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/filelock-4.2.10.dist-info/METADATA",
+          "package": "filelock",
+          "sha256": "9479aaeb4db20b5a53e3da28493edd24720b66b8a0b84030aa56ccdf243d6857",
+          "url": "https://files.pythonhosted.org/packages/ef/90/5d0096a325aa0f83ba7a3968bfb485b67e32c947bdf9cd0fcb4b485be718/filelock-4.2.10-py3-none-any.whl",
+          "version": "4.2.10"
+        },
+        "filelock-4.2.4": {
+          "bytes": 162475,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/filelock-4.2.4.dist-info/METADATA",
+          "package": "filelock",
+          "sha256": "301241438c57936ef93f4243a94f2559022268bfcf9b375a9a72eb0f8db8358e",
+          "url": "https://files.pythonhosted.org/packages/e0/1b/5e74289a1878e666bb4b65fe5805a04cafcac2aa5f519ef1ead67ef91c56/filelock-4.2.4-py3-none-any.whl",
+          "version": "4.2.4"
+        },
+        "fonttools-4.68.0": {
+          "bytes": 2533508,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE",
+            "LICENSE.external"
+          ],
+          "metadataPath": "aimnet/fonttools-4.68.0.dist-info/METADATA",
+          "package": "fonttools",
+          "sha256": "fedc183bdbc3fdbfbdca26e0e04566d089cbb404712509a4e824608e9304cc77",
+          "url": "https://files.pythonhosted.org/packages/1c/3e/ef786310a3774ae7aacaa288ca6d1e1dfd03c24214137478e4b630b76af0/fonttools-4.68.0-cp312-cp312-win_amd64.whl",
+          "version": "4.68.0"
+        },
+        "fsspec-2026.9.0": {
+          "bytes": 221738,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/fsspec-2026.9.0.dist-info/METADATA",
+          "package": "fsspec",
+          "sha256": "8dd6e646e99ea382bd85f97a45e6b526a442d79423a7dc673f1e2756d05fcb5f",
+          "url": "https://files.pythonhosted.org/packages/6c/c0/a98505f18594f1bce828bb159cec0fcf9860562f1a2c85913409fc8f3d9e/fsspec-2026.9.0-py3-none-any.whl",
+          "version": "2026.9.0"
+        },
+        "gitdb-4.0.12": {
+          "bytes": 62794,
+          "license": "BSD License",
+          "licenseFiles": [
+            "LICENSE",
+            "AUTHORS"
+          ],
+          "metadataPath": "aimnet/gitdb-4.0.12.dist-info/METADATA",
+          "package": "gitdb",
+          "sha256": "67073e15955400952c6565cc3e707c554a4eea2e428946f7a4c162fab9bd9bcf",
+          "url": "https://files.pythonhosted.org/packages/a0/61/5c78b91c3143ed5c14207f463aecfc8f9dbb5092fb2869baf37c273b2705/gitdb-4.0.12-py3-none-any.whl",
+          "version": "4.0.12"
+        },
+        "gitpython-3.2.1": {
+          "bytes": 231548,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE",
+            "AUTHORS"
+          ],
+          "metadataPath": "aimnet/gitpython-3.2.1.dist-info/METADATA",
+          "package": "GitPython",
+          "sha256": "d66b0832aa8755c1a84892937282df0befb16c97e5a64aeebd68be9c5e323f53",
+          "url": "https://files.pythonhosted.org/packages/6b/50/2a923c4dc02522ff9567f07c67ed1deca6d5fa9474f4708168b8088dfa37/gitpython-3.2.1-py3-none-any.whl",
+          "version": "3.2.1"
+        },
+        "google-api-core-2.44.0": {
+          "bytes": 225627,
+          "license": "Apache 2.0",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "orb/google_api_core-2.44.0.dist-info/METADATA",
+          "package": "google-api-core",
+          "sha256": "8cb9ad8af28de9bc75121686d69b697ce0937e21fad2ad80c9a7e89f22b26e1f",
+          "url": "https://files.pythonhosted.org/packages/c9/73/4068d4b123d206f42e44d476b6ed4de773d81efc4e88101ff82e318b9a7a/google_api_core-2.44.0-py3-none-any.whl",
+          "version": "2.44.0"
+        },
+        "google-auth-2.62.2": {
+          "bytes": 270150,
+          "license": "Apache 2.0",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "orb/google_auth-2.62.2.dist-info/METADATA",
+          "package": "google-auth",
+          "sha256": "e9bcdb0679b6a4369ac327c5c59f06d92f7b4cd2624e7100294c14632f55a36b",
+          "url": "https://files.pythonhosted.org/packages/a0/d4/0f8481baa50f75db3bb19a0df79fe19615e66eccfc3afb0b946dcb8791b3/google_auth-2.62.2-py3-none-any.whl",
+          "version": "2.62.2"
+        },
+        "google-cloud-core-2.8.0": {
+          "bytes": 31048,
+          "license": "Apache 2.0",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "orb/google_cloud_core-2.8.0.dist-info/METADATA",
+          "package": "google-cloud-core",
+          "sha256": "e235b0952f7ffe7b9c71a4cf96b506d9cfb557e22557c412f0df9b7068b5d007",
+          "url": "https://files.pythonhosted.org/packages/12/ed/1b09640a565e5d34d4e517463f65a67a11f9dcdeb6b6e8220f2d06aaf489/google_cloud_core-2.8.0-py3-none-any.whl",
+          "version": "2.8.0"
+        },
+        "google-cloud-storage-3.17.1": {
+          "bytes": 345706,
+          "license": "Apache-2.0",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "orb/google_cloud_storage-3.17.1.dist-info/METADATA",
+          "package": "google-cloud-storage",
+          "sha256": "287c7919d7bcda710eae6f6b60c756e89140475d9a4daec01b6174e737488ca8",
+          "url": "https://files.pythonhosted.org/packages/09/77/4376bb26f24966008a9522c61bae025d7030baabf443f20c4b795fb58308/google_cloud_storage-3.17.1-py3-none-any.whl",
+          "version": "3.17.1"
+        },
+        "google-crc32c-1.9.0": {
+          "bytes": 35097,
+          "license": "Apache-2.0",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "orb/google_crc32c-1.9.0.dist-info/METADATA",
+          "package": "google-crc32c",
+          "sha256": "fb63a8d7fa2e95dcff1ca16af2f4d88b526fa5ff72d1696285884ac2d49b6963",
+          "url": "https://files.pythonhosted.org/packages/cf/eb/94dee516c846bd9382c3f566d8f8e5fb9e90599e45afeb697f9fc2533528/google_crc32c-1.9.0-cp312-cp312-win_amd64.whl",
+          "version": "1.9.0"
+        },
+        "google-resumable-media-2.11.0": {
+          "bytes": 81515,
+          "license": "Apache 2.0",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "orb/google_resumable_media-2.11.0.dist-info/METADATA",
+          "package": "google-resumable-media",
+          "sha256": "f43d15e6a7f818f762eaead0f369c551f8275a4179c9d6225d0d259f49b87b5d",
+          "url": "https://files.pythonhosted.org/packages/5e/2e/4f0a152f2e576e496f31ba1c3c62ed174a8878d06008916a7edc58b1bb28/google_resumable_media-2.11.0-py3-none-any.whl",
+          "version": "2.11.0"
+        },
+        "googleapis-common-protos-1.76.0": {
+          "bytes": 307707,
+          "license": "Apache-2.0",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "orb/googleapis_common_protos-1.76.0.dist-info/METADATA",
+          "package": "googleapis-common-protos",
+          "sha256": "59e13344a9f3651aa201a03e2bee815a3bf43a4baf1f9ff8a9b62a840ce25fac",
+          "url": "https://files.pythonhosted.org/packages/05/6d/78dc67a9e779e594b49bf62604034d3a6aa428a55afc729cafda4b7333e1/googleapis_common_protos-1.76.0-py3-none-any.whl",
+          "version": "1.76.0"
+        },
+        "graph-longrange-0.4.4": {
+          "bytes": 42869,
+          "license": null,
+          "licenseFiles": [
+            "LICENSE.md"
+          ],
+          "metadataPath": "aimnet/graph_longrange-0.4.4.dist-info/METADATA",
+          "package": "graph_longrange",
+          "sha256": "5d6fb4d505882d808288d8d3496b1a16ab16fa6c77e06dd27f17abd9b378ebe2",
+          "url": "https://files.pythonhosted.org/packages/17/13/eeb5f77cae1d4122677afa29e81389c55a7c8c598bd2fefd511df18ef000/graph_longrange-0.4.4-py3-none-any.whl",
+          "version": "0.4.4"
+        },
+        "h11-0.16.0": {
+          "bytes": 37515,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE.txt"
+          ],
+          "metadataPath": "aimnet/h11-0.16.0.dist-info/METADATA",
+          "package": "h11",
+          "sha256": "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86",
+          "url": "https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl",
+          "version": "0.16.0"
+        },
+        "h5py-3.16.0": {
+          "bytes": 3182868,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE",
+            "lzf/LICENSE.txt",
+            "licenses/hdf5.txt",
+            "licenses/license.txt",
+            "licenses/pytables.txt",
+            "licenses/python.txt",
+            "licenses/stdint.txt"
+          ],
+          "metadataPath": "aimnet/h5py-3.16.0.dist-info/METADATA",
+          "package": "h5py",
+          "sha256": "96b422019a1c8975c2d5dadcf61d4ba6f01c31f92bbde6e4649607885fe502d6",
+          "url": "https://files.pythonhosted.org/packages/03/c1/0976b235cf29ead553e22f2fb6385a8252b533715e00d0ae52ed7b900582/h5py-3.16.0-cp312-cp312-win_amd64.whl",
+          "version": "3.16.0"
+        },
+        "hf-xet-1.8.0": {
+          "bytes": 3911559,
+          "license": "Apache-2.0",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/hf_xet-1.8.0.dist-info/METADATA",
+          "package": "hf-xet",
+          "sha256": "92188598dedc1e1f5609bd718d4db8687a6c89915553912571e2f587892eecec",
+          "url": "https://files.pythonhosted.org/packages/97/4d/2c76a992b370ff77d0b5219275779f8c9a7dabb8ee649deb265dfed84d0f/hf_xet-1.8.0-cp38-abi3-win_amd64.whl",
+          "version": "1.8.0"
+        },
+        "httpcore-1.0.9": {
+          "bytes": 78784,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE.md"
+          ],
+          "metadataPath": "orb/httpcore-1.0.9.dist-info/METADATA",
+          "package": "httpcore",
+          "sha256": "2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55",
+          "url": "https://files.pythonhosted.org/packages/7e/f5/f66802a942d491edb555dd61e3a9961140fd64c90bce1eafd741609d334d/httpcore-1.0.9-py3-none-any.whl",
+          "version": "1.0.9"
+        },
+        "httpcore2-2.16.0": {
+          "bytes": 85070,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE.md"
+          ],
+          "metadataPath": "aimnet/httpcore2-2.16.0.dist-info/METADATA",
+          "package": "httpcore2",
+          "sha256": "5c4358319f2602d984ad93182c9fee5160f22e9da7babdda870a5e7c4e2dc34f",
+          "url": "https://files.pythonhosted.org/packages/af/c2/ce417c397afa5181f0e3c6ff01a4d01639414e1adef08730d97571297151/httpcore2-2.16.0-py3-none-any.whl",
+          "version": "2.16.0"
+        },
+        "httpx-0.28.1": {
+          "bytes": 73517,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [],
+          "metadataPath": "orb/httpx-0.28.1.dist-info/METADATA",
+          "package": "httpx",
+          "sha256": "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad",
+          "url": "https://files.pythonhosted.org/packages/2a/39/e50c7c3a983047577ee07d2a9e53faf5a69493943ec3f6a384bdc792deb2/httpx-0.28.1-py3-none-any.whl",
+          "version": "0.28.1"
+        },
+        "httpx2-2.16.0": {
+          "bytes": 97880,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE.md"
+          ],
+          "metadataPath": "aimnet/httpx2-2.16.0.dist-info/METADATA",
+          "package": "httpx2",
+          "sha256": "fd2c5d7909e8d86fe92d53020c310ca0e4e431b838c207c5754b9bbf0308d49a",
+          "url": "https://files.pythonhosted.org/packages/7b/3d/2e4bc4fd1ef9770871669adb348d612a6e4786b303a23f9935b81c48dd60/httpx2-2.16.0-py3-none-any.whl",
+          "version": "2.16.0"
+        },
+        "huggingface-hub-1.33.0": {
+          "bytes": 846435,
+          "license": "Apache-2.0",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "orb/huggingface_hub-1.33.0.dist-info/METADATA",
+          "package": "huggingface_hub",
+          "sha256": "04e434b06e100eddbce9a6e817d72693a7884b10a79bd67ab48080d5c07eb899",
+          "url": "https://files.pythonhosted.org/packages/fc/16/963096d224b80909432dc16561a615fd33d2d13beef3ce4c63fa25e40867/huggingface_hub-1.33.0-py3-none-any.whl",
+          "version": "1.33.0"
+        },
+        "huggingface-hub-2.4.0": {
+          "bytes": 857021,
+          "license": "Apache-2.0",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/huggingface_hub-2.4.0.dist-info/METADATA",
+          "package": "huggingface_hub",
+          "sha256": "42ecfd93ede47bdd333daebbf66a32d7bfe2e18752754fe4d2d4f98a0179d801",
+          "url": "https://files.pythonhosted.org/packages/d4/55/ff47f1b082ecf5f43f4bc1e3b932d68eead171dabbbd1a92666c686301d7/huggingface_hub-2.4.0-py3-none-any.whl",
+          "version": "2.4.0"
+        },
+        "idna-3.20": {
+          "bytes": 69583,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE.md"
+          ],
+          "metadataPath": "aimnet/idna-3.20.dist-info/METADATA",
+          "package": "idna",
+          "sha256": "ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c",
+          "url": "https://files.pythonhosted.org/packages/58/a2/bb081bab032533a855d44de1d56f8e8426114ff1ba5d1f07a438a0a654f8/idna-3.20-py3-none-any.whl",
+          "version": "3.20"
+        },
+        "jinja2-3.1.6": {
+          "bytes": 134899,
+          "license": "OSI Approved :: BSD License",
+          "licenseFiles": [
+            "LICENSE.txt"
+          ],
+          "metadataPath": "aimnet/jinja2-3.1.6.dist-info/METADATA",
+          "package": "Jinja2",
+          "sha256": "85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67",
+          "url": "https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl",
+          "version": "3.1.6"
+        },
+        "jmespath-1.1.0": {
+          "bytes": 20419,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "orb/jmespath-1.1.0.dist-info/METADATA",
+          "package": "jmespath",
+          "sha256": "a5663118de4908c91729bea0acadca56526eb2698e83de10cd116ae0f4e97c64",
+          "url": "https://files.pythonhosted.org/packages/14/2f/967ba146e6d58cf6a652da73885f52fc68001525b4197effc174321d70b4/jmespath-1.1.0-py3-none-any.whl",
+          "version": "1.1.0"
+        },
+        "jsonschema-4.26.0": {
+          "bytes": 90630,
+          "license": "MIT",
+          "licenseFiles": [
+            "COPYING"
+          ],
+          "metadataPath": "pet/jsonschema-4.26.0.dist-info/METADATA",
+          "package": "jsonschema",
+          "sha256": "d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce",
+          "url": "https://files.pythonhosted.org/packages/69/90/f63fb5873511e014207a475e2bb4e8b2e570d655b00ac19a9a0ca0a385ee/jsonschema-4.26.0-py3-none-any.whl",
+          "version": "4.26.0"
+        },
+        "jsonschema-specifications-2025.9.1": {
+          "bytes": 18437,
+          "license": "MIT",
+          "licenseFiles": [
+            "COPYING"
+          ],
+          "metadataPath": "pet/jsonschema_specifications-2025.9.1.dist-info/METADATA",
+          "package": "jsonschema-specifications",
+          "sha256": "98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe",
+          "url": "https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl",
+          "version": "2025.9.1"
+        },
+        "kiwisolver-1.5.1": {
+          "bytes": 70748,
+          "license": "OSI Approved :: BSD License",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/kiwisolver-1.5.1.dist-info/METADATA",
+          "package": "kiwisolver",
+          "sha256": "06a6917674de9e0fe3f66f5430787f59a9f2ddb64af9b714eaec547e29ef5c19",
+          "url": "https://files.pythonhosted.org/packages/6e/7c/7b210498f9f92e1cd7855f260fa69ef056881087b199ee20c208f0e4189a/kiwisolver-1.5.1-cp312-cp312-win_amd64.whl",
+          "version": "1.5.1"
+        },
+        "lightning-utilities-0.15.3": {
+          "bytes": 31906,
+          "license": "Apache-2.0",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/lightning_utilities-0.15.3.dist-info/METADATA",
+          "package": "lightning-utilities",
+          "sha256": "6c55f1bee70084a1cbeaa41ada96e4b3a0fea5909e844dd335bd80f5a73c5f91",
+          "url": "https://files.pythonhosted.org/packages/25/f4/ead6e0e37209b07c9baa3e984ccdb0348ca370b77cea3aaea8ddbb097e00/lightning_utilities-0.15.3-py3-none-any.whl",
+          "version": "0.15.3"
+        },
+        "lmdb-3.0.0": {
+          "bytes": 188441,
+          "license": "OLDAP-2.8",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/lmdb-3.0.0.dist-info/METADATA",
+          "package": "lmdb",
+          "sha256": "4a2c08b76c9a00b28f2d28bbebd08687bb8343dda99a33e807a5b4842549b6ee",
+          "url": "https://files.pythonhosted.org/packages/8a/4f/9bb38e2f0af048003d652f60d5c707b39f67f3f14010ed969d9a036569a2/lmdb-3.0.0-cp312-cp312-win_amd64.whl",
+          "version": "3.0.0"
+        },
+        "mace-torch-0.3.17": {
+          "bytes": 937993,
+          "license": "OSI Approved :: MIT License",
+          "licenseFiles": [
+            "LICENSE.md"
+          ],
+          "metadataPath": "aimnet/mace_torch-0.3.17.dist-info/METADATA",
+          "package": "mace-torch",
+          "sha256": "1431e7a6009d3712c6baebfcb04b967a555cbd65d8f20da7d9541dee67b5be16",
+          "url": "https://files.pythonhosted.org/packages/f8/26/03be71b8f3eb6c43ec5e91e89923dbe6abae794467ab9a7bfbc4c25657b2/mace_torch-0.3.17-py3-none-any.whl",
+          "version": "0.3.17"
+        },
+        "markdown-it-py-4.3.0": {
+          "bytes": 96951,
+          "license": "OSI Approved :: MIT License",
+          "licenseFiles": [
+            "LICENSE",
+            "LICENSE.markdown-it"
+          ],
+          "metadataPath": "aimnet/markdown_it_py-4.3.0.dist-info/METADATA",
+          "package": "markdown-it-py",
+          "sha256": "7aa1511a46c39138de78d9eba92ce47e63124d8003fc98b3a351909e04239efa",
+          "url": "https://files.pythonhosted.org/packages/c9/31/5f0ac2f1a1c67423c995c731a11cd4ad05d081a2be969d74f868bdb9cc70/markdown_it_py-4.3.0-py3-none-any.whl",
+          "version": "4.3.0"
+        },
+        "markupsafe-3.0.3": {
+          "bytes": 15105,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE.txt"
+          ],
+          "metadataPath": "aimnet/markupsafe-3.0.3.dist-info/METADATA",
+          "package": "MarkupSafe",
+          "sha256": "26a5784ded40c9e318cfc2bdb30fe164bdb8665ded9cd64d500a34fb42067b1c",
+          "url": "https://files.pythonhosted.org/packages/aa/5b/bec5aa9bbbb2c946ca2733ef9c4ca91c91b6a24580193e891b5f7dbe8e1e/markupsafe-3.0.3-cp312-cp312-win_amd64.whl",
+          "version": "3.0.3"
+        },
+        "markupsafe-3.0.4": {
+          "bytes": 14303,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE.txt"
+          ],
+          "metadataPath": "aimnet/markupsafe-3.0.4.dist-info/METADATA",
+          "package": "MarkupSafe",
+          "sha256": "11935df9bf455ed0c04eb87bcd720f02b1fe5e02128a9430f23aed6f93336fc7",
+          "url": "https://files.pythonhosted.org/packages/3f/bf/62495e180b7000aaf30000fff849e933f74264638057176cf46852500adc/markupsafe-3.0.4-cp312-cp312-win_amd64.whl",
+          "version": "3.0.4"
+        },
+        "matplotlib-3.11.2": {
+          "bytes": 9349409,
+          "license": "OSI Approved :: Python Software Foundation License",
+          "licenseFiles": [],
+          "metadataPath": "aimnet/matplotlib-3.11.2.dist-info/METADATA",
+          "package": "matplotlib",
+          "sha256": "c5c1c68ee401fc98271263410f0e5ce88285abacf7627132914e8adf3d70ff43",
+          "url": "https://files.pythonhosted.org/packages/04/93/0d239bde12b308262265c2d98909b2f0ecad2b5deeae96241642e822e9c7/matplotlib-3.11.2-cp312-cp312-win_amd64.whl",
+          "version": "3.11.2"
+        },
+        "matscipy-1.3.1": {
+          "bytes": 589395,
+          "license": null,
+          "licenseFiles": [],
+          "metadataPath": "aimnet/matscipy-1.3.1.dist-info/METADATA",
+          "package": "matscipy",
+          "sha256": "a60f8fe2fb250dfc598d073eef815bc3aa3e003d3bd555755557e7758a4a39de",
+          "url": "https://files.pythonhosted.org/packages/13/0f/b1bcceaf61a96d074f7518dce04e56ae5b7d563813b638f5c2775f49df43/matscipy-1.3.1-cp312-cp312-win_amd64.whl",
+          "version": "1.3.1"
+        },
+        "mdurl-0.1.2": {
+          "bytes": 9979,
+          "license": "OSI Approved :: MIT License",
+          "licenseFiles": [],
+          "metadataPath": "aimnet/mdurl-0.1.2.dist-info/METADATA",
+          "package": "mdurl",
+          "sha256": "84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8",
+          "url": "https://files.pythonhosted.org/packages/b3/38/89ba8ad64ae25be8de66a6d463314cf1eb366222074cfda9ee839c56a4b4/mdurl-0.1.2-py3-none-any.whl",
+          "version": "0.1.2"
+        },
+        "metatensor-core-0.2.7": {
+          "bytes": 563871,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE",
+            "AUTHORS"
+          ],
+          "metadataPath": "pet/metatensor_core-0.2.7.dist-info/METADATA",
+          "package": "metatensor-core",
+          "sha256": "3593e9f63b66bfa8ea38187ae52ff20b961f1c9c09c6e867b35ee713239d8e2e",
+          "url": "https://files.pythonhosted.org/packages/d1/c1/eec7bbe12f41c0c0c2c39033a39e54492a719af33b9b9a20b1cf49bd0a21/metatensor_core-0.2.7-py3-none-win_amd64.whl",
+          "version": "0.2.7"
+        },
+        "metatensor-learn-0.5.0": {
+          "bytes": 32888,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE",
+            "AUTHORS"
+          ],
+          "metadataPath": "pet/metatensor_learn-0.5.0.dist-info/METADATA",
+          "package": "metatensor-learn",
+          "sha256": "ad8863dac144f03c9ca80ec625c9e35b87ceb82438a0a80c0bf14e9dcc1b607c",
+          "url": "https://files.pythonhosted.org/packages/82/85/f8e2061c58cf4ea22681be48f5aecf0074abd9717fcb8f05dd3ea6e370fc/metatensor_learn-0.5.0-py3-none-any.whl",
+          "version": "0.5.0"
+        },
+        "metatensor-operations-0.5.0": {
+          "bytes": 79354,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE",
+            "AUTHORS"
+          ],
+          "metadataPath": "pet/metatensor_operations-0.5.0.dist-info/METADATA",
+          "package": "metatensor-operations",
+          "sha256": "9536562c9e02a5c723fc118be671e8ff37e8e69caf2dc4a2bd97fca5271ec510",
+          "url": "https://files.pythonhosted.org/packages/d2/31/18d10b7d6d2ef5829a33c52cb0148730a951f0b3ad13aac5c4fae510ccfd/metatensor_operations-0.5.0-py3-none-any.whl",
+          "version": "0.5.0"
+        },
+        "metatensor-torch-0.10.9": {
+          "bytes": 4532961,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE",
+            "AUTHORS"
+          ],
+          "metadataPath": "pet/metatensor_torch-0.10.9.dist-info/METADATA",
+          "package": "metatensor-torch",
+          "sha256": "65a32f242ac567bcb53e0ece7fda272646de99af5a16970633a26946f5d13c18",
+          "url": "https://files.pythonhosted.org/packages/be/ee/1344ed5b5d711482bf1dc95d33c23155cfa95b9c740388ba588f2f16a49e/metatensor_torch-0.10.9-py3-none-win_amd64.whl",
+          "version": "0.10.9"
+        },
+        "metatomic-ase-0.1.4": {
+          "bytes": 22492,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE",
+            "AUTHORS"
+          ],
+          "metadataPath": "pet/metatomic_ase-0.1.4.dist-info/METADATA",
+          "package": "metatomic-ase",
+          "sha256": "edcbce6a41b3070ca1f3521481ad901f703147f5e1344c40794a712b26fe3595",
+          "url": "https://files.pythonhosted.org/packages/3a/a1/a682154680fd75acc9bc0fb8e5c2187a4317f9f366e2d237abe1d391f7b4/metatomic_ase-0.1.4-py3-none-any.whl",
+          "version": "0.1.4"
+        },
+        "metatomic-torch-0.1.19": {
+          "bytes": 6067535,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE",
+            "AUTHORS"
+          ],
+          "metadataPath": "pet/metatomic_torch-0.1.19.dist-info/METADATA",
+          "package": "metatomic-torch",
+          "sha256": "4864796840a826c814040285fdf0176d9d2afd5818597c70d5d0c141ed23abb7",
+          "url": "https://files.pythonhosted.org/packages/2d/5b/d78a4dcafc1c9b4f7150c4b1c1820c665e9e6cd012129b357424a28cceeb/metatomic_torch-0.1.19-py3-none-win_amd64.whl",
+          "version": "0.1.19"
+        },
+        "metatrain-2026.4.1": {
+          "bytes": 3022059,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "pet/metatrain-2026.4.1.dist-info/METADATA",
+          "package": "metatrain",
+          "sha256": "c26aa6bc13ecf727f369e84b49e5032a0da420cf582caa86032c142a543e0f8f",
+          "url": "https://files.pythonhosted.org/packages/12/b8/fe5b7308cad35e97139a0e9881eb4de4e53d3ef568d4b710f7afb76bb5d8/metatrain-2026.4.1-py3-none-any.whl",
+          "version": "2026.4.1"
+        },
+        "mpmath-1.3.0": {
+          "bytes": 536198,
+          "license": "BSD",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/mpmath-1.3.0.dist-info/METADATA",
+          "package": "mpmath",
+          "sha256": "a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c",
+          "url": "https://files.pythonhosted.org/packages/43/e3/7d92a15f894aa0c9c4b49b8ee9ac9850d6e63b03c9c32c0367a13ae62209/mpmath-1.3.0-py3-none-any.whl",
+          "version": "1.3.0"
+        },
+        "networkx-3.7": {
+          "bytes": 2142205,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE.txt"
+          ],
+          "metadataPath": "aimnet/networkx-3.7.dist-info/METADATA",
+          "package": "networkx",
+          "sha256": "e3fd2c13a7814cee3746340d8d7f8598a67f16a58bf47fb7f8793fab6efca1b0",
+          "url": "https://files.pythonhosted.org/packages/7e/cd/fe58041e9011f307c490e3e17dd48cc516448f7c698a3f2d9d9d65d7e6a8/networkx-3.7-py3-none-any.whl",
+          "version": "3.7"
+        },
+        "ninja-1.13.2": {
+          "bytes": 311798,
+          "license": "Apache-2.0",
+          "licenseFiles": [
+            "LICENSE_Apache_20"
+          ],
+          "metadataPath": "aimnet/ninja-1.13.2.dist-info/METADATA",
+          "package": "ninja",
+          "sha256": "1293f4078278b70d0ee4b6cc8f3a9e030656c9b2f59909970343c4fe76070118",
+          "url": "https://files.pythonhosted.org/packages/3f/dd/3766b5f4d32e8a9b97d195496b0b01fbbe2e1a41669dab0cd6492a6ce199/ninja-1.13.2-py3-none-win_amd64.whl",
+          "version": "1.13.2"
+        },
+        "numcodecs-0.15.2": {
+          "bytes": 847919,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE.txt"
+          ],
+          "metadataPath": "aimnet/numcodecs-0.15.2.dist-info/METADATA",
+          "package": "numcodecs",
+          "sha256": "39a125df58666bf58a5926c5733defaddeebe8ed2db6b1bd646f0712c5f6d8c5",
+          "url": "https://files.pythonhosted.org/packages/a3/3f/260e6760310edff87a47494bf4cb4343a9e48eebea063c55e9f154930b59/numcodecs-0.15.2-cp312-cp312-win_amd64.whl",
+          "version": "0.15.2"
+        },
+        "numpy-2.5.4": {
+          "bytes": 12573091,
+          "license": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+          "licenseFiles": [
+            "LICENSE.txt",
+            "numpy/_core/include/numpy/libdivide/LICENSE.txt",
+            "numpy/_core/src/common/pythoncapi-compat/COPYING",
+            "numpy/_core/src/highway/LICENSE",
+            "numpy/_core/src/multiarray/dragon4_LICENSE.txt",
+            "numpy/_core/src/npysort/x86-simd-sort/LICENSE.md",
+            "numpy/_core/src/umath/svml/LICENSE",
+            "numpy/fft/pocketfft/LICENSE.md",
+            "numpy/linalg/lapack_lite/LICENSE.txt",
+            "numpy/ma/LICENSE",
+            "numpy/random/LICENSE.md",
+            "numpy/random/src/distributions/LICENSE.md",
+            "numpy/random/src/mt19937/LICENSE.md",
+            "numpy/random/src/pcg64/LICENSE.md",
+            "numpy/random/src/philox/LICENSE.md",
+            "numpy/random/src/sfc64/LICENSE.md",
+            "numpy/random/src/splitmix64/LICENSE.md"
+          ],
+          "metadataPath": "aimnet/numpy-2.5.4.dist-info/METADATA",
+          "package": "numpy",
+          "sha256": "a7b1b6353e36a7e50de2973a38d705c88ee93adcf120673cee7f45a4a3fa223a",
+          "url": "https://files.pythonhosted.org/packages/12/33/fefe62073dc8acfd0f2b9ed7c003af2f50aa61555e113e6db02b8f79f145/numpy-2.5.4-cp312-cp312-win_amd64.whl",
+          "version": "2.5.4"
+        },
+        "nvalchemi-toolkit-ops-0.5.0": {
+          "bytes": 1574480,
+          "license": "Apache-2.0",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "common/nvalchemi_toolkit_ops-0.5.0.dist-info/METADATA",
+          "package": "nvalchemi-toolkit-ops",
+          "sha256": "85bd1107003ac559698d3cfb2659b7fde6e20ba1c27be285f8995b132288fa36",
+          "url": "https://files.pythonhosted.org/packages/cf/18/07172fb669405806e990277df7e5d8feb727db6b60b8d4410417127530c9/nvalchemi_toolkit_ops-0.5.0-py3-none-any.whl",
+          "version": "0.5.0"
+        },
+        "omegaconf-2.3.0": {
+          "bytes": 79500,
+          "license": "OSI Approved :: BSD License",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "pet/omegaconf-2.3.0.dist-info/METADATA",
+          "package": "omegaconf",
+          "sha256": "7b4df175cdb08ba400f45cae3bdcae7ba8365db4d165fc65fd04b050ab63b46b",
+          "url": "https://files.pythonhosted.org/packages/e3/94/1843518e420fa3ed6919835845df698c7e27e183cb997394e4a670973a65/omegaconf-2.3.0-py3-none-any.whl",
+          "version": "2.3.0"
+        },
+        "opentelemetry-api-1.45.2": {
+          "bytes": 60335,
+          "license": "Apache-2.0",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "orb/opentelemetry_api-1.45.2.dist-info/METADATA",
+          "package": "opentelemetry-api",
+          "sha256": "2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34",
+          "url": "https://files.pythonhosted.org/packages/a9/2d/610db864d7513158cebb8f36cc88e67e73bd6c7aa1905ef18d89e1281c81/opentelemetry_api-1.45.2-py3-none-any.whl",
+          "version": "1.45.2"
+        },
+        "opt-einsum-3.4.0": {
+          "bytes": 71932,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/opt_einsum-3.4.0.dist-info/METADATA",
+          "package": "opt_einsum",
+          "sha256": "69bb92469f86a1565195ece4ac0323943e83477171b91d24c35afe028a90d7cd",
+          "url": "https://files.pythonhosted.org/packages/23/cd/066e86230ae37ed0be70aae89aabf03ca8d9f39c8aea0dec8029455b5540/opt_einsum-3.4.0-py3-none-any.whl",
+          "version": "3.4.0"
+        },
+        "opt-einsum-fx-0.1.4": {
+          "bytes": 13213,
+          "license": "MIT",
+          "licenseFiles": [],
+          "metadataPath": "aimnet/opt_einsum_fx-0.1.4.dist-info/METADATA",
+          "package": "opt-einsum-fx",
+          "sha256": "85f489f4c7c31fd88d5faf9669c09e61ec37a30098809fdcfe2a08a9e42f23c9",
+          "url": "https://files.pythonhosted.org/packages/8d/4c/e0370709aaf9d7ceb68f975cac559751e75954429a77e83202e680606560/opt_einsum_fx-0.1.4-py3-none-any.whl",
+          "version": "0.1.4"
+        },
+        "orb-models-0.7.0": {
+          "bytes": 416165,
+          "license": "Apache-2.0",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "orb/orb_models-0.7.0.dist-info/METADATA",
+          "package": "orb-models",
+          "sha256": "b8e83f16ebddc9fd24a20b45062422c2ed2eb2bf07c34eeea06567975b4cf636",
+          "url": "https://files.pythonhosted.org/packages/03/1d/8e61628ffea42a56c0f8bc251e71344d7e2c43bc61f0e43dae22a1ca8ce6/orb_models-0.7.0-py3-none-any.whl",
+          "version": "0.7.0"
+        },
+        "orjson-3.13.0": {
+          "bytes": 121538,
+          "license": "MPL-2.0 AND (Apache-2.0 OR MIT)",
+          "licenseFiles": [
+            "LICENSE-APACHE",
+            "LICENSE-MIT",
+            "LICENSE-MPL-2.0"
+          ],
+          "metadataPath": "aimnet/orjson-3.13.0.dist-info/METADATA",
+          "package": "orjson",
+          "sha256": "b571236d8393edcd3236e07423f762bfcf571f852aad667a3bce9e7b755e0790",
+          "url": "https://files.pythonhosted.org/packages/58/9d/a1ca7321eeafd7d72e174cdc388cc96301f41516d863e7b1f64f0a1735be/orjson-3.13.0-cp312-cp312-win_amd64.whl",
+          "version": "3.13.0"
+        },
+        "packaging-26.3": {
+          "bytes": 129956,
+          "license": "Apache-2.0 OR BSD-2-Clause",
+          "licenseFiles": [
+            "LICENSE",
+            "LICENSE.APACHE",
+            "LICENSE.BSD"
+          ],
+          "metadataPath": "aimnet/packaging-26.3.dist-info/METADATA",
+          "package": "packaging",
+          "sha256": "d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c",
+          "url": "https://files.pythonhosted.org/packages/63/34/ba1c580383c9eada3711951fef0795c80b829a078d72188184bcab9dd527/packaging-26.3-py3-none-any.whl",
+          "version": "26.3"
+        },
+        "pandas-3.1.1": {
+          "bytes": 10751076,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE",
+            "LICENSES/BOTTLENECK_LICENCE",
+            "LICENSES/DATEUTIL_LICENSE",
+            "LICENSES/HAVEN_LICENSE",
+            "LICENSES/HAVEN_MIT",
+            "LICENSES/KLIB_LICENSE",
+            "LICENSES/MUSL_LICENSE",
+            "LICENSES/NUMPY_LICENSE",
+            "LICENSES/PACKAGING_LICENSE",
+            "LICENSES/PSF_LICENSE",
+            "LICENSES/PYPERCLIP_LICENSE",
+            "LICENSES/PYUPGRADE_LICENSE",
+            "LICENSES/SAS7BDAT_LICENSE",
+            "LICENSES/STATSBASE_JL_LICENSE",
+            "LICENSES/ULTRAJSON_LICENSE",
+            "LICENSES/XSIMD_LICENSE",
+            "subprojects/fast_float-8.2.10/LICENSE-APACHE",
+            "subprojects/fast_float-8.2.10/LICENSE-BOOST",
+            "subprojects/fast_float-8.2.10/LICENSE-MIT"
+          ],
+          "metadataPath": "aimnet/pandas-3.1.1.dist-info/METADATA",
+          "package": "pandas",
+          "sha256": "eef35cb3f07dbc8e10e298b8a55ee4aa04d6511f27d5277f13c3df45d3bbef5c",
+          "url": "https://files.pythonhosted.org/packages/c8/35/54c22df9e6bdb0fa001da2b8855f997addafd9575f14f25c166a8ef96b6e/pandas-3.1.1-cp312-cp312-win_amd64.whl",
+          "version": "3.1.1"
+        },
+        "pillow-13.0.0": {
+          "bytes": 7272166,
+          "license": "MIT-CMU",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/pillow-13.0.0.dist-info/METADATA",
+          "package": "pillow",
+          "sha256": "ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b",
+          "url": "https://files.pythonhosted.org/packages/ff/cd/73a79ecdc822076002eb24b5e1e4a530b0bb5310fcb6d239abbec877110b/pillow-13.0.0-cp312-cp312-win_amd64.whl",
+          "version": "13.0.0"
+        },
+        "pip-25.0.1": {
+          "bytes": 1841526,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE.txt",
+            "AUTHORS.txt"
+          ],
+          "metadataPath": "aimnet/pip-25.0.1.dist-info/METADATA",
+          "package": "pip",
+          "sha256": "c46efd13b6aa8279f33f2864459c8ce587ea6a1a59ee20de055868d8f7688f7f",
+          "url": "https://files.pythonhosted.org/packages/c9/bc/b7db44f5f39f9d0494071bddae6880eb645970366d0a200022a1a93d57f5/pip-25.0.1-py3-none-any.whl",
+          "version": "25.0.1"
+        },
+        "platformdirs-4.9.6": {
+          "bytes": 21348,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "pet/platformdirs-4.9.6.dist-info/METADATA",
+          "package": "platformdirs",
+          "sha256": "e61adb1d5e5cb3441b4b7710bea7e4c12250ca49439228cc1021c00dcfac0917",
+          "url": "https://files.pythonhosted.org/packages/75/a6/a0a304dc33b49145b21f4808d763822111e67d1c3a32b524a1baf947b6e1/platformdirs-4.9.6-py3-none-any.whl",
+          "version": "4.9.6"
+        },
+        "prettytable-3.18.0": {
+          "bytes": 37357,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/prettytable-3.18.0.dist-info/METADATA",
+          "package": "prettytable",
+          "sha256": "b3346e0e6f79180833aebaac088ae926340586cf6d7d991b9eb125b65f72313a",
+          "url": "https://files.pythonhosted.org/packages/fe/be/2e6798ace5cc036f5d05d36b7b2fd85346f1a708c87060890b070d0ec607/prettytable-3.18.0-py3-none-any.whl",
+          "version": "3.18.0"
+        },
+        "proto-plus-1.29.0": {
+          "bytes": 50786,
+          "license": "Apache 2.0",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "orb/proto_plus-1.29.0.dist-info/METADATA",
+          "package": "proto-plus",
+          "sha256": "8acd070469a7aaf43f440b022ef9757c8cac1a9f866e933f59ae98669ddc6c8b",
+          "url": "https://files.pythonhosted.org/packages/b1/05/a3ef5b1161498e7b5a2a60288a9cf41b9149e94555423a43ec536737ac1a/proto_plus-1.29.0-py3-none-any.whl",
+          "version": "1.29.0"
+        },
+        "protobuf-7.36.2": {
+          "bytes": 456514,
+          "license": "3-Clause BSD License",
+          "licenseFiles": [],
+          "metadataPath": "orb/protobuf-7.36.2.dist-info/METADATA",
+          "package": "protobuf",
+          "sha256": "a300819d441e078a5608c0d3c709796bb548136058fda017ae51d425b44fd353",
+          "url": "https://files.pythonhosted.org/packages/8a/55/b77bda4e5e5f5971fb51b07663694690e9afdb9402136c16a522bd621cad/protobuf-7.36.2-cp310-abi3-win_amd64.whl",
+          "version": "7.36.2"
+        },
+        "pyarrow-26.0.1": {
+          "bytes": 29078866,
+          "license": "Apache-2.0",
+          "licenseFiles": [
+            "LICENSE.txt",
+            "NOTICE.txt"
+          ],
+          "metadataPath": "aimnet/pyarrow-26.0.1.dist-info/METADATA",
+          "package": "pyarrow",
+          "sha256": "9379f0d1056cad6866c4697aec83a15830202ec7e0bd52f8bd508b316260fa61",
+          "url": "https://files.pythonhosted.org/packages/30/61/d94decccacb4dd40a4ebeed0ff3b2cea8f0b680f50184ea7eb0264db779b/pyarrow-26.0.1-cp312-cp312-win_amd64.whl",
+          "version": "26.0.1"
+        },
+        "pyasn1-0.6.5": {
+          "bytes": 84807,
+          "license": "BSD-2-Clause",
+          "licenseFiles": [
+            "LICENSE.rst"
+          ],
+          "metadataPath": "orb/pyasn1-0.6.5.dist-info/METADATA",
+          "package": "pyasn1",
+          "sha256": "4017b0fce125096b8573b39c989fdb1a4b19cf761e683398184550fea0e66587",
+          "url": "https://files.pythonhosted.org/packages/19/1f/3eefd5c84c35cae44549ce1c7f7e58f7945b34f5a6bce07a135438522073/pyasn1-0.6.5-py3-none-any.whl",
+          "version": "0.6.5"
+        },
+        "pyasn1-modules-0.4.2": {
+          "bytes": 181259,
+          "license": "BSD",
+          "licenseFiles": [
+            "LICENSE.txt"
+          ],
+          "metadataPath": "orb/pyasn1_modules-0.4.2.dist-info/METADATA",
+          "package": "pyasn1_modules",
+          "sha256": "29253a9207ce32b64c3ac6600edc75368f98473906e8fd1043bd6b5b1de2c14a",
+          "url": "https://files.pythonhosted.org/packages/47/8d/d529b5d697919ba8c11ad626e835d4039be708a35b0d22de83a269a6682c/pyasn1_modules-0.4.2-py3-none-any.whl",
+          "version": "0.4.2"
+        },
+        "pycparser-3.12": {
+          "bytes": 62600,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "orb/pycparser-3.12.dist-info/METADATA",
+          "package": "pycparser",
+          "sha256": "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e",
+          "url": "https://files.pythonhosted.org/packages/b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl",
+          "version": "3.12"
+        },
+        "pydantic-2.14.3": {
+          "bytes": 494071,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/pydantic-2.14.3.dist-info/METADATA",
+          "package": "pydantic",
+          "sha256": "3f7b347782ab7e4cf4c798496ae3a82787d9f21ec12676a9c564355eeef8daa8",
+          "url": "https://files.pythonhosted.org/packages/72/b8/b864503789ef5c58597d2a7b4adbee62c26440ab1e682581fc6838df8947/pydantic-2.14.3-py3-none-any.whl",
+          "version": "2.14.3"
+        },
+        "pydantic-core-2.50.4": {
+          "bytes": 2264064,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/pydantic_core-2.50.4.dist-info/METADATA",
+          "package": "pydantic_core",
+          "sha256": "ea2f61b0bc12f3592288503961b764579dea0658852d96a0b3d823614d808821",
+          "url": "https://files.pythonhosted.org/packages/82/88/d438a8fcf3738e9ff2670f724047ca3893ec899bcd5cdfc077a2aab133c6/pydantic_core-2.50.4-cp312-cp312-win_amd64.whl",
+          "version": "2.50.4"
+        },
+        "pygments-2.21.0": {
+          "bytes": 1250147,
+          "license": "BSD-2-Clause",
+          "licenseFiles": [
+            "AUTHORS",
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/pygments-2.21.0.dist-info/METADATA",
+          "package": "Pygments",
+          "sha256": "2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9",
+          "url": "https://files.pythonhosted.org/packages/71/46/17f022dd3e953bf20a04a028a21ec746d942f8d2af30fa0f124fa0e6a684/pygments-2.21.0-py3-none-any.whl",
+          "version": "2.21.0"
+        },
+        "pyparsing-3.3.3": {
+          "bytes": 126420,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/pyparsing-3.3.3.dist-info/METADATA",
+          "package": "pyparsing",
+          "sha256": "ece8c00a69cf01b45d0b1dedabb469c90d8caf996d4fda40f147627a122849a4",
+          "url": "https://files.pythonhosted.org/packages/38/bb/d215ee7c73b61497b28a5503f9f53523f294fcc936762b7caf90e0c1c2b5/pyparsing-3.3.3-py3-none-any.whl",
+          "version": "3.3.3"
+        },
+        "python-dateutil-2.9.0.post0": {
+          "bytes": 229892,
+          "license": "Dual License",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "orb/python_dateutil-2.9.0.post0.dist-info/METADATA",
+          "package": "python-dateutil",
+          "sha256": "a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427",
+          "url": "https://files.pythonhosted.org/packages/ec/57/56b9bcc3c9c6a792fcbaf139543cee77261f3651ca9da0c93f5c1221264b/python_dateutil-2.9.0.post0-py2.py3-none-any.whl",
+          "version": "2.9.0.post0"
+        },
+        "python-dateutil-4.0.0": {
+          "bytes": 92853,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "AUTHORS.md",
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/python_dateutil-4.0.0.dist-info/METADATA",
+          "package": "python-dateutil",
+          "sha256": "a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c",
+          "url": "https://files.pythonhosted.org/packages/2f/a9/52b89563d154433d79b51ed1eb4842bf7334cb2696891a7fe135618853d7/python_dateutil-4.0.0-py3-none-any.whl",
+          "version": "4.0.0"
+        },
+        "python-hostlist-2.3.0": {
+          "bytes": 37326,
+          "format": "tar.gz",
+          "license": "GPL2+",
+          "licenseFiles": [
+            "COPYING"
+          ],
+          "metadataPath": "aimnet/python_hostlist-2.3.0.dist-info/METADATA",
+          "package": "python_hostlist",
+          "sha256": "e1a0b18e525a5fca573cb9862799f11b3f2bd3ba7aec70c4ecd8b95341bb71ea",
+          "url": "https://files.pythonhosted.org/packages/90/cc/bb6395c3f2b6bb739b1d3fc0e71f94e6a1c2e256df496237cbfd13cd74a6/python_hostlist-2.3.0.tar.gz",
+          "version": "2.3.0"
+        },
+        "pyyaml-6.0.3": {
+          "bytes": 154003,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/pyyaml-6.0.3.dist-info/METADATA",
+          "package": "PyYAML",
+          "sha256": "5fcd34e47f6e0b794d17de1b4ff496c00986e1c83f7ab2fb8fcfe9616ff7477b",
+          "url": "https://files.pythonhosted.org/packages/86/bf/899e81e4cce32febab4fb42bb97dcdf66bc135272882d1987881a4b519e9/pyyaml-6.0.3-cp312-cp312-win_amd64.whl",
+          "version": "6.0.3"
+        },
+        "referencing-0.37.0": {
+          "bytes": 26766,
+          "license": "MIT",
+          "licenseFiles": [
+            "COPYING"
+          ],
+          "metadataPath": "pet/referencing-0.37.0.dist-info/METADATA",
+          "package": "referencing",
+          "sha256": "381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231",
+          "url": "https://files.pythonhosted.org/packages/2c/58/ca301544e1fa93ed4f80d724bf5b194f6e4b945841c5bfd555878eea9fcb/referencing-0.37.0-py3-none-any.whl",
+          "version": "0.37.0"
+        },
+        "requests-2.34.2": {
+          "bytes": 73075,
+          "license": "Apache-2.0",
+          "licenseFiles": [
+            "LICENSE",
+            "NOTICE"
+          ],
+          "metadataPath": "aimnet/requests-2.34.2.dist-info/METADATA",
+          "package": "requests",
+          "sha256": "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0",
+          "url": "https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl",
+          "version": "2.34.2"
+        },
+        "rich-13.9.4": {
+          "bytes": 242424,
+          "license": "MIT",
+          "licenseFiles": [],
+          "metadataPath": "orb/rich-13.9.4.dist-info/METADATA",
+          "package": "rich",
+          "sha256": "6049d5e6ec054bf2779ab3358186963bac2ea89175919d699e378b99738c2a90",
+          "url": "https://files.pythonhosted.org/packages/19/71/39c7c0d87f8d4e6c020a393182060eaefeeae6c01dab6a84ec346f2567df/rich-13.9.4-py3-none-any.whl",
+          "version": "13.9.4"
+        },
+        "rich-15.0.0": {
+          "bytes": 310654,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/rich-15.0.0.dist-info/METADATA",
+          "package": "rich",
+          "sha256": "33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb",
+          "url": "https://files.pythonhosted.org/packages/82/3b/64d4899d73f91ba49a8c18a8ff3f0ea8f1c1d75481760df8c68ef5235bf5/rich-15.0.0-py3-none-any.whl",
+          "version": "15.0.0"
+        },
+        "rpds-py-0.30.0": {
+          "bytes": 240463,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "pet/rpds_py-0.30.0.dist-info/METADATA",
+          "package": "rpds-py",
+          "sha256": "a090322ca841abd453d43456ac34db46e8b05fd9b3b4ac0c78bcde8b089f959b",
+          "url": "https://files.pythonhosted.org/packages/39/3b/f786af9957306fdc38a74cef405b7b93180f481fb48453a114bb6465744a/rpds_py-0.30.0-cp312-cp312-win_amd64.whl",
+          "version": "0.30.0"
+        },
+        "s3transfer-0.19.3": {
+          "bytes": 90252,
+          "license": "Apache License 2.0",
+          "licenseFiles": [
+            "LICENSE.txt",
+            "NOTICE.txt"
+          ],
+          "metadataPath": "orb/s3transfer-0.19.3.dist-info/METADATA",
+          "package": "s3transfer",
+          "sha256": "24eb7535804306355e31c952a90022bf5b2f9d760f9a11062c7493a217c08553",
+          "url": "https://files.pythonhosted.org/packages/e2/a4/88f9e10498759121060b8050a1554753dfc04df39bbbcc7aad9ecc8d9440/s3transfer-0.19.3-py3-none-any.whl",
+          "version": "0.19.3"
+        },
+        "safetensors-0.8.0": {
+          "bytes": 355540,
+          "license": "OSI Approved :: Apache Software License",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/safetensors-0.8.0.dist-info/METADATA",
+          "package": "safetensors",
+          "sha256": "096ec1a98435df7beb08853bb5aa9081a84f23d0adc67ed1a0a10550f608373f",
+          "url": "https://files.pythonhosted.org/packages/1b/6d/3fba214c1e5e0f69991677ec3bc17023f0421776975e1de0c682dca475e2/safetensors-0.8.0-cp310-abi3-win_amd64.whl",
+          "version": "0.8.0"
+        },
+        "scipy-1.18.1": {
+          "bytes": 36658278,
+          "license": "OSI Approved :: BSD License",
+          "licenseFiles": [],
+          "metadataPath": "aimnet/scipy-1.18.1.dist-info/METADATA",
+          "package": "scipy",
+          "sha256": "5e4d44984abc0020154ea81b247adeddcc3ac5527b975ff798bd1ba0adc513c2",
+          "url": "https://files.pythonhosted.org/packages/39/e7/979fd14e75008623df31ba70d6bb144700f68feadcea042021c06a05bf82/scipy-1.18.1-cp312-cp312-win_amd64.whl",
+          "version": "1.18.1"
+        },
+        "setuptools-78.1.0": {
+          "bytes": 1256108,
+          "license": "OSI Approved :: MIT License",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/setuptools-78.1.0.dist-info/METADATA",
+          "package": "setuptools",
+          "sha256": "3e386e96793c8702ae83d17b853fb93d3e09ef82ec62722e61da5cd22376dcd8",
+          "url": "https://files.pythonhosted.org/packages/54/21/f43f0a1fa8b06b32812e0975981f4677d28e0f3271601dc88ac5a5b83220/setuptools-78.1.0-py3-none-any.whl",
+          "version": "78.1.0"
+        },
+        "setuptools-84.2.1": {
+          "bytes": 876263,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/setuptools-84.2.1.dist-info/METADATA",
+          "package": "setuptools",
+          "sha256": "ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2",
+          "url": "https://files.pythonhosted.org/packages/ef/55/6dc6d6bb953bdfc52519a0059592c52b6e3b8ad51cf8256dffceb55b0610/setuptools-84.2.1-py3-none-any.whl",
+          "version": "84.2.1"
+        },
+        "shellingham-1.5.4": {
+          "bytes": 9755,
+          "license": "ISC License",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/shellingham-1.5.4.dist-info/METADATA",
+          "package": "shellingham",
+          "sha256": "7ecfff8f2fd72616f7481040475a65b2bf8af90a56c89140852d1120324e8686",
+          "url": "https://files.pythonhosted.org/packages/e0/f9/0595336914c5619e5f28a1fb793285925a8cd4b432c9da0a987836c7f822/shellingham-1.5.4-py2.py3-none-any.whl",
+          "version": "1.5.4"
+        },
+        "six-1.17.0": {
+          "bytes": 11050,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "orb/six-1.17.0.dist-info/METADATA",
+          "package": "six",
+          "sha256": "4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274",
+          "url": "https://files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl",
+          "version": "1.17.0"
+        },
+        "smmap-5.0.3": {
+          "bytes": 24390,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/smmap-5.0.3.dist-info/METADATA",
+          "package": "smmap",
+          "sha256": "c106e05d5a61449cf6ba9a1e650227ecfb141590d2a98412103ff35d89fc7b2f",
+          "url": "https://files.pythonhosted.org/packages/c1/d4/59e74daffcb57a07668852eeeb6035af9f32cbfd7a1d2511f17d2fe6a738/smmap-5.0.3-py3-none-any.whl",
+          "version": "5.0.3"
+        },
+        "sympy-1.14.0": {
+          "bytes": 6299353,
+          "license": "BSD",
+          "licenseFiles": [
+            "LICENSE",
+            "AUTHORS"
+          ],
+          "metadataPath": "aimnet/sympy-1.14.0.dist-info/METADATA",
+          "package": "sympy",
+          "sha256": "e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5",
+          "url": "https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl",
+          "version": "1.14.0"
+        },
+        "torch-2.10.0+cu128": {
+          "bytes": 2867409626,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE",
+            "NOTICE"
+          ],
+          "metadataPath": "common/torch-2.10.0+cu128.dist-info/METADATA",
+          "package": "torch",
+          "sha256": "fbde8f6a9ec8c76979a0d14df21c10b9e5cab6f0d106a73ca73e2179bc597cae",
+          "url": "https://download-r2.pytorch.org/whl/cu128/torch-2.10.0%2Bcu128-cp312-cp312-win_amd64.whl",
+          "version": "2.10.0+cu128"
+        },
+        "torch-ema-0.3": {
+          "bytes": 5475,
+          "license": "UNKNOWN",
+          "licenseFiles": [],
+          "metadataPath": "aimnet/torch_ema-0.3.dist-info/METADATA",
+          "package": "torch-ema",
+          "sha256": "823ad8da5c10bc1eebcec739cc3f521aa9573229fe04e5673c304d29f1433279",
+          "url": "https://files.pythonhosted.org/packages/c0/f1/a47c831436595cffbfd69a19ea129a23627120b13f4886499e58775329d1/torch_ema-0.3-py3-none-any.whl",
+          "version": "0.3"
+        },
+        "torchani-2.10.0": {
+          "bytes": 525724,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/torchani-2.10.0.dist-info/METADATA",
+          "package": "torchani",
+          "sha256": "1df130c8cd8e57d155bc15a84e653e4a218434cbc2bc200b535fb8da76a74729",
+          "url": "https://files.pythonhosted.org/packages/d4/64/b3c9db12c0d90699d3f40d38e2e27eb474a20aca9ac01fee9033f4ba0c37/torchani-2.10.0-py3-none-any.whl",
+          "version": "2.10.0"
+        },
+        "torchmetrics-1.9.0": {
+          "bytes": 983384,
+          "license": "Apache-2.0",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/torchmetrics-1.9.0.dist-info/METADATA",
+          "package": "torchmetrics",
+          "sha256": "bfdcbff3dd1d96b3374bb2496eb39f23c4b28b8a845b6a18c313688e0d2d9ca1",
+          "url": "https://files.pythonhosted.org/packages/c3/a2/c7f6ebf546f8f644edf0f999aa98ece106986a77a7b922316bf6414ff825/torchmetrics-1.9.0-py3-none-any.whl",
+          "version": "1.9.0"
+        },
+        "tqdm-4.70.1": {
+          "bytes": 80199,
+          "license": "MPL-2.0 AND MIT",
+          "licenseFiles": [
+            "LICENCE"
+          ],
+          "metadataPath": "aimnet/tqdm-4.70.1.dist-info/METADATA",
+          "package": "tqdm",
+          "sha256": "c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73",
+          "url": "https://files.pythonhosted.org/packages/a7/03/921a3d3c75785aca9ebfbfcabfbc3a1be12e2ab5265deb026d55a5a3f83e/tqdm-4.70.1-py3-none-any.whl",
+          "version": "4.70.1"
+        },
+        "truststore-0.10.5": {
+          "bytes": 19017,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/truststore-0.10.5.dist-info/METADATA",
+          "package": "truststore",
+          "sha256": "9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c",
+          "url": "https://files.pythonhosted.org/packages/51/e9/3a7820be2bb0fe53b6bc9c3be26d3d1158004e4c3ab953aa6840b955b1e9/truststore-0.10.5-py3-none-any.whl",
+          "version": "0.10.5"
+        },
+        "typer-0.29.1": {
+          "bytes": 121064,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/typer-0.29.1.dist-info/METADATA",
+          "package": "typer",
+          "sha256": "00dbc549c13428bec1be55fe1f4d0fb8c6637a310e4f178ef14abe9534ee7b58",
+          "url": "https://files.pythonhosted.org/packages/05/ff/51969745f31cea6bcd12151e668febcf979656316e67a7755942267c1273/typer-0.29.1-py3-none-any.whl",
+          "version": "0.29.1"
+        },
+        "typing-extensions-4.16.0": {
+          "bytes": 45571,
+          "license": "PSF-2.0",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/typing_extensions-4.16.0.dist-info/METADATA",
+          "package": "typing_extensions",
+          "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+          "url": "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl",
+          "version": "4.16.0"
+        },
+        "typing-inspection-0.4.5": {
+          "bytes": 14874,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/typing_inspection-0.4.5.dist-info/METADATA",
+          "package": "typing-inspection",
+          "sha256": "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39",
+          "url": "https://files.pythonhosted.org/packages/de/0c/ea2544850a7c135e15033a5c7a8e7211136184b7ae63e2239d557c2b3019/typing_inspection-0.4.5-py3-none-any.whl",
+          "version": "0.4.5"
+        },
+        "tzdata-2026.6": {
+          "bytes": 348210,
+          "license": "Apache-2.0",
+          "licenseFiles": [
+            "LICENSE",
+            "licenses/LICENSE_APACHE"
+          ],
+          "metadataPath": "aimnet/tzdata-2026.6.dist-info/METADATA",
+          "package": "tzdata",
+          "sha256": "0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec",
+          "url": "https://files.pythonhosted.org/packages/0a/66/9a06c2227fedfd4919f0eaaa8b94377d9730882a7e4f95823c9a331ab5e1/tzdata-2026.6-py2.py3-none-any.whl",
+          "version": "2026.6"
+        },
+        "upet-0.3.1": {
+          "bytes": 47407,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "pet/upet-0.3.1.dist-info/METADATA",
+          "package": "upet",
+          "sha256": "000780057f2a3417495cd0c86d67e9ccc9274f87ae8864b53c8ccd0101cb5c39",
+          "url": "https://files.pythonhosted.org/packages/09/55/c06516a93eea3e3fb24f59cde7335a8c099a8fb2831c53783bce432077e4/upet-0.3.1-py3-none-any.whl",
+          "version": "0.3.1"
+        },
+        "urllib3-2.8.0": {
+          "bytes": 135717,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE.txt"
+          ],
+          "metadataPath": "aimnet/urllib3-2.8.0.dist-info/METADATA",
+          "package": "urllib3",
+          "sha256": "0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3",
+          "url": "https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl",
+          "version": "2.8.0"
+        },
+        "vesin-0.6.3": {
+          "bytes": 126930,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [],
+          "metadataPath": "pet/vesin-0.6.3.dist-info/METADATA",
+          "package": "vesin",
+          "sha256": "56c749376725c683eeed3dca70589e666cc5e60c927dc2dc54ce594583c89e37",
+          "url": "https://files.pythonhosted.org/packages/60/54/9ff7e3632251079b8d2d9b801a8a6ed87f58e22874cd441112f856ef0031/vesin-0.6.3-py3-none-win_amd64.whl",
+          "version": "0.6.3"
+        },
+        "warp-lang-1.19.0+cu12": {
+          "bytes": 151952294,
+          "license": "Apache-2.0",
+          "licenseFiles": [
+            "LICENSE.md",
+            "licenses/Gaia-LICENSE.txt",
+            "licenses/appdirs-LICENSE.txt",
+            "licenses/asset_pixel_jpg-LICENSE.txt",
+            "licenses/cubql-LICENSE.txt",
+            "licenses/cuda-LICENSE.txt",
+            "licenses/dlpack-LICENSE.txt",
+            "licenses/fp16-LICENSE.txt",
+            "licenses/libmathdx-LICENSE.txt",
+            "licenses/llvm-LICENSE.txt",
+            "licenses/moller-LICENSE.txt",
+            "licenses/nanovdb-LICENSE.txt",
+            "licenses/nvrtc-LICENSE.txt",
+            "licenses/openvdb-LICENSE.txt",
+            "licenses/packman-LICENSE.txt",
+            "licenses/reproducible_floating_sums-LICENSE.txt",
+            "licenses/svd-LICENSE.txt",
+            "licenses/unittest_parallel-LICENSE.txt",
+            "licenses/usd-LICENSE.txt",
+            "licenses/windingnumber-LICENSE.txt"
+          ],
+          "metadataPath": "aimnet/warp_lang-1.19.0+cu12.dist-info/METADATA",
+          "package": "warp-lang",
+          "sha256": "2f2b90e1d8efced743a7ecacc2b12679825392d7cf0883f9ff87f97afd87ead0",
+          "url": "https://github.com/NVIDIA/warp/releases/download/v1.19.0/warp_lang-1.19.0+cu12-py3-none-win_amd64.whl",
+          "version": "1.19.0+cu12"
+        },
+        "wcwidth-0.9.4": {
+          "bytes": 597780,
+          "license": "OSI Approved :: MIT License",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/wcwidth-0.9.4.dist-info/METADATA",
+          "package": "wcwidth",
+          "sha256": "f28d77153303450ee13ebbe888297e75cf532c754555b6cabafc9bdda16c421c",
+          "url": "https://files.pythonhosted.org/packages/d6/f1/c123f902bc2ff9e9c2ab66241b8872204df87cbb18ecdf035e120860fedc/wcwidth-0.9.4-cp310-abi3-win_amd64.whl",
+          "version": "0.9.4"
+        },
+        "wigners-0.4.1": {
+          "bytes": 172185,
+          "license": "Apache-2.0 OR MIT",
+          "licenseFiles": [
+            "LICENSE-APACHE",
+            "LICENSE-MIT"
+          ],
+          "metadataPath": "pet/wigners-0.4.1.dist-info/METADATA",
+          "package": "wigners",
+          "sha256": "a87c04045e11d77352c2b91397aade2a7ec72585b579beba35bdb9077ef1002a",
+          "url": "https://files.pythonhosted.org/packages/7f/51/14f98e3b80bd109c68b68d02d6fb5d18f9b350fba8990fae7dd23269b42a/wigners-0.4.1-py3-none-win_amd64.whl",
+          "version": "0.4.1"
+        },
+        "wrapt-2.5.2": {
+          "bytes": 106220,
+          "license": "BSD-2-Clause",
+          "licenseFiles": [
+            "LICENSE"
+          ],
+          "metadataPath": "aimnet/wrapt-2.5.2.dist-info/METADATA",
+          "package": "wrapt",
+          "sha256": "36021ef761856bdbc10d5f3da9a95af93ef60d6acf9c72c8f849937ba2b902aa",
+          "url": "https://files.pythonhosted.org/packages/7d/0a/ab645f8b4c594cac2db49bbc805bff97a9d3f2944061b865f67e0351b6c8/wrapt-2.5.2-cp312-cp312-win_amd64.whl",
+          "version": "2.5.2"
+        },
+        "zarr-2.18.7": {
+          "bytes": 211273,
+          "license": "MIT",
+          "licenseFiles": [
+            "LICENSE.txt"
+          ],
+          "metadataPath": "aimnet/zarr-2.18.7.dist-info/METADATA",
+          "package": "zarr",
+          "sha256": "ac3dc4033e9ae4e9d7b5e27c97ea3eaf1003cc0a07f010bd83d5134bf8c4b223",
+          "url": "https://files.pythonhosted.org/packages/5e/d8/9ffd8c237b3559945bb52103cf0eed64ea098f7b7f573f8d2962ef27b4b2/zarr-2.18.7-py3-none-any.whl",
+          "version": "2.18.7"
+        }
+      },
+      "common": [
+        "nvalchemi-toolkit-ops-0.5.0",
+        "torch-2.10.0+cu128"
+      ],
+      "cuda": "12.8",
+      "devices": [
+        "cpu",
+        "gpu"
+      ],
+      "dispersion": {
+        "cpu": {
+          "bytes": 2767927,
+          "license": "LGPL-3.0-or-later",
+          "path": "runtime/resources/chemistry/_internal/libs-dftd3-1.dll",
+          "sha256": "f8f3c0e34011a30a89c8ef15c7839c2fb2d9ce00196431d023c788aa436c36dc",
+          "source": "https://github.com/dftd3/simple-dftd3",
+          "version": "1.4.0"
+        },
+        "cuda": {
+          "bytes": 2710647,
+          "coefficientArchive": "aimnet-0.2.6",
+          "evaluatorArchives": [
+            "nvalchemi-toolkit-ops-0.5.0",
+            "warp-lang-1.19.0+cu12"
+          ],
+          "path": "aimnet/aimnet/dftd3_data.pt",
+          "sha256": "83d1d0ff69de90cb3ded49c80c8151786106f2aea7eb3425abe625e4b1909ce2"
+        }
+      },
+      "families": {
+        "aimnet": [
+          "aimnet-0.2.6",
+          "annotated-doc-0.0.6",
+          "annotated-types-0.8.0",
+          "anyio-4.16.0",
+          "asciitree-1.0.0",
+          "ase-3.29.0",
+          "certifi-2026.10.23",
+          "charset-normalizer-3.5.2",
+          "click-8.5.1",
+          "colorama-0.4.6",
+          "configargparse-1.9.0",
+          "contourpy-1.4.0",
+          "cycler-0.12.1",
+          "deprecated-3.0.1",
+          "e3nn-0.4.4",
+          "fasteners-0.20",
+          "filelock-4.2.10",
+          "filelock-4.2.4",
+          "fonttools-4.68.0",
+          "fsspec-2026.9.0",
+          "gitdb-4.0.12",
+          "gitpython-3.2.1",
+          "graph-longrange-0.4.4",
+          "h11-0.16.0",
+          "h5py-3.16.0",
+          "hf-xet-1.8.0",
+          "httpcore2-2.16.0",
+          "httpx2-2.16.0",
+          "huggingface-hub-2.4.0",
+          "idna-3.20",
+          "jinja2-3.1.6",
+          "kiwisolver-1.5.1",
+          "lightning-utilities-0.15.3",
+          "lmdb-3.0.0",
+          "mace-torch-0.3.17",
+          "markdown-it-py-4.3.0",
+          "markupsafe-3.0.3",
+          "markupsafe-3.0.4",
+          "matplotlib-3.11.2",
+          "matscipy-1.3.1",
+          "mdurl-0.1.2",
+          "mpmath-1.3.0",
+          "networkx-3.7",
+          "ninja-1.13.2",
+          "numcodecs-0.15.2",
+          "numpy-2.5.4",
+          "opt-einsum-3.4.0",
+          "opt-einsum-fx-0.1.4",
+          "orjson-3.13.0",
+          "packaging-26.3",
+          "pandas-3.1.1",
+          "pillow-13.0.0",
+          "pip-25.0.1",
+          "prettytable-3.18.0",
+          "pyarrow-26.0.1",
+          "pydantic-2.14.3",
+          "pydantic-core-2.50.4",
+          "pygments-2.21.0",
+          "pyparsing-3.3.3",
+          "python-dateutil-4.0.0",
+          "python-hostlist-2.3.0",
+          "pyyaml-6.0.3",
+          "requests-2.34.2",
+          "rich-15.0.0",
+          "safetensors-0.8.0",
+          "scipy-1.18.1",
+          "setuptools-78.1.0",
+          "setuptools-84.2.1",
+          "shellingham-1.5.4",
+          "smmap-5.0.3",
+          "sympy-1.14.0",
+          "torch-ema-0.3",
+          "torchani-2.10.0",
+          "torchmetrics-1.9.0",
+          "tqdm-4.70.1",
+          "truststore-0.10.5",
+          "typer-0.29.1",
+          "typing-extensions-4.16.0",
+          "typing-inspection-0.4.5",
+          "tzdata-2026.6",
+          "urllib3-2.8.0",
+          "warp-lang-1.19.0+cu12",
+          "wcwidth-0.9.4",
+          "wrapt-2.5.2",
+          "zarr-2.18.7"
+        ],
+        "orb": [
+          "anyio-4.16.0",
+          "ase-3.29.0",
+          "boto3-1.44.3",
+          "botocore-1.44.3",
+          "cached-path-1.8.10",
+          "certifi-2026.10.23",
+          "cffi-2.1.1",
+          "charset-normalizer-3.5.2",
+          "click-8.5.1",
+          "colorama-0.4.6",
+          "contourpy-1.4.0",
+          "cryptography-50.0.2",
+          "cycler-0.12.1",
+          "dm-tree-0.1.8",
+          "filelock-3.32.7",
+          "fonttools-4.68.0",
+          "fsspec-2026.9.0",
+          "google-api-core-2.44.0",
+          "google-auth-2.62.2",
+          "google-cloud-core-2.8.0",
+          "google-cloud-storage-3.17.1",
+          "google-crc32c-1.9.0",
+          "google-resumable-media-2.11.0",
+          "googleapis-common-protos-1.76.0",
+          "h11-0.16.0",
+          "hf-xet-1.8.0",
+          "httpcore-1.0.9",
+          "httpx-0.28.1",
+          "huggingface-hub-1.33.0",
+          "idna-3.20",
+          "jinja2-3.1.6",
+          "jmespath-1.1.0",
+          "kiwisolver-1.5.1",
+          "markdown-it-py-4.3.0",
+          "markupsafe-3.0.3",
+          "matplotlib-3.11.2",
+          "mdurl-0.1.2",
+          "mpmath-1.3.0",
+          "networkx-3.7",
+          "numpy-2.5.4",
+          "opentelemetry-api-1.45.2",
+          "orb-models-0.7.0",
+          "packaging-26.3",
+          "pillow-13.0.0",
+          "pip-25.0.1",
+          "proto-plus-1.29.0",
+          "protobuf-7.36.2",
+          "pyasn1-0.6.5",
+          "pyasn1-modules-0.4.2",
+          "pycparser-3.12",
+          "pygments-2.21.0",
+          "pyparsing-3.3.3",
+          "python-dateutil-2.9.0.post0",
+          "pyyaml-6.0.3",
+          "requests-2.34.2",
+          "rich-13.9.4",
+          "s3transfer-0.19.3",
+          "scipy-1.18.1",
+          "setuptools-78.1.0",
+          "six-1.17.0",
+          "sympy-1.14.0",
+          "tqdm-4.70.1",
+          "typing-extensions-4.16.0",
+          "urllib3-2.8.0",
+          "warp-lang-1.19.0+cu12"
+        ],
+        "pet": [
+          "antlr4-python3-runtime-4.9.3",
+          "attrs-25.4.0",
+          "ctypes-dlpack-0.1.1",
+          "jsonschema-4.26.0",
+          "jsonschema-specifications-2025.9.1",
+          "metatensor-core-0.2.7",
+          "metatensor-learn-0.5.0",
+          "metatensor-operations-0.5.0",
+          "metatensor-torch-0.10.9",
+          "metatomic-ase-0.1.4",
+          "metatomic-torch-0.1.19",
+          "metatrain-2026.4.1",
+          "omegaconf-2.3.0",
+          "platformdirs-4.9.6",
+          "referencing-0.37.0",
+          "rpds-py-0.30.0",
+          "typing-extensions-4.16.0",
+          "upet-0.3.1",
+          "vesin-0.6.3",
+          "wigners-0.4.1"
+        ],
+        "solvent": [
+          "anysolv-0.1.0",
+          "filelock-4.2.10",
+          "fsspec-2026.9.0",
+          "jinja2-3.1.6",
+          "markupsafe-3.0.4",
+          "mpmath-1.3.0",
+          "networkx-3.7",
+          "numpy-2.5.4",
+          "sympy-1.14.0",
+          "typing-extensions-4.16.0"
+        ]
+      },
+      "imports": {
+        "mace-mh-1": {
+          "bytes": 59208139,
+          "fileName": "mace-mh-1.model",
+          "license": "ASL",
+          "licenseUrl": "https://github.com/gabor1/ASL/blob/main/ASL.md",
+          "sha256": "a522eb7f59c7879963d41586528f4980baf33e086c94aa92e3eafdeccad3be47",
+          "source": "https://github.com/ACEsuit/mace-foundations/releases/tag/mace_mh_1",
+          "version": "mace_mh_1"
+        },
+        "mace-polar-1-m": {
+          "bytes": 68133235,
+          "fileName": "MACE-POLAR-1-M.model",
+          "license": "ASL",
+          "licenseUrl": "https://github.com/gabor1/ASL/blob/main/ASL.md",
+          "sha256": "fab8b8713c832f31a2a853aaa22fd638be8a369cbf5095e6b3e982a18d10e93a",
+          "source": "https://github.com/ACEsuit/mace-foundations/releases/tag/mace_polar_1",
+          "version": "mace_polar_1"
+        }
+      },
+      "legacyViews": {
+        "aimnet2": [
+          {
+            "environmentKey": "4fe8b339c8d83897f9bd456a483f0689ec8653922687f1293e72789cc9815f33",
+            "environmentSha256": "dce6a9b1d9463194c6d7eb64a74231e72c33c58d54b8eca8bb5d2c9abdef841c",
+            "key": "af8605f8953ee303903269f5502f8e56cf6ecdec4a2b4c148ef4d9157371e698",
+            "runtimeSha256": "22a7b74fefa34f4e1fd94cb77aae85cbb0047dde4f55e33a344d707a627faa31"
+          }
+        ],
+        "aimnet2-nse": [
+          {
+            "environmentKey": "4fe8b339c8d83897f9bd456a483f0689ec8653922687f1293e72789cc9815f33",
+            "environmentSha256": "dce6a9b1d9463194c6d7eb64a74231e72c33c58d54b8eca8bb5d2c9abdef841c",
+            "key": "982b5509067e132fa0f3918a932cec9beb75045546309e869e9e51dac89f07fa",
+            "runtimeSha256": "f693a2ac61bedab941c3c920d079df01f38d9a1072a27869e7620b54ccbb51d0"
+          }
+        ],
+        "aimnet2-rxn": [
+          {
+            "environmentKey": "4fe8b339c8d83897f9bd456a483f0689ec8653922687f1293e72789cc9815f33",
+            "environmentSha256": "dce6a9b1d9463194c6d7eb64a74231e72c33c58d54b8eca8bb5d2c9abdef841c",
+            "key": "563fcc933b7b14116d53983e7f7ba402da01336ea21fef3116ca3ec6a1fa167c",
+            "runtimeSha256": "377b503bdf9baaada624407af089a44ef44dc2dfb83d6ce8930a502961993003"
+          }
+        ],
+        "mace-mh-1": [
+          {
+            "environmentKey": "2afce514898f0d544d26f5a8f553dae3ae99155a74dcc8826a979178d37fa612",
+            "environmentSha256": "dce6a9b1d9463194c6d7eb64a74231e72c33c58d54b8eca8bb5d2c9abdef841c",
+            "key": "2afce514898f0d544d26f5a8f553dae3ae99155a74dcc8826a979178d37fa612",
+            "runtimeSha256": "dce6a9b1d9463194c6d7eb64a74231e72c33c58d54b8eca8bb5d2c9abdef841c"
+          }
+        ],
+        "mace-polar-1-m": [
+          {
+            "environmentKey": "2afce514898f0d544d26f5a8f553dae3ae99155a74dcc8826a979178d37fa612",
+            "environmentSha256": "dce6a9b1d9463194c6d7eb64a74231e72c33c58d54b8eca8bb5d2c9abdef841c",
+            "key": "2afce514898f0d544d26f5a8f553dae3ae99155a74dcc8826a979178d37fa612",
+            "runtimeSha256": "dce6a9b1d9463194c6d7eb64a74231e72c33c58d54b8eca8bb5d2c9abdef841c"
+          }
+        ],
+        "orb-v3-omat": [
+          {
+            "environmentKey": "1c49e13f3bf6523948b2ad3c6c4636ffc2aa1f690bb6a19d2045c004bc12e2e1",
+            "environmentSha256": "9e70b5f578d08f2f2b7db86c5bb093bb09b095b64b9b148c50a5490b6d5928fe",
+            "key": "f994ade06df7a012d07f11cfef1ab12e02ab3f59fb7f62b73114ba3afc38fe94",
+            "runtimeSha256": "e6a78822ccb0d5f67a4f3a6b94b08f862bf3311dc61f36fcf7403387b4c3aa86"
+          },
+          {
+            "environmentKey": "31d2179ab7ef71dede212e7701218641242ce0dda49286c9ac125824dd2b1913",
+            "environmentSha256": "e738dd08a7ccd4785311a4e157d5cb3e09f563f32a554947fcac8fdecbc691bf",
+            "gasOnly": true,
+            "key": "9701e6f69da936ac932b3601217edd4ed62688c5ae02393febef80d063d7da57",
+            "runtimeSha256": "766dd1b748261a60882674b11e4be3b579ccd755eda42c7a75bf77baaee78a6d"
+          }
+        ],
+        "orbmol-v2": [
+          {
+            "environmentKey": "31d2179ab7ef71dede212e7701218641242ce0dda49286c9ac125824dd2b1913",
+            "environmentSha256": "e738dd08a7ccd4785311a4e157d5cb3e09f563f32a554947fcac8fdecbc691bf",
+            "key": "254af8975b812227110dcde64f76b019cc05ffb45d858ca653627b2fe6a7412d",
+            "runtimeSha256": "6d3f417c2249493b150572fb4775e9ff2d23aa4fd2a18ac109fb1fe875b39b94"
+          }
+        ],
+        "pet-mad-1.6-xs": [
+          {
+            "environmentKey": "b27ffd7d051ed902d0e0104070cfc3158ac04db75c0ac4ebe40dbb3ecf3879ac",
+            "environmentSha256": "194e03c3f79449e8f7ea31588bfe55aa144ef724370197f18dd832b5154dcde7",
+            "key": "8c8f3bfd084835fcd4c20c55c23be8ffd907f97583de51a099b0e6750e212a6e",
+            "runtimeSha256": "49814f8b24ddfd57168f0cb4bd22206cf7f971d854a8ef6997dce56ee8745b1a"
+          }
+        ]
+      },
+      "memberFiles": [
+        {
+          "file": "net-install-members-aimnet.json",
+          "sha256": "2c6c4223308b43357bf9ca84f1fb34da6ead28391ab5f21d69b02ee9948561d6"
+        },
+        {
+          "file": "net-install-members-common.json",
+          "sha256": "1ccc9a600e8be29c8cdbe471594c04c79f99de73fa702fc6a32b1a08e8371e47"
+        },
+        {
+          "file": "net-install-members-orb.json",
+          "sha256": "0a04012d688fc9b14ebdf41bc85bb9658eba7fecd6a8b54fe8abcb19da113718"
+        },
+        {
+          "file": "net-install-members-pet.json",
+          "sha256": "559229453fd215d28155d037bc4759e82de499386e844cc7500aea9bca90864f"
+        },
+        {
+          "file": "net-install-members-solvent.json",
+          "sha256": "f7fc0db9e4caa08a131db85fe7dc10561d7ad28212d6b53ed513e10d90732024"
+        }
+      ],
+      "methods": {
+        "aimnet2-auto": {
+          "assetId": "aimnet2",
+          "openShellAssetId": "aimnet2-nse"
+        },
+        "aimnet2-nse": {
+          "assetId": "aimnet2-nse"
+        },
+        "aimnet2-rxn": {
+          "assetId": "aimnet2-rxn"
+        },
+        "aimnet2-wb97m-d3": {
+          "assetId": "aimnet2"
+        },
+        "mace-mh1-oc20": {
+          "assetId": "mace-mh-1",
+          "externalDispersion": "rpbe-d3-zero",
+          "head": "oc20_usemppbe"
+        },
+        "mace-mh1-omat-pbe": {
+          "assetId": "mace-mh-1",
+          "externalDispersion": "pbe-d3bj",
+          "head": "omat_pbe"
+        },
+        "mace-polar-1-m": {
+          "assetId": "mace-polar-1-m"
+        },
+        "orb-v3-omat": {
+          "assetId": "orb-v3-omat",
+          "externalDispersion": "pbe-d3bj"
+        },
+        "orbmol-v2": {
+          "assetId": "orbmol-v2"
+        },
+        "pet-mad-1.6-xs": {
+          "assetId": "pet-mad-1.6-xs",
+          "externalDispersion": "r2scan-d3-bj"
+        }
+      },
+      "packages": {
+        "aimnet": {
+          "ConfigArgParse": "1.9.0",
+          "Deprecated": "3.0.1",
+          "GitPython": "3.2.1",
+          "Jinja2": "3.1.6",
+          "MarkupSafe": "3.0.4",
+          "PyYAML": "6.0.3",
+          "Pygments": "2.21.0",
+          "aimnet": "0.2.6",
+          "annotated-doc": "0.0.6",
+          "annotated-types": "0.8.0",
+          "anyio": "4.16.0",
+          "asciitree": "1.0.0",
+          "ase": "3.29.0",
+          "certifi": "2026.10.23",
+          "charset-normalizer": "3.5.2",
+          "click": "8.5.1",
+          "colorama": "0.4.6",
+          "contourpy": "1.4.0",
+          "cycler": "0.12.1",
+          "e3nn": "0.4.4",
+          "fasteners": "0.20",
+          "filelock": "4.2.4",
+          "fonttools": "4.68.0",
+          "fsspec": "2026.9.0",
+          "gitdb": "4.0.12",
+          "graph_longrange": "0.4.4",
+          "h11": "0.16.0",
+          "h5py": "3.16.0",
+          "hf-xet": "1.8.0",
+          "httpcore2": "2.16.0",
+          "httpx2": "2.16.0",
+          "huggingface_hub": "2.4.0",
+          "idna": "3.20",
+          "kiwisolver": "1.5.1",
+          "lightning-utilities": "0.15.3",
+          "lmdb": "3.0.0",
+          "mace-torch": "0.3.17",
+          "markdown-it-py": "4.3.0",
+          "matplotlib": "3.11.2",
+          "matscipy": "1.3.1",
+          "mdurl": "0.1.2",
+          "mpmath": "1.3.0",
+          "networkx": "3.7",
+          "ninja": "1.13.2",
+          "numcodecs": "0.15.2",
+          "numpy": "2.5.4",
+          "opt-einsum-fx": "0.1.4",
+          "opt_einsum": "3.4.0",
+          "orjson": "3.13.0",
+          "packaging": "26.3",
+          "pandas": "3.1.1",
+          "pillow": "13.0.0",
+          "pip": "25.0.1",
+          "prettytable": "3.18.0",
+          "pyarrow": "26.0.1",
+          "pydantic": "2.14.3",
+          "pydantic_core": "2.50.4",
+          "pyparsing": "3.3.3",
+          "python-dateutil": "4.0.0",
+          "python_hostlist": "2.3.0",
+          "requests": "2.34.2",
+          "rich": "15.0.0",
+          "safetensors": "0.8.0",
+          "scipy": "1.18.1",
+          "setuptools": "84.2.1",
+          "shellingham": "1.5.4",
+          "smmap": "5.0.3",
+          "sympy": "1.14.0",
+          "torch": "2.10.0+cu128",
+          "torch-ema": "0.3",
+          "torchani": "2.10.0",
+          "torchmetrics": "1.9.0",
+          "tqdm": "4.70.1",
+          "truststore": "0.10.5",
+          "typer": "0.29.1",
+          "typing-inspection": "0.4.5",
+          "typing_extensions": "4.16.0",
+          "tzdata": "2026.6",
+          "urllib3": "2.8.0",
+          "warp-lang": "1.19.0+cu12",
+          "wcwidth": "0.9.4",
+          "wrapt": "2.5.2",
+          "zarr": "2.18.7"
+        },
+        "orb": {
+          "Jinja2": "3.1.6",
+          "MarkupSafe": "3.0.3",
+          "PyYAML": "6.0.3",
+          "Pygments": "2.21.0",
+          "anyio": "4.16.0",
+          "ase": "3.29.0",
+          "boto3": "1.44.3",
+          "botocore": "1.44.3",
+          "cached_path": "1.8.10",
+          "certifi": "2026.10.23",
+          "cffi": "2.1.1",
+          "charset-normalizer": "3.5.2",
+          "click": "8.5.1",
+          "colorama": "0.4.6",
+          "contourpy": "1.4.0",
+          "cryptography": "50.0.2",
+          "cycler": "0.12.1",
+          "dm-tree": "0.1.8",
+          "filelock": "3.32.7",
+          "fonttools": "4.68.0",
+          "fsspec": "2026.9.0",
+          "google-api-core": "2.44.0",
+          "google-auth": "2.62.2",
+          "google-cloud-core": "2.8.0",
+          "google-cloud-storage": "3.17.1",
+          "google-crc32c": "1.9.0",
+          "google-resumable-media": "2.11.0",
+          "googleapis-common-protos": "1.76.0",
+          "h11": "0.16.0",
+          "hf-xet": "1.8.0",
+          "httpcore": "1.0.9",
+          "httpx": "0.28.1",
+          "huggingface_hub": "1.33.0",
+          "idna": "3.20",
+          "jmespath": "1.1.0",
+          "kiwisolver": "1.5.1",
+          "markdown-it-py": "4.3.0",
+          "matplotlib": "3.11.2",
+          "mdurl": "0.1.2",
+          "mpmath": "1.3.0",
+          "networkx": "3.7",
+          "numpy": "2.5.4",
+          "opentelemetry-api": "1.45.2",
+          "orb-models": "0.7.0",
+          "packaging": "26.3",
+          "pillow": "13.0.0",
+          "pip": "25.0.1",
+          "proto-plus": "1.29.0",
+          "protobuf": "7.36.2",
+          "pyasn1": "0.6.5",
+          "pyasn1_modules": "0.4.2",
+          "pycparser": "3.12",
+          "pyparsing": "3.3.3",
+          "python-dateutil": "2.9.0.post0",
+          "requests": "2.34.2",
+          "rich": "13.9.4",
+          "s3transfer": "0.19.3",
+          "scipy": "1.18.1",
+          "setuptools": "78.1.0",
+          "six": "1.17.0",
+          "sympy": "1.14.0",
+          "torch": "2.10.0+cu128",
+          "tqdm": "4.70.1",
+          "typing_extensions": "4.16.0",
+          "urllib3": "2.8.0",
+          "warp-lang": "1.19.0+cu12"
+        },
+        "pet": {
+          "antlr4-python3-runtime": "4.9.3",
+          "attrs": "25.4.0",
+          "ctypes-dlpack": "0.1.1",
+          "jsonschema": "4.26.0",
+          "jsonschema-specifications": "2025.9.1",
+          "metatensor-core": "0.2.7",
+          "metatensor-learn": "0.5.0",
+          "metatensor-operations": "0.5.0",
+          "metatensor-torch": "0.10.9",
+          "metatomic-ase": "0.1.4",
+          "metatomic-torch": "0.1.19",
+          "metatrain": "2026.4.1",
+          "omegaconf": "2.3.0",
+          "platformdirs": "4.9.6",
+          "referencing": "0.37.0",
+          "rpds-py": "0.30.0",
+          "typing-extensions": "4.16.0",
+          "upet": "0.3.1",
+          "vesin": "0.6.3",
+          "wigners": "0.4.1"
+        },
+        "solvent": {
+          "anysolv": "0.1.0",
+          "filelock": "4.2.10",
+          "fsspec": "2026.9.0",
+          "jinja2": "3.1.6",
+          "markupsafe": "3.0.4",
+          "mpmath": "1.3.0",
+          "networkx": "3.7",
+          "numpy": "2.5.4",
+          "sympy": "1.14.0",
+          "typing-extensions": "4.16.0"
+        }
+      },
+      "sharedOps": {
+        "archive": "nvalchemi-toolkit-ops-0.5.0",
+        "package": "nvalchemi-toolkit-ops",
+        "providerRequirements": {
+          "orb-models": {
+            "upstreamRequirement": "nvalchemi-toolkit-ops[torch]<0.4,>=0.3.1",
+            "version": "0.7.0"
+          },
+          "upet": {
+            "upstreamRequirement": "nvalchemi-toolkit-ops<0.5.0,>=0.4.0",
+            "version": "0.3.1"
+          }
+        },
+        "version": "0.5.0"
+      },
+      "solvent": {
+        "archive": "anysolv-0.1.0",
+        "bytes": 25523533,
+        "license": "MIT",
+        "path": "solvent/anysolv/models/model_compact.pt",
+        "sha256": "f1983178f6987a74870044b9077d9f49bd5138aab532765841dabe0b3bf19b2d",
+        "source": "https://pypi.org/project/anysolv/0.1.0/",
+        "version": "0.1.0"
+      },
+      "torch": "2.10.0+cu128",
+      "warpCuda": {
+        "archive": "warp-lang-1.19.0+cu12",
+        "minimumDriverCuda": "12.0",
+        "moduleVersion": "1.19.0",
+        "package": "warp-lang",
+        "toolkit": "12.9",
+        "version": "1.19.0+cu12"
+      },
+      "weights": {
+        "aimnet2": {
+          "bytes": 8836941,
+          "file": "aimnet/aimnet2_wb97m_d3_0.pt",
+          "license": "MIT",
+          "licenseUrl": "https://huggingface.co/isayevlab/aimnet2-wb97m-d3",
+          "sha256": "f0f7c054539ad3261bd36f9b11c56d12f87cb723e25bea7521755bbd3ec24e28",
+          "url": "https://storage.googleapis.com/aimnetcentral/aimnet2v2/AIMNet2/aimnet2_wb97m_d3_0.pt",
+          "version": "aimnet2-wb97m-d3_0"
+        },
+        "aimnet2-nse": {
+          "bytes": 8962701,
+          "file": "aimnet/aimnet2nse_wb97m_0.pt",
+          "license": "MIT",
+          "licenseUrl": "https://huggingface.co/isayevlab/aimnet2-nse",
+          "sha256": "b98b3449b2a3765de6a188edff9344a38cc72df75f9d9bf68f4b898a253c5864",
+          "url": "https://storage.googleapis.com/aimnetcentral/aimnet2v2/AIMNet2NSE/aimnet2nse_wb97m_0.pt",
+          "version": "aimnet2-nse_0"
+        },
+        "aimnet2-rxn": {
+          "bytes": 8838524,
+          "file": "aimnet/aimnet2_rxn_0.pt",
+          "license": "MIT",
+          "licenseUrl": "https://huggingface.co/isayevlab/aimnet2-rxn",
+          "sha256": "ce8bc2a4cc6fcb5ebaa1bc8897fcd75104e5a00fe86e9d5fc6a020d572174894",
+          "url": "https://storage.googleapis.com/aimnetcentral/aimnet2v2/AIMNet2rxn/aimnet2_rxn_0.pt",
+          "version": "aimnet2-rxn_0"
+        },
+        "orb-v3-omat": {
+          "bytes": 102097517,
+          "file": "orb/orb-v3-inf-omat.ckpt",
+          "license": "Apache-2.0",
+          "licenseUrl": "https://github.com/orbital-materials/orb-models#license",
+          "sha256": "0a41ef1132ad9c41ee0c7b9d855fccabfefb97abe04625c97ec0d07930b6c0f0",
+          "url": "https://orbitalmaterials-public-models.s3.us-west-1.amazonaws.com/forcefields/orb-v3/orb-v3-conservative-inf-omat-20250404.ckpt",
+          "version": "orb-v3-conservative-inf-omat"
+        },
+        "orbmol-v2": {
+          "bytes": 103552643,
+          "file": "orb/orbmol-v2-teqabfhg-20260523.ckpt",
+          "license": "Apache-2.0",
+          "licenseUrl": "https://huggingface.co/Orbital-Materials/orbmol-v2",
+          "sha256": "3dbef70b5fdc9124392181b0d8686c79f1c02bf5fefcb878a4eaa51d03e4f5e8",
+          "url": "https://orbitalmaterials-public-models.s3.us-west-1.amazonaws.com/forcefields/orbmol-v2-teqabfhg-20260523.ckpt",
+          "version": "orbmol-v2-teqabfhg-20260523"
+        },
+        "pet-mad-1.6-xs": {
+          "bytes": 21309163,
+          "file": "pet/pet-mad-xs-v1.6.0.ckpt",
+          "license": "BSD-3-Clause",
+          "licenseUrl": "https://github.com/lab-cosmo/upet/blob/main/LICENSE",
+          "sha256": "d38a16b115f6f1f5a8e9d0f0aeed22272eea7f26b3773d46b052c970f58853a8",
+          "url": "https://huggingface.co/lab-cosmo/upet/resolve/c6c1b881df213680ea946953510f6d4ae5ea43c7/models/pet-mad-xs-v1.6.0.ckpt?download=true",
+          "version": "1.6.0"
+        }
+      }
+    }
+  },
+  "python": "3.12.13",
+  "reference": {
+    "candidateId": "g-ester-v222-net-t02",
+    "manifestSha256": "bed62d76328496437bba30fd6d508d8851069a3a1b3e0518724ded13195c2cc2",
+    "sourceCommit": "6ee0c6f8e40f56cc338d067b6a0abaaa2c1fa643"
+  },
+  "schema": "es-net-install/v1"
+}

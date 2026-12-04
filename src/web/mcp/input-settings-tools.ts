@@ -3,7 +3,10 @@ import { createTaskSystemBridge } from '../../task-system/integration/desktop-br
 import { newEnvironment } from '../task-system/EnvironmentSettings';
 import { checkComputeResourceSnapshot } from '../useComputeResources';
 import { MULTIWFN_CONFIGURATION_CHANGED } from '../global-settings-events';
-import type { ComputeResourcePreferenceValues, ComputeResourceSnapshot } from '../../modeling/resource-preferences';
+import { NET_MODELS_CHANGED, NET_IMPORT_ASSET_IDS, type NetModelAssetId } from '../../modeling/pes/net-model-settings';
+import { ANYSOLV_TEMPLATES, ANYSOLV_EPSILON_INDEX } from '../../modeling/pes/net-solvation';
+import { xtbSolvents } from '../../core/xtb-capabilities';
+import type { ComputeResourcePreferenceValues } from '../../modeling/resource-preferences';
 import { boolean, choice, inputTool, list, object, positive, string } from './input-arguments';
 import { toolError, type McCall, type McTool } from './types';
 import { jobEnvironmentTools } from './job-environment-tools';
@@ -31,19 +34,9 @@ const resourceBudgets={memoryBudgetBytes:positive,outputBudgetBytes:positive};
 const resourceValues={oneOf:[
   object({threads:positive,...resourceBudgets},['threads','memoryBudgetBytes']),
   object({threads:positive,...resourceBudgets,multiwfnThreads:positive,xtbSingleTaskMode:choice('auto','fixed'),
-    xtbSingleTaskThreads:positive,xtbBatchParallelism:positive},
-    ['memoryBudgetBytes','multiwfnThreads','xtbSingleTaskMode','xtbSingleTaskThreads','xtbBatchParallelism']),
+    xtbSingleTaskThreads:positive,xtbBatchParallelism:positive,netCpuThreads:positive},
+    ['memoryBudgetBytes','multiwfnThreads','xtbSingleTaskMode','xtbSingleTaskThreads','xtbBatchParallelism','netCpuThreads']),
 ]};
-
-function publicResourceValues(setting:ComputeResourcePreferenceValues){
-  const {netCpuThreads:_,...values}=setting;
-  return values;
-}
-
-function publicResourceSnapshot(snapshot:ComputeResourceSnapshot){
-  const {value,effective,defaults,...metadata}=checkComputeResourceSnapshot(snapshot);
-  return {...metadata,value:value&&publicResourceValues(value),effective:publicResourceValues(effective),defaults:publicResourceValues(defaults)};
-}
 
 function environmentFor(args:Record<string,unknown>, state:TaskCenterView):EnvironmentView{
   if(args.environmentId===undefined)return {...newEnvironment(),...args.patch as Partial<EnvironmentView>};
@@ -74,21 +67,17 @@ export function inputSettingsTools():McTool[] & {dispose():void}{
       (args,call)=>withTaskCenter(bridge,call,()=>bridge.request('environment.trust-host-key',
         {challengeId:args.challengeId as string,fingerprint:args.fingerprint as string},{signal:call?.signal}))),
     ...environmentTools,
-    inputTool('compute_resources','Read the local compute-resource preference or write values using the previous baseVersion. Set Multiwfn threads, xTB single-task mode and thread limit, and xTB batch parallelism independently. The legacy threads/memoryBudgetBytes/outputBudgetBytes form remains valid. An omitted outputBudgetBytes leaves output unrestricted.',
+    inputTool('compute_resources','Read the local compute-resource preference or write values using the previous baseVersion. Set Multiwfn threads, xTB single-task mode and thread limit, xTB batch parallelism, and NET CPU threads independently. The legacy threads/memoryBudgetBytes/outputBudgetBytes form remains valid. An omitted outputBudgetBytes leaves output unrestricted.',
       object({baseVersion:string,values:resourceValues}),
       async args=>{
         const desktop=window.sciyueDesktop;
         if(!desktop?.readComputeResources)throw Error('当前实例不能读取统一计算资源。');
-        if(args.values===undefined)return publicResourceSnapshot(await desktop.readComputeResources());
+        if(args.values===undefined)return checkComputeResourceSnapshot(await desktop.readComputeResources());
         if(!desktop.writeComputeResources||typeof args.baseVersion!=='string')throw Error('设置运行资源需要 baseVersion。');
-        const values=args.values as Omit<ComputeResourcePreferenceValues,'threads'|'netCpuThreads'>&{threads?:number};
+        const values=args.values as Omit<ComputeResourcePreferenceValues,'threads'>&{threads?:number};
         const threads=values.threads??values.multiwfnThreads;
         if(threads===undefined)throw Error('请明确提供旧版通用线程数或 Multiwfn 线程数。');
-        // Keep the host's compatibility value while exposing only public resource policies.
-        const netCpuThreads=values.multiwfnThreads===undefined?undefined:
-          checkComputeResourceSnapshot(await desktop.readComputeResources()).effective.netCpuThreads;
-        const value={...values,threads,...(netCpuThreads===undefined?{}:{netCpuThreads})};
-        return publicResourceSnapshot(await desktop.writeComputeResources({baseVersion:args.baseVersion,value}));
+        return checkComputeResourceSnapshot(await desktop.writeComputeResources({baseVersion:args.baseVersion,value:{...values,threads}}));
       }),
     inputTool('multiwfn_configure','Read the Multiwfn runtime configuration, select its program or work directory, or restore the default work directory.',
       object({programDirectory:string,workDirectory:string,resetWorkDirectory:boolean}),async(args,call)=>{
@@ -118,6 +107,27 @@ export function inputSettingsTools():McTool[] & {dispose():void}{
         if(args.detect===true&&desktop?.detectGxtbBackend)return desktop.detectGxtbBackend();
         if(args.path===undefined&&!args.detect&&desktop?.gxtbBackendInfo)return desktop.gxtbBackendInfo();
         throw Error('当前实例未开放所需的 g-xTB 设置操作。');
+      }),
+    inputTool('net_models','Read the native NET catalog and verify local weight identity without starting a calculation. Use models[].methods[].id to select a model head. Check the weight status and runtimeDevices.cpu or runtimeDevices.gpu for the model device. Set includeSolvation=true to list native solvent templates and Δ-ALPB solvent IDs. For Δ-ALPB a supported NET can run on CPU or GPU, with the GFN2-xTB solvent correction on CPU. Use settings_show with page tools, section net and assetId to manage the environment and weight in the desktop UI.',
+      object({includeSolvation:boolean}),async args=>{
+        const read=window.sciyueDesktop?.readNetModels;
+        if(!read)throw Error('当前实例不能读取 NET 权重。');
+        const snapshot=await read();
+        return {...snapshot,models:snapshot.models.map(model=>({...model,canImport:NET_IMPORT_ASSET_IDS.includes(model.assetId)})),
+          ...(args.includeSolvation===true?{solvation:{
+            anysolv:{templates:ANYSOLV_TEMPLATES,epsilonIndex:ANYSOLV_EPSILON_INDEX,
+              descriptorOrder:['n','alpha','beta','gamma','epsilon','aromaticity','en-halogen']},
+            deltaAlpb:{solvents:xtbSolvents('gfn2','alpb'),modelDevices:['cpu','gpu'],correctionDevice:'cpu',device:'cpu'},
+          }}:{})};
+      }),
+    inputTool('net_model_import','Import a user-supplied, already obtained official NET weight from an authorized absolute file path. Use only an assetId with canImport=true and the top-level version from net_models as baseVersion. Native import verifies file size and SHA-256. Import the MACE-MH-1 weight once for both heads.',
+      object({assetId:choice(...NET_IMPORT_ASSET_IDS),baseVersion:string,sourcePath:string},['assetId','baseVersion','sourcePath']),
+      async(args,call)=>{
+        const importModel=window.sciyueDesktop?.importNetModel;
+        if(!importModel||!call)throw Error('当前实例不能导入 NET 权重。');
+        const value=await importModel({assetId:args.assetId as NetModelAssetId,baseVersion:args.baseVersion as string,sourcePath:args.sourcePath as string,mcpRequestId:call.requestId});
+        if(value)window.dispatchEvent(new Event(NET_MODELS_CHANGED));
+        return value;
       }),
   ];
   return Object.assign(tools,{dispose:environmentTools.dispose});

@@ -4,7 +4,7 @@ export function pesId(prefix: string): string { return `${prefix}_${crypto.rando
 
 export const PES_CARD_LABELS = { scan: '内坐标扫描', path: '两端链接', explore: '单端反应探索' } satisfies Record<PesCardKind, string>;
 export const PES_ALGORITHMS = {
-  scan: { 'sella-scan': 'Sella', 'lbfgs-scan': 'L-BFGS', 'fire2-scan': 'FIRE2' },
+  scan: { 'sella-scan': 'Sella', 'lbfgs-scan': 'L-BFGS', 'fire2-scan': 'FIRE2', 'tric-scan': 'TRIC' },
   path: { 'ci-neb': 'CI-NEB', 'de-gsm': '双端GSM', fsm: 'FSM' },
   explore: { 'se-gsm': 'SE-GSM', afir: 'AFIR' },
   ts: { prfo: 'RS-P-RFO', rfo: 'RFO 鞍点步', qn: '最低模跟随＋准牛顿步', dimer: 'Improved Dimer', climb: '指定内坐标爬坡' },
@@ -49,7 +49,7 @@ export function projectedForcePreset(values: PesParameters, fallback: PesConverg
   return values.maxForceHartreePerBohr !== undefined ? 'custom' : fallback;
 }
 export const isPesScanOptimizer = (algorithm: string) => Object.hasOwn(PES_ALGORITHMS.scan, algorithm);
-export const PES_DEFAULT_SCAN_ALGORITHM = 'lbfgs-scan';
+export const PES_DEFAULT_SCAN_ALGORITHM = 'tric-scan';
 export const PES_CI_NEB_MINIMUM_BEADS = 3;
 export const PES_DEFAULT_HESSIAN_STEP_BOHR = .002;
 export const PES_IRC_NUMBER_FIELDS = {
@@ -125,7 +125,7 @@ const nativeSellaTs = [sellaTs[0], nativeTsOptimization, tsConvergence, optimize
 const nativeAseTs = [aseTs[0], nativeTsOptimization, tsConvergence, optimizeTs[2]];
 export const PES_PARAMETERS: Record<string, PesParameterSection[]> = {
   ...LEGACY_PES_PARAMETERS,
-  'sella-scan': pointOptimization, 'lbfgs-scan': pointOptimization, 'fire2-scan': pointOptimization,
+  'sella-scan': pointOptimization, 'lbfgs-scan': pointOptimization, 'fire2-scan': pointOptimization, 'tric-scan': pointOptimization,
   'ci-neb': [{ fields: [count('beads', '总珠子数（含两端）', 24, PES_CI_NEB_MINIMUM_BEADS), count('recordInterval', '记录间隔（每 N 轮）', 10)] },
     { title: '路径优化设置', fields: [count('nebIterations', '最大路径迭代（含爬坡）', 1000),
     positive('ciMaxForce', '攀爬珠子最大力', .002, 'Eh/Bohr'), positive('ciRmsForce', '攀爬珠子RMS力', .001, 'Eh/Bohr'),

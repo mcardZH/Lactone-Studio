@@ -14,8 +14,12 @@ export default function SurfaceAppearanceControls({ value, onChange, label, chil
   // Old project/default IDs keep their actual parameters in custom mode;
   // opening this chooser never applies the new factory appearance to them.
   const selected = choices.some(row => row.id === value) ? value : 'custom';
-  return <>
-    <AppearancePresetPicker label={label} value={selectedNamedPreset ?? selected} presets={[...choices.map(row => ({ ...row, preview: appearancePreview('surface', row.id) })), ...namedPresets]} onChange={id => namedPresets.some(row => row.id === id) ? onNamedPreset?.(id) : onChange(id as LocalAppearanceId)} actions={actions}/>
-    {!selectedNamedPreset && selected === 'custom' && children}
-  </>;
+  return <AppearancePresetPicker
+    label={label}
+    value={selectedNamedPreset ?? selected}
+    presets={[...choices.map(row => ({ ...row, preview: appearancePreview('surface', row.id) })), ...namedPresets]}
+    onChange={id => namedPresets.some(row => row.id === id) ? onNamedPreset?.(id) : onChange(id as LocalAppearanceId)}
+    actions={actions}
+    customContent={!selectedNamedPreset && selected === 'custom' ? children : undefined}
+  />;
 }

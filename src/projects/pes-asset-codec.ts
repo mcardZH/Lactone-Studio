@@ -8,6 +8,7 @@ import {isPesFfModel,pesSnapshotUsesFfModel} from '../modeling/pes/ff-model';
 import type { Structure } from '../core/types';
 import type { ProjectAssetReader, ProjectAssetWriter } from './result-snapshot';
 import {requiresProjectFormat16} from './format16';
+import {assertProjectFormat23,requiresProjectFormat23,requiresProjectFormat24} from './format23';
 import { numericRowAssetReferences, readNumericRows, writeNumericRows, type NumericRowsAsset } from './numeric-row-assets';
 
 type SavedRun = Omit<PesRun, 'lastSeq' | 'progress' | 'preview' | 'acceptedFrames' | 'status' | 'workerSettled'> & {
@@ -401,13 +402,13 @@ async function readPathFrames(reader:ProjectAssetReader,row:PathRecordAsset,reco
   }
   return frames;
 }
-export interface PesAssetCapture{assetId?:string;assetReferences:string[];requiresFormat11:boolean;requiresFormat12:boolean;requiresFormat13?:boolean;requiresFormat15?:boolean;requiresFormat16?:boolean;requiresFormat19?:boolean;commit?():void}
+export interface PesAssetCapture{assetId?:string;assetReferences:string[];requiresFormat11:boolean;requiresFormat12:boolean;requiresFormat13?:boolean;requiresFormat15?:boolean;requiresFormat16?:boolean;requiresFormat19?:boolean;requiresFormat23?:boolean;requiresFormat24?:boolean;commit?():void}
 interface PreparedPesIndex{
   json:string;
   expected:Map<string,PathIndexCheck>;
   pathSources:{owner:PesPathRecordOwner;groupId:string;runId:string;records:readonly PesPathRecord[]}[];
   numericDrafts:PesNumericDraft[];
-  formats:Pick<PesAssetCapture,'requiresFormat11'|'requiresFormat12'|'requiresFormat13'|'requiresFormat15'|'requiresFormat16'|'requiresFormat19'>;
+  formats:Pick<PesAssetCapture,'requiresFormat11'|'requiresFormat12'|'requiresFormat13'|'requiresFormat15'|'requiresFormat16'|'requiresFormat19'|'requiresFormat23'|'requiresFormat24'>;
 }
 
 export function preparePesIndex(snapshot:PesProjectSnapshot,options?:{numeric?:boolean}):PreparedPesIndex|null{
@@ -427,6 +428,8 @@ export function preparePesIndex(snapshot:PesProjectSnapshot,options?:{numeric?:b
     requiresFormat15:pesSnapshotUsesFfModel(snapshot),
     requiresFormat16:requiresProjectFormat16(snapshot),
     requiresFormat19:numericDrafts.length>0,
+    requiresFormat23:requiresProjectFormat23(snapshot),
+    requiresFormat24:requiresProjectFormat24(data),
   };
   return{json:stringifyIndex(data),expected,pathSources,numericDrafts,formats};
 }
@@ -483,8 +486,9 @@ export async function capturePesAsset(snapshot:PesProjectSnapshot,writer:Project
 /** A restored workspace owns this reference, including while PES is unvisited. */
 export class WorkspacePesAsset {
   private reference: { assetId?: string;assetReferences:string[] };
+  private netProtection?: { assetId: string; required: boolean };
 
-  constructor(assetId: string, private readonly reader: ProjectAssetReader,assetReferences:readonly string[]=[],private format11=false,private format12=false,private format13=false,private format15=false,private format16=false,private format19=false) {
+  constructor(assetId: string, private readonly reader: ProjectAssetReader,assetReferences:readonly string[]=[],private format11=false,private format12=false,private format13=false,private format15=false,private format16=false,private format19=false,private format23=false) {
     this.reference = { assetId,assetReferences:[...assetReferences] };
   }
 
@@ -496,18 +500,43 @@ export class WorkspacePesAsset {
   get requiresFormat15(){return this.format15;}
   get requiresFormat16(){return this.format16;}
   get requiresFormat19(){return this.format19;}
+  get requiresFormat23(){return this.format23;}
 
-  rebind(assetId?: string,assetReferences:readonly string[]=this.reference.assetReferences,format11=this.format11,format12=this.format12,format13=this.format13,format15=this.format15,format16=this.format16,format19=this.format19): void { this.reference = { assetId,assetReferences:[...assetReferences] };this.format11=format11;this.format12=format12;this.format13=format13;this.format15=format15;this.format16=format16;this.format19=format19; }
+  rebind(assetId?: string,assetReferences:readonly string[]=this.reference.assetReferences,format11=this.format11,format12=this.format12,format13=this.format13,format15=this.format15,format16=this.format16,format19=this.format19,format23=this.format23): void {
+    this.reference = { assetId,assetReferences:[...assetReferences] };
+    this.format11=format11;this.format12=format12;this.format13=format13;this.format15=format15;this.format16=format16;this.format19=format19;this.format23=format23;
+  }
 
   private async verifiedBytes(assetId: string): Promise<Uint8Array> {
     return verifiedAsset(this.reader,assetId);
+  }
+
+  private projectIndex(assetId: string, bytes: Uint8Array): unknown {
+    const index: unknown = JSON.parse(decoder.decode(bytes));
+    if (this.netProtection?.assetId !== assetId)
+      this.netProtection = { assetId, required: requiresProjectFormat24(index) };
+    return index;
+  }
+
+  async requiresFormat24(): Promise<boolean> {
+    const { assetId } = this.reference;
+    if (!assetId) return false;
+    if (this.netProtection?.assetId === assetId) return this.netProtection.required;
+    try {
+      this.projectIndex(assetId, await this.verifiedBytes(assetId));
+      return this.netProtection?.required ?? false;
+    } catch {
+      // An unreadable index remains preserved by the owned asset reference.
+      return false;
+    }
   }
 
   async copyTo(writer: ProjectAssetWriter): Promise<string | undefined> {
     const { assetId,assetReferences } = this.reference;
     if (!assetId) return;
     const bytes=await this.verifiedBytes(assetId);
-    const protectedData=JSON.parse(decoder.decode(bytes));
+    const protectedData=this.projectIndex(assetId,bytes) as Partial<SavedPes>;
+    assertProjectFormat23(protectedData,this.format23?23:undefined);
     if(requiresProjectFormat16(protectedData)&&!this.format16)throw Error('CALC计算记录缺少格式 16 写入保护声明，原资产引用已保留。');
     const numericIds=new Set<string>();
     if(assetReferences.length||protectedData?.numericAssets!==undefined){
@@ -532,8 +561,9 @@ export class WorkspacePesAsset {
       try {
         const bytes = await this.verifiedBytes(reference.assetId);
         if (reference !== this.reference) continue;
-        const data: unknown = JSON.parse(decoder.decode(bytes));
+        const data = this.projectIndex(reference.assetId,bytes);
         checkPes(data);
+        assertProjectFormat23(data,this.format23?23:undefined);
         if(requiresProjectFormat16(data)&&!this.format16)throw Error('CALC计算记录缺少格式 16 写入保护声明，原资产引用已保留。');
         if (pesSnapshotUsesFfModel(data) && !this.format15) throw Error('固定力场模型缺少格式 15 写入保护声明，原资产引用已保留。');
         checkPathAssets(data,expectedPathIndex(data));

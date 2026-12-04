@@ -131,7 +131,7 @@ function FileSlot({ engine, slot, busy, onFiles, onRemove }: { engine: Postproce
   const evidence=slot.status==='ready'?slot.fieldEvidence:undefined;
   const warnings=useMemo(()=>scientificReadWarningFields(evidence?.fields),[evidence?.fields]);
   const load=(files:File[])=>{if(!busy&&files.length)onFiles(files,Boolean(slot.name));};
-  return <PostprocessSourceCard title={info.label} status={slot.status} availability={warnings.length?'partial':undefined} statusLabel={slot.status === 'ready' ? warnings.length?'部分可用':slot.role==='companions'?'已配对':'已读取' : slot.status === 'reading' ? '读取中' : slot.status === 'error' ? '未接入' : slot.name ? '待核对' : slot.role==='output'?'待补入':'可选 · 待补入'} dragover={over}
+  return <PostprocessSourceCard title={info.label} status={slot.status} data-slot-role={slot.role} data-slot-status={slot.status ?? 'empty'} availability={warnings.length?'partial':undefined} statusLabel={slot.status === 'ready' ? warnings.length?'部分可用':slot.role==='companions'?'已配对':'已读取' : slot.status === 'reading' ? '读取中' : slot.status === 'error' ? '未接入' : slot.name ? '待核对' : slot.role==='output'?'待补入':'可选 · 待补入'} dragover={over}
     onDragOver={event => { event.preventDefault(); if (!busy) { event.dataTransfer.dropEffect = 'copy'; setOver(true); } }}
     onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false); }}
     onDrop={event => { if(!event.dataTransfer.files.length)return;event.preventDefault();event.stopPropagation();setOver(false);load(Array.from(event.dataTransfer.files)); }}>
@@ -156,7 +156,7 @@ export default function PostprocessSidebar(p: PostprocessSidebarProps) {
       if(!p.onDropFiles||!event.dataTransfer.files.length)return;
       event.preventDefault();event.stopPropagation();if(!p.busy)p.onDropFiles(Array.from(event.dataTransfer.files));
     }}>
-    <WorkflowHeader title="后处理" showTitle={p.showTitle} engine={p.engine === 'gaussian' || p.engine === 'orca' ? p.engine : null} disabled={p.busy} onEngine={p.onEngine}>{p.onClose && <button type="button" className="icon-button" onClick={p.onClose} aria-label="收起后处理侧栏">×</button>}</WorkflowHeader>
+    <WorkflowHeader title="后处理" showTitle={p.showTitle} engine={p.stage === 'software' ? null : (p.engine === 'gaussian' || p.engine === 'orca' ? p.engine : null)} disabled={p.busy} onEngine={p.onEngine}>{p.onClose && <button type="button" className="icon-button" onClick={p.onClose} aria-label="收起后处理侧栏">×</button>}</WorkflowHeader>
     <WorkflowSteps label="后处理步骤" steps={steps} step={step} disabled={p.busy} onStep={index => p.onStage(stages[index])}/>
     <WorkflowContentCard fitContent={p.stage!=='files'} title={p.stage === 'software' ? '选择软件' : p.stage === 'tasks' ? `${engineName} · 选择任务` : '计算文件'} description={p.stage === 'files' ? hasSource ? sourceDescription : `${engineName} / ${selectedTask?.label ?? ''} ${selectedTask?.code ?? ''}` : undefined} step={step} total={steps.length}>
     {p.stage === 'software' && <SoftwareChooser disabled={p.busy} onChoose={p.onEngine} description="选择已有结果所属的软件。" content={{ gaussian: { description: 'Gaussian 输出与 FCHK / FCH 波函数。' }, orca: { description: 'ORCA 输出与 Molden 波函数。' } }}/>}

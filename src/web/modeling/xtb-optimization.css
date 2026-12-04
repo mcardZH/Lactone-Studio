@@ -51,7 +51,7 @@
 .xtb-optimization-panel .xtb-optimization-status { color: var(--ui-note-ink); }
 .xtb-optimization-panel .xtb-optimization-error { color: #9d332d; }
 .xtb-optimization-panel .xtb-constraint-results { margin-top: 5px; border-top: 1px solid var(--ui-surface-border); padding-top: 4px; }
-.xtb-optimization-panel .xtb-constraint-results > summary { cursor: pointer; color: #6e5c32; }
+.xtb-optimization-panel .xtb-constraint-results > summary { cursor: pointer; color: var(--ui-section-ink); }
 .xtb-optimization-panel .xtb-constraint-table-scroll { max-height: 150px; max-width: 430px; overflow: auto; margin-top: 4px; }
 .xtb-optimization-panel .xtb-constraint-results table { border-collapse: collapse; font: inherit; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .xtb-optimization-panel .xtb-constraint-results :is(th, td) { padding: 2px 5px; border-bottom: 1px solid var(--ui-table-line); text-align: right; }

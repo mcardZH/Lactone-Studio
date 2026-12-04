@@ -1,6 +1,7 @@
 import { VibronicSha256 } from '../../core/gaussian-vibronic/sha256-stream';
 import type { AnalysisOriginalCubeSource } from '../../projects/analysis-state';
 import { assertResultNotAborted } from '../../results/contracts';
+import { cubeDatasetsText } from '../../results/grid-processing/grid-io';
 import type { CubeAtom, SurfaceGrid, SurfaceValidDomain } from '../../results/surface-contracts';
 import { CUBE_PAGE_BYTES } from './cube-display-reader';
 import type { CubeAssetDesktop } from './cube-asset-bridge';
@@ -9,30 +10,13 @@ import { exportBlob } from './export-image';
 export type ScientificGrid = { grid: SurfaceGrid; atoms: readonly CubeAtom[]; values: Float64Array; valueUnit: string | null; validDomain: SurfaceValidDomain; source?: { datasetId?: number } };
 type CubeExportDesktop = CubeAssetDesktop & { saveOwnedSurfaceCube?(request: { name: string; assetId: string; domainAssetId?: string }): Promise<{ cancelled: boolean }> };
 const utf8 = new TextEncoder();
-function textNumber(value: number): string {
-  if (!Number.isFinite(value)) throw new Error('Cube 包含无效坐标或格点值。');
-  return Object.is(value, -0) ? '-0.0000000000000000e+0' : value.toExponential(16);
-}
-
 export function* savedCubeText(field: ScientificGrid, title: string): Generator<string> {
   const { grid, atoms, values, validDomain } = field;
-  if (grid.ordering !== 'z-fastest' || !atoms.length || !grid.dimensions.every(value => Number.isSafeInteger(value) && value > 0)
-    || values.length !== grid.dimensions.reduce((a, b) => a * b, 1)) throw new Error('保存格点的尺寸或排序无效，不能导出 Cube。');
-  const datasetId = field.source?.datasetId;
-  if (datasetId !== undefined && !Number.isSafeInteger(datasetId)) throw new Error('Cube 数据集身份无效。');
-  const titleText=title.replace(/[\r\n]/g, ' ') + (validDomain.kind==='full-grid'?'':' (restricted-domain; requires bound domain metadata)');
-  yield `${titleText}\nvalueUnit=${field.valueUnit ?? 'unknown'}; validDomain=${validDomain.kind}; see .sciyue-domain.json\n`;
-  yield `${datasetId === undefined ? atoms.length : -atoms.length} ${grid.origin.map(textNumber).join(' ')}\n`;
-  for (const [index, axis] of grid.axes.entries()) yield `${grid.coordinateUnit === 'angstrom' ? -grid.dimensions[index] : grid.dimensions[index]} ${axis.map(textNumber).join(' ')}\n`;
-  for (const atom of atoms) yield `${atom.atomicNumber} ${textNumber(atom.nuclearCharge)} ${atom.position.map(textNumber).join(' ')}\n`;
-  if (datasetId !== undefined) yield `1 ${datasetId}\n`;
-  const nz = grid.dimensions[2];
-  for (let column = 0; column < values.length; column += nz) {
-    for (let row = 0; row < nz; row += 6) {
-      let line=''; for(let index = column+row, end=column+Math.min(row+6,nz);index<end;index++) line+=(line?' ':'')+textNumber(values[index]);
-      yield line+'\n';
-    }
-  }
+  const titleText = title.replace(/[\r\n]/g, ' ') + (validDomain.kind === 'full-grid' ? '' : ' (restricted-domain; requires bound domain metadata)');
+  yield* cubeDatasetsText({
+    grid, atoms, datasets: [{ id: field.source?.datasetId, values }],
+    comments: [titleText, 'valueUnit=' + (field.valueUnit ?? 'unknown') + '; validDomain=' + validDomain.kind + '; see .sciyue-domain.json'],
+  }, { coordinateEncoding: 'source-unit' });
 }
 
 export function* savedCubeDomainText(field: ScientificGrid, revision: string): Generator<string> {
@@ -136,6 +120,15 @@ export async function stageScientificText(text:string,desktop:CubeAssetDesktop,s
     const file=await stage(encodedPages(slices(),signal));
     return {file,dispose};
   }catch(error){await dispose();throw error;}
+}
+
+/** A single exact scalar Cube working payload. Its native digest is kept separately from the field provenance. */
+export async function stageSurfaceMaterialCube(field:ScientificGrid,desktop:CubeAssetDesktop,signal?:AbortSignal) {
+  const {stage,dispose}=createAnalysisExportStaging(desktop,signal);
+  try {
+    const file=await stage(encodedPages(savedCubeText(field,'Ester Studio project material'),signal));
+    return {file,dispose};
+  } catch(error) {await dispose();throw error;}
 }
 
 export async function stageSavedCube(field:ScientificGrid,desktop:CubeAssetDesktop,options:{title:string;signal?:AbortSignal;original?:AnalysisOriginalCubeSource}) {

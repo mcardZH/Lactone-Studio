@@ -6,6 +6,9 @@ import type {AdvancedPathOperation,AdvancedPathInitialPath} from '../../modeling
 import {getConformerSamplingCapability,NATIVE_CONFORMER_CORE_PROTECTION,NATIVE_CONFORMER_SEED_MAX,type ConformerSamplingIntegrator,type ConformerSamplingOperation,type ConformerSamplingMethod,type ConformerSamplingSphere,type ConformerNativeProtection} from '../../modeling/advanced/sampling-contracts';
 import {supportsXtbOperation,xtbSolvents} from '../../core/xtb-capabilities';
 import {isPesNetMethod} from '../../modeling/pes/contracts';
+import type { NetDispersionSettings } from '../../modeling/pes/dispersion';
+import { appliedNetSolvation, netMethodSupportsSolvation, type NetSolvation } from '../../modeling/pes/net-solvation';
+import {NET_SAMPLING_METHODS,NET_PERIODIC_SAMPLING_METHODS} from '../../modeling/pes/net-model-settings';
 import {coordinateValue} from '../../core/tasks';
 import {inputSelectionIndices} from '../../core/input-selection';
 import {protectionStrengthToNative} from './protection-units';
@@ -66,7 +69,7 @@ export function compilePath(draft:PathDraft,source:AdvancedFrameSource,product:A
 export interface SamplingDraft extends ProcessResources {
  coreProtectionEnabled?:boolean;
  operation:ConformerSamplingOperation;method:ConformerSamplingMethod;solvationModel:'none'|'alpb'|'gbsa';solvent:string;
- integrator?:ConformerSamplingIntegrator;device?:'cpu'|'gpu';
+ integrator?:ConformerSamplingIntegrator;device?:'cpu'|'gpu';dispersion?:NetDispersionSettings;netSolvation?:NetSolvation;
  seed:number;seedMode?:'auto'|'explicit';dtFs:number;frictionPerFs:number;reportEvery:number;maxFrames:number;
  lowTemperatureK:number;highTemperatureK:number;heatingFs:number;highHoldFs:number;coolingFs:number;lowHoldFs:number;cycles:number;
  temperatureK:number;durationFs:number;sampleEveryFs:number;depositEveryFs:number;heightEV:number;sigmaAngstrom:number;maxHistory:number;
@@ -101,10 +104,12 @@ export const NATIVE_MD_CORE_UNAVAILABLE='此原生MD／MTD核心保护组合尚�
 export function compileSampling(d:SamplingDraft,source:AdvancedFrameSource):AdvancedSamplingTaskOptions{
  if((d.operation as string)==='anneal')throw Error('退火已停用，可查看已有结果或重新选择采样方式。');
  if(d.solvationModel==='gbsa')throw Error('GBSA 为历史设置。新运行请选择气相或 ALPB。');
- const periodic=isPeriodic(source.structure);
- if(isPesNetMethod(d.method))throw Error('此版本提供 xTB 计算，请重新选择采样方法。');
+ const periodic=isPeriodic(source.structure),net=isPesNetMethod(d.method);
  if(periodic&&d.operation!=='md')throw Error('固定晶胞采样仅支持高温 MD。');
- if(!supportsXtbOperation(d.method,d.operation==='metadynamics'?'metadynamics':'md',periodic))throw Error('请选择适用于当前体系的 xTB 采样级别。');
+ if(net){
+  const methods:readonly string[]=periodic?NET_PERIODIC_SAMPLING_METHODS:NET_SAMPLING_METHODS;
+  if(d.operation!=='md'||!methods.includes(d.method))throw Error('所选神经网络势不适用于当前体系的采样。');
+ }else if(!supportsXtbOperation(d.method,d.operation==='metadynamics'?'metadynamics':'md',periodic))throw Error('请选择适用于当前体系的 xTB 采样级别。');
  const capability=getConformerSamplingCapability({...d,periodic}),native=capability.driver==='native-xtb-md';
  if(!native&&d.operation!=='md')throw Error('请选择当前支持的采样方式。');
  if(capability.driver==='ase-bussi'&&d.dtFs!==2)throw Error('ASE 高温 MD 使用 2 fs 步长。');
@@ -121,6 +126,9 @@ export function compileSampling(d:SamplingDraft,source:AdvancedFrameSource):Adva
  if(usesSeed&&(!Number.isInteger(d.seed)||d.seed<0||d.seed>seedMax))throw Error(`随机种子须为 0–${seedMax} 的整数。`);
  const usesSolvation=d.solvationModel!=='none'&&xtbSolvents(d.method,'alpb',periodic).length>0;
  if(usesSolvation){const issue=conformerSolvationIssue(d.method,d.solvationModel,d.solvent);if(issue)throw Error(issue);}
+ const desiredMedium=netMethodSupportsSolvation(d.method,periodic)?d.netSolvation:undefined;
+ const device=d.device??'gpu';
+ const netSolvation=appliedNetSolvation(desiredMedium);
  const activeCoreIds=d.coreProtectionEnabled===false?[]:d.coreIds;
  inputSelectionIndices(source.structure,activeCoreIds);if(d.metaScope==='selected'||d.metaScope===undefined)inputSelectionIndices(source.structure,d.metaIds);
  if(native&&d.operation==='metadynamics'&&d.depositEveryFs<2*d.dtFs)throw Error('原生MTD加偏置间隔至少为两个积分步。');
@@ -142,14 +150,14 @@ export function compileSampling(d:SamplingDraft,source:AdvancedFrameSource):Adva
   nativeProtection.sphere={kind:'polynomial',centerAngstrom:[...d.sphere.centerAngstrom],radiusAngstrom:d.sphere.radiusAngstrom,exponent:30};
  }
  const protection=native?(nativeProtection.core||nativeProtection.sphere?{nativeProtection}:{}):{...(sphereEnabled?{sphere:structuredClone(d.sphere)}:{}),...(activeCoreIds.length?{coreProtection:{atomIds:[...activeCoreIds],forceConstantEVPerAngstrom2:d.coreForce}}:{})};
- const explicitIntegrator=d.integrator!==undefined||periodic;
+ const explicitIntegrator=d.integrator!==undefined||periodic||net;
  const shakeHydrogenBonds=d.method!=='gfnff'&&capability.shakeSupported&&d.shakeHydrogenBonds;
  const mass=explicitIntegrator?(shakeHydrogenBonds?1:4):d.hydrogenMassAmu;
  const schedule=conformerSamplingSchedule({operation:d.operation,dtFs:d.dtFs,reportEvery:d.reportEvery,
   molecularMD:{durationFs:d.molecularDurationFs,sampleEveryFs:d.molecularSampleEveryFs},metadynamics:{durationFs:d.durationFs,sampleEveryFs:d.sampleEveryFs},sphericalMD:{durationFs:d.durationFs,sampleEveryFs:d.sampleEveryFs}});
  if(!schedule||!Number.isSafeInteger(schedule.totalSteps*2+1))throw Error('采样总时间和抽帧间隔须对应可精确表示的完整积分步。');
  const base={threads:d.threads,maxSteps:schedule.totalSteps,maxEvaluations:native?schedule.totalSteps+2:schedule.totalSteps*2+1,method:d.method,
-  ...(explicitIntegrator?{integrator:capability.integrator,driver:capability.driver}:{}),
+  ...(explicitIntegrator?{integrator:capability.integrator,driver:capability.driver}:{}),...(net?{device,...(d.dispersion?{dispersion:d.dispersion}:{}),...(netSolvation?{solvation:netSolvation}:{})}:{}),
   ...(usesSeed?{seed:d.seed}:{}),seedMode,...(Number.isFinite(d.seed)?{seedDraft:d.seed}:{}),dtFs:d.dtFs,reportEvery:d.reportEvery,maxFrames:schedule.recordCount,shakeHydrogenBonds,...(mass===undefined?{}:{hydrogenMassAmu:mass as 1|4}),...(d.memoryBudgetBytes===undefined?{}:{memoryBudgetBytes:d.memoryBudgetBytes}),...protection,...(usesSolvation?{solvation:{model:d.solvationModel as 'alpb'|'gbsa',solvent:d.solvent}}:{})};
  if(d.operation==='md')return{...base,operation:'md',molecularMD:{temperatureK:d.molecularTemperatureK,durationFs:d.molecularDurationFs,sampleEveryFs:d.molecularSampleEveryFs}};
  if(d.operation==='metadynamics'){

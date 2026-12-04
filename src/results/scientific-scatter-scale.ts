@@ -45,6 +45,14 @@ export type ScatterScaleAppearance = Partial<Pick<ScatterColorScaleValue,
   tickMode?: Exclude<ScatterScaleTickMode, 'custom'>;
 };
 
+export const scientificScatterScaleAppearance = {
+  length: 88, thickness: 8.5, font: 'Arial', numberPt: 8.5, ink: '#000000',
+} as const satisfies ScatterScaleAppearance;
+
+export const scientificHeatmapScaleAppearance = {
+  ...scientificScatterScaleAppearance, direction: 'vertical', numberPt: 6,
+} as const satisfies ScatterScaleAppearance;
+
 /** Keep the mapping source available in consumers that know which scalar colors a point. */
 export interface ScatterScaleSource {
   min: number;

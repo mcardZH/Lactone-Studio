@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { analysisProjectCubeArtifacts, isRestoredAnalysisData, markRestoredAnalysisData, notifyAnalysisProjectStateChanged, readAnalysisProjectSnapshot, registerAnalysisProjectSnapshot } from '../../projects/analysis-state';
+import { analysisProjectCubeArtifacts, isRestoredAnalysisData, markRestoredAnalysisData, notifyAnalysisProjectStateChanged, readAnalysisProjectSnapshot, registerAnalysisProjectSnapshot, retainImmutableAnalysisBuffer } from '../../projects/analysis-state';
 import { atomicNumber } from '../../core/elements';
 import type { DesktopBridge } from '../../modeling/contracts';
 import type { OrbitalBackendEvent, OrbitalBackendInfo, OrbitalField, OrbitalGenerationProgress, OrbitalGridSpec, OrbitalPlan, WavefunctionMetadata } from '../../results/orbital-contracts';
 import { BOHR_TO_ANGSTROM } from '../../core/orca/assets';
+import type { SurfaceContext, SurfaceScalarField } from '../../results/surface-contracts';
 import { MULTIWFN_CONFIGURATION_CHANGED } from './MultiwfnPathControl';
 import {traceTrajectoryOperation} from '../../results/trajectory-operations';
 import {createMultiwfnProgressTracker,type MultiwfnProgressSnapshot,type MultiwfnProgressIdentity,type MultiwfnProgressBridge} from '../../results/multiwfn-progress';
@@ -94,7 +95,11 @@ export function createOrbitalSessionController(bridge: OrbitalBridge, metadata: 
       for (const key of snapshot.progress.completedKeys) {
         const restored = restoredOrbitalField(metadata, snapshot.grid, key);
         const lease = restored ? null : acquireOrbitalField(bridge, sessionId, metadata.sourceRevision, snapshot.plan.gridKey, key, snapshot.grid);
-        try { fields.push(structuredClone(restored ?? await lease!.promise)); } finally { lease?.release(); }
+        try {
+          const field = restored ?? await lease!.promise;
+          retainImmutableAnalysisBuffer(field.values);
+          fields.push(field);
+        } finally { lease?.release(); }
       }
       return [{ sampling: snapshot.sampling, grid: snapshot.grid, fields: fields.map(({ sessionId: _native, ...field }) => field) }];
     },
@@ -252,6 +257,23 @@ export function projectOrbitalCubeArtifacts(field: OrbitalField, metadata: Wavef
 export function projectOrbitalCubeField(field: OrbitalField, metadata: WavefunctionMetadata) {
   if (field.sourceRevision !== metadata.sourceRevision || !metadata.orbitals.some(orbital => orbital.key === field.orbitalKey)) throw new Error('轨道格点与原始波函数身份不符。');
   return { ...field, atoms: metadata.structure.atoms.map((atom, index) => ({ sourceIndex: index + 1, atomicNumber: atomicNumber(atom.element), nuclearCharge: atomicNumber(atom.element), position: [atom.x / BOHR_TO_ANGSTROM, atom.y / BOHR_TO_ANGSTROM, atom.z / BOHR_TO_ANGSTROM] as [number,number,number] })), validDomain: { kind: 'full-grid' as const, evidence: '完整已生成轨道网格；不代表有限盒外的波函数尾部。' } };
+}
+/** Preserve the exact in-memory amplitude grid and its wavefunction binding. */
+export function projectOrbitalScalarField(field: OrbitalField, metadata: WavefunctionMetadata, context: SurfaceContext): SurfaceScalarField {
+  const cube = projectOrbitalCubeField(field, metadata);
+  const { grid, values, valueUnit, validDomain } = cube;
+  const id = JSON.stringify([metadata.sourceId, field.sourceRevision, field.gridKey, field.orbitalKey]);
+  const exact = (): [number, number, number] => [0, 0, 0];
+  const atoms = cube.atoms.map((atom, i) => ({
+    ...atom, nuclearCharge: metadata.effectiveNuclearCharges?.[i] ?? atom.nuclearCharge,
+  }));
+  return {
+    id, atoms, context, grid, values, valueUnit, validDomain,
+    source: { id, name: metadata.name, revision: field.sourceRevision, kind: 'generated-cube', producer: 'multiwfn' },
+    function: 'external', functionLabel: '轨道振幅 ' + field.orbitalKey,
+    definitionEvidence: { kind: 'native-output', description: 'Multiwfn 实际轨道振幅及原生网格的数值坐标。原子坐标来自绑定波函数，坐标区间仅记录当前数值来源。' },
+    precision: { origin: exact(), axes: [exact(), exact(), exact()], atomCoordinates: atoms.map(exact) },
+  };
 }
 function registerOrbitalProjectController(metadata: WavefunctionMetadata, controller: OrbitalSessionController, sampling: OrbitalSampling) {
   const key = orbitalProjectKey(metadata);

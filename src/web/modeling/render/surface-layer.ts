@@ -2,6 +2,7 @@ import type { Vector3 } from '../../../core/types';
 import {addPackedNativeMesh} from './native-packed-mesh';
 import type { ModelDocument } from '../../../modeling/contracts';
 import type { SurfaceFieldPair, SurfaceScalarField } from '../../../results/surface-contracts';
+import { validateCubeSamplingField, type CubeGridPeriodicity } from '../../../results/grid-processing/grid-geometry';
 import type { InteractionFieldPair } from '../../../results/interaction-contracts';
 import type { ExcitationDensityFieldPair } from '../../../results/excitation-contracts';
 import type { HirshfeldFieldPair, HirshfeldSelectedCluster } from '../../../results/hirshfeld-contracts';
@@ -13,19 +14,31 @@ import { createSurfaceFieldSampler, sameSurfaceContext, validateSurfaceScalarFie
 import { composeTransforms, identityTransform, inversePoint, rotate, transformPoint, type RigidTransform } from './alignment';
 import { point } from './geometry';
 import { createShapeLayer } from './shape-layer';
-import { retainNativeShapeRoot } from './shape-resource-lifecycle';
+import { retainNativeShapeRoot, setRetainedNativeShapeTransform, setRetainedNativeShapeVisible, supportsRetainedNativeShape } from './shape-resource-lifecycle';
 import { MODEL_HOVER_COLOR } from '../modeling-interaction-policy';
 import { createSurfaceMeshJob } from './surface-mesh-job';
 import { updateCustomMeshAppearance } from './mesh-appearance';
 import { attachLocalMeshFinish, updateLocalMeshFinish } from './mesh-finish';
 import { meshFinishKey, type MeshFinishSettings } from '../../../results/mesh-appearance';
-import {unionRenderBounds} from './depth-envelope';
+import {includeRenderPoint,unionRenderBounds,type RenderBounds} from './depth-envelope';
 import { interpolateColor, zeroCenteredFraction } from '../../../results/zero-centered-color';
+import type { GridSurfaceMeshPart, GridSurfaceStatistics } from './grid-surface-statistics';
 
 const BOHR_TO_ANGSTROM = .529177210903;
 export interface SurfaceColorMapping { min: number; max: number; colors: readonly string[]; reverse?: boolean; zeroCentered?: boolean }
+/** Fields explicitly paired for spatial display in Grid Processing. */
+export interface GridSurfaceFieldPair {
+  kind: 'grid-surface';
+  shape: SurfaceScalarField;
+  mapping: SurfaceScalarField | null;
+  isovalue: number;
+  inside: 'above' | 'below';
+  mappingPeriodicity?: CubeGridPeriodicity;
+  mappingOutside?: 'zero';
+}
 /** CPU mesh commitment only; never GPU/compositor completion. */
 export interface SurfaceMeshState {
+  gridStatistics?: GridSurfaceStatistics;
   status: 'empty' | 'pending' | 'committed' | 'failed'; attemptKey: string | null; committedKey: string | null;
   sourceId?: string; sourceRevision?: string; shapeId?: string; mappingId?: string | null;
   shapeCount: number; vertexCount: number; triangleCount: number; colored: boolean; submitted: boolean; appearanceKey?:string; error?: string;
@@ -33,11 +46,13 @@ export interface SurfaceMeshState {
 export interface ViewportSurfaceLayer {
   /** Required and stable within the owning analysis for multi-field display. */
   id?: string;
-  pair: SurfaceFieldPair | InteractionFieldPair | ExcitationDensityFieldPair | HirshfeldFieldPair;
+  pair: SurfaceFieldPair | InteractionFieldPair | ExcitationDensityFieldPair | HirshfeldFieldPair | GridSurfaceFieldPair;
   documentId: string; geometryRevision: number; visible: boolean; opacity: number;
   finish?: MeshFinishSettings;
   /** Data remain untransformed. This accepted display fit precedes the camera pose. */
   sourceToDocument?: { rotation: [Vector3, Vector3, Vector3]; translation: Vector3 };
+  rigidDisplay?: Pick<RigidTransform, 'rotation' | 'translation'>;
+  retainVisibleWhilePending?: boolean;
   /** The owner supplies the effective SURFACE range, never a whole-box range. */
   color?: SurfaceColorMapping;
   /** Uniform physical-density material; no mapped scalar or orbital phase. */
@@ -141,15 +156,26 @@ function fieldGeometryKey(field:SurfaceScalarField|null){
 function interactionPair(pair:ViewportSurfaceLayer['pair']):pair is InteractionFieldPair{return 'kind' in pair&&pair.kind==='interaction';}
 function excitationPair(pair:ViewportSurfaceLayer['pair']):pair is ExcitationDensityFieldPair{return 'kind' in pair&&pair.kind==='excitation-density';}
 function hirshfeldPair(pair:ViewportSurfaceLayer['pair']):pair is HirshfeldFieldPair{return 'kind' in pair&&pair.kind==='hirshfeld';}
-function pairGeometryKey(pair:ViewportSurfaceLayer['pair']){return [interactionPair(pair)?[pair.kind,pair.method,pair.component,pair.inside]:excitationPair(pair)?[pair.kind,pair.shape.excitationRole,pair.shape.state]:null,fieldGeometryKey(pair.shape),fieldGeometryKey(pair.mapping)];}
+function gridPair(pair:ViewportSurfaceLayer['pair']):pair is GridSurfaceFieldPair{return 'kind' in pair&&pair.kind==='grid-surface';}
+function pairGeometryKey(pair:ViewportSurfaceLayer['pair']){return [interactionPair(pair)?[pair.kind,pair.method,pair.component,pair.inside]:excitationPair(pair)?[pair.kind,pair.shape.excitationRole,pair.shape.state]:gridPair(pair)?[pair.kind,pair.inside,pair.mappingPeriodicity,pair.mappingOutside]:null,fieldGeometryKey(pair.shape),fieldGeometryKey(pair.mapping)];}
 export function surfaceMeshKey(layer: ViewportSurfaceLayer, transform: RigidTransform): string {
   return JSON.stringify([layer.documentId, layer.geometryRevision, layer.pair.shape.context, layer.pair.shape.id, layer.pair.shape.source.revision,
-    layer.pair.mapping?.id, layer.pair.mapping?.source.revision, pairGeometryKey(layer.pair), layer.sourceToDocument, layer.pair.isovalue, layer.opacity, layer.color, layer.solidColor, layer.contactFocus?.contact, transform.rotation, transform.translation,meshFinishKey(layer.finish)]);
+    layer.pair.mapping?.id, layer.pair.mapping?.source.revision, pairGeometryKey(layer.pair), layer.sourceToDocument, layer.pair.isovalue, layer.opacity, layer.color, layer.solidColor, layer.contactFocus?.contact, transform.rotation, transform.translation,meshFinishKey(layer.finish),layer.rigidDisplay]);
 }
 export function surfaceMeshAppearanceKey(layer:ViewportSurfaceLayer):string {
   return JSON.stringify([layer.color,layer.solidColor,layer.opacity,meshFinishKey(layer.finish)]);
 }
 const emptyMeshState = (): SurfaceMeshState => ({ status: 'empty', attemptKey: null, committedKey: null, shapeCount: 0, vertexCount: 0, triangleCount: 0, colored: false, submitted: false });
+
+function posedBounds(bounds: RenderBounds | null, pose?: RigidTransform) {
+  if (!bounds || !pose) return bounds;
+  let transformed: RenderBounds | null = null;
+  const {min:[x0,y0,z0],max:[x1,y1,z1]}=bounds;
+  for (const x of [x0,x1]) for (const y of [y0,y1]) for (const z of [z0,z1]) {
+    transformed=includeRenderPoint(transformed,transformPoint(pose,[x,y,z]));
+  }
+  return transformed;
+}
 
 function focusedColor(value: number, color: SurfaceColorMapping, position?: Vector3, focus?: ViewportSurfaceLayer['contactFocus']) {
   return focus?.contact && position && !hirshfeldPositionMatches(position, focus.source, focus.contact) ? '#dbe2e8' : surfaceColor(value, color);
@@ -161,17 +187,28 @@ export function createSurfaceLayer(viewer: any, mol: any, notify?: () => void) {
   let surfaceShapes = createShapeLayer(viewer);
   const extremaShapes = createShapeLayer(viewer);
   let shapeField: SurfaceScalarField | null = null, mappingField: SurfaceScalarField | null = null, surfaceSignature = '', extremaSignature = '';
+  let extremaField: SurfaceScalarField | null = null;
+  let sampleShape: ReturnType<typeof createSurfaceFieldSampler> | undefined;
   let geometrySignature = '', colorSignature = '', finishSignature = '', materialOpacity = 0;
-  // Only current native handles and their one necessary scalar sample array.
-  // No full source mesh or source-index array survives a completed build.
-  let materials: { handle: any; vertices: number; samples: Float64Array | null; sourcePositions?: Float64Array }[] = [];
+  // CUBE inspection borrows the packed vertices/samples already produced by
+  // the mesh job. Other surfaces keep only the data used to recolour them.
+  let materials: { handle: any; vertices: number; samples: Float64Array | null; sourcePositions?: Float64Array; gridPart?:GridSurfaceMeshPart }[] = [];
   let meshState = emptyMeshState();
+  let displayPose: RigidTransform | undefined;
   let points: { id: string; position: Vector3 }[] = [];
-  let meshVisible=true;
+  let meshVisible=true, parked=false;
   const sourcePoint=(values:Float64Array|undefined,index:number):Vector3|undefined=>values?[values[3*index],values[3*index+1],values[3*index+2]]:undefined;
   return {
-    bounds:()=>unionRenderBounds(surfaceShapes.bounds(),extremaShapes.bounds()),
+    bounds:()=>unionRenderBounds(posedBounds(surfaceShapes.bounds(),displayPose),extremaShapes.bounds()),
     pending:preparation.pending,
+    canPark: () => materials.length > 0 && materials.every(material => supportsRetainedNativeShape(material.handle)),
+    setParked(value: boolean) {
+      if (parked === value) return false;
+      parked = value;
+      for (const material of materials) setRetainedNativeShapeVisible(material.handle, !parked);
+      if (parked && meshState.submitted) meshState = { ...meshState, submitted: false };
+      return materials.length > 0;
+    },
     setDisplayReady(ready:boolean){
       if(meshVisible===ready)return false;
       meshVisible=ready;
@@ -186,35 +223,56 @@ export function createSurfaceLayer(viewer: any, mol: any, notify?: () => void) {
       }
       const current = layer!, { pair } = current;
       const key = surfaceMeshKey(current, transform);
-      if (shapeField === pair.shape && mappingField === pair.mapping && surfaceSignature === key) return false;
+      const cube = gridPair(pair);
+      const sameSnapshot = shapeField === pair.shape && mappingField === pair.mapping;
+      const rigidDisplay = cube && !pair.mapping ? current.rigidDisplay : undefined;
+      // Cube registrations may return a new immutable wrapper over the same
+      // arrays. The geometry key already includes their exact array identities.
+      if ((sameSnapshot || cube) && surfaceSignature === key) return false;
+      if (cube && meshState.status === 'failed' && meshState.attemptKey === key) return false;
       const color = pair.mapping ? current.color : undefined, solidColor = current.solidColor ?? '#d5dfdf', nextColorSignature = JSON.stringify([color, solidColor, current.contactFocus?.contact]);
-      const keepUnmappedShape=pair.shape.source.kind==='generated-cube'&&pair.mapping?.source.kind==='generated-cube'&&(pair.mapping.function==='esp'||pair.mapping.function==='alie');
+      const keepUnmappedShape=cube||pair.shape.source.kind==='generated-cube'&&pair.mapping?.source.kind==='generated-cube'&&(pair.mapping.function==='esp'||pair.mapping.function==='alie');
       const nextFinishSignature=meshFinishKey(current.finish);
       const geometryKey = JSON.stringify([current.documentId, current.geometryRevision, pair.shape.context, pair.shape.id, pair.shape.source.revision,
-        pair.mapping?.id, pair.mapping?.source.revision, pairGeometryKey(pair), current.sourceToDocument, pair.isovalue, Boolean(color), Boolean(current.contactFocus), keepUnmappedShape, transform.rotation, transform.translation]);
+        pair.mapping?.id, pair.mapping?.source.revision, pairGeometryKey(pair), pair.isovalue, Boolean(color), Boolean(current.contactFocus), keepUnmappedShape,
+        ...(rigidDisplay ? ['raw-rigid-display'] : [current.sourceToDocument,transform.rotation,transform.translation])]);
       meshState = { ...meshState, status: 'pending', attemptKey: key, sourceId: pair.shape.context.sourceId, sourceRevision: pair.shape.context.sourceRevision, shapeId: pair.shape.id, mappingId: pair.mapping?.id ?? null, appearanceKey:surfaceMeshAppearanceKey(current), submitted: false, error: undefined };
       const next = createShapeLayer(viewer);
       try {
         if (!Number.isFinite(pair.isovalue) || !Number.isFinite(current.opacity) || current.opacity < 0 || current.opacity > 1) throw new Error('表面等值或透明度无效。');
         if (!/^#[0-9a-f]{6}$/i.test(solidColor)) throw new Error('表面单色配色无效。');
         if (color) surfaceColor(color.min, color);
-        if (shapeField === pair.shape && mappingField === pair.mapping && geometrySignature === geometryKey) {
+        const nextPose = rigidDisplay && surfaceDisplayTransform({sourceToDocument:rigidDisplay},surfaceDisplayTransform(current,transform));
+        if ((sameSnapshot || cube) && geometrySignature === geometryKey) {
           const recolor = colorSignature !== nextColorSignature;
           for (const entry of materials) {
             const colors = recolor ? color && entry.samples ? Array.from(entry.samples,(value,index)=>Number.isNaN(value)?solidColor:focusedColor(value,color,sourcePoint(entry.sourcePositions,index),current.contactFocus)) : solidColor : undefined;
             if (colors || materialOpacity !== current.opacity) updateCustomMeshAppearance(entry.handle, entry.vertices, current.opacity, colors);
             if (finishSignature!==nextFinishSignature) updateLocalMeshFinish(entry.handle,current.finish);
+            if (nextPose) setRetainedNativeShapeTransform(entry.handle,nextPose);
           }
+          displayPose = nextPose;
           surfaceSignature = key; colorSignature = nextColorSignature; finishSignature=nextFinishSignature; materialOpacity = current.opacity;
           meshState = { ...meshState, status: 'committed', committedKey: key, error: undefined };
           return true;
         }
-        const interaction=interactionPair(pair),inside=interaction?pair.inside:'above';
-        const validation = interaction ? validateInteractionFieldPair(pair) : excitationPair(pair) ? validateExcitationDensityFieldPair(pair) : hirshfeldPair(pair) ? validateHirshfeldFieldPair(pair) : validateSurfaceFieldPair(pair); if (!validation.compatible) throw new Error(validation.reasons.join('；'));
+        const interaction=interactionPair(pair),inside=interaction||cube?pair.inside:'above';
+        if(cube){
+          validateCubeSamplingField(pair.shape);
+          if(pair.shape.validDomain.kind==='unknown')throw new Error('等值面格点的有效域未知。');
+          if(pair.shape.grid.dimensions.some(count=>count<2))throw new Error('三维等值面每个格点方向至少需要两个样点。');
+        }else{
+          const validation = interaction ? validateInteractionFieldPair(pair) : excitationPair(pair) ? validateExcitationDensityFieldPair(pair) : hirshfeldPair(pair) ? validateHirshfeldFieldPair(pair) : validateSurfaceFieldPair(pair);
+          if (!validation.compatible) throw new Error(validation.reasons.join('；'));
+        }
         const chunks = preparation.read(geometryKey, { kind: 'surface', shape: pair.shape, mapping: color ? pair.mapping : null, inside, restricted: interaction,keepUnmappedShape,
           sameGrid: !!pair.mapping && sameSurfaceGrid(pair.shape, pair.mapping), positions: !!current.contactFocus, isovalue: pair.isovalue,
-          pose: surfaceDisplayTransform(current, transform), factor: pair.shape.grid.coordinateUnit === 'bohr' ? BOHR_TO_ANGSTROM : 1 });
+          ...(cube?{cube:{mappingPeriodicity:pair.mappingPeriodicity,mappingOutside:pair.mappingOutside}}:{}),
+          // A rigid display owns raw GPU vertices. Only its ModelView matrix changes.
+          pose: nextPose ? identityTransform() : surfaceDisplayTransform(current,transform),
+          factor: pair.shape.grid.coordinateUnit === 'bohr' ? BOHR_TO_ANGSTROM : 1 });
         if (!chunks) {
+          if (current.retainVisibleWhilePending && meshState.committedKey) return false;
           const changed = surfaceShapes.size > 0;
           if (changed) surfaceShapes.clear();
           materials = []; shapeField = mappingField = null; surfaceSignature = geometrySignature = colorSignature = finishSignature = '';
@@ -235,7 +293,10 @@ export function createSurfaceLayer(viewer: any, mol: any, notify?: () => void) {
           next.keep(handle);
           attachLocalMeshFinish(handle,current.finish);
           retainNativeShapeRoot(handle);
-          nextMaterials.push({ handle, vertices: chunk.vertices.length/3, samples: samples ?? null, sourcePositions });
+          if (nextPose) setRetainedNativeShapeTransform(handle,nextPose);
+          if(parked)setRetainedNativeShapeVisible(handle,false);
+          const gridPart=cube&&samples?{vertices:chunk.vertices,faces:chunk.faces,samples,coverage:chunk.sampleCoverage}:undefined;
+          nextMaterials.push({ handle, vertices: chunk.vertices.length/3, samples: samples ?? null, sourcePositions,gridPart });
           // Locked GLShape.globj reapplies handle.color on every render. Its
           // own volumetric-color path deletes it too; retain our uploaded RGB.
           if (colorArr) delete handle.color;
@@ -243,10 +304,12 @@ export function createSurfaceLayer(viewer: any, mol: any, notify?: () => void) {
           if (!groups?.length) throw new Error('分子表面没有实际提交的渲染几何。');
           for (const group of groups) { vertexCount += group.vertices; triangleCount += group.faceidx / 3; }
         }
-        if (!(vertexCount > 0 && triangleCount > 0)) throw new Error('分子表面实际渲染几何为空。');
+        if (!(vertexCount > 0 && triangleCount > 0) && !cube) throw new Error('分子表面实际渲染几何为空。');
         surfaceShapes.clear(); surfaceShapes = next; materials = nextMaterials; shapeField = pair.shape; mappingField = pair.mapping; surfaceSignature = key;
+        displayPose = nextPose;
         geometrySignature = geometryKey; colorSignature = nextColorSignature; finishSignature=nextFinishSignature; materialOpacity = current.opacity;
-        meshState = { ...meshState, status: 'committed', committedKey: key, shapeCount: next.size, vertexCount, triangleCount, colored, error: undefined };
+        meshState = { ...meshState, status: 'committed', committedKey: key, shapeCount: next.size, vertexCount, triangleCount, colored,
+          gridStatistics:chunks[0]?.gridStatistics, error: undefined };
         return true;
       } catch (error) {
         preparation.cancel();
@@ -258,24 +321,49 @@ export function createSurfaceLayer(viewer: any, mol: any, notify?: () => void) {
     syncExtrema(layer: ViewportSurfaceExtrema | null, document: ModelDocument | null, transform: RigidTransform): boolean {
       const currentPoints = layer?.markersVisible === false ? [] : surfaceExtremaPoints(layer, document);
       const key = JSON.stringify([layer?.documentId, layer?.geometryRevision, currentPoints, layer?.sourceToDocument, layer?.pinnedIds, layer?.hoveredId, transform.rotation, transform.translation]);
-      if (key === extremaSignature) return false;
+      if (key === extremaSignature && extremaField === shapeField) return false;
+      if (extremaField !== shapeField) {
+        extremaField = shapeField;
+        sampleShape = shapeField ? createSurfaceFieldSampler(shapeField) : undefined;
+      }
       extremaShapes.clear(); points = []; extremaSignature = '';
       if (!layer || !currentPoints.length) { extremaSignature = key; return true; }
       const pose = surfaceDisplayTransform(layer, transform), pinned = new Set(layer.pinnedIds);
       try {
         for (const row of currentPoints) {
-          const position = transformPoint(pose, row.position);
-          extremaShapes.keep(viewer.addSphere({ center: point(position), radius: .055, color: row.kind === 'maximum' ? '#c54b4b' : '#3c70c5', clickable: false, hoverable: false }));
+          let center = row.position;
+          const sample = sampleShape;
+          if (shapeField && sample) {
+            // The ESP markers sit on an electron-density isosurface. Outside points
+            // toward decreasing density. Keep the reported extremum coordinate exact.
+            const unit = shapeField.grid.coordinateUnit === 'bohr' ? BOHR_TO_ANGSTROM : 1;
+            const source = row.position.map(v=>v/unit) as Vector3;
+            const gradient = [0,1,2].map(axis=>{
+              const low:Vector3=[...source], high:Vector3=[...source];
+              low[axis]-=.03/unit; high[axis]+=.03/unit;
+              const a=sample(low), b=sample(high);
+              return a===null||b===null ? 0 : b-a;
+            });
+            const norm=Math.hypot(...gradient);
+            if (norm>1e-12) center=row.position.map((v,i)=>v-.09*gradient[i]/norm) as Vector3;
+          }
+          const position = transformPoint(pose, center);
+          extremaShapes.keep(viewer.addSphere({ center: point(position), radius: .12, color: row.kind === 'maximum' ? '#c54b4b' : '#3c70c5', clickable: false, hoverable: false }));
           if (pinned.has(row.id) || row.id === layer.hoveredId)
-            extremaShapes.keep(viewer.addSphere({ center: point(position), radius: .09, color: MODEL_HOVER_COLOR, wireframe: true, linewidth: 2.6, clickable: false, hoverable: false }));
+            extremaShapes.keep(viewer.addSphere({ center: point(position), radius: .15, color: MODEL_HOVER_COLOR, wireframe: true, linewidth: 2.6, clickable: false, hoverable: false }));
           points.push({ id: row.id, position });
         }
       } catch (error) { extremaShapes.clear(); points = []; throw error; }
       extremaSignature = key; return true;
     },
     points: () => points,
+    gridSampledMesh() {
+      if(meshState.status!=='committed')return;
+      const parts=materials.flatMap(row=>row.gridPart?[row.gridPart]:[]);
+      return parts.length ? {key:geometrySignature,parts} : undefined;
+    },
     meshState: (): Readonly<SurfaceMeshState> => ({ ...meshState }),
-    markSubmitted() { if (meshVisible&&meshState.status === 'committed') meshState = { ...meshState, submitted: true }; },
+    markSubmitted() { if (meshVisible&&!parked&&meshState.status === 'committed'&&!meshState.submitted) meshState = { ...meshState, submitted: true }; },
     failSubmission(error: unknown) {
       if (meshState.status !== 'committed') return;
       surfaceShapes.clear(); materials = []; shapeField = mappingField = null; surfaceSignature = geometrySignature = colorSignature = finishSignature = '';

@@ -2,7 +2,7 @@ import type {BondOrderObservation,ChemistryPort,DocumentStamp,ModelDocument,Mode
 import type {Structure} from '../../core/types';
 import {builderCoordinateValue} from '../../core/builder-geometry';
 import {isPeriodic,perceivePeriodicConnections,requireConfirmedPeriodicity} from '../../core/periodic';
-import {supportsXtbAlpb,usesXtbSccIterations} from '../../core/xtb-capabilities';
+import {isXtbMethod,supportsXtbAlpb,usesXtbSccIterations} from '../../core/xtb-capabilities';
 import type {XtbBondOrders} from '../../modeling/xtb/contracts';
 import {periodicBondOrderConnections,validateBondOrderEvidence,validateOptimizationBondOrderObservation} from '../../modeling/bond-orders';
 import {DEFAULT_EMPIRICAL_BOND_PARAMETERS,validateEmpiricalBondParameters,type EmpiricalBondPerceptionParameters} from '../../core/bond-perception-parameters';
@@ -11,13 +11,15 @@ import {PES_CALC_PROFILE,PES_SCHEMA,isPesNetMethod,type PesFrame,type PesEvent,t
 import {lastOrdinaryOptimizationFrame} from '../../modeling/pes/frames';
 import {ordinaryOptimizationPreparation,projectOrdinaryOptimizationStructure} from '../../modeling/pes/ordinary-optimization-geometry';
 import {desktopBridge} from '../../modeling/platform/desktop';
+import {dispersionForNewNetRun} from '../../modeling/pes/dispersion';
+import {appliedNetSolvation,netMethodSupportsSolvation} from '../../modeling/pes/net-solvation';
 import {createPesFfModel} from '../../modeling/pes/ff-model';
 import {periodicPesOperationAvailable} from '../../modeling/pes/periodic-capabilities';
 import {effectiveModelCoordinates} from '../../modeling/constraints';
 import {getMovableAtomIds} from '../../core/modeling/graph';
 import {createModelStore} from '../../core/modeling/model-store';
 import {XtbController} from '../../modeling/xtb/controller';
-import {availableOrdinaryOptimizer,ORDINARY_OPTIMIZATION_DEFAULT_MAX_STEPS,resolveOrdinaryOptimizer,selectWorkspaceOptimizationMethod,workspaceOptimizationKind,workspaceOptimizationMethodAvailable,workspaceXtbSettings,type WorkspaceOptimizationPreferences} from './tool-session';
+import {availableOrdinaryOptimizer,ORDINARY_OPTIMIZATION_DEFAULT_MAX_STEPS,resolveOrdinaryOptimizer,selectWorkspaceOptimizationMethod,workspaceNetSettings,workspaceOptimizationKind,workspaceOptimizationMethodAvailable,workspaceXtbSettings,type WorkspaceOptimizationPreferences} from './tool-session';
 import {ordinaryRunSettingsValid,validConvergence,xtbPanelSubmission,type XtbPanelOptions} from './XtbOptimizationPanel';
 import {electronicStateParameterError} from '../../core/elements';
 import type {ScienceOptOptions} from '../mcp/science-runtime';
@@ -40,17 +42,36 @@ export function prepareOrdinaryOptimization(preferences:WorkspaceOptimizationPre
   const {optimizer,convergencePreset,convergenceLimits,maxSteps,rebuildBonds}=options;
   const overrides={...(optimizer===undefined?{}:{optimizer}),...(convergencePreset===undefined?{}:{convergencePreset}),
     ...(convergenceLimits===undefined?{}:{convergenceLimits}),...(maxSteps===undefined?{}:{maxSteps}),...(rebuildBonds===undefined?{}:{rebuildBonds})};
-  if(workspaceOptimizationKind(preferences,periodic)==='net')throw Error('此版本提供 xTB 计算，请先选择可用的预优化方法。');
-  const current=workspaceXtbSettings(preferences,periodic);
-  const method=current.method;
+  const net=workspaceOptimizationKind(preferences,periodic)==='net';
+  const settings=net?workspaceNetSettings(preferences,periodic):workspaceXtbSettings(preferences,periodic);
+  const method=settings.method;
   const xtbSingleTaskThreads=options.resourceOverrides?.xtbSingleTaskThreads;
-  if(!validXtbResourceOverride(xtbSingleTaskThreads))
-    throw toolError('INVALID_ARGUMENT','xTB 单任务线程数须为正整数。');
-  if(convergenceLimits&&(convergencePreset??current.convergencePreset??'loose')!=='custom')throw Error('自定义收敛限度需配合自定义预设。');
+  if(!validXtbResourceOverride(xtbSingleTaskThreads)||net&&xtbSingleTaskThreads!==undefined)
+    throw toolError('INVALID_ARGUMENT','仅 xTB 可覆盖单任务线程数，须填写正整数。');
+  if(convergenceLimits&&(convergencePreset??settings.convergencePreset??'loose')!=='custom')throw Error('自定义收敛限度需配合自定义预设。');
   if(options.maxSccIterations!==undefined&&!usesXtbSccIterations(method))throw Error('所选优化方法不使用 SCC 迭代上限。');
   if(optimizer&&!availableOrdinaryOptimizer(method,periodic,optimizer))throw Error('所选优化器不适用于本次优化方法。');
-  if(!ordinaryRunSettingsValid(method,{...current,...overrides,...(options.maxSccIterations===undefined?{}:{maxSccIterations:options.maxSccIterations})}))
+  if(!ordinaryRunSettingsValid(method,{...settings,...overrides,...(options.maxSccIterations===undefined?{}:{maxSccIterations:options.maxSccIterations})}))
     throw Error('本次优化设置包含无效的步数或收敛条件。');
+  if(net){
+    if(options.solvation)throw Error('所选 NET 优化没有此溶剂参数。');
+    const level=preferences.calculationLevel;
+    const updated={...workspaceNetSettings(preferences,periodic),...overrides,...(options.device?{device:options.device}:{}),
+      ...(!level&&options.dispersion!==undefined?{dispersion:options.dispersion}:{})};
+    if(options.netSolvation&&!netMethodSupportsSolvation(method,periodic))throw Error('所选方法或固定晶胞体系无法使用 NET 隐式溶剂。');
+    const executionLevel=level?{...level,
+      ...(options.device?{device:options.device}:{}),
+      ...(options.netSolvation!==undefined?{netSolvation:options.netSolvation??undefined}:{}),
+      ...(options.dispersion!==undefined?{dispersion:options.dispersion}:{}),
+    }:undefined;
+    return {preferences:{...preferences,[periodic?'periodicNet':'net']:updated,
+      ...(executionLevel?{calculationLevel:executionLevel}:{})},
+      sharedMethodPreferences,method,xtbOptions:undefined};
+  }
+  if(options.netSolvation||options.dispersion!==undefined)throw Error('仅 NET 优化支持 AnySolv、Δ-ALPB 或外加 NET 色散设置。');
+  if(options.device==='gpu')throw toolError('INVALID_ARGUMENT','所选 xTB 优化使用 CPU。可填写 cpu 或省略 device。',
+    {field:'device',method,effectiveDevice:'cpu',supportedDevices:['cpu'],submitted:false});
+  const current=workspaceXtbSettings(preferences,periodic);
   const solvation=options.solvation===undefined?current.solvation:options.solvation??undefined;
   if(solvation&&(solvation.model!=='alpb'||!supportsXtbAlpb(method,solvation.solvent,periodic)))throw Error('所选优化方法或周期条件不支持该溶剂。');
   const {charge,multiplicity}=options.electronic??structure;
@@ -67,14 +88,15 @@ export function ordinaryOptimizationInput(document:ModelDocument,preferences:Wor
   const periodic=isPeriodic(structure);
   if(preferences.calculationLevel&&!workspaceOptimizationMethodAvailable(preferences.calculationLevel.method,periodic))
     throw Error('本工程的计算级别暂不支持当前体系的普通优化，请修改工程计算级别。');
-  if(workspaceOptimizationKind(preferences,periodic)==='net')throw Error('此版本提供 xTB 计算，请重新选择优化方法。');
-  const settings=xtbOptions;
+  const net=workspaceOptimizationKind(preferences,periodic)==='net';
+  const settings=net?workspaceNetSettings(preferences,periodic):xtbOptions;
   if(!settings)throw Error('当前 xTB 优化设置尚未确认。');
   if(structure.periodicSource?.completeness==='partial')throw Error('周期矢量不完整，不能运行优化。');
   if(!validConvergence(settings))throw Error('请填写有效的自定义收敛限度。');
-  const {charge,multiplicity}=settings;
+  const charge=(net?structure.charge:xtbOptions?.charge)??Number.NaN;
+  const multiplicity=(net?structure.multiplicity:xtbOptions?.multiplicity)??Number.NaN;
   const method=settings.method;
-  if(!workspaceOptimizationMethodAvailable(method,periodic))throw Error('当前运行环境尚未接入所选优化方法。');
+  if(!isPesNetMethod(method)&&!isXtbMethod(method)||!workspaceOptimizationMethodAvailable(method,periodic))throw Error('当前运行环境尚未接入所选优化方法。');
   const confirmedMultiplicity=method==='gfnff'&&!Number.isSafeInteger(multiplicity)?1:multiplicity;
   const electronicError=electronicStateParameterError(charge,confirmedMultiplicity);
   if(electronicError)throw Error(electronicError);
@@ -83,7 +105,8 @@ export function ordinaryOptimizationInput(document:ModelDocument,preferences:Wor
   const movable=new Set(getMovableAtomIds(document,'all').filter(id=>scope==='all'||(scope==='selection'?selected.has(id):!selected.has(id))));
   if(!movable.size)throw Error('本次范围没有可动原子。');
   const solvation=xtbOptions?.solvation;
-  if(solvation&&solvation.model!=='alpb')throw Error('共用优化器使用 ALPB。请选择 ALPB 溶剂或气相。');
+  if(!net&&solvation&&solvation.model!=='alpb')throw Error('共用优化器使用 ALPB。请选择 ALPB 溶剂或气相。');
+  const device='device' in settings?settings.device:undefined;
   const rebuildBonds=settings.rebuildBonds===true;
   const algorithm=resolveOrdinaryOptimizer(method,periodic,settings.optimizer);
   if(periodic){
@@ -95,25 +118,30 @@ export function ordinaryOptimizationInput(document:ModelDocument,preferences:Wor
     internalCoordinates:internalCoordinates?.filter(row=>row.action==='freeze'),
     sharedConstraints:sharedConstraints?{...sharedConstraints,coordinates:sharedConstraints.coordinates.filter(row=>row.action==='freeze')}:undefined,
   });
-  return { method,algorithm,charge,multiplicity:confirmedMultiplicity,
-    ...(settings.resourceOverrides?{resourceOverrides:settings.resourceOverrides}:{}),
-    ...(solvation?.model==='alpb'?{solvation:{model:'alpb',solvent:solvation.solvent}}:{}),
+  const dispersion=dispersionForNewNetRun(method,preferences.calculationLevel?.dispersion??(net?workspaceNetSettings(preferences,periodic).dispersion:undefined));
+  const netSolvation=netMethodSupportsSolvation(method,periodic)
+    ?appliedNetSolvation(preferences.calculationLevel?.netSolvation):undefined;
+  return { method,algorithm,charge,multiplicity:confirmedMultiplicity,...(dispersion&&{dispersion}),
+    ...(!net&&xtbOptions?.resourceOverrides?{resourceOverrides:xtbOptions.resourceOverrides}:{}),
+    ...(device?{device}:{}),...(netSolvation?{solvation:netSolvation}:
+      !net&&solvation?.model==='alpb'?{solvation:{model:'alpb',solvent:solvation.solvent}}:{}),
     frozenAtomIds:structure.atoms.flatMap(atom=>movable.has(atom.id!)?[]:[atom.id!]),
     coordinates:freezes.map((row,index)=>({id:row.id??`constraint-${index}`,type:row.type,atomIds:row.atomIds,
       value:row.value??builderCoordinateValue(structure,row.type,row.atomIds,row.images),...(row.images?{images:row.images}:{})})),
     parameters:{maxSteps:settings.maxSteps??ORDINARY_OPTIMIZATION_DEFAULT_MAX_STEPS,maxStepAngstrom:0.1,convergencePreset:settings.convergencePreset??'loose',
       ...(settings.convergencePreset==='custom'?settings.convergenceLimits:{}),
-      ...(usesXtbSccIterations(method)?{maxSccIterations:settings.maxSccIterations??250}:{}),rebuildBonds,
+      ...(usesXtbSccIterations(method)?{maxSccIterations:xtbOptions?.maxSccIterations??250}:{}),...(!net||rebuildBonds?{rebuildBonds}:{}),
       ...(rebuildBonds&&empiricalBondParameters?{empiricalBondParameters:validateEmpiricalBondParameters(empiricalBondParameters)}:{})},
   };
 }
 
 export function standaloneOptimizationRequest(document:ModelDocument,input:PesOptimizationInput,runId:string):PesRequest {
-  if(isPesNetMethod(input.method))throw Error('此版本提供 xTB 优化，请重新选择计算级别。');
   const structure=structuredClone(document.draft.structure);
-  const ffModel=input.method==='gfnff'?createPesFfModel(runId,structure,input.charge,input.multiplicity,input.solvation):undefined;
+  const ffModel=input.method==='gfnff'?createPesFfModel(runId,structure,input.charge,input.multiplicity,
+    input.solvation?.model==='alpb'?input.solvation:undefined):undefined;
   return {schema:PES_SCHEMA,id:runId,operation:'opt',runIdentity:{groupId:`model-${runId}`,taskId:runId,runId},sourceDocumentId:document.id,
     method:input.method,algorithm:input.algorithm,structure,charge:input.charge,uhf:input.multiplicity-1,
+    ...(input.dispersion?{dispersion:input.dispersion}:{}),
     ...(input.resourceOverrides?{resourceOverrides:structuredClone(input.resourceOverrides)}:{}),
     ...(ffModel?{ffModel}:{}),
     constraints:{frozenAtomIds:input.frozenAtomIds,coordinates:input.coordinates??[]},coordinates:[],
@@ -154,7 +182,9 @@ export function ordinaryOptimizationStartupText(event: PesEvent, net: boolean): 
     'worker-dispatched': '正在启动优化器',
     'worker-context-ready': '优化器已就绪，正在准备首个能量和梯度',
     'net-dispatched': '正在连接 NET 求值进程',
-    'net-lane-entered': '正在检查或载入 NET 模型权重',
+    'net-lane-entered': timing.phase === 'net-lane-entered' && timing.weightCached !== undefined
+      ? timing.weightCached ? '复用驻留的 NET 模型权重' : '正在加载 NET 模型权重'
+      : '正在准备 NET 求值',
     'net-physical-started': '正在求解首个能量和梯度',
     'initial-frame': '初始构型已算出，正在寻找第 1 个接受步',
   };

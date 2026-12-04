@@ -3,22 +3,26 @@ import { isPeriodic } from '../../core/periodic';
 import { supportsXtbAlpb, usesXtbSccIterations } from '../../core/xtb-capabilities';
 import type { AdvancedFrameSource } from '../../modeling/advanced/frame-source';
 import type { PesController } from '../../modeling/pes/controller';
-import type { PesAxis, PesCard, PesGeometry, PesGroup, PesMethodDraft,
-  PesNode, PesParameter, PesParameters, PesRun } from '../../modeling/pes/contracts';
+import { isPesNetMethod, PES_NET_METHODS, PES_PERIODIC_NET_METHODS, type PesAxis, type PesCard, type PesGeometry, type PesGroup, type PesMethodDraft,
+  type PesNode, type PesParameter, type PesParameters, type PesRun } from '../../modeling/pes/contracts';
 import { defaultParameters, defaultPesCard, defaultPesMethod, effectivePesScanAlgorithm, isPesScanOptimizer, isSellaTsAlgorithm, nebPresetParameters,
   parameterVisible, PES_ALGORITHMS, PES_CI_NEB_MINIMUM_BEADS, PES_DEFAULT_HESSIAN_STEP_BOHR, PES_DEFAULT_SCAN_ALGORITHM,
   PES_IRC_NUMBER_FIELDS, pesParameterSections, sellaPresetParameters } from '../../modeling/pes/defaults';
 import { pesCoordinateNameIssue } from '../../modeling/pes/expressions';
 import { PesCompositionChange, pesElectronicConfirmation, pesElectronicDraft, PesSubmissionChanged } from '../../modeling/pes/input-state';
 import { periodicPesOperationAvailable } from '../../modeling/pes/periodic-capabilities';
+import { netMethodMatchesScope } from '../../modeling/pes/net-model-settings';
 import { cardSource, numberDraft, parameterValue, pesPathStructureIssue } from '../../modeling/pes/request';
 import { scanCardDraft } from '../../modeling/pes/scan-source';
+import { NET_GPU_BATCH_LIMITS, isNetGpuBatchLimit } from '../../modeling/resource-preferences';
 import { objectSchema, presentationFields, presentationMode, toolError, type McCall, type McpPresentationMode, type McTool } from './types';
 import { electronicOptions, integer, positive, record, textValue, oneOf, targetSchema } from './science-arguments';
 import { pesRequestEvidence, presentScienceRun, type SciencePresentation } from './science-runtime';
 import { batchCounts } from './batch-receipts';
 import { checkToolArguments } from './tool-arguments';
 import { pesHessianMode } from './pes-evidence';
+import { netDispersionSchema, readNetDispersionArgument } from './net-dispersion-tools';
+import { netSolvationSchema, readScienceSolvation, scienceSolvationSchema } from './net-solvation-tools';
 
 export interface SciencePesContext extends SciencePresentation {
   pes(): Promise<PesController | undefined>;
@@ -68,11 +72,14 @@ const ciNebParametersSchema = {
 };
 const parametersSchema = { type: 'object', description: 'Exact native parameter names depend on operation and algorithm. Read es_pes_parameters for defaults, units and applicable fields.', additionalProperties: parameterValueSchema };
 const electronicSchema = objectSchema({ charge: {type:'integer'}, multiplicity: {type:'integer',minimum:1} }, ['charge','multiplicity']);
-const pesMethods=['gfn0','gfn1','gfn2','gfnff'] as const;
-const methodSchema = objectSchema({ method: {enum:pesMethods},
-  solvationModel:{enum:['none','alpb']}, solvent:{type:'string'} });
+const pesMethods=[...new Set(['gfn0','gfn1','gfn2','gfnff',...PES_NET_METHODS,...PES_PERIODIC_NET_METHODS] as const)];
+const methodSchema = objectSchema({ method: {enum:pesMethods,
+  description:'For NET, use an exact methods[].id from net_models. The method ID selects the registered weight and, where present, the model head.'}, device:{enum:['cpu','gpu']},
+  solvationModel:{enum:['none','alpb']}, solvent:{type:'string'}, dispersion:netDispersionSchema,
+  solvation:scienceSolvationSchema, netSolvation:netSolvationSchema });
 const pathSchema = { start:targetSchema, end:targetSchema, atomMapping:{type:'object',additionalProperties:{type:'string'}},
-  useAtomOrder:{type:'boolean'}, method:methodSchema, electronic:electronicSchema, parameters:parametersSchema };
+  useAtomOrder:{type:'boolean'}, method:methodSchema, electronic:electronicSchema, parameters:parametersSchema,
+  netGpuBatchLimit:{enum:NET_GPU_BATCH_LIMITS,description:'Optional limit per NET GPU CI-NEB batch. Defaults to auto.'} };
 const pathResourceOverrideSchema=objectSchema({xtbBatchParallelism:{type:'integer',minimum:1}},['xtbBatchParallelism']);
 const ciNebPairSchema = objectSchema({ ...pathSchema, parameters: ciNebParametersSchema,resourceOverrides:pathResourceOverrideSchema }, ['start','end']);
 const expressionFields = { expression:{type:'string'},
@@ -94,22 +101,28 @@ function groupRecord(controller: PesController, value: unknown): PesGroup {
   return group;
 }
 
-function requirePesMethod(method:PesMethodDraft['method']) {
-  if(!pesMethods.some(option=>option===method))throw toolError('INVALID_ARGUMENT','请为此势能面组选择支持的 xTB 方法。');
-}
-
 function methodPatch(value: unknown,current:PesMethodDraft,periodic:boolean): Partial<PesMethodDraft> {
-  if(value!==undefined)checkToolArguments(methodSchema,value,'arguments.method');
-  const values=value===undefined?{}:record(value,'method'),method=oneOf(values.method,pesMethods,'method.method');
-  const solvationModel=oneOf(values.solvationModel,['none','alpb'],'method.solvationModel');
-  const solvent=values.solvent===undefined?undefined:textValue(values.solvent,'method.solvent');
-  const effective=method??current.method,model=solvationModel??current.solvationModel;
-  requirePesMethod(effective);
+  if(value===undefined)return {};
+  const values=record(value,'method'),method=values.method===undefined?undefined:textValue(values.method,'method.method');
+  if(method&&!pesMethods.some(option=>option===method))throw toolError('INVALID_ARGUMENT','请选择势能面工作台已开放的计算级别。');
+  if(values.solvation!==undefined&&(values.solvationModel!==undefined||values.solvent!==undefined))
+    throw toolError('INVALID_ARGUMENT','请只提供一种溶剂配置。',{field:'method.solvation',submitted:false});
+  const legacyModel=oneOf(values.solvationModel,['none','alpb'],'method.solvationModel');
+  const device=oneOf(values.device,['cpu','gpu'],'method.device');
+  const effective=method??current.method,net=isPesNetMethod(effective);
+  const {solvation:medium,netSolvation}=readScienceSolvation(values,effective,periodic,'method.solvation');
+  const solvationModel=medium===undefined?legacyModel:medium?'alpb':'none';
+  const solvent=medium?.solvent??(values.solvent===undefined?undefined:textValue(values.solvent,'method.solvent'));
+  const model=solvationModel??current.solvationModel;
+  const dispersion=readNetDispersionArgument(values.dispersion,effective,'method.dispersion');
+  if(net&&!netMethodMatchesScope(effective,periodic))throw toolError('INVALID_ARGUMENT','所选 NET 计算级别与当前体系的周期性不符。');
+  if(device==='gpu'&&!net)throw toolError('INVALID_ARGUMENT','该 xTB 势能面后端使用 CPU，GPU 仅用于神经网络势。');
   if(solvent&&model!=='alpb')throw toolError('INVALID_ARGUMENT','指定溶剂时请选择 ALPB。');
   if((solvationModel==='alpb'||solvent)&&!supportsXtbAlpb(effective,solvent??current.solvent,periodic))
     throw toolError('INVALID_ARGUMENT','当前体系或计算级别不支持所选的 ALPB 溶剂。');
-  return {...(method?{method,device:undefined}:{}),
-    ...(solvationModel?{solvationModel}:{}),...(solvent?{solvent}:{})};
+  return {...(method?{method:method as PesMethodDraft['method']}:{}),...(device&&net?{device}:{}),
+    ...(solvationModel?{solvationModel}:{}),...(solvent?{solvent}:{}),...(dispersion?{dispersion}:{}),
+    ...(netSolvation===undefined?{}:{netSolvation:netSolvation??undefined})};
 }
 
 function settings(algorithm:string, before:PesParameters, value:unknown, method:PesMethodDraft['method'],periodic:boolean){
@@ -126,7 +139,7 @@ function settings(algorithm:string, before:PesParameters, value:unknown, method:
     before=sellaPresetParameters(algorithm,before,oneOf(values.convergencePreset,convergencePresets,'convergencePreset')!);
   const accepted=new Set([...Object.keys(defaultParameters(algorithm)),...Object.keys(before),
     ...pesParameterSections(algorithm,before).flatMap(section=>section.fields.map(field=>field.key))]);
-  const executionFields=['executionProfile','pathSemantics','device','netGpuBatchLimit'];
+  const executionFields=['executionProfile','pathSemantics'];
   for(const [key,field] of Object.entries(values)){
     if(!accepted.has(key)||executionFields.includes(key))throw toolError('INVALID_ARGUMENT','该算法没有可设置的参数 '+key+'。',{
       algorithm,field:key,path:'parameters.'+key,supportedParameters:[...accepted].filter(name=>name!=='accuracy'&&!executionFields.includes(name)&&
@@ -336,7 +349,7 @@ function publicParameters(algorithm:string,method:PesMethodDraft['method']) {
   if(algorithm==='hessian'||algorithm==='numeric')return {algorithm:'numeric',operation:'hessian',method,
     defaults:{hessianStepBohr:hessianStepField.initial},sections:[],topLevel:[hessianStepField]};
   const defaults=defaultParameters(algorithm), display=pesParameterSections(algorithm,defaults);
-  const excluded=['executionProfile','pathSemantics','device','netGpuBatchLimit','accuracy',...(!usesXtbSccIterations(method)?['electronicTemperatureK','maxSccIterations']:[])];
+  const excluded=['executionProfile','pathSemantics','accuracy',...(!usesXtbSccIterations(method)?['electronicTemperatureK','maxSccIterations']:[])];
   return {
     algorithm, method,
     defaults:Object.fromEntries(Object.entries(defaults).filter(([key])=>!excluded.includes(key)&&parameterVisible(key,defaults))),
@@ -363,6 +376,12 @@ function pathResourceOverrides(value:unknown){
   if(value===undefined)return;
   checkToolArguments(pathResourceOverrideSchema,value,'arguments.resourceOverrides');
   return {xtbBatchParallelism:integer(record(value,'resourceOverrides').xtbBatchParallelism,'resourceOverrides.xtbBatchParallelism',1)!};
+}
+function pathNetGpuBatchLimit(value:unknown,algorithm:string,method:PesMethodDraft){
+  if(value===undefined)return;
+  if(algorithm!=='ci-neb'||!isPesNetMethod(method.method)||method.device==='cpu'||!isNetGpuBatchLimit(value))
+    throw toolError('INVALID_ARGUMENT','GPU 每批最大珠数仅适用于 NET GPU 的 CI-NEB，可选择自动、1、2、4 或 8。');
+  return value;
 }
 type PesRunTarget = {cardId:string;nodeId?:string;resourceOverrides?:ReturnType<typeof pathResourceOverrides>}
   | {nodeId:string;operation:'ts'|'hessian'|'irc'};
@@ -393,7 +412,8 @@ async function configurePath(ctx:SciencePesContext,controller:PesController,args
   const currentMethod=batchLevel??group?.sharedMethod??controller.defaultCalculationLevel(),periodic=isPeriodic(start.structure);
   const patch=methodPatch(args.method,currentMethod,periodic),method=patch.method??currentMethod.method;
   const resourceOverrides=pathResourceOverrides(args.resourceOverrides);
-  if(resourceOverrides&&!['ci-neb','fsm'].includes(algorithm))
+  const netGpuBatchLimit=pathNetGpuBatchLimit(args.netGpuBatchLimit,algorithm,{...currentMethod,...patch});
+  if(resourceOverrides&&(!['ci-neb','fsm'].includes(algorithm)||isPesNetMethod(method)))
     throw toolError('INVALID_ARGUMENT','xTB 批量并行数仅适用于 xTB CI-NEB 或 FSM。');
   if(method==='gxtb')throw toolError('INVALID_ARGUMENT','本工程选用 g-xTB。此势能面入口尚未支持该方法。');
   if(periodic&&!periodicPesOperationAvailable(method,'path',algorithm))throw toolError('INVALID_ARGUMENT','所选计算级别未开放该周期路径入口。');
@@ -405,6 +425,7 @@ async function configurePath(ctx:SciencePesContext,controller:PesController,args
   recordEndpoint(controller,owned.id,card,'reactant',reactant);
   recordEndpoint(controller,owned.id,card,'product',product.geometry);
   controller.updateCard(owned.id,card.id,current=>({...current,mappings:{...current.mappings,product:product.atomMapping},
+    ...(netGpuBatchLimit===undefined?{}:{netGpuBatchLimit}),
     parametersByAlgorithm:{...current.parametersByAlgorithm,[algorithm]:parameters}}));
   if(!batchLevel&&Object.keys(patch).length)controller.updateSharedMethod(owned.id,patch);
   const current=groupRecord(controller,owned.id);
@@ -422,7 +443,7 @@ export function pesTools(ctx:SciencePesContext):McTool[]{
       return args.groupId===undefined?{groups:controller.getSnapshot().groups.map(receipt)}:receipt(groupRecord(controller,args.groupId));
     },
   },{
-    name:'es_pes_parameters',description:'Read supported native PES parameters, defaults and units without opening a card or starting a calculation. Use ci-neb, sella-irc or numeric for CI-NEB, IRC or numeric Hessian respectively.',
+    name:'es_pes_parameters',description:'Read supported native PES parameters, defaults and units without opening a card or starting a calculation. Use ci-neb for CI-NEB, sella-irc for IRC, or numeric for the Hessian configuration. The run receipt identifies the physical derivative actually used.',
     inputSchema:objectSchema({algorithm:{enum:pesParameterAlgorithms},method:{enum:pesMethods}},['algorithm']),
     call(args){
       const algorithm=oneOf(args.algorithm,pesParameterAlgorithms,'algorithm');
@@ -453,8 +474,6 @@ export function pesTools(ctx:SciencePesContext):McTool[]{
       ...pathSchema,axes:{type:'array',minItems:1,maxItems:2,items:axisSchema},reaction:objectSchema(expressionFields,['coordinates']),
       hessianStepBohr:{type:'number',exclusiveMinimum:0},...presentationFields},['operation']),
     async call(args,call){
-      if(Object.hasOwn(args,'netGpuBatchLimit'))
-        throw toolError('INVALID_ARGUMENT','势能面配置不接受 netGpuBatchLimit 参数。',{field:'netGpuBatchLimit',submitted:false});
       const operation=oneOf(args.operation,['path','scan','ts','hessian','irc'],'operation');
       if(!operation)throw toolError('INVALID_ARGUMENT','请选择势能面操作。');
       const mode=presentationMode(args);
@@ -468,11 +487,13 @@ export function pesTools(ctx:SciencePesContext):McTool[]{
           const inheritedSource=prior?.slots.reactant??existing.nodes.find(node=>node.id===existing.initialNodeId)!.geometry;
           const periodic=isPeriodic(inheritedSource.structure);
           const currentMethod=existing.sharedMethod??defaultPesMethod(),patch=methodPatch(args.method,currentMethod,periodic),method=patch.method??currentMethod.method;
+          const netGpuBatchLimit=pathNetGpuBatchLimit(args.netGpuBatchLimit,algorithm,{...currentMethod,...patch});
           if(periodic&&!periodicPesOperationAvailable(method,'path',algorithm))throw toolError('INVALID_ARGUMENT','所选计算级别未开放该周期路径入口。');
           const parameters=settings(algorithm,previous?.parametersByAlgorithm[algorithm]??defaultParameters(algorithm),args.parameters,method,periodic);
           call?.signal.throwIfAborted();
           const card=controller.selectCalculationCard(existing.id,'path',algorithm);
           controller.updateCard(existing.id,card.id,current=>({...current,
+            ...(netGpuBatchLimit===undefined?{}:{netGpuBatchLimit}),
             parametersByAlgorithm:{...current.parametersByAlgorithm,[algorithm]:parameters}}));
           if(Object.keys(patch).length)controller.updateSharedMethod(existing.id,patch);
           if(args.electronic!==undefined){
@@ -488,6 +509,7 @@ export function pesTools(ctx:SciencePesContext):McTool[]{
         const group=groupRecord(controller,configured.groupId);
         return presentConfiguration(ctx,group,group.activeNodeId,configured.cardId,mode,call,cardSource(group,group.cards[0]));
       }
+      if(args.netGpuBatchLimit!==undefined)throw toolError('INVALID_ARGUMENT','GPU 每批最大珠数仅适用于 NET GPU 的 CI-NEB。');
       if(operation!=='scan'&&args.target!==undefined&&args.groupId!==undefined)
         throw toolError('INVALID_ARGUMENT','现有势能面工作区请使用其实际节点。若要使用其他来源，请新建势能面组。');
       const group=args.groupId===undefined?undefined:groupRecord(controller,args.groupId);
@@ -565,7 +587,7 @@ export function pesTools(ctx:SciencePesContext):McTool[]{
       return {...receipt,...(scan?{axisCoordinates:scanAxisCoordinates(scan.axes.slice(0,scan.dimension),inputGeometry)}:{}),next};
     },
   },{
-    name:'es_pes_run',description:'Submit a configured native PES card or a TS, numeric Hessian or IRC operation on an explicitly identified node. A scan uses the submitted frame of an explicit nodeId, or the frame actually displayed in its PES workspace when nodeId is omitted. If CONFIRMATION_REQUIRED is returned, ask the user for permission to start in a new PES group. Use the returned retry arguments only after explicit user approval.',
+    name:'es_pes_run',description:'Submit a configured native PES card or a TS, Hessian or IRC operation on an explicitly identified node. Read the actual Hessian derivative method from es_run_read. A scan uses the submitted frame of an explicit nodeId, or the frame actually displayed in its PES workspace when nodeId is omitted. If CONFIRMATION_REQUIRED is returned, ask the user for permission to start in a new PES group. Use the returned retry arguments only after explicit user approval.',
     inputSchema:objectSchema({groupId:{type:'string'},cardId:{type:'string'},nodeId:{type:'string'},operation:{enum:['ts','hessian','irc']},
       confirmationId:{type:'string',description:'One-use ID returned for this exact submission. Supply only after the user approves starting a new PES group.'},
       resourceOverrides:pathResourceOverrideSchema,
@@ -573,7 +595,6 @@ export function pesTools(ctx:SciencePesContext):McTool[]{
     async call(args,call){
       const controller=await pesController(ctx),group=groupRecord(controller,args.groupId);
       call?.signal.throwIfAborted();
-      requirePesMethod((group.sharedMethod??defaultPesMethod()).method);
       let target:PesRunTarget;
       const resourceOverrides=pathResourceOverrides(args.resourceOverrides);
       if(args.cardId!==undefined||args.operation===undefined){

@@ -29,7 +29,7 @@
 
 ## 原生搭建与局部修改
 
-`model_create` 新建工作模型，`model_library` 可查随包结构、内置三维基团或个人片段。`model_fragment` 可从已有模型取得片段，再用 `model_edit` 将片段独立放置或接到末端原子／端口。用同一模型修订提交一组编辑，方便整体撤销。遇到拥挤可先按需要 [预优化](optimization.md)，再继续搭建。
+`model_create` 新建工作模型，`model_library` 可查随包结构、内置三维基团或个人片段。`model_fragment` 可从已有模型取得片段，再用 `model_edit` 将片段独立放置或接到末端原子／端口。从当前结果页捕获时，先用 `model_read({source:"frame"})` 读同一帧的坐标和 `frameKey`，再把该键交给 `model_fragment`。要提取指定科学帧的完整模型，可把选中的 `frameRef` 交给 `frame_extract`。用同一模型修订提交一组编辑，方便整体撤销。遇到拥挤可先按需要 [预优化](optimization.md)，再继续搭建。
 
 以搭建乙烷为例，可用 `model_library({kind:"element",element:"C"})` 查看原生预设与连接位。先在空白模型摆放 C 的默认四面体预设。`model_edit` 的 commands 为 [{type:"place-element",element:"C",position:[0,0,0]}]。用 `model_read` 取本次实际生成的 H。以该 H 的 ID 作为第二次 place-element 的 targetAtomId，并传该 H 的当前坐标作为 position。附着位置由原生接枝处理，末端 H 被替换，最终可读回 C–C 单键和六个 H。使用新回执中的原子 ID 继续改结构。若复用已有芳香母体生成衍生物，可在独立副本中对相应的末端 H 接入库中基团，保留原母体和不同衍生物身份。
 

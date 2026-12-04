@@ -1,4 +1,5 @@
 import {isPeriodic} from '../../core/periodic';
+import { appliedNetSolvation, netMethodSupportsSolvation } from '../../modeling/pes/net-solvation';
 import type { AdvancedFrameSource } from "../../modeling/advanced/frame-source";
 import type {
 	AdvancedMixedSamplingDefinition,
@@ -31,9 +32,10 @@ import type { ConformerOptimizationDraft } from "./ConformerOptimizationStages";
 import type { ConformerTorsionDraft } from "./ConformerTorsionControls";
 import {conformerSolvationDraftIssue} from './conformer-solvation-draft';
 import {DEFAULT_CONFORMER_CONVERGENCE,conformerOptimizerAvailable,defaultConformerOptimizer,validConformerOptimizer} from '../../modeling/advanced/conformer-shared-optimization';
-import {isPesNetMethod} from '../../modeling/pes/contracts';
+import {isPesNetMethod,PES_NET_METHODS,PES_PERIODIC_NET_METHODS} from '../../modeling/pes/contracts';
+import {periodicPesOperationAvailable} from '../../modeling/pes/periodic-capabilities';
 import {conformerAlpbPresets} from '../../modeling/advanced/conformer-solvation';
-import {validXtbResourceOverride} from '../../modeling/resource-preferences';
+import {isNetGpuBatchLimit,validXtbResourceOverride} from '../../modeling/resource-preferences';
 
 export type MixedSamplingChoice = "md" | "metadynamics" | "conformer-search";
 export const MIXED_SAMPLING_CHOICES = [
@@ -104,7 +106,6 @@ export function createMixedSamplingCard(
 	};
 }
 export function compileConformerStageMethod(draft: ConformerOptimizationDraft["method"], threads: number, periodic = false): AdvancedOptimizationMethod {
-	if (isPesNetMethod(draft.method)) throw Error('此版本提供 xTB 计算，请为此构象优化级选择可用方法。');
 	if (draft.retiredMethod) throw Error("请为此构象优化级重新选择计算级别。");
 	if (!Number.isSafeInteger(threads) || threads < 1) throw Error("线程数须为正整数。");
 	const optimizer={algorithm:draft.optimizer??defaultConformerOptimizer(draft.method,periodic,draft.convergencePreset),convergencePreset:draft.convergencePreset??DEFAULT_CONFORMER_CONVERGENCE,
@@ -113,6 +114,17 @@ export function compileConformerStageMethod(draft: ConformerOptimizationDraft["m
 	const maxSteps=draft.maxSteps??500;
 	if(!Number.isSafeInteger(maxSteps)||maxSteps<1)throw Error('最大优化步数须为正整数。');
 	if(!conformerOptimizerAvailable(draft.method,periodic,optimizer.algorithm))throw Error('所选计算级别或优化算法不适用于当前体系。');
+	if(isPesNetMethod(draft.method)){
+		const methods:readonly string[]=periodic?PES_PERIODIC_NET_METHODS:PES_NET_METHODS;
+		if(!methods.includes(draft.method))throw Error('所选神经网络势不适用于当前体系的优化。');
+		const desiredMedium=netMethodSupportsSolvation(draft.method,periodic)?draft.netSolvation:undefined;
+		const device=draft.device??'gpu';
+		const netSolvation=appliedNetSolvation(desiredMedium),netGpuBatchLimit=draft.netGpuBatchLimit;
+		if(device==='gpu'&&netGpuBatchLimit!==undefined&&!isNetGpuBatchLimit(netGpuBatchLimit))throw Error('GPU 每批最大构象数无效。');
+		return {backend:'net',options:{method:draft.method,device,threads,maxSteps,internalConstraintsConfirmed:draft.internalConstraintsConfirmed,
+			...(draft.dispersion?{dispersion:draft.dispersion}:{}),...(netSolvation?{netSolvation}:{}),
+			...(device==='gpu'&&netGpuBatchLimit!==undefined?{netGpuBatchLimit}:{})},optimizer};
+	}
 	const solvationModel=periodic||!conformerAlpbPresets(draft.method).length?'none':draft.solvationModel;
 	const solventIssue=conformerSolvationDraftIssue(draft.method,{...draft,solvationModel});
 	if(solventIssue)throw Error(solventIssue);

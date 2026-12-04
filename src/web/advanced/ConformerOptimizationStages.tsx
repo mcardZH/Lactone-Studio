@@ -1,12 +1,18 @@
+import { NetDispersionFields } from '../modeling/NetDispersionFields';
+import { NetSolvationFields } from '../modeling/NetSolvationFields';
+import type { NetDispersionSettings } from '../../modeling/pes/dispersion';
+import { netMethodSupportsSolvation, type NetSolvation } from '../../modeling/pes/net-solvation';
 import {GxtbAvailability,useGxtbBackend,gxtbMethodLabel,gxtbRunBlocked} from '../results/GxtbPathControl';
 import type {ReactNode} from 'react';
 import {InputSettingsCard,InputSettingsField,InputSettingsNumericControl,InputSettingsRow,InputSettingsStack} from '../InputSettingsFields';
 import {InputSettingsAction,InputSettingsCheckbox} from '../InputSettingsLayout';
+import OpusInfoBadge from '../OpusInfoBadge';
+import { useOpusComputeBusy } from '../opus-review-edition';
 import {CONFORMER_OPTIMIZATION_METHODS,type AdvancedMethodDraft} from './AdvancedMethodControls';
 import {samplingRemainingLabel} from './sampling-time-estimate';
 import ConformerSolventField from './ConformerSolventField';
 import {conformerSolvationDraftIssue} from './conformer-solvation-draft';
-import {ConformerMethodField} from './ConformerMethodFields';
+import {ConformerDeviceField,ConformerMethodField,conformerNetMethods} from './ConformerMethodFields';
 import type {AdvancedStageRun,ConformerOptimizerAlgorithm} from '../../modeling/advanced/contracts';
 import {DEFAULT_CONFORMER_CONVERGENCE,conformerOptimizerAvailable,defaultConformerOptimizer} from '../../modeling/advanced/conformer-shared-optimization';
 import {isPesNetMethod,type PesNetMethod} from '../../modeling/pes/contracts';
@@ -16,7 +22,7 @@ import {resetConformerConvergence} from './conformer-draft-hydration';
 import { ConvergenceField, CustomConvergenceFields, validConvergence } from '../modeling/XtbOptimizationPanel';
 import { netMethods, ordinaryOptimizers, type OptimizationSettings } from '../modeling/tool-session';
 import {validXtbResourceOverride,type NetGpuBatchLimit,type XtbResourceOverrides} from '../../modeling/resource-preferences';
-import {XtbResourceOverrideField} from '../TaskResourceFields';
+import {NetGpuBatchLimitField,XtbResourceOverrideField} from '../TaskResourceFields';
 
 const optimizerLabels={ 'native-rf':'xTB 原生 RF',...ordinaryOptimizers };
 const nativePresets={loose:'Loose',medium:'Normal',tight:'Tight'} as const;
@@ -24,6 +30,8 @@ export type ConformerStageMethodDraft=Omit<AdvancedMethodDraft,'maxSteps'|'metho
   optimizer?:ConformerOptimizerAlgorithm;
   method:AdvancedMethodDraft['method']|PesNetMethod; device?:'cpu'|'gpu'; retiredMethod?:string; sccIterationLimitExplicit?:boolean;
   netGpuBatchLimit?:NetGpuBatchLimit;
+  dispersion?:NetDispersionSettings;
+  netSolvation?:NetSolvation;
   resourceOverrides?:XtbResourceOverrides;
 };
 export interface ConformerOptimizationDraft {
@@ -60,15 +68,16 @@ export default function ConformerOptimizationStages(p:{
   const periodic=p.periodic===true;
   const xtbMethods=CONFORMER_OPTIMIZATION_METHODS.filter(([id])=>!periodic||periodicPesOperationAvailable(id,'opt'))
     .map(([id,label])=>[id,id==='gxtb'?gxtbMethodLabel(gxtbBackend):label+(id==='gfn2'?'（推荐）':'')] as const);
+  const netOptions=p.allowSharedOptimizer!==false?conformerNetMethods(periodic).filter(id=>!periodic||periodicPesOperationAvailable(id,'opt')):[];
   const update=(index:number,patch:Partial<ConformerOptimizationDraft>)=>p.onChange(p.stages.map((row,i)=>i===index?{...row,...patch}:row));
   const validInputs=p.stages.every((stage,index)=>{
     const count=index===0?stage.inputStride??1:stage.inputClusterCount??10;
     const method=stage.method.method,net=isPesNetMethod(method);
-    return !stage.method.retiredMethod&&!net&&xtbMethods.some(([id])=>id===method)&&
+    return !stage.method.retiredMethod&&(net?netOptions.includes(method):xtbMethods.some(([id])=>id===method))&&
       (periodic||conformerAlpbPresets(method).length===0||!conformerSolvationDraftIssue(method,stage.method))&&Number.isSafeInteger(count)&&count>0&&
       Number.isSafeInteger(stage.method.maxSteps??500)&&(stage.method.maxSteps??500)>0&&
-      validXtbResourceOverride(stage.method.resourceOverrides?.xtbBatchParallelism)&&
-      (!['gfn1','gfn2','gxtb'].includes(method)||Number.isSafeInteger(stage.method.sccIterationLimit)&&stage.method.sccIterationLimit>0)&&
+      (net||validXtbResourceOverride(stage.method.resourceOverrides?.xtbBatchParallelism))&&
+      (net||!['gfn1','gfn2','gxtb'].includes(method)||Number.isSafeInteger(stage.method.sccIterationLimit)&&stage.method.sccIterationLimit>0)&&
       Number.isFinite(stage.energyThresholdKcalMol)&&stage.energyThresholdKcalMol>=0&&Number.isFinite(stage.rmsdThresholdAngstrom)&&stage.rmsdThresholdAngstrom>0;
   });
   const constraintsConfirmed=(stage:ConformerOptimizationDraft)=>!p.hasCoordinates||stage.method.internalConstraintsConfirmed;
@@ -88,10 +97,14 @@ export default function ConformerOptimizationStages(p:{
       ...(p.allowSharedOptimizer!==false?{optimizer:native?undefined:previous.method.optimizer,...(native?{maxSteps:500}:{}),
         internalConstraintsConfirmed:(optimizerFor(previous.method)==='native-rf')===native&&method.internalConstraintsConfirmed}:{})},rmsdMatching:'fixed',eliminateEquivalent:false}]);
   };
-  return <InputSettingsCard className="conformer-optimization-stages" testId="conformer-optimization-stages" title="优化与归簇" stack
-    actions={<InputSettingsAction disabled={p.busy||p.stages.length>=8} onClick={addStage}>添加优化级</InputSettingsAction>}>
+  const anyStageRunning=p.stages.some((stage,index)=>Boolean(p.actionForStage?.(stage.id,index)?.running));
+  return <InputSettingsCard className={'conformer-optimization-stages'+(anyStageRunning?' is-parent-compute-running':'')} testId="conformer-optimization-stages" title="优化与归簇" stack
+    actions={<InputSettingsAction variant="surface" disabled={p.busy||p.stages.length>=8} onClick={addStage}>+ 添加优化级</InputSettingsAction>}>
     {p.stages.map((stage,index)=>{const action=p.actionForStage?.(stage.id,index),net=isPesNetMethod(stage.method.method),optimizer=optimizerFor(stage.method),native=optimizer==='native-rf';
+      const stageState=action?.running?'running':action?.status==='queued'||(anyStageRunning&&action?.status!=='completed'&&action?.finalClusterCount===undefined&&action?.status!=='failed'&&action?.status!=='stopped')?'queued':action?.status==='failed'?'failed':action?.status==='stopped'?'stopped':(action?.status==='completed'||action?.finalClusterCount!==undefined)?'completed':undefined;
       const {convergencePreset,convergenceLimits}=stage.method;
+      const netSolvation=netMethodSupportsSolvation(stage.method.method,periodic)?stage.method.netSolvation:undefined;
+      const device=stage.method.device??'gpu';
       const convergence={convergencePreset:convergencePreset??DEFAULT_CONFORMER_CONVERGENCE,convergenceLimits};
       const updateOptimizer=(method:ConformerStageMethodDraft['method'],nextOptimizer:ConformerOptimizerAlgorithm)=>{
         const changeKind=native!==(nextOptimizer==='native-rf');
@@ -99,7 +112,7 @@ export default function ConformerOptimizationStages(p:{
         update(index,{method:{...next,method,retiredMethod:undefined,optimizer:nextOptimizer,
           internalConstraintsConfirmed:!changeKind&&stage.method.internalConstraintsConfirmed}});
       };
-      return <InputSettingsCard key={stage.id} sectionKey={`conformer-stage:${stage.id}`} level="subcard" collapsible stack title={`第 ${index+1} 级优化`}
+      return <InputSettingsCard key={stage.id} sectionKey={`conformer-stage:${stage.id}`} className={'conformer-stage-subcard'+(stageState?` is-compute-${stageState}`:'')} level="subcard" collapsible stack title={<>{`第 ${index+1} 级优化`}{stageState&&<span className="opus-compute-state-pill" data-state={stageState} aria-hidden="true">{stageState==='running'?'● 计算中':stageState==='completed'?'✓ 已完成':stageState==='queued'?'⏳ 等待中':stageState==='failed'?'✕ 失败':'已停止'}</span>}</>}
       actions={p.stages.length>1&&<InputSettingsAction disabled={p.busy} onClick={()=>p.onChange(p.stages.filter((_,i)=>i!==index))}>移除此级</InputSettingsAction>}>
       {index>0?(()=>{const upstream=p.upstreamForStage?.(index),count=Math.min(stage.inputClusterCount??10,upstream?.count??0);return <InputSettingsStack className="conformer-stage-input-summary"><p role="status">输入：优化{index}归簇{upstream?.ready?` · 共 ${upstream.count} 簇`:` · ${upstream?.message??'等待上一级正式归簇'}`}</p>{upstream?.ready&&<p>本级选取 {upstream.selectedCount??count} 个最低能量代表</p>}</InputSettingsStack>;})():p.samplingInputCount!==undefined&&<p role="status">输入：采样结果 · 可用 {p.samplingInputCount} 帧 · 本级选取 {Number.isSafeInteger(stage.inputStride??1)&&(stage.inputStride??1)>0?Math.ceil(p.samplingInputCount/(stage.inputStride??1)):'—'} 帧</p>}
       {action?<ConformerOptimizationProgress action={action} index={index} method={stage.method.method}/>:p.progressForStage?.(stage.id,index)}
@@ -109,26 +122,26 @@ export default function ConformerOptimizationStages(p:{
       </InputSettingsRow>}
       <GxtbAvailability method={stage.method.method}/>
       <InputSettingsRow className="conformer-stage-fields">
-        <ConformerMethodField method={stage.method.retiredMethod?'retired':stage.method.method} ariaLabel={`第${index+1}级优化方式`} xtb={xtbMethods} disabled={p.busy}
+        <ConformerMethodField method={stage.method.retiredMethod?'retired':stage.method.method} ariaLabel={`第${index+1}级优化方式`} xtb={xtbMethods} net={netOptions} disabled={p.busy}
+          periodic={periodic} ownerKey={JSON.stringify([stage.id,stage.method])} device={device}
           retainedLabel={stage.method.retiredMethod?`${stage.method.retiredMethod}（已停用，重新选择）`:undefined} onChange={id=>{
             const method=id as ConformerStageMethodDraft['method'];
             updateOptimizer(method,stage.method.optimizer&&conformerOptimizerAvailable(method,periodic,optimizer)?optimizer:defaultConformerOptimizer(method,periodic,convergencePreset));
           }}/>
-          {!net&&!periodic&&conformerAlpbPresets(stage.method.method).length>0&&<ConformerSolventField method={stage.method.method} value={stage.method} onChange={value=>update(index,{method:{...stage.method,...value}})} ariaLabel={`第${index+1}级溶剂`} disabled={p.busy}/>}
+        {net?<ConformerDeviceField device={device} onChange={device=>update(index,{method:{...stage.method,device}})} ariaLabel={`第${index+1}级设备`} disabled={p.busy}/>:
+          !periodic&&conformerAlpbPresets(stage.method.method).length>0&&<ConformerSolventField method={stage.method.method} value={stage.method} onChange={value=>update(index,{method:{...stage.method,...value}})} ariaLabel={`第${index+1}级溶剂`} disabled={p.busy}/>}
       </InputSettingsRow>
       {index===0&&<InputSettingsRow className="conformer-stage-fields">
         <InputSettingsField label="抽帧间隔" controlWidth="short"><InputSettingsNumericControl ariaLabel="第1级抽帧间隔" disabled={p.busy} min={1} step={1} integer value={stage.inputStride??1} onValue={inputStride=>update(index,{inputStride})}/></InputSettingsField>
       </InputSettingsRow>}
       <InputSettingsRow className="conformer-stage-fields conformer-clustering-row">
-        {!periodic&&<InputSettingsCheckbox label="消除等价构象" ariaLabel={`第${index+1}级消除等价构象`} disabled={p.busy} checked={stage.eliminateEquivalent===true} onChange={eliminateEquivalent=>update(index,{eliminateEquivalent,rmsdMatching:'fixed'})}/>}
+        {!periodic&&<span className="opus-inline-label-group"><InputSettingsCheckbox label="消除等价构象" ariaLabel={`第${index+1}级消除等价构象`} disabled={p.busy} checked={stage.eliminateEquivalent===true} onChange={eliminateEquivalent=>update(index,{eliminateEquivalent,rmsdMatching:'fixed'})}/>{stage.eliminateEquivalent===true&&<OpusInfoBadge label="等价构象判定说明" items={['簇代表能量差 < 0.03 kcal/mol','快速判定，未确认等价的构象保留']} align="center" className="conformer-equivalence-description"/>}</span>}
         <InputSettingsField label="归簇能量差" unit="kcal·mol⁻¹" controlWidth="short"><InputSettingsNumericControl ariaLabel={`第${index+1}级归簇能量差`} disabled={p.busy} min={0} value={stage.energyThresholdKcalMol} onValue={energyThresholdKcalMol=>update(index,{energyThresholdKcalMol})}/></InputSettingsField>
         <InputSettingsField label="RMSD" unit="Å" controlWidth="number"><InputSettingsNumericControl ariaLabel={`第${index+1}级归簇RMSD`} disabled={p.busy} min={.000001} value={stage.rmsdThresholdAngstrom} onValue={rmsdThresholdAngstrom=>update(index,{rmsdThresholdAngstrom})}/></InputSettingsField>
       </InputSettingsRow>
       {periodic&&<output>晶胞固定 · RMSD 只计算非冻结原子</output>}
-      {!periodic&&stage.eliminateEquivalent===true&&<div className="conformer-equivalence-description"><p>簇代表能量差 &lt; 0.03 kcal/mol</p><p>快速判定，未确认等价的构象保留</p></div>}
-      {p.hasCoordinates&&<InputSettingsCheckbox label={p.allowSharedOptimizer===false?'确认使用当前 B/A/D 冻结':native?'确认使用当前 B/A/D 目标及 xTB 原生约束势（K20）':'确认使用当前精确 B/A/D 冻结'} disabled={p.busy} checked={stage.method.internalConstraintsConfirmed} onChange={internalConstraintsConfirmed=>update(index,{method:{...stage.method,internalConstraintsConfirmed}})}/>}
-      {native&&p.allowSharedOptimizer!==false&&p.hasCoordinates&&<p className="muted-note">B/A/D 使用力常数 20 的原生约束势，并记录实际值和残差。XYZ 冻结使用原生固定原子。</p>}
-      {!net&&p.allowSharedOptimizer!==false&&<details className="xtb-constraint-results xtb-run-settings">
+      {p.hasCoordinates&&<span className="opus-inline-label-group"><InputSettingsCheckbox label={p.allowSharedOptimizer===false?'确认使用当前 B/A/D 冻结':native?'确认使用当前 B/A/D 目标及 xTB 原生约束势（K20）':'确认使用当前精确 B/A/D 冻结'} disabled={p.busy} checked={stage.method.internalConstraintsConfirmed} onChange={internalConstraintsConfirmed=>update(index,{method:{...stage.method,internalConstraintsConfirmed}})}/>{native&&p.allowSharedOptimizer!==false&&<OpusInfoBadge label="原生约束势说明" items={['B/A/D 使用力常数 20 的原生约束势，并记录实际值和残差。XYZ 冻结使用原生固定原子。']} align="center"/>}</span>}
+      {p.allowSharedOptimizer!==false&&<details className="xtb-constraint-results xtb-run-settings">
         <summary>运行设置 · {optimizerLabels[optimizer]}</summary>
         <InputSettingsRow>
           <InputSettingsField label="优化算法" controlWidth="select"><select aria-label={`第${index+1}级优化算法`} disabled={p.busy} value={optimizer} onChange={event=>updateOptimizer(stage.method.method,event.currentTarget.value as ConformerOptimizerAlgorithm)}>
@@ -141,21 +154,30 @@ export default function ConformerOptimizationStages(p:{
           <InputSettingsAction reset disabled={p.busy} ariaLabel={`恢复第${index+1}级默认收敛限度`}
             onClick={()=>update(index,{method:resetConformerConvergence(stage.method)})}>恢复默认</InputSettingsAction>
           <InputSettingsField label="最大优化步数" controlWidth="short"><InputSettingsNumericControl ariaLabel={`第${index+1}级最大优化步数`} disabled={p.busy} min={1} integer value={stage.method.maxSteps??500} onValue={maxSteps=>update(index,{method:{...stage.method,maxSteps}})}/></InputSettingsField>
+          {net&&device==='gpu'&&<NetGpuBatchLimitField ariaLabel={`第${index+1}级 GPU 每批最大构象数`}
+            disabled={p.busy} value={stage.method.netGpuBatchLimit} onChange={netGpuBatchLimit=>update(index,{method:{...stage.method,netGpuBatchLimit}})}/>}
           {!net&&<XtbResourceOverrideField label="xTB 批量并行数" ariaLabel={`第${index+1}级 xTB 批量并行数`}
             disabled={p.busy} value={stage.method.resourceOverrides?.xtbBatchParallelism} onChange={xtbBatchParallelism=>
               update(index,{method:{...stage.method,resourceOverrides:xtbBatchParallelism===undefined?undefined:{xtbBatchParallelism}}})}/>}
           {!net&&['gfn1','gfn2','gxtb'].includes(stage.method.method)&&<InputSettingsField label="SCC 迭代上限" controlWidth="short"><InputSettingsNumericControl ariaLabel={`第${index+1}级 SCC 迭代上限`} disabled={p.busy} min={1} integer value={stage.method.sccIterationLimit} onValue={sccIterationLimit=>update(index,{method:{...stage.method,sccIterationLimit,sccIterationLimitExplicit:true}})}/></InputSettingsField>}
         </InputSettingsRow>
+        {net&&<>
+          <NetDispersionFields method={stage.method.method} value={stage.method.dispersion} disabled={p.busy}
+            onChange={dispersion=>update(index,{method:{...stage.method,dispersion}})}/>
+          <NetSolvationFields method={stage.method.method} periodic={periodic} value={netSolvation} disabled={p.busy}
+            onChange={netSolvation=>update(index,{method:{...stage.method,netSolvation}})}/>
+        </>}
         {!native&&<CustomConvergenceFields settings={convergence} disabled={p.busy} onChange={({convergencePreset,convergenceLimits})=>update(index,{method:{...stage.method,convergencePreset:convergencePreset??stage.method.convergencePreset,convergenceLimits}})}/>}
       </details>}
       <InputSettingsRow variant="actions"><InputSettingsAction variant="primary" ariaLabel={`第${index+1}级${action?.kind==='continue'?'继续':'开始'}`} disabled={gxtbRunBlocked(gxtbBackend,stage.method.method)||p.busy||action?.blockedByRetainedBatch||!validInputs||!stageReady(stage)||!p.canStart(index)} onClick={()=>action?.kind==='continue'&&p.onContinue?p.onContinue(index):p.onStart(index)}>{action?.kind==='continue'?'继续优化':'开始优化'}</InputSettingsAction>{p.onPause&&<InputSettingsAction ariaLabel={`第${index+1}级暂停优化`} disabled={!action?.running||action.stopping} onClick={()=>p.onPause?.(index)}>{action?.stopping?'正在暂停':'暂停优化'}</InputSettingsAction>}{p.onRestart&&<InputSettingsAction ariaLabel={`第${index+1}级重新优化`} disabled={gxtbRunBlocked(gxtbBackend,stage.method.method)||p.busy||!validInputs||!stageReady(stage)||!action?.hasHistory||!p.canStart(index)} onClick={()=>p.onRestart?.(index)}>重新优化</InputSettingsAction>}</InputSettingsRow>
     </InputSettingsCard>;})}
-    <InputSettingsRow variant="actions"><InputSettingsAction variant="primary" disabled={p.busy||!canRunAll||p.stages.some((stage,index)=>p.actionForStage?.(stage.id,index).blockedByRetainedBatch)} onClick={p.onRunAll}>{p.actionForStage?p.stages.some((stage,index)=>p.actionForStage?.(stage.id,index).kind==='continue')?'批量继续优化':'批量开始优化':'批量运行全部'}</InputSettingsAction>{p.onRestartAll&&<InputSettingsAction disabled={p.busy||!canRunAll||!p.stages.some((stage,index)=>p.actionForStage?.(stage.id,index).hasHistory)} onClick={p.onRestartAll}>全部重新优化</InputSettingsAction>}</InputSettingsRow>
+    <InputSettingsRow variant="actions"><InputSettingsAction variant="surface" disabled={p.busy||!canRunAll||p.stages.some((stage,index)=>p.actionForStage?.(stage.id,index).blockedByRetainedBatch)} onClick={p.onRunAll}>{p.actionForStage?p.stages.some((stage,index)=>p.actionForStage?.(stage.id,index).kind==='continue')?'批量继续优化':'批量开始优化':'批量运行全部'}</InputSettingsAction>{p.onRestartAll&&<InputSettingsAction disabled={p.busy||!canRunAll||!p.stages.some((stage,index)=>p.actionForStage?.(stage.id,index).hasHistory)} onClick={p.onRestartAll}>全部重新优化</InputSettingsAction>}</InputSettingsRow>
   </InputSettingsCard>;
 }
 
 /** Exactly one progress surface per level; a completed optimizer is not a completed workflow. */
 export function ConformerOptimizationProgress({action,index,method}:{action:ConformerOptimizationAction;index:number;method:string}){
+  useOpusComputeBusy(Boolean(action.running));
   const progress=action.progress,background=action.backgroundProgress,phase=action.phase??'optimization';
   if(!progress&&!action.running&&action.finalClusterCount===undefined&&!action.cleanupWarning&&!action.diagnosticWarning)return null;
   const succeeded=progress?.succeeded??progress?.completed??0,discarded=progress?.discarded??((progress?.interrupted??0)+(progress?.failed??0));
@@ -168,7 +190,7 @@ export function ConformerOptimizationProgress({action,index,method}:{action:Conf
   const eta=phase==='optimization'?progress?.etaMs:background?.etaMs;
   const prefix=action.stopping?'停止中':action.status==='queued'?'排队中':'运行中';
   const terminal=action.blockedByRetainedBatch?(action.adoptionErrorKind==='integrity'?'结果校验未通过':'结果待载入'):action.status==='failed'?'失败':action.status==='stopped'?'已停止':action.status==='completed'||action.finalClusterCount!==undefined?'完成':'待继续';
-  return <div className="conformer-stage-progress" data-testid={`conformer-stage-progress-${index+1}`}>
+  return <div className="conformer-stage-progress" data-testid={`conformer-stage-progress-${index+1}`} data-running={action.running?'true':undefined} data-stage-status={action.running?'running':action.status}>
     {action.running?<><p role="status">{prefix}：第 {index+1} 级 · {phaseLabel}</p>
       <div className="conformer-progress-row"><progress aria-label={`第${index+1}级${phaseLabel}进度`} max={determinate?total!:undefined} value={determinate?processed:undefined}/>
         {phase==='optimization'&&progress&&<output>已处理 {processed}/{progress.total} · 成功 {succeeded} · {discardedText}</output>}

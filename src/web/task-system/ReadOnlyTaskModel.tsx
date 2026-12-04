@@ -7,6 +7,7 @@ import {
 	type ModelDocument
 } from "../../modeling/contracts";
 import { createRenderAdapter, type RenderAdapter } from "../modeling/render/adapter";
+import { createLatestMoveScheduler } from "../modeling/viewport-move-scheduler";
 import { DismissibleNotice } from "../DismissibleNotice";
 import { errorMessage } from "./presentation";
 /** Exact supplied connectivity only. This adapter has no Store or scientific capabilities. */
@@ -68,8 +69,8 @@ export function monitorDocument(frame: MonitorGeometry, revision = 0): ModelDocu
 			future: [],
 			dirty: false,
 			baseAtomIds: ids as string[],
-			baseStructure: structuredClone(structure),
-			baseAssignments: structuredClone(assignments)
+			baseStructure: structure,
+			baseAssignments: assignments
 		},
 		selection: { atomIds: [], bonds: [], auxiliaryIds: [], portIds: [] },
 		auxiliaryRelations: [],
@@ -93,6 +94,15 @@ export default function ReadOnlyTaskModel({ frame }: { frame: MonitorGeometry })
 		[labels, setLabels] = useState(false);
 	const drag = useRef<{ id: number; x: number; y: number; view: number[] } | null>(null),
 		fitted = useRef("");
+	const [moveScheduler] = useState(() =>
+		createLatestMoveScheduler<{ view: number[]; dx: number; dy: number }>(
+			(cb) => (canvas.current?.ownerDocument.defaultView ?? window).requestAnimationFrame(cb),
+			(id) => (canvas.current?.ownerDocument.defaultView ?? window).cancelAnimationFrame(id),
+			(sample) => {
+				adapter.current?.camera(sample.view, sample.dx, sample.dy, "rotate");
+			}
+		)
+	);
 	const model = useMemo(() => {
 		try {
 			const document = monitorDocument(frame, ++revision.current);
@@ -132,6 +142,7 @@ export default function ReadOnlyTaskModel({ frame }: { frame: MonitorGeometry })
 			});
 		return () => {
 			disposed = true;
+			moveScheduler.cancel();
 			drawAbort.current?.abort();
 			observer?.disconnect();
 			if (drag.current && surface.current?.hasPointerCapture(drag.current.id))
@@ -248,16 +259,22 @@ export default function ReadOnlyTaskModel({ frame }: { frame: MonitorGeometry })
 					onPointerMove={(event) => {
 						const own = drag.current;
 						if (own?.id === event.pointerId)
-							adapter.current?.camera(
-								own.view,
-								event.clientX - own.x,
-								event.clientY - own.y,
-								"rotate"
-							);
+							moveScheduler.schedule({
+								view: own.view,
+								dx: event.clientX - own.x,
+								dy: event.clientY - own.y
+							});
 					}}
-					onPointerUp={release}
-					onPointerCancel={release}
+					onPointerUp={(event) => {
+						moveScheduler.flush();
+						release(event);
+					}}
+					onPointerCancel={(event) => {
+						moveScheduler.cancel();
+						release(event);
+					}}
 					onLostPointerCapture={() => {
+						moveScheduler.cancel();
 						drag.current = null;
 					}}
 					onKeyDown={(event) => {

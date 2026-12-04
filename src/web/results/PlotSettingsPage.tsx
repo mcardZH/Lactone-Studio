@@ -13,11 +13,13 @@ import {plotEditorPane, plotMapping} from './plot-editor-pane';
 import {type PlotPanel, PlotInspector, PlotPresetControls, plotPanels} from './ScientificPlotEditor';
 import {ScientificScatterPlot,type ScientificScatterPlotProps} from './ScientificScatterPlot';
 import {applyPlotPreset,plotPresetSnapshot,usePlotPresetLibrary} from './scientific-plot-figure';
+import GridPlot from '../grid-processing/GridPlot';
+import type {GridMapSampleResult} from '../../results/grid-processing/sampling';
 
 const categories = [
   ['line','点线图','line'], ['uv-vis','UV–Vis','spectrum'], ['ir','红外','spectrum'], ['raman','Raman','spectrum'],
   ['iri','IRI 类散点','scatter'], ['fingerprint','Hirshfeld 指纹','fingerprint'], ['histogram','面积分布与柱形','histogram'],
-  ['orbital','轨道能级','orbital'], ['contact','接触面积贡献','contact'],
+  ['orbital','轨道能级','orbital'], ['contact','接触面积贡献','contact'], ['heatmap','格点热图','heatmap'],
 ] as const satisfies readonly (readonly [string,string,PlotFamily])[];
 
 export function plotCategoryLabel(id: string) {
@@ -53,6 +55,15 @@ function scatterSample(fingerprint: boolean): ScientificScatterPlotProps {
 }
 const iriSample = scatterSample(false);
 const fingerprintSample = scatterSample(true);
+const heatmapSample:GridMapSampleResult={
+  kind:'map',mode:'slice',fieldId:'example',fieldLabel:'Field',sourceId:'example',sourceRevision:'example',
+  coordinateUnit:'angstrom',valueUnit:null,nx:29,ny:23,width:5,height:4,
+  values:Array.from({length:29*23},(_,index)=>{
+    const x=(index%29)/28*5-2.5,y=Math.floor(index/29)/22*4-2;
+    return .87*Math.exp(-((x-.65)**2+y*y)*3)+.61*Math.exp(-((x+.9)**2+(y-.4)**2)*2);
+  }),
+  coverage:Array(29*23).fill(1),outside:Array(29*23).fill(0),
+};
 
 function sampleFor(id: string, family: PlotFamily): {
   title:string; x:string; y:string; series:ScientificPlotSeries[]; sticks?:ScientificPlotSeries; reverseX?:boolean; reverseY?:boolean;
@@ -80,8 +91,8 @@ function sampleFor(id: string, family: PlotFamily): {
   return {title:'Energy Profile',x:'Reaction Coordinate',y:'Relative Energy / kcal mol⁻¹',series:[{id:'line',points:trace}]};
 }
 
-export function PlotSettingsPage({ownerDocument,model,category,editing,slot,connectionKey}:{
-  ownerDocument:Document; model?:PlotAppearance3DTarget; category?:string; editing?:boolean; slot?:ReactNode; connectionKey?:number;
+export function PlotSettingsPage({ownerDocument,model,category,editing,slot,connectionKey,active:pageActive=true}:{
+  ownerDocument:Document; model?:PlotAppearance3DTarget; category?:string; editing?:boolean; slot?:ReactNode; connectionKey?:number; active?:boolean;
 }) {
   const [choice,setChoice]=useState('line');
   const [sample,setSample]=useState(false);
@@ -100,7 +111,7 @@ export function PlotSettingsPage({ownerDocument,model,category,editing,slot,conn
     </div>
     <div hidden={!live}>{slot}</div>
     {!live&&(spec?<PresetSample key={active} id={active} family={spec[2]}/>
-      :<PlotAppearance3D key={active} ownerDocument={ownerDocument} target={model} initialKind={active==='surface'?'surface':'molecule'}/>)}
+      :<PlotAppearance3D key={active} ownerDocument={ownerDocument} target={model} active={pageActive} initialKind={active==='surface'?'surface':'molecule'}/>)}
   </section>;
 }
 
@@ -111,6 +122,9 @@ function PresetSample({id,family}:{id:string;family:PlotFamily}) {
   </ProjectUiScope>;
   if (family==='contact') return <ProjectUiScope store={store} scope={['plot-preset-sample',id]}>
     <HirshfeldContactContribution rows={contactRows} merged decimals={1} appearanceKey={id} embeddedPresetEditor/>
+  </ProjectUiScope>;
+  if (family==='heatmap') return <ProjectUiScope store={store} scope={['plot-preset-sample',id]}>
+    <GridPlot data={heatmapSample} plotId={id} embeddedPresetEditor/>
   </ProjectUiScope>;
   return <CartesianPresetSample id={id} family={family}/>;
 }
@@ -126,7 +140,7 @@ function CartesianPresetSample({id,family}:{id:string;family:PlotFamily}) {
   const bounds=plotDataBounds(series)??{x:[0,1],y:[0,1]};
   const range=plotEditedViewport({x:bounds.x,y:family==='histogram'?[0,bounds.y[1]]:bounds.y},edits.coordinates?.sample);
   const width=style.canvas.width*96/25.4, height=style.canvas.height*96/25.4;
-  const g=plotGeometry({width,height,range,title:example.title,yLabel:example.y,style,edits,editable:true,
+  const g=plotGeometry({width,height,range,title:example.title,xLabel:example.x,yLabel:example.y,style,edits,editable:true,
     reverseX:!!example.reverseX,reverseY:!!example.reverseY,squareFrame:width===height,wideFrame:true,
     xStep:edits.coordinates?.sample?.x?.step,yStep:edits.coordinates?.sample?.y?.step});
   const context={...plotEditorPane({pane:edits,series,range,style,axisKey:'sample',mapping:plotMapping(),titles:example,

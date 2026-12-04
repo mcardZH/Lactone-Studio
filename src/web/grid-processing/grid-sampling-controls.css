@@ -1,0 +1,98 @@
+.grid-compact-number {
+  position:relative;
+  display:inline-flex;
+  min-width:0;
+  inline-size:calc(var(--input-field-characters,8) * 1ch + 18px + 22px * var(--ui-font-scale,1));
+  max-inline-size:100%;
+  align-items:center;
+  flex:0 1 auto;
+}
+.grid-compact-number > .numeric-adaptive,
+.grid-compact-number .numeric-input-direct { inline-size:100%; }
+.grid-compact-number-text {
+  position:absolute;
+  inset-inline:.56rem calc(22px * var(--ui-font-scale,1));
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  pointer-events:none;
+  font-variant-numeric:tabular-nums;
+}
+.grid-compact-number:not(:focus-within) .numeric-input-direct {
+  color:transparent;
+  -webkit-text-fill-color:transparent;
+}
+.grid-compact-number:focus-within .grid-compact-number-text { visibility:hidden; }
+.grid-sampling-pair-cards,
+.grid-view-pair-cards {
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  min-width:0;
+}
+.grid-sampling-section {
+  container-type:inline-size;
+}
+.grid-workbench .grid-sampling-inline-row {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px 12px;
+  min-width:0;
+}
+.grid-workbench .grid-sampling-inline-row > .shared-input-field,
+.grid-workbench .grid-range-pair-inputs > .shared-input-field {
+  flex:0 1 auto;
+  flex-wrap:nowrap;
+  align-items:center;
+  gap:5px 6px;
+  min-width:0;
+  max-width:100%;
+}
+.grid-workbench .grid-sampling-inline-row > .shared-input-field > .shared-input-field-label,
+.grid-workbench .grid-range-pair-inputs > .shared-input-field > .shared-input-field-label {
+  flex:0 0 auto;
+  white-space:nowrap;
+}
+.grid-workbench .grid-sampling-inline-row > .shared-input-field > .shared-input-field-control,
+.grid-workbench .grid-range-pair-inputs > .shared-input-field > .shared-input-field-control {
+  flex:0 1 auto;
+  min-width:0;
+  align-items:center;
+}
+.grid-workbench .grid-sampling-inline-row > .shared-input-field > .shared-input-field-control > select {
+  width:auto;
+  max-width:100%;
+}
+.grid-sampling-section .grid-range-pair,
+.grid-range-pair {
+  display:grid;
+  grid-template-columns:4.8em minmax(0,1fr);
+  align-items:center;
+  gap:.35rem .65rem;
+  min-width:0;
+}
+.grid-range-pair-label {
+  font-weight:550;
+  white-space:nowrap;
+  color:var(--ui-label-ink,var(--ui-control-ink));
+}
+.grid-range-pair-inputs {
+  display:flex;
+  flex-wrap:nowrap;
+  align-items:center;
+  gap:6px 14px;
+  min-width:0;
+}
+.grid-range-pair-inputs .grid-compact-number {
+  inline-size:78px;
+  min-inline-size:64px;
+  max-inline-size:90px;
+}
+.grid-range-pair [role="alert"] { grid-column:2; }
+@container (max-width:310px) {
+  .grid-sampling-section .grid-range-pair,
+  .grid-range-pair { grid-template-columns:minmax(0,1fr); }
+  .grid-range-pair-inputs { flex-wrap:wrap; }
+  .grid-range-pair [role="alert"] { grid-column:auto; }
+}

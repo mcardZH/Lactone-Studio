@@ -3,6 +3,7 @@ import { validPesPathRecord } from '../modeling/pes/path-records';
 import { stableToken } from './identity';
 import type { CitationFact } from './types';
 import { gxtbRuntimeFacts, normalizeCitationMethod } from './workspace-facts';
+import { collectNetCorrectionFacts, netCitationEvidence, netEvaluationObserved } from './net-facts';
 
 const text = (value: unknown) => typeof value === 'string' && value.trim() ? value : undefined;
 const record = (value: unknown): Record<string, unknown> | undefined =>
@@ -18,7 +19,7 @@ const physicalFrame = (frame: PesFrame, atoms: number) =>
 const supported: Readonly<Partial<Record<PesRun['request']['operation'], readonly string[]>>> = {
   scan: ['slsqp', 'sella-scan'], ts: ['prfo', 'rfo', 'qn', 'dimer', 'climb'], hessian: ['numeric'],
   path: ['ci-neb', 'de-gsm', 'fsm'], explore: ['se-gsm', 'afir'],
-  opt: ['lbfgs', 'fire2', 'sella-xyz', 'sella-ric'], irc: ['sella-irc'],
+  opt: ['lbfgs', 'precon-exp', 'tric', 'fire2', 'sella-xyz', 'sella-ric'], irc: ['sella-irc'],
 };
 
 function retainedFinalFrame(run: PesRun): PesFrame | undefined {
@@ -107,7 +108,7 @@ function collectRun(run: PesRun, output: CitationFact[]) {
   function add(feature: string, method: string, frame: EvidenceFrame, detail: Record<string, unknown>,
     purpose: string, software?: string, version?: unknown) {
     const sourceId = `pes:${groupId}:${runId}`;
-    output.push({
+    const fact: CitationFact = {
       id: `citation:${stableToken(JSON.stringify([source.documentId, sourceId, feature, method, software, purpose]))}`,
       documentId: source.documentId, sourceId, taskId, jobId: runId, frameId: frame.id,
       kind: feature === 'runtime-dependency' ? 'runtime-dependency' : 'retained-result',
@@ -118,7 +119,9 @@ function collectRun(run: PesRun, output: CitationFact[]) {
           coordinateEvidence: 'host-validated-path-record-index',
         } : {}), operation: request.operation, algorithm: request.algorithm,
           framePhase: frame.phase, frameStep: frame.step, energyHartree: frame.energyHartree, sourceRevision: source.revision }) }],
-    });
+    };
+    output.push(fact);
+    return fact;
   }
   const dependency = (name: string, version: unknown, frame: EvidenceFrame, detail: Record<string, unknown>, purpose: string) =>
     add('runtime-dependency', name, frame, detail, purpose, name, version);
@@ -147,11 +150,11 @@ function collectRun(run: PesRun, output: CitationFact[]) {
     add('method','g-xtb',first,evidence,'使用外部 g-xTB 求值','g-xTB',provenance.gxtbRelease);
     add('software','g-xTB',first,evidence,'实际调用的外部 g-xTB','g-xTB',provenance.gxtbRelease);
   }
-  const engine=text(provenance.engine),sha=text(provenance.weightSha256),netCalls=record(provenance.netCalls);
-  if(engine&&sha&&/^[a-f0-9]{64}$/i.test(sha)&&Object.values(netCalls??{}).some(positiveCount)&&
-    (request.method===engine||request.method==='aimnet2-auto'&&['aimnet2','aimnet2-nse'].includes(engine))){
-    const name=engine==='orbmol-v2'?'orb-models':'AIMNet2';
-    add('method',engine,first,{weightSha256:sha,device:provenance.device,netCalls},'使用已核对权重的神经网络势',name,provenance.version);
+  const net = netCitationEvidence(request.method, provenance);
+  if (net && netEvaluationObserved(provenance) &&
+      (provenance.method === undefined || provenance.method === request.method)) {
+    const fact = add('method', net.method, first, net.detail, '保留物理求值的神经网络势及实际权重', net.software, net.version);
+    output.push(...collectNetCorrectionFacts(fact, net, provenance));
   }
   if(request.operation==='irc'&&provenance.optimizer==='sella-irc'){
     const stepped=findFrame(frame=>frame.phase==='irc'&&positiveCount(frame.step));
@@ -161,6 +164,15 @@ function collectRun(run: PesRun, output: CitationFact[]) {
     const optimizer=record(provenance.optimizer),name=text(optimizer?.name);
     if(name==='sella-xyz'||name==='sella-ric')dependency('Sella',optimizer?.version??provenance.sellaVersion,first,{optimizer},'由 Sella 执行几何优化');
     if(name==='fire2')method('fire2',first,{optimizer},'用 FIRE2 更新几何');
+    if (optimizer && (!Object.hasOwn(optimizer, 'fallbackStep') || positiveCount(optimizer.fallbackStep))) {
+      if (request.algorithm === 'tric' && name === 'tric' && optimizer.coordinateSystem === 'tric') {
+        method('tric', first, { optimizer }, '普通非周期优化实际接受了 TRIC 度量给出的几何步');
+      }
+      if (request.algorithm === 'precon-exp' && name === 'precon-exp' && record(optimizer.preconditioner)?.name === 'Exp') {
+        method('precon-exp', first, { optimizer }, '普通优化实际接受了指数预条件给出的几何步');
+        dependency('ASE', optimizer.version, first, { optimizer }, '由 ASE 建立指数预条件度量');
+      }
+    }
   }
 
   if (request.operation === 'scan' && provenance.optimizer === 'scipy-slsqp') {
@@ -192,12 +204,13 @@ function collectRun(run: PesRun, output: CitationFact[]) {
   const hessian = record(result.hessian);
   if (hessian && (hessian.derivativeMethod === 'central-unprojected-physical-gradient-difference' ||
       hessian.derivativeMethod === 'native-xtb-unprojected-hessian.out' ||
-      hessian.derivativeMethod === 'net-autograd-full') && Array.isArray(result.frequencies)) {
+      hessian.derivativeMethod === 'net-autograd-full' ||
+      hessian.derivativeMethod === 'net-autograd-active') && Array.isArray(result.frequencies)) {
     const harmonic = findFrame(frame => frame.id === hessian.frameId);
     if (harmonic) {
       const evidence = { derivativeMethod: hessian.derivativeMethod, displacementBohr: hessian.displacementBohr };
-      dependency('ASE', provenance.aseVersion, harmonic, evidence, '数值 Hessian 频率分析的原子质量数据');
-      dependency('scipy', provenance.scipyVersion, harmonic, evidence, '数值 Hessian 频率分析的物理常数');
+      dependency('ASE', provenance.aseVersion, harmonic, evidence, 'Hessian 频率分析的原子质量数据');
+      dependency('scipy', provenance.scipyVersion, harmonic, evidence, 'Hessian 频率分析的物理常数');
     }
   }
   if (request.operation === 'path') {

@@ -230,7 +230,7 @@ def parse_distribution(output, request, whole_area):
                 coveredArea=total, method='native-area')
 
 
-def read_scalar_cube(path, memory_budget=None, coordinate_unit=None):
+def read_scalar_cube(path, memory_budget=None, coordinate_unit=None, *, allow_atomless=False, enforce_budget=False):
     """Stream exact scalar records; retain only the real Float64 field array."""
     path = Path(path); initial = path.stat(); digest = hashlib.sha256()
     with path.open('rb') as stream:
@@ -249,7 +249,7 @@ def read_scalar_cube(path, memory_budget=None, coordinate_unit=None):
         if len(head) not in (4, 5) or not re.fullmatch(r'[+-]?\d+', head[0]):
             raise SurfaceError('surface-cube', 'Cube atom header is invalid.')
         declared_count = int(head[0]); count = abs(declared_count)
-        if count < 1 or len(head) == 5 and head[4] != '1':
+        if count < 1 and not allow_atomless or len(head) == 5 and head[4] != '1':
             raise SurfaceError('surface-cube', 'Only a single scalar Cube dataset is supported.')
         origin = [number(value) for value in head[1:4]]
         precision = dict(origin=[half_last_digit(value) for value in head[1:4]], axes=[], atomCoordinates=[], nuclearCharges=[])
@@ -292,6 +292,8 @@ def read_scalar_cube(path, memory_budget=None, coordinate_unit=None):
                 raise SurfaceError('surface-cube-dataset', 'Cube dataset header is missing or has multiple datasets.')
             dataset_id = int(second)
         points = math.prod(dimensions)
+        if enforce_budget and points * np.dtype(np.float64).itemsize > memory_budget:
+            raise SurfaceError('surface-memory', 'The exact basin Cube array exceeds this task’s allocated memory. Its source remains intact.')
         try: values = np.empty(points, dtype=np.float64)
         except (MemoryError, ValueError, OverflowError) as exc: raise SurfaceError('surface-memory', 'The exact Cube array could not be allocated; its source remains intact.') from exc
         filled = 0
@@ -306,6 +308,26 @@ def read_scalar_cube(path, memory_budget=None, coordinate_unit=None):
         raise SurfaceError('surface-cube-changed', 'Cube changed during its complete streamed read.')
     return dict(comments=comments, grid=dict(coordinateUnit=coordinate_unit or 'bohr', origin=origin, axes=axes, dimensions=dimensions, ordering='z-fastest'),
                 atoms=atoms, values=values, precision=precision, revision=digest.hexdigest(), bytes=final.st_size, datasetId=dataset_id)
+
+
+def verify_project_material_cube(slot, cube):
+    if not slot.get('materialId'):
+        return
+    metadata = slot['fieldMetadata']
+    if any(metadata['grid'].get(key) != cube['grid'].get(key) for key in ('coordinateUnit', 'dimensions', 'origin', 'axes')) or metadata['atoms'] != cube['atoms']:
+        raise SurfaceError('surface-cube-project-geometry', 'The checked working Cube does not match the project material grid and atoms.')
+    # The scientific precision belongs to the original sampled field. A working
+    # serialization may write more digits without improving the original evidence.
+    precision = metadata['precision']
+    groups = [precision['origin'], *precision['axes'], *precision['atomCoordinates']]
+    if 'nuclearCharges' in precision:
+        groups.append(precision['nuclearCharges'])
+    if (len(precision['origin']) != 3 or len(precision['axes']) != 3 or len(precision['atomCoordinates']) != len(cube['atoms'])
+            or any(len(row) != 3 for row in [*precision['axes'], *precision['atomCoordinates']])
+            or 'nuclearCharges' in precision and len(precision['nuclearCharges']) != len(cube['atoms'])
+            or any(not isinstance(item, (int, float)) or not math.isfinite(item) or item < 0 for row in groups for item in row)):
+        raise SurfaceError('surface-cube-project-precision', 'The original project material coordinate precision is invalid.')
+    cube['precision'] = {**cube['precision'], **precision}
 
 
 def require_cube_pair(shape, mapping):
@@ -628,7 +650,7 @@ class NativeSurfaceProcess:
                 self.record_status('native-exit-before-prompt')
                 raise SurfaceError('surface-native-exit', 'Native process ended before the expected prompt. ' + ''.join(output)[-1200:])
             output.append(line)
-            if marker in line:
+            if any(item in line for item in marker) if isinstance(marker, tuple) else marker in line:
                 self.record_status('prompt-received')
                 return ''.join(output)
 
@@ -686,19 +708,21 @@ class SurfaceAnalysisSession:
         elif self.source['kind'] == 'cube-pair':
             metadata = self.source['shape']['fieldMetadata']
             self.shape = read_scalar_cube(self.source['shape']['path'], self.resources['memoryBudgetBytes'], metadata.get('grid', {}).get('coordinateUnit'))
+            verify_project_material_cube(self.source['shape'], self.shape)
             if metadata.get('function') != 'electron-density' or metadata.get('valueUnit') not in ('e/bohr^3', 'e/bohr³', 'bohr^-3', 'a.u.'):
                 raise SurfaceError('surface-density-unit', 'The shape slot requires a declared atomic-unit electron density; scalar values and isovalue were not converted.')
             self.mapping = None
             if self.source.get('mapping'):
                 remaining = self.resources['memoryBudgetBytes'] - self.shape['values'].nbytes - retained_size(self.source)
                 self.mapping = read_scalar_cube(self.source['mapping']['path'], remaining, self.source['mapping']['fieldMetadata'].get('grid', {}).get('coordinateUnit'))
+                verify_project_material_cube(self.source['mapping'], self.mapping)
                 require_cube_pair(self.shape, self.mapping)
             self.atom_count = len(self.shape['atoms']); self.metadata = dict(basisCount=0, sourceBytes=self.shape['bytes'], atoms=self.shape['atoms'])
             for slot in ('shape', 'mapping'):
                 if self.source.get(slot):
                     path = Path(self.source[slot]['path']).resolve(); self.source_stats.append((path, path.stat().st_size, path.stat().st_mtime_ns))
                     cube = self.shape if slot == 'shape' else self.mapping
-                    revision = self.source[slot]['fieldMetadata'].get('source', {}).get('revision')
+                    revision = self.source[slot].get('payloadRevision', self.source[slot]['fieldMetadata'].get('source', {}).get('revision'))
                     if revision is not None and revision != cube['revision']:
                         raise SurfaceError('surface-cube-changed', 'The Cube bytes differ from their registered source revision.')
         else:
@@ -810,7 +834,9 @@ class SurfaceAnalysisSession:
                 raise SurfaceError('surface-domain', 'A known restricted Cube cannot be relabelled as a complete field.')
             if domain['kind'] == 'node-mask':
                 bound = domain.get('restrictedTo') or {}
-                if bound.get('isovalue') != isovalue or (bound.get('shapeSourceRevision') != self.shape['revision'] if bound.get('shapeSourceRevision') is not None else bound.get('shapeFieldId') != self.source['shape']['fieldMetadata'].get('id')):
+                shape_metadata = self.source['shape']['fieldMetadata']
+                shape_revision = shape_metadata.get('source', {}).get('revision', self.shape['revision'])
+                if bound.get('isovalue') != isovalue or (bound.get('shapeSourceRevision') != shape_revision if bound.get('shapeSourceRevision') is not None else bound.get('shapeFieldId') != shape_metadata.get('id')):
                     raise SurfaceError('surface-domain', 'The restricted mapping field is bound to another density source or isovalue.')
                 mask = domain_node_mask(domain, self.mapping['values'].size)
                 coverage = crossing_domain_coverage(self.shape['values'], self.shape['grid']['dimensions'], isovalue, mask)
@@ -921,7 +947,16 @@ class SurfaceAnalysisSession:
             path = native.work / name
             if path.is_file():
                 artifacts.append(dict(role=role, name=name, revision=sha256_file(path)))
-        return dict(backend=dict(name='Multiwfn', version=native.backend['version']), sourceIds=[self.context['sourceId']],
+        source_ids = [self.context['sourceId']]
+        for role in ('shape', 'mapping'):
+            material = self.source.get(role)
+            if not material or not material.get('materialId'):
+                continue
+            original = material['fieldMetadata']['source']
+            source_ids.extend([material['materialId'], original['id']])
+            parameters = {**parameters, role + 'MaterialRevision': original['revision'],
+                          role + 'PayloadRevision': material['payloadRevision']}
+        return dict(backend=dict(name='Multiwfn', version=native.backend['version']), sourceIds=list(dict.fromkeys(source_ids)),
                     parameters=dict(threads=self.resources['threads'], memoryBudgetBytes=self.resources['memoryBudgetBytes'], settingsRevision=self.resources['settingsRevision'], **(getattr(native, 'source_prerequisites', None) or {}), **getattr(native, 'point_parameters', {}), **parameters), rawArtifacts=artifacts,
                     notices=['Quantitative values and native display Cube sampling are independent.'])
 

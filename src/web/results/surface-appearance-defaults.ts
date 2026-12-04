@@ -9,7 +9,7 @@ import { ANALYSIS_PALETTES } from './analysis-display';
 /** Whitelisted appearance only. No source, range, threshold or current result. */
 export interface SavedMeshAppearance { presetId: SurfaceAppearancePresetId | 'custom'; colors: string[]; finish: MeshFinishSettings; opacity?: number }
 export interface SavedVectorAppearance { presetId: 'standard' | 'teal' | 'custom'; vector: VibrationVectorAppearance }
-function compatiblePreset(id:SavedMeshAppearance['presetId'],family:string):SavedMeshAppearance['presetId']{return id.startsWith('gallery-')&&surfaceAppearanceFamily(id)===family?id:'custom';}
+function compatiblePreset(id:SavedMeshAppearance['presetId'],family:string):SavedMeshAppearance['presetId']{return id.startsWith('gallery-')&&(surfaceAppearanceFamily(id)===family||(family==='dual'&&id==='gallery-vesta-cyan-yellow'))?id:'custom';}
 export function captureOrbitalAppearance(value: OrbitalLayerSettings): SavedMeshAppearance {
   return { presetId: value.appearancePreset ?? 'custom', colors: [value.positiveColor, value.negativeColor], finish: normalizeMeshFinish(value.finish), opacity: value.opacity };
 }

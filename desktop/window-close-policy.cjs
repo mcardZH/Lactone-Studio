@@ -80,9 +80,10 @@ function createWindowClosePolicy({ windows, readDocuments, hasOwnedDocuments, is
     else pending.reject(new Error(response.error || '关闭准备失败；未退出。'));
     return { accepted: true };
   }
-  async function close(window, forceQuit = false) {
+  async function close(window, forceQuit = false, update) {
     const id = window.webContents.id;
     if (!alive(window) || stopped()) return;
+    if (update && (hasRunningTasks() || protectedDocuments([...windows.keys()]).some(row => row.running))) return;
     const others = otherAccessible(id);
     if (failedRenderers.has(id)) {
       if(forceQuit||others.length===0)await requestEmergencyExit(window, failedRenderers.get(id));
@@ -114,6 +115,7 @@ function createWindowClosePolicy({ windows, readDocuments, hasOwnedDocuments, is
     const dirty = protectedDocuments(owners), runningTasks = dirty.some(row => row.running) || exitingApp && hasRunningTasks();
     const projectHandled = owners.length > 0 && owners.every(owner => projectHandledOwners.has(owner));
     if (!exitingApp && runningTasks && projectHandled) throw new Error('本工作窗任务的停止尚未确认，已保留窗口。');
+    if (update && runningTasks) return;
     if ((dirty.length || runningTasks) && !projectHandled && !await confirmDiscard(window, dirty, exitingApp, { runningTasks })) return;
     if (emergencyPending) await emergencyPending;
     if (!alive(window) || stopped()) return;
@@ -132,10 +134,16 @@ function createWindowClosePolicy({ windows, readDocuments, hasOwnedDocuments, is
     if (exitingApp) {
       const identity=exitWorkspaceIdentity();
       try{
-        if (!await prepareApplicationExit(window)) {await cancelApplicationExit();return;}
+        if (!await prepareApplicationExit(window, { updating: Boolean(update) })) {await cancelApplicationExit();return;}
+        let canCommitUpdate;
+        if (update) {
+          if (hasRunningTasks()) { await cancelApplicationExit(); return; }
+          canCommitUpdate = await update();
+        }
         if (!alive(window) || stopped()) return;
         assert(exitWorkspaceIdentity()===identity,'等待外部任务收尾期间工作区已变化，退出已取消，请重新保存或确认。');
         assert(!hasRunningTasks()||runningTasks,'确认期间启动了新的运行任务；退出已取消，请重新确认。');
+        if (canCommitUpdate && !canCommitUpdate()) { await cancelApplicationExit(); return; }
         quitApproved = true; quit();
       }catch(error){if(!stopped())await cancelApplicationExit();throw error;}
     }
@@ -192,6 +200,17 @@ function createWindowClosePolicy({ windows, readDocuments, hasOwnedDocuments, is
       .finally(() => { quitPending = false; });
     queue = operation;
   }
+  function requestUpdateQuit(prepareSwitch) {
+    if (forceApproved || quitPending || isQuitting() || pendingCloses.size) return Promise.resolve(false);
+    quitPending = true;
+    const operation = queue.then(async () => {
+      const window = [...windows.values()].find(workingView);
+      if (window) await close(window, true, prepareSwitch);
+      return quitApproved && !forceApproved;
+    }).finally(() => { quitPending = false; });
+    queue = operation.catch(() => {});
+    return operation;
+  }
   function rendererUnavailable(owner, reason = 'renderer-unavailable') {
     failedRenderers.set(owner, reason); phase(reason, { owner });
     if (pendingCloses.get(owner)?.application || quitPending) void requestEmergencyExit(windows.get(owner), reason);
@@ -201,7 +220,7 @@ function createWindowClosePolicy({ windows, readDocuments, hasOwnedDocuments, is
       pending.reject(new Error('当前工作窗无响应，关闭已暂停。'));
     }
   }
-  return { onClose, completePreparation, disposeWindow, requestQuit, requestEmergencyExit, rendererUnavailable,
+  return { onClose, completePreparation, disposeWindow, requestQuit, requestUpdateQuit, requestEmergencyExit, rendererUnavailable,
     rendererResponsive(owner) { failedRenderers.delete(owner); phase('renderer-responsive', { owner }); },
     beginShutdown, shutdownPhase(value) { shutdownPhase = value; phase(value); clearTimeout(shutdownTimer); if (!forceApproved) shutdownTimer = setTimeout(() => { shutdownTimer = null; void requestEmergencyExit(undefined, 'cleanup-timeout'); }, shutdownWarningMs); }, finishShutdown() { clearTimeout(shutdownTimer); },
     isRendererUnavailable: owner => failedRenderers.has(owner),

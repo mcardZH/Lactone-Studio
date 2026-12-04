@@ -10,12 +10,14 @@ function validState(state: NtoField['state']): boolean {
 export function sameExcitationState(a: NtoField['state'], b: NtoField['state']): boolean {
   return (['index', 'sourceLine', 'frameIndex', 'energyEv', 'label', 'multiplicity'] as const).every(key => a[key] === b[key]);
 }
+export function projectNtoScalarField(field: NtoField): SurfaceScalarField {
+  return { ...field, source: { id: field.id, name: field.id, revision: field.context.sourceRevision, kind: 'generated-cube', producer: 'multiwfn',
+    electronicState: { stateLabel: field.state.label } },
+    function: 'external', functionLabel: `NTO ${field.side === 'hole' ? '空穴' : '电子'}振幅 · ${field.spin} ${field.pairIndex}`,
+    definitionEvidence: { kind: 'native-output', description: 'Native signed NTO wavefunction' } };
+}
 export function validateNtoField(field: NtoField): void {
-  // Validate the shared grid/atom/array contract without giving NTO amplitudes a
-  // density role or adding any orbital-energy metadata to the real DTO.
-  const structural = { ...field, source: { id: field.id, name: field.id, revision: field.context.sourceRevision, kind: 'generated-cube', producer: 'multiwfn' },
-    function: 'external', functionLabel: 'NTO wavefunction', definitionEvidence: { kind: 'native-output', description: 'Native signed NTO wavefunction' } } as SurfaceScalarField;
-  validateSurfaceScalarField(structural);
+  validateSurfaceScalarField(projectNtoScalarField(field));
   if (field.valueUnit !== 'bohr^-3/2' || field.grid.coordinateUnit !== 'bohr' || !validState(field.state)
     || field.context.sourceFrameIndex !== field.state.frameIndex || !Number.isSafeInteger(field.pairIndex) || field.pairIndex < 1
     || !['restricted', 'alpha', 'beta'].includes(field.spin) || !['hole', 'electron'].includes(field.side)

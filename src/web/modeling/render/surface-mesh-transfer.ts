@@ -1,6 +1,7 @@
 import type { Vector3 } from '../../../core/types';
 import type { MeshPreparation, PreparedDisplayMesh } from './surface-mesh-preparation';
 import type { SurfaceMeshTopology } from './surface-mesh';
+import type { GridSurfaceStatistics } from './grid-surface-statistics';
 
 export type MeshParameters =
   | Omit<Extract<MeshPreparation, { kind: 'amplitude' }>, 'shape'>
@@ -22,7 +23,9 @@ export type PackedChunk = {
   normals: Float64Array;
   faces: Uint32Array | Uint16Array;
   samples?: Float64Array;
+  sampleCoverage?: Uint8Array;
   sourcePositions?: Float64Array;
+  gridStatistics?: GridSurfaceStatistics;
 };
 export type MeshBuildReply = { id: number; chunks: PackedChunk[] } | { id: number; error: string };
 
@@ -54,16 +57,19 @@ function packPoints(points: readonly { x: number; y: number; z: number }[]) {
 
 export function packDisplayMesh(mesh: PreparedDisplayMesh): { chunks: PackedChunk[]; transfer: Transferable[] } {
   const transfer: Transferable[] = [];
-  const chunks = mesh.map(({ sign, geometry, samples, sourcePositions }) => {
+  const chunks = mesh.map(({ sign, geometry, samples, sampleCoverage, sourcePositions, gridStatistics }) => {
     const row: PackedChunk = { sign, vertices: packPoints(geometry.vertexArr),
       normals: packPoints(geometry.normalArr), faces: Uint32Array.from(geometry.faceArr) };
     if (samples) row.samples = Float64Array.from(samples);
+    if (sampleCoverage) row.sampleCoverage = sampleCoverage;
+    if (gridStatistics) row.gridStatistics = gridStatistics;
     if (sourcePositions) {
       row.sourcePositions = new Float64Array(3 * sourcePositions.length);
       sourcePositions.forEach((point, index) => row.sourcePositions!.set(point, index * 3));
     }
     transfer.push(row.vertices.buffer, row.normals.buffer, row.faces.buffer);
     if (row.samples) transfer.push(row.samples.buffer);
+    if (row.sampleCoverage) transfer.push(row.sampleCoverage.buffer);
     if (row.sourcePositions) transfer.push(row.sourcePositions.buffer);
     return row;
   });
@@ -85,13 +91,16 @@ export function nativeMeshChunk({vertices,faces,normals}:PackedChunk) {
 
 export function packedMeshTransfer(chunks:PackedChunk[]):Transferable[] {
   return chunks.flatMap(row=>[row.vertices.buffer,row.normals.buffer,row.faces.buffer,
-    ...(row.samples?[row.samples.buffer]:[]),...(row.sourcePositions?[row.sourcePositions.buffer]:[])] as Transferable[]);
+    ...(row.samples?[row.samples.buffer]:[]),...(row.sampleCoverage?[row.sampleCoverage.buffer]:[]),
+    ...(row.sourcePositions?[row.sourcePositions.buffer]:[])] as Transferable[]);
 }
 
 export function unpackDisplayMesh(chunks: PackedChunk[]): PreparedDisplayMesh {
-  return chunks.map(({ sign, vertices, faces, normals, samples, sourcePositions }) => ({
+  return chunks.map(({ sign, vertices, faces, normals, samples, sampleCoverage, sourcePositions, gridStatistics }) => ({
     sign, geometry: { vertexArr: unpackPoints(vertices), faceArr: Array.from(faces), normalArr: unpackPoints(normals) },
     ...(samples ? { samples: Array.from(samples) } : {}),
+    ...(sampleCoverage ? {sampleCoverage} : {}),
+    ...(gridStatistics ? { gridStatistics } : {}),
     ...(sourcePositions ? { sourcePositions: unpackPoints(sourcePositions).map(({ x, y, z }): Vector3 => [x, y, z]) } : {}),
   }));
 }

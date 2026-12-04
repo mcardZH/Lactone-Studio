@@ -16,7 +16,7 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '../..');
 
 const require = createRequire(import.meta.url);
-const { resolvePesRuntime, resolveResidentLibrary } = require('../../desktop/pes-runtime.cjs');
+const { pesWorkerEnvironment, resolvePesRuntime, resolveResidentLibrary } = require('../../desktop/pes-runtime.cjs');
 const { createPesHost } = require('../../desktop/pes-host.cjs');
 const { chemistryRuntime } = require('../../desktop/runtime.cjs');
 const { currentRuntimeEnvironment } = require('../../desktop/current-runtime.cjs');
@@ -662,5 +662,50 @@ print('PES_LIBXTB_PY_OK')
     assert.ok(result.stdout.includes('PES_LIBXTB_PY_OK'));
   } finally {
     fs.rmSync(fixture.tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('pesWorkerEnvironment builds platform-specific dynamic loader paths and scrubs POSIX env vars', () => {
+  const saved = {
+    CONDA_PREFIX: process.env.CONDA_PREFIX,
+    PYTHONPATH: process.env.PYTHONPATH,
+    PYTHONHOME: process.env.PYTHONHOME,
+    DYLD_LIBRARY_PATH: process.env.DYLD_LIBRARY_PATH,
+    LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH,
+    SystemRoot: process.env.SystemRoot,
+  };
+  process.env.CONDA_PREFIX = '/dirty/conda';
+  process.env.PYTHONPATH = '/dirty/pythonpath';
+  process.env.PYTHONHOME = '/dirty/pythonhome';
+  process.env.DYLD_LIBRARY_PATH = '/dirty/dyld';
+  process.env.LD_LIBRARY_PATH = '/dirty/ld';
+  process.env.SystemRoot = 'C:\\Windows';
+  try {
+    const darwinEnv = pesWorkerEnvironment('/opt/chem/python/bin/python3', '/tmp/work-darwin', 4, 'darwin');
+    assert.equal(darwinEnv.DYLD_FALLBACK_LIBRARY_PATH, ['/opt/chem/python/lib', '/opt/chem/python/bin', '/usr/lib'].join(path.delimiter));
+    assert.equal(darwinEnv.LD_LIBRARY_PATH, undefined);
+    assert.equal(darwinEnv.CONDA_PREFIX, undefined);
+    assert.equal(darwinEnv.PYTHONPATH, undefined);
+    assert.equal(darwinEnv.PYTHONHOME, undefined);
+    assert.equal(darwinEnv.DYLD_LIBRARY_PATH, undefined);
+    assert.equal(darwinEnv.PYTHONUTF8, '1');
+    assert.equal(darwinEnv.PYTHONDONTWRITEBYTECODE, '1');
+    assert.equal(darwinEnv.OMP_NUM_THREADS, '4');
+    assert.equal(darwinEnv.MPLCONFIGDIR, path.join('/tmp/work-darwin', 'mpl-cache'));
+    assert.equal(darwinEnv.NUMBA_CACHE_DIR, path.join('/tmp/work-darwin', 'numba-cache'));
+
+    const linuxEnv = pesWorkerEnvironment('/opt/chem/python/bin/python3', '/tmp/work-linux', 2, 'linux');
+    assert.equal(linuxEnv.LD_LIBRARY_PATH, ['/opt/chem/python/lib', '/opt/chem/python/bin'].join(path.delimiter));
+    assert.equal(linuxEnv.DYLD_FALLBACK_LIBRARY_PATH, undefined);
+    assert.equal(linuxEnv.OMP_NUM_THREADS, '2');
+
+    const winEnv = pesWorkerEnvironment('/opt/es/python/python.exe', '/opt/es/work', 6, 'win32');
+    assert.ok(winEnv.PATH.startsWith(path.join('/opt/es/python', 'Library', 'bin') + path.delimiter));
+    assert.equal(winEnv.OMP_NUM_THREADS, '6');
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
   }
 });

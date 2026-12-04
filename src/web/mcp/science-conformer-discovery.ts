@@ -7,6 +7,7 @@ import { conformerSamplingSchedule } from '../../modeling/advanced/sampling-prog
 import type { ElectronicStateSourceContext } from '../../modeling/application/electronic-state-draft';
 import { createConformerSnapshot, findRotatableTorsions } from '../../modeling/conformers';
 import { desktopBridge } from '../../modeling/platform/desktop';
+import { NET_SAMPLING_METHODS, NET_PERIODIC_SAMPLING_METHODS, type NetModelStatus } from '../../modeling/pes/net-model-settings';
 import { createMixedSamplingCard } from '../advanced/mixed-conformer-draft';
 import { gxtbRunBlocked } from '../results/GxtbPathControl';
 
@@ -14,7 +15,8 @@ export const aseSamplingSeedMax = 0xffffffff;
 
 export function availableSamplingCards(structure: Structure) {
   const periodic = isPeriodic(structure);
-  const mdMethods = XTB_METHOD_IDS.filter(method => supportsXtbOperation(method, 'md', periodic));
+  const mdMethods = [...XTB_METHOD_IDS.filter(method => supportsXtbOperation(method, 'md', periodic)),
+    ...(periodic ? NET_PERIODIC_SAMPLING_METHODS : NET_SAMPLING_METHODS)];
   const seedRanges = { xtb: { minimum: 0, maximum: NATIVE_CONFORMER_SEED_MAX }, ase: { minimum: 0, maximum: aseSamplingSeedMax } };
   return [{ kind: 'md' as const, methods: mdMethods, integrators: periodic ? ['ase'] as const : ['xtb', 'ase'] as const,
     seedRanges: periodic ? { ase: seedRanges.ase } : seedRanges, omitSeedFor: ['gxtb'] },
@@ -44,6 +46,9 @@ function samplingSettings(sampling: AdvancedSamplingTaskOptions, periodic: boole
       sampling.operation === 'spherical-md' ? sampling.sphericalMD : sampling.annealing;
   return {
     method: sampling.method, driver: capability.driver, integrator: capability.integrator,
+    ...(sampling.device === undefined ? {} : { device: sampling.device }),
+    ...(sampling.dispersion === undefined ? {} : { dispersion: sampling.dispersion }),
+    ...(sampling.solvation === undefined ? {} : { solvation: sampling.solvation }),
     dtFs: sampling.dtFs, reportEvery: sampling.reportEvery,
     ...scheduleFields,
     schedule: conformerSamplingSchedule(sampling),
@@ -58,10 +63,24 @@ export function conformerSamplingPlan(definition: AdvancedMixedSamplingDefinitio
       torsionCount: card.search.torsions.length });
 }
 
+function weightEvidence(model: NetModelStatus | undefined) {
+  if (!model) return { state: 'unverified' as const };
+  const { assetId, status, runtimeAvailable, runtimeDevices, runtimeVersion } = model;
+  const weightReady = status === 'bundled' || status === 'imported';
+  const state = !weightReady ? 'unavailable' : !runtimeDevices ? 'unverified' :
+    runtimeDevices.cpu || runtimeDevices.gpu ? 'ready' : 'unavailable';
+  return { state, assetId, status, runtimeAvailable, runtimeDevices, runtimeVersion };
+}
+
 export async function discoverConformerSampling(source: ElectronicStateSourceContext) {
   const bridge = desktopBridge();
   const periodic = isPeriodic(source.structure), torsions = torsionDiscovery(source);
-  const gxtbInfo = await Promise.resolve().then(() => bridge?.gxtbBackendInfo?.()).catch(() => undefined);
+  const [net, gxtb] = await Promise.allSettled([
+    Promise.resolve().then(() => bridge?.readNetModels?.()),
+    Promise.resolve().then(() => bridge?.gxtbBackendInfo?.()),
+  ]);
+  const netModels = net.status === 'fulfilled' ? net.value?.models : undefined;
+  const gxtbInfo = gxtb.status === 'fulfilled' ? gxtb.value : undefined;
   const availableCards = availableSamplingCards(source.structure);
   const methods = availableCards.flatMap(card => 'methods' in card && card.methods ? card.methods : []);
   const runtimeEvidence = Object.fromEntries([...new Set(methods)].map(method => {
@@ -69,7 +88,19 @@ export async function discoverConformerSampling(source: ElectronicStateSourceCon
       state: gxtbInfo ? gxtbRunBlocked(gxtbInfo, method) ? 'unavailable' : gxtbInfo.status === 'ready' ? 'ready' : 'unverified' : 'unverified',
       status: gxtbInfo?.status, details: gxtbInfo?.details,
     }];
-    return [method, { state: 'unverified' }];
+    const model = netModels?.find(row => row.methods.some(rowMethod => rowMethod.id === method));
+    const modelMethod = model?.methods.find(row => row.id === method);
+    const evidence = weightEvidence(model);
+    if (modelMethod?.openShellAssetId) {
+      const openShell = { assetId: modelMethod.openShellAssetId,
+        ...weightEvidence(netModels?.find(row => row.assetId === modelMethod.openShellAssetId)) };
+      const multiplicity = source.structure.multiplicity ?? 0;
+      const effective = multiplicity === 1 ? evidence : multiplicity > 1 ? openShell : {
+        state: evidence.state === openShell.state ? evidence.state : 'unverified',
+      };
+      return [method, { ...effective, byMultiplicity: { singlet: evidence, higher: openShell } }];
+    }
+    return [method, { ...evidence, head: modelMethod?.head }];
   }));
   return {
     source: source.ref, atomCount: source.structure.atoms.length, periodic,

@@ -1,12 +1,17 @@
 'use strict';
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { assert, plain } = require('./security.cjs');
 const { directoryIdentity, checkDirectory, readChecked, currentFile, atomicWrite } = require('./portable-storage.cjs');
 const LIMIT = 256 * 1024;
 /** Reads the actual delivered license; stores only an explicit reading receipt. */
-function createFirstRunLicense({ profileRoot, licensePath }) {
+function createFirstRunLicense({ profileRoot, licensePath, releaseIdentity }) {
   assert(path.isAbsolute(profileRoot) && path.isAbsolute(licensePath), 'LICENSE_PATH: Absolute paths required');
-  const root = path.resolve(profileRoot), file = path.join(root, 'first-run-license-v1.json');
+  assert(releaseIdentity === undefined || typeof releaseIdentity === 'string'
+    && releaseIdentity.length > 0 && releaseIdentity.length <= 256, 'Invalid license release identity');
+  const releaseKey = releaseIdentity === undefined ? null : createHash('sha256').update(releaseIdentity).digest('hex');
+  const root = path.resolve(profileRoot);
+  const file = path.join(root, releaseKey === null ? 'first-run-license-v1.json' : `first-run-license-v2-${releaseKey}.json`);
   const pinned = directoryIdentity(root); pinned.catch(() => {});
   const baselines = new Map(), epochs = new Map(); let queue = Promise.resolve(), closed = false;
   const epoch = owner => epochs.get(owner) || 0;
@@ -19,7 +24,10 @@ function createFirstRunLicense({ profileRoot, licensePath }) {
     const record = await currentFile(file, undefined, 4096); let receipt = null;
     if (record) {
       receipt = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(record.bytes));
-      assert(plain(receipt) && Object.keys(receipt).length === 3 && receipt.schemaVersion === 1 && /^[a-f0-9]{64}$/.test(receipt.licenseSha256) && typeof receipt.readAt === 'string' && Number.isFinite(Date.parse(receipt.readAt)), 'LICENSE_RECEIPT: 阅读记录不可读，原文件已保留。');
+      const validRelease = releaseKey === null
+        ? receipt?.schemaVersion === 1 && Object.keys(receipt).length === 3
+        : receipt?.schemaVersion === 2 && Object.keys(receipt).length === 4 && receipt.releaseIdentity === releaseIdentity;
+      assert(validRelease && plain(receipt) && /^[a-f0-9]{64}$/.test(receipt.licenseSha256) && typeof receipt.readAt === 'string' && Number.isFinite(Date.parse(receipt.readAt)), 'LICENSE_RECEIPT: 阅读记录不可读，原文件已保留。');
     }
     return { parent, record, text, sha256: license.sha256, acknowledged: receipt?.licenseSha256 === license.sha256 };
   }
@@ -32,7 +40,9 @@ function createFirstRunLicense({ profileRoot, licensePath }) {
       const state = await load(); active(owner, generation);
       assert(state.sha256 === request.licenseSha256, 'LICENSE_CHANGED: 许可文件已变化，请重新阅读。');
       if (!state.acknowledged) {
-        const bytes = Buffer.from(JSON.stringify({ schemaVersion: 1, licenseSha256: state.sha256, readAt: new Date().toISOString() }, null, 2) + '\n');
+        const receipt = { schemaVersion: releaseKey === null ? 1 : 2, licenseSha256: state.sha256, readAt: new Date().toISOString() };
+        if (releaseKey !== null) receipt.releaseIdentity = releaseIdentity;
+        const bytes = Buffer.from(JSON.stringify(receipt, null, 2) + '\n');
         await atomicWrite(file, bytes, state.record, state.parent, undefined, 4096);
       }
       active(owner, generation); const saved = await load(); active(owner, generation);

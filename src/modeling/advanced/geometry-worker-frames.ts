@@ -1,3 +1,4 @@
+import {withWorkspaceDataGetter} from '../../core/modeling/workspace-lazy-data';
 import type { Atom, Structure } from '../../core/types';
 
 type AtomHeader = Omit<Atom,'x'|'y'|'z'>;
@@ -41,11 +42,11 @@ export function geometryWorkerFrames(){
     topology=frame.topology??topology;graph=frame.graph??graph;
     if(!topology||!graph||frame.coordinates.length!==topology.length*3)throw Error('构象几何工作页的原子数量或索引无效。');
     const index=structures.length,atoms=topology,coordinates=frame.coordinates;
-    structures.push({...frame.header,bonds:graph.bonds,get atoms(){
+    structures.push(withWorkspaceDataGetter({...frame.header,bonds:graph.bonds,get atoms(){
       const found=hot.get(index);if(found){hot.delete(index);hot.set(index,found);return found;}
       const next=atoms.map((atom,i)=>({...atom,x:coordinates[i*3],y:coordinates[i*3+1],z:coordinates[i*3+2]}));
       hot.set(index,next);if(hot.size>3)hot.delete(hot.keys().next().value!);
       return next;
-    }});
+    }}, "atoms"));
   }};
 }

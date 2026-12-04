@@ -80,23 +80,30 @@ export function scientificCanvasKey(canvas?: AnalysisCanvas | null): string {
 
 /** Seal one complete raw frame while keeping the real model's metadata owner.
  * Display coordinates, alignment, camera, and vibration phases are not inputs. */
-export function captureScientificModelDocument(owner:ModelDocument,canvas?:AnalysisCanvas|null,options?:{allowAnimation?:boolean;selection?:ModelSelection;purpose?:'calculation-source'}):ModelDocument {
+export function captureScientificModelDocument(owner:ModelDocument,canvas?:AnalysisCanvas|null,options?:{allowAnimation?:boolean;selection?:ModelSelection;purpose?:'calculation-source'|'frame-snapshot'}):ModelDocument {
   const calculationSource=options?.purpose==='calculation-source';
+  const frameSnapshot=options?.purpose==='frame-snapshot';
   if(!canvas)return structuredClone(owner);
-  if(calculationSource&&canvas.displayOnlySourcePreview)throw new Error('当前显示为来源预览，请先返回已显示的完整科学帧。');
+  if((calculationSource||frameSnapshot)&&canvas.displayOnlySourcePreview)throw new Error('当前显示为来源预览，请先返回已显示的完整科学帧。');
   if(calculationSource&&!canvas.onOptimize&&(canvas.result||canvas.modelEditingBlocked))
     throw new Error('当前视图未提供派生计算入口。');
-  const submitted=calculationSource?canvas.readSubmittedScientificFrame?.():undefined;
-  const raw=submitted?.structure??scientificCanvasStructure(canvas,calculationSource);
+  const submitted=calculationSource||frameSnapshot?canvas.readSubmittedScientificFrame?.():undefined;
+  const raw=submitted?.structure??scientificCanvasStructure(canvas,calculationSource||frameSnapshot);
   if(!raw)throw new Error('当前科学帧尚未准备完整，请等待载入完成。');
   const independentCalculation=Boolean(submitted&&canvas.onOptimize);
   const pausedCalculationSource=calculationSource&&canvas.scientificFrameReady===true&&canvas.bondEditingBlocked===false;
   if(!independentCalculation&&((calculationSource&&canvas.bondEditingBlocked===true)||
     ((calculationSource||!options?.allowAnimation)&&canvas.modelEditingBlocked&&!pausedCalculationSource)))throw new Error('请先暂停播放或振动，再使用当前科学帧。');
-  const structure=raw;
+  const prepared=frameSnapshot&&submitted?getPreparedTrajectoryFrame(submitted.result,submitted.index):undefined;
+  const sameFrame=prepared?.raw===raw;
+  const structure=frameSnapshot&&sameFrame&&prepared?.structure.bonds!==undefined
+    ? {...raw,bonds:prepared.structure.bonds,bondSource:prepared.structure.bondSource}
+    : frameSnapshot?scientificFrameForModel(raw,prepared):raw;
   if(!structure.atoms.length||structure.atoms.some(atom=>!atom.id||![atom.x,atom.y,atom.z].every(Number.isFinite)))throw new Error('当前科学帧缺少完整原子坐标。');
   if(JSON.stringify(structure.atoms.map(atom=>[atom.id,atom.element]))!==JSON.stringify(owner.draft.structure.atoms.map(atom=>[atom.id,atom.element])))throw new Error('当前科学帧原子身份或顺序与模型不一致。');
   const source=structuredClone(owner);source.draft.structure=structuredClone(structure);
+  if(frameSnapshot&&(structure.charge!==owner.draft.structure.charge||structure.multiplicity!==owner.draft.structure.multiplicity))
+    source.electronicStateConfirmed=false;
   if(canvas.pesConstraints)source.sharedConstraints=structuredClone(canvas.pesConstraints);
   if(options?.selection)source.selection=structuredClone(options.selection);
   source.draft.selectedIds=[...source.selection.atomIds];

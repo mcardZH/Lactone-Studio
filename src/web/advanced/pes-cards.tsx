@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react';
 import { isPesNetMethod, PES_EXECUTION_PROFILE, type PesCard, type PesGeometry, type PesMethodDraft, type PesParameter, type PesRun, type PesConvergencePreset } from '../../modeling/pes/contracts';
 import {validXtbResourceOverride} from '../../modeling/resource-preferences';
-import {XtbResourceOverrideField} from '../TaskResourceFields';
+import {NetGpuBatchLimitField,XtbResourceOverrideField} from '../TaskResourceFields';
 import { PES_ALGORITHMS, PES_CARD_LABELS, PES_CONVERGENCE_OPTIONS, GSM_CONVERGENCE_PRESETS, defaultParameters, effectivePesPathParameters, nebPresetParameters, pesParameterSections, usesPesExecutionProfile, pesId } from '../../modeling/pes/defaults';
 import { pesStructureCompatibilityIssues } from '../../modeling/pes/request';
 import {periodicPesOperationAvailable} from '../../modeling/pes/periodic-capabilities';
 import { InputSettingsCard, InputSettingsField, InputSettingsRow, InputSettingsStack } from '../InputSettingsFields';
 import {SelectionAddButton,SelectionGroupHeader,SelectionRemoveButton} from '../InteractiveSelectionField';
-import { isPesRunLive, PesParameterSections,
+import { isPesRunLive, PesDetails, PesParameterSections,
   PesRunControls, PesSelect, PesText, type PesSelectionScope } from './pes-fields';
 import { PesScanAxes, PesScanCoordinates, PesScanOptimization, PesScanSourceRow } from './PesScanSettings';
 import type { PesTabSnapshotSource } from '../modeling/pes-tab-snapshot';
@@ -43,8 +43,9 @@ function SourceRow({ label, fieldLabel = label, value, fallback = '选择结构'
   </InputSettingsRow>;
 }
 
-export function PesCalculationCard({ card, method = card.method.method, source, sources, tabSources = [], scope, update, setSlot, selectTab, capture, run, start, stop, move, remove, available, unavailableReason, canCapture, constraintIssue,sourceIssue,sourceLoading,selectAlgorithm,outsideGroup }: {
+export function PesCalculationCard({ card, method = card.method.method, device = card.method.device, source, sources, tabSources = [], scope, update, setSlot, selectTab, capture, run, start, stop, move, remove, available, unavailableReason, canCapture, constraintIssue,sourceIssue,sourceLoading,selectAlgorithm,outsideGroup }: {
   card: PesCard; method?: PesMethodDraft['method']; source: PesGeometry; sources: readonly PesTabSnapshotSource[]; scope:PesSelectionScope; update(edit: (card: PesCard) => PesCard): void;
+  device?: 'cpu'|'gpu';
   tabSources?: readonly PesTabSnapshotSource[];
   outsideGroup?(geometry:PesGeometry):boolean;
   setSlot(slot: string, geometry?: PesGeometry): void; selectTab?(slot:string,key:string):void; capture(slot: string): void; run?: PesRun; start(): void; stop(): void;
@@ -90,10 +91,20 @@ export function PesCalculationCard({ card, method = card.method.method, source, 
       issues={issues[key] ?? []}
       onSelect={geometry => setSlot(key, geometry)} onSelectTab={tabKey => selectTab?.(key,tabKey)} onCapture={() => capture(key)}/>;
   };
+  const pesComputeState = live
+    ? 'running'
+    : run?.status === 'starting'
+      ? 'queued'
+      : run?.status === 'failed'
+        ? 'failed'
+        : run?.status === 'completed' && (!run.result?.status || run.result.status === 'completed' || run.result.status === 'converged')
+          ? 'completed'
+          : undefined;
   const actions = <button type="button" className="button" aria-expanded={managing} onClick={() => setManaging(value => !value)}>卡片操作</button>;
-  return <InputSettingsCard sectionKey={`pes-card:${card.id}`} actions={actions} stack className="pes-calculation" title={<button type="button" className="shared-input-card-toggle"
+  return <InputSettingsCard sectionKey={`pes-card:${card.id}`} actions={actions} stack className={'pes-calculation' + (pesComputeState ? ` is-compute-${pesComputeState}` : '')} title={<button type="button" className="shared-input-card-toggle"
     aria-expanded={!card.collapsed} onClick={() => update(current => ({ ...current, collapsed: !current.collapsed }))}>
     <span aria-hidden="true">{card.collapsed ? '▸' : '▾'}</span><span className="shared-input-card-title-text">{PES_CARD_LABELS[card.kind]} {card.name}</span>
+    {pesComputeState && <span className="opus-compute-state-pill" data-state={pesComputeState} aria-hidden="true">{pesComputeState === 'running' ? '● 计算中' : pesComputeState === 'completed' ? '✓ 已完成' : pesComputeState === 'queued' ? '⏳ 等待中' : '✕ 失败'}</span>}
   </button>}>
     {managing && <InputSettingsRow>
       <InputSettingsField label="卡片名称" controlWidth="text"><input value={card.name} onChange={event => { const name = event.target.value; update(current => ({ ...current, name })); }}/></InputSettingsField>
@@ -155,10 +166,11 @@ export function PesCalculationCard({ card, method = card.method.method, source, 
         })}/>}
       {card.kind==='scan'?<PesScanOptimization card={card} update={update} periodic={periodic}/>:<PesParameterSections sections={pesParameterSections(algorithm,values).map(section=>({...section,fields:section.fields.filter(field=>
         !['gsmMaxGradient','gsmRmsGradient'].includes(field.key)||values.gsmConvergencePreset==='custom')}))} values={values} method={method} onChange={parameter}/>}
-      {!net&&<details className="xtb-constraint-results"><summary>任务资源</summary><InputSettingsRow>
-        <XtbResourceOverrideField label={pathBatch?'本任务 xTB 并行珠数':'本任务 xTB 线程'} value={resourceOverride} disabled={live}
-          onChange={value=>update(current=>({...current,resourceOverrides:{...current.resourceOverrides,[overrideKey]:value}}))}/>
-      </InputSettingsRow></details>}
+      {(!net||algorithm==='ci-neb'&&device!=='cpu')&&<PesDetails title="任务资源"><InputSettingsRow>
+        {net?<NetGpuBatchLimitField label="GPU 每批最大珠数" value={card.netGpuBatchLimit} disabled={live} onChange={netGpuBatchLimit=>update(current=>({...current,netGpuBatchLimit}))}/>
+          :<XtbResourceOverrideField label={pathBatch?'本任务 xTB 并行珠数':'本任务 xTB 线程'} value={resourceOverride} disabled={live}
+            onChange={value=>update(current=>({...current,resourceOverrides:{...current.resourceOverrides,[overrideKey]:value}}))}/>}
+      </InputSettingsRow></PesDetails>}
       {!live && <InputSettingsRow variant="actions"><button type="button" className="button button-primary" disabled={!available || sourceLoading||!net&&!validXtbResourceOverride(resourceOverride)} title={unavailableReason} onClick={start}>{card.kind === 'scan' ? '开始扫描' : '开始计算'}</button></InputSettingsRow>}
     </>}
     {run && <PesRunControls run={run} stop={stop}/>}

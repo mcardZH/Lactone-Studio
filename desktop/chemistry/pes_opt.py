@@ -31,21 +31,32 @@ def optimization_limits(parameters):
     return defaults
 
 
+class OptimizerMetricError(RuntimeError):
+    """The selected initial inverse or coordinate chart could not propose a step."""
+
+
 class ProjectedLBFGS:
     """L-BFGS with secants transported to the current tangent and a retracted line search."""
 
-    def __init__(self, ctx, space, maximum, *, initial_inverse=None):
+    def __init__(self, ctx, space, maximum, *, initial_inverse=None, retract=bounded_move, prepare_inverse=None):
         self.ctx = ctx
         self.space = space
         self.maximum = maximum
         self.history = []
         self.initial_inverse = initial_inverse
+        self.retract = retract
+        self.prepare_inverse = prepare_inverse
+        self.noise_accepts = self.noise_restarts = self.noise_stops = 0
 
     def direction(self, positions, gradient):
+        full_xyz = len(self.space.free) == positions.size and not self.space.equations
         pairs = []
         for displacement, difference in self.history:
-            tangent_step = self.space.project_vector(positions, displacement)
-            tangent_delta = self.space.project_vector(positions, difference)
+            if full_xyz:
+                tangent_step, tangent_delta = displacement, difference
+            else:
+                tangent_step = self.space.project_vector(positions, displacement)
+                tangent_delta = self.space.project_vector(positions, difference)
             curvature = float(np.vdot(tangent_step, tangent_delta))
             if curvature > 1e-12 * np.linalg.norm(tangent_step) * np.linalg.norm(tangent_delta):
                 pairs.append((tangent_step, tangent_delta, curvature))
@@ -56,32 +67,59 @@ class ProjectedLBFGS:
             vector -= coefficient * delta
             coefficients.append(coefficient)
         # ASE's ordinary LBFGS uses a 70 eV/Å² initial curvature.
-        if self.initial_inverse is not None:
-            vector = self.space.project_vector(positions, self.initial_inverse(positions, vector))
-        elif pairs:
+        scale = HARTREE_EV / (70. * BOHR_ANGSTROM)
+        if pairs:
             _, delta, curvature = pairs[-1]
-            vector *= curvature / float(np.vdot(delta, delta))
+            scale = curvature / float(np.vdot(delta, delta))
+        if self.initial_inverse is not None:
+            if self.prepare_inverse is not None:
+                self.prepare_inverse(gradient, scale)
+            vector = self.initial_inverse(positions, vector)
+            if not full_xyz:
+                vector = self.space.project_vector(positions, vector)
         else:
-            vector *= HARTREE_EV / (70. * BOHR_ANGSTROM)
+            vector *= scale
         for (step, delta, curvature), coefficient in zip(pairs, reversed(coefficients)):
             vector += step * (coefficient - float(np.vdot(delta, vector)) / curvature)
         return -vector
 
+    def step_with_fallback(self, positions, raw, evidence, accepted_steps, *, fallback, allow_line_search=False):
+        try:
+            return self.step(positions, raw)
+        except (OptimizerMetricError, PesError) as error:
+            search_failed = allow_line_search and getattr(error, 'code', None) == 'PES_OPT_LINE_SEARCH'
+            if self.initial_inverse is None or not (isinstance(error, OptimizerMetricError) or search_failed):
+                raise
+            # Continue from the same accepted geometry and physical E/G.
+            evidence.update(effectiveAlgorithm=fallback, fallbackStep=accepted_steps, fallbackReason=str(error))
+            self.initial_inverse, self.prepare_inverse, self.retract = None, None, bounded_move
+            self.history.clear()
+            return self.step(positions, raw)
+        finally:
+            if self.noise_accepts or self.noise_restarts or self.noise_stops:
+                evidence['precisionLineSearch'] = dict(gradientAcceptedSteps=self.noise_accepts,
+                                                       steepestRestarts=self.noise_restarts,
+                                                       resolutionStops=self.noise_stops)
+
     def step(self, positions, raw):
         gradient = self.space.project_vector(positions, raw['gradientHartreePerBohr'])
         displacement = self.direction(positions, gradient)
+        steepest = -gradient * (HARTREE_EV / (70. * BOHR_ANGSTROM))
         if np.vdot(gradient, displacement) >= 0.:
             self.history.clear()
-            displacement = -gradient * HARTREE_EV / (70. * BOHR_ANGSTROM)
+            displacement = steepest.copy()
         length = float(np.linalg.norm(displacement, axis=1).max())
         if length == 0.:
             return positions, raw
         displacement *= min(1., self.maximum / length)
         factor = 1.
+        energy = raw['energyHartree']
+        resolution = raw.get('energyResolutionHartree', 0.)
+        uncertain, restarted = 0, False
         for _ in range(25):
             self.ctx.check_cancelled()
             try:
-                trial = bounded_move(self.space, positions, positions + factor * displacement, self.maximum)
+                trial = self.retract(self.space, positions, positions + factor * displacement, self.maximum)
             except CoordinateError:
                 factor *= .5
                 continue
@@ -97,11 +135,40 @@ class ProjectedLBFGS:
                     raise
                 factor *= .5
                 continue
-            if evaluated['energyHartree'] <= raw['energyHartree'] + 1e-4 * descent + 1e-13:
+            strict = evaluated['energyHartree'] <= energy + 1e-4 * descent + 1e-13
+            # Use the measured energy above its resolution. Inside that band
+            # require an actual reduction of the tangent gradient and no
+            # large directional overshoot before accepting a noisy energy.
+            below_resolution = resolution > 0. and -descent <= resolution
+            if below_resolution:
+                uncertain += 1
+            close_energy = below_resolution and abs(evaluated['energyHartree'] - energy) <= resolution
+            gradient_accept = False
+            if close_energy:
+                trial_gradient = self.space.project_vector(trial, evaluated['gradientHartreePerBohr'])
+                gradient_accept = (np.vdot(trial_gradient, trial_gradient) < .998 * np.vdot(gradient, gradient)
+                                   and np.vdot(trial_gradient, step) / BOHR_ANGSTROM <= -.5 * descent)
+            if gradient_accept or (strict and not close_energy):
                 delta = self.space.project_vector(trial, evaluated['gradientHartreePerBohr'] - gradient)
                 self.history.append((step, delta))
                 self.history = self.history[-10:]
+                self.noise_accepts += int(gradient_accept)
                 return trial, evaluated
+            if uncertain >= 4:
+                if restarted:
+                    self.noise_stops += 1
+                    break
+                # One useful new direction is preferable to repeatedly
+                # halving a secant direction below the provider's resolution.
+                length = float(np.linalg.norm(steepest, axis=1).max())
+                steepest *= min(1., self.maximum / length)
+                if np.array_equal(steepest, displacement):
+                    self.noise_stops += 1
+                    break
+                self.history.clear()
+                self.noise_restarts += 1
+                displacement, factor, uncertain, restarted = steepest, 1., 0, True
+                continue
             factor *= .5
         raise PesError('L-BFGS could not find a feasible descending step', 'PES_OPT_LINE_SEARCH')
 
@@ -109,15 +176,26 @@ class ProjectedLBFGS:
 def exp_inverse(atoms, space):
     from ase.constraints import FixAtoms
     from ase.optimize.precon import Exp
+    from scipy.sparse.linalg import splu
 
     atoms.set_constraint(FixAtoms(mask=space.frozen))
-    # A fixed scale leaves every physical trial with the same chosen provider.
-    preconditioner = Exp(A=3., mu=1., solver='direct', apply_cell=False)
+    # ASE's Cartesian Exp matrix has three identical independent blocks.
+    # Keep the exact neighbor, stabilization and refresh policy, but factor
+    # the atom-sized CSC once and solve the three components together.
+    preconditioner = Exp(A=3., mu=1., dim=1, solver='direct', apply_cell=False)
+    matrix, factor = None, None
 
     def apply(positions, gradient):
+        nonlocal matrix, factor
         atoms.positions = positions
         preconditioner.make_precon(atoms)
-        return preconditioner.solve(gradient.ravel()).reshape(gradient.shape) * (HARTREE_EV / BOHR_ANGSTROM)
+        if matrix is not preconditioner.P:
+            try:
+                factor = splu(preconditioner.P)
+            except RuntimeError as error:
+                raise OptimizerMetricError('Singular sparse Exp preconditioner') from error
+            matrix = preconditioner.P
+        return factor.solve(gradient) * (HARTREE_EV / BOHR_ANGSTROM)
 
     return apply
 
@@ -125,9 +203,11 @@ def exp_inverse(atoms, space):
 def run(request, ctx):
     parameters = request.get('parameters', {})
     algorithm = request['algorithm']
-    require(algorithm in ('lbfgs', 'precon-exp', 'fire2', 'sella-xyz', 'sella-ric'), 'Unsupported ordinary optimization algorithm')
-    lbfgs = algorithm in ('lbfgs', 'precon-exp')
+    require(algorithm in ('lbfgs', 'precon-exp', 'tric', 'fire2', 'sella-xyz', 'sella-ric'),
+            'Unsupported ordinary optimization algorithm')
+    lbfgs = algorithm in ('lbfgs', 'precon-exp', 'tric')
     cell = request['structure'].get('cell')
+    require(algorithm != 'tric' or not (cell and any(cell.get('pbc', ()))), 'TRIC requires a nonperiodic structure')
     max_steps = positive(parameters, 'maxSteps', 500, integer=True)
     maximum = positive(parameters, 'maxStepAngstrom', .1)
     limits = optimization_limits(parameters)
@@ -135,12 +215,13 @@ def run(request, ctx):
     final_only = parameters.get('batchFinalOnly') is True
     positions = space.project(ctx.initial)
     raw = ctx.evaluate(positions)
-    coordinate_system = 'ric' if algorithm == 'sella-ric' else 'xyz'
+    coordinate_system = {'sella-ric': 'ric', 'tric': 'tric'}.get(algorithm, 'xyz')
     metadata = dict(name=algorithm, coordinateSystem=coordinate_system, maximumSteps=max_steps,
                     maxStepAngstrom=maximum, limits=limits, terminationReason='step-limit')
     if cell:
         metadata['fixedCellAngstrom'] = cell['vectors']
     frames = []
+    accepted_corrections = {}
 
     def create_optimizer(resources, radius):
         atoms = ase_atoms(ctx, positions)
@@ -159,11 +240,21 @@ def run(request, ctx):
     radius = maximum
     with ExitStack() as resources:
         if lbfgs:
-            inverse = None
+            inverse, prepare, metric, retract = None, None, None, bounded_move
             if algorithm == 'precon-exp':
                 inverse = exp_inverse(ase_atoms(ctx, positions), space)
                 metadata.update(version=version('ase'), preconditioner=dict(name='Exp', A=3., mu=1.))
-            optimizer = ProjectedLBFGS(ctx, space, maximum, initial_inverse=inverse)
+            elif algorithm == 'tric':
+                from pes_core import atom_numbers
+                from pes_tric import SparseTric, TricTopology
+
+                topology = TricTopology(positions, atom_numbers(request), request['structure'].get('bonds'))
+                metric = SparseTric(topology, space)
+                inverse, prepare, retract = metric.inverse, metric.prepare, metric.retract
+                metadata.update(version=version('scipy'), driver='projected-L-BFGS',
+                                fragments=len(topology.primitives[-1]))
+            optimizer = ProjectedLBFGS(ctx, space, maximum, initial_inverse=inverse, retract=retract,
+                                       prepare_inverse=prepare)
         else:
             atoms, optimizer = create_optimizer(resources, radius)
         displacement = positions - ctx.initial
@@ -187,6 +278,7 @@ def run(request, ctx):
                     and gradient_norm <= limits['gradientNormHartreePerBohr'])
             item = frame(request, positions, raw['energyHartree'], index, 'opt', 'opt',
                          'converged' if done else 'accepted', converged=done, convergence=metrics)
+            accepted_corrections = {key: raw[key] for key in ('netDispersion', 'netSolvation') if key in raw}
             if final_only:
                 frames[:] = [item]
             else:
@@ -203,7 +295,8 @@ def run(request, ctx):
             before_energy = raw['energyHartree']
             if lbfgs:
                 try:
-                    positions, raw = optimizer.step(positions, raw)
+                    positions, raw = optimizer.step_with_fallback(
+                        positions, raw, metadata, index, fallback='lbfgs', allow_line_search=algorithm == 'tric')
                 except PesError as error:
                     if error.code != 'PES_OPT_LINE_SEARCH':
                         raise
@@ -241,10 +334,14 @@ def run(request, ctx):
                 metadata['terminationReason'] = 'no-feasible-step'
                 break
             previous_energy = before_energy
+    if lbfgs and metric is not None:
+        metadata['tricMetric'] = metric.evidence()
     final = frames[-1]
     provenance = dict(optimizer=metadata, acceptedSteps=final['step'], convergence=metrics,
                       convergenceCriterion='accepted-energy-difference-and-projected-gradient-norm',
                       convergenceThresholds=limits)
+    if accepted_corrections:
+        provenance.update(accepted_corrections, netEnergyFrameId=final['id'])
     if parameters.get('rebuildBonds') is True and not (cell and any(cell.get('pbc', ()))) and request['method'] == 'gfn2':
         ctx.check_cancelled()
         try:
@@ -259,6 +356,8 @@ def run(request, ctx):
                        for i, atom in enumerate(atoms) for j in range(i + 1, len(atoms)) if orders[i, j] >= .1]
             provenance['finalBondOrders'] = dict(frameId=final['id'], definition='mayer-ao', sourceField='wbo',
                                                 threshold=.1, entries=entries, version=native_version)
+            if data.get('bondOrderSourceField'):
+                provenance['finalBondOrders']['providerSourceField'] = data['bondOrderSourceField']
         except PesCancelled:
             raise
         except (ValueError, OSError) as error:
