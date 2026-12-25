@@ -306,7 +306,19 @@ export function validateWindowsLauncherCapabilities(stdoutText) {
       `Windows chemistry engine.exe launcher smoke probe returned invalid JSON: ${String(stdoutText || '').slice(0, 300)}`,
     );
   }
-  if (!caps || caps.schema !== 'sciyue-native-capabilities/v1' || caps.periodicGfn2BondOrders !== true) {
+  const hasLegacyPeriodicBondOrders =
+    caps?.periodicGfn2BondOrders === true &&
+    typeof caps.tbliteVersion === 'string' &&
+    caps.tbliteVersion.trim().length > 0;
+  const hasEmpiricalPeriodicPerception =
+    caps?.periodicGfn2BondOrders === false &&
+    typeof caps.periodicBondPerception === 'string' &&
+    caps.periodicBondPerception.trim().length > 0;
+  if (
+    !caps ||
+    caps.schema !== 'sciyue-native-capabilities/v1' ||
+    (!hasLegacyPeriodicBondOrders && !hasEmpiricalPeriodicPerception)
+  ) {
     throw new Error(
       `Windows chemistry engine.exe capabilities probe failed: ${JSON.stringify(caps)}`,
     );

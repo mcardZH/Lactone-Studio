@@ -605,6 +605,10 @@ test('stageCondaRuntime stages win32-x64 and assembleWindowsPortableBundle produ
       '{"schema":"sciyue-native-capabilities/v1","periodicGfn2BondOrders":true,"tbliteVersion":"0.6.0"}\n',
     );
     assert.equal(parsedCaps.tbliteVersion, '0.6.0');
+    const parsedEmpiricalCaps = validateWindowsLauncherCapabilities(
+      '{"schema":"sciyue-native-capabilities/v1","periodicGfn2BondOrders":false,"periodicBondPerception":"empirical"}\n',
+    );
+    assert.equal(parsedEmpiricalCaps.periodicBondPerception, 'empirical');
     assert.throws(() => validateWindowsLauncherCapabilities('not-json'), /invalid JSON/);
     assert.throws(
       () => validateWindowsLauncherCapabilities('{"schema":"other","periodicGfn2BondOrders":true}'),
@@ -612,6 +616,18 @@ test('stageCondaRuntime stages win32-x64 and assembleWindowsPortableBundle produ
     );
     assert.throws(
       () => validateWindowsLauncherCapabilities('{"schema":"sciyue-native-capabilities/v1","periodicGfn2BondOrders":false}'),
+      /capabilities probe failed/,
+    );
+    assert.throws(
+      () => validateWindowsLauncherCapabilities('{"schema":"sciyue-native-capabilities/v1","periodicGfn2BondOrders":false,"periodicBondPerception":"  "}'),
+      /capabilities probe failed/,
+    );
+    assert.throws(
+      () => validateWindowsLauncherCapabilities('{"schema":"sciyue-native-capabilities/v1","periodicGfn2BondOrders":true}'),
+      /capabilities probe failed/,
+    );
+    assert.throws(
+      () => validateWindowsLauncherCapabilities('{"schema":"sciyue-native-capabilities/v1","periodicGfn2BondOrders":true,"tbliteVersion":" "}'),
       /capabilities probe failed/,
     );
 

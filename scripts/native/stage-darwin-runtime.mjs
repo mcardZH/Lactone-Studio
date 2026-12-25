@@ -1891,6 +1891,37 @@ export function acquireStagingLock(appPath) {
   return releaseFn;
 }
 
+export function validateDevRuntimeCapabilities(stdoutText) {
+  let capJson;
+  try {
+    capJson = JSON.parse(String(stdoutText || "").trim());
+  } catch {
+    throw new Error(
+      `STAGE_DEV_RUNTIME_FAILED: Invalid JSON from dev-runtime.py --capabilities: ${stdoutText}`
+    );
+  }
+  const hasLegacyPeriodicBondOrders =
+    capJson?.periodicGfn2BondOrders === true &&
+    typeof capJson.tbliteVersion === "string" &&
+    capJson.tbliteVersion.trim().length > 0;
+  const hasEmpiricalPeriodicPerception =
+    capJson?.periodicGfn2BondOrders === false &&
+    typeof capJson.periodicBondPerception === "string" &&
+    capJson.periodicBondPerception.trim().length > 0;
+  if (
+    !capJson ||
+    capJson.schema !== "sciyue-native-capabilities/v1" ||
+    (!hasLegacyPeriodicBondOrders && !hasEmpiricalPeriodicPerception)
+  ) {
+    throw new Error(
+      `STAGE_DEV_RUNTIME_FAILED: dev-runtime.py --capabilities returned unsupported payload: ${JSON.stringify(
+        capJson
+      )}`
+    );
+  }
+  return capJson;
+}
+
 function verifyDevRuntimeCapabilities(appRootPath, platformId) {
   const enginePyPath = path.join(appRootPath, "desktop", "chemistry", "engine.py");
   const devRuntimePyPath = path.join(appRootPath, "scripts", "native", "dev-runtime.py");
@@ -1941,27 +1972,7 @@ function verifyDevRuntimeCapabilities(appRootPath, platformId) {
       const stderr = err.stderr ? String(err.stderr).trim() : err.message;
       throw new Error(`STAGE_DEV_RUNTIME_FAILED: dev-runtime.py verification failed: ${stderr}`);
     }
-    let capJson;
-    try {
-      capJson = JSON.parse(String(capStdout).trim());
-    } catch {
-      throw new Error(
-        `STAGE_DEV_RUNTIME_FAILED: Invalid JSON from dev-runtime.py --capabilities: ${capStdout}`
-      );
-    }
-    if (
-      !capJson ||
-      capJson.schema !== "sciyue-native-capabilities/v1" ||
-      capJson.periodicGfn2BondOrders !== true ||
-      typeof capJson.tbliteVersion !== "string" ||
-      !capJson.tbliteVersion.trim()
-    ) {
-      throw new Error(
-        `STAGE_DEV_RUNTIME_FAILED: dev-runtime.py --capabilities did not report periodicGfn2BondOrders=true and tbliteVersion: ${JSON.stringify(
-          capJson
-        )}`
-      );
-    }
+    validateDevRuntimeCapabilities(capStdout);
   }
 }
 

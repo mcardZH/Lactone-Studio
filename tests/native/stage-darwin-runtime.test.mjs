@@ -22,6 +22,7 @@ import {
   replacePrefixInString,
   runImportProbe,
   stageDarwinRuntime,
+  validateDevRuntimeCapabilities,
   resolveDefaultCondaPrefix,
   verifyMachOArchitecture,
   lockDirectoryTreeReadOnly,
@@ -662,9 +663,8 @@ test('stageDarwinRuntime enforces prefix-independent reproducibility, non-destru
       '                tblite_ver = m.group(1)',
       'print(json.dumps({',
       '    "schema": "sciyue-native-capabilities/v1",',
-      '    "periodicGfn2BondOrders": bool(tblite_ver),',
-      '    "module": "xtb_periodic_bonds",',
-      '    "tbliteVersion": tblite_ver',
+      '    "periodicGfn2BondOrders": False,',
+      '    "periodicBondPerception": "empirical"',
       '}))'
     ].join('\n');
     fs.writeFileSync(path.join(engineDir, 'engine.py'), `${mockEngineCode}\n`, 'utf8');
@@ -1552,4 +1552,38 @@ test('renameWithRetryAndFallbackSync retries transient EACCES/EBUSY and falls ba
     makeDirectoryTreeWritable(tmpRoot);
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test('validateDevRuntimeCapabilities accepts v2.2.7 empirical and legacy tblite formats and rejects invalid payloads', () => {
+  const empirical = validateDevRuntimeCapabilities(
+    '{"schema":"sciyue-native-capabilities/v1","periodicGfn2BondOrders":false,"periodicBondPerception":"empirical"}\n',
+  );
+  assert.equal(empirical.periodicBondPerception, 'empirical');
+
+  const legacy = validateDevRuntimeCapabilities(
+    '{"schema":"sciyue-native-capabilities/v1","periodicGfn2BondOrders":true,"tbliteVersion":"0.6.0"}\n',
+  );
+  assert.equal(legacy.tbliteVersion, '0.6.0');
+
+  assert.throws(() => validateDevRuntimeCapabilities('not-json'), /Invalid JSON/);
+  assert.throws(
+    () => validateDevRuntimeCapabilities('{"schema":"other","periodicGfn2BondOrders":false,"periodicBondPerception":"empirical"}'),
+    /unsupported payload/,
+  );
+  assert.throws(
+    () => validateDevRuntimeCapabilities('{"schema":"sciyue-native-capabilities/v1","periodicGfn2BondOrders":false}'),
+    /unsupported payload/,
+  );
+  assert.throws(
+    () => validateDevRuntimeCapabilities('{"schema":"sciyue-native-capabilities/v1","periodicGfn2BondOrders":false,"periodicBondPerception":"   "}'),
+    /unsupported payload/,
+  );
+  assert.throws(
+    () => validateDevRuntimeCapabilities('{"schema":"sciyue-native-capabilities/v1","periodicGfn2BondOrders":true}'),
+    /unsupported payload/,
+  );
+  assert.throws(
+    () => validateDevRuntimeCapabilities('{"schema":"sciyue-native-capabilities/v1","periodicGfn2BondOrders":true,"tbliteVersion":" "}'),
+    /unsupported payload/,
+  );
 });
