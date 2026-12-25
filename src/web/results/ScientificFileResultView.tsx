@@ -13,7 +13,9 @@ import {EmpiricalFrameBonds,empiricalFrameBondDisplayStructure,empiricalFrameBon
 import type {TrajectoryOperationContext} from '../../results/trajectory-operations';
 import type {StructureExportPort,StructureExportSource} from './structure-export-source';
 import {useStructureExport} from './useStructureExport';
+import {periodicDisplaySettings} from '../modeling/render/periodic-display';
 import {captureDisplayedStructureDocument} from '../modeling/scientific-frame-source';
+import { reportWorkbenchFileCapabilities } from '../modeling/workbench-file-state';
 import ModelWorkspaceToolbar from '../modeling/ModelWorkspaceToolbar';
 import type {ModelViewportProps} from '../modeling/ModelViewport';
 
@@ -71,11 +73,11 @@ export default function ScientificFileResultView(p:ScientificFileResultViewProps
  },[p.document]);
  const inputSource=useMemo<StructureExportSource>(()=>({available:p.active&&!!input,capture:captureInput}),[p.active,input,captureInput]);
  const source=display?preparedSource?.owner===p.document?preparedSource.source:undefined:inputSource;
- const structureExport=useStructureExport(source,p.onError);
+ const structureExport=useStructureExport(source,p.onError,periodicDisplaySettings(p.display).wrapMode);
  const currentImage=imageSource?.owner===p.document?imageSource.exportImage:undefined;
  const port=useMemo<StructureExportPort>(()=>({available:Boolean(source?.available&&!structureExport.busy),busy:structureExport.busy,save:structureExport.save,capture:source?.available?source.capture:undefined,exportImage:currentImage}),[source,structureExport.busy,structureExport.save,currentImage]);
  useLayoutEffect(()=>{p.onStructureExportPort?.(p.document,port);return()=>p.onStructureExportPort?.(p.document,null);},[p.onStructureExportPort,p.document,port]);
- useEffect(()=>{if(p.active)void window.sciyueDesktop?.updateWorkbenchFileState?.({canImport:Boolean(p.onImportFiles),canExportStructure:port.available,canExportImage:Boolean(port.exportImage)}).catch(()=>{});},[p.active,p.onImportFiles,port.available,port.exportImage]);
+ useEffect(()=>{if(p.active)reportWorkbenchFileCapabilities(window.sciyueDesktop,{canImport:Boolean(p.onImportFiles),canExportStructure:port.available,canExportImage:Boolean(port.exportImage)});},[p.active,p.onImportFiles,port.available,port.exportImage]);
  const [cameraRequest,setCameraRequest]=useState<ModelViewportProps['cameraRequest']>(),[resetView,setResetView]=useState(0),[localAxes,setAxes]=useState(false);
  const axes=p.sharedShowAxes??localAxes,toggleAxes=()=>p.onSharedShowAxesChange?p.onSharedShowAxesChange(!axes):setAxes(!axes);
  const importInput=useRef<HTMLInputElement>(null);

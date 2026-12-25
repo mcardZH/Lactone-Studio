@@ -1,10 +1,12 @@
 import {useMemo} from 'react';
+import {separationNotice} from '../../modeling/pes/fragment-separation';
 import type {PesFrame,PesRun} from '../../modeling/pes/contracts';
-import {pesFramesForPlot,pesScanPoints} from '../../modeling/pes/result-adapter';
+import {pesFramesForPlot,pesOriginRetry,pesScanPoints} from '../../modeling/pes/result-adapter';
 import {decimalEnergyValue,formatResultValue} from '../../results/numeric-format';
 import {InputSettingsCard} from '../InputSettingsFields';
 import {ScientificDataTable} from '../results/ScientificDataTable';
 import {PesDetails} from './pes-fields';
+import {PesRelayDetails} from './PesRelayDetails';
 
 interface ScanAxis {name:string;unit:string;points:number}
 const scanAxes=(run:PesRun):ScanAxis[]=>run.request.operation==='scan'&&Array.isArray(run.request.parameters.axes)?run.request.parameters.axes:[];
@@ -33,6 +35,8 @@ export function PesResultDetails({run,frameId,seek}:{run:PesRun;frameId?:string;
   const selected=frameId??run.preview?.id,frame=selected?framesById.get(selected):undefined;
   const hessian=run.result?.hessian as {frameId?:string;imaginaryCount?:number;projectedDegreesOfFreedom?:number}|undefined;
   const stationarity=run.result?.stationaryPoint;
+  const separation=run.request.operation==='opt'&&frame&&separationNotice(run.result,frame.id);
+  const quickModes=run.result?.provenance.lowestModes as {eigenvalues?:unknown}|undefined;
   const irc=run.result?.irc as {branches?:IrcBranch[];mode?:number;imaginaryCount?:number}|undefined;
   const counts=useMemo(()=>{
     if(run.request.operation!=='scan')return;
@@ -68,7 +72,9 @@ export function PesResultDetails({run,frameId,seek}:{run:PesRun;frameId?:string;
       ...points.flatMap(point=>{const error=point.error as {message?:string}|undefined,warning=point.warning as {message?:string}|undefined,message=error?.message??warning?.message;
         return message?[{label:`扫描点 ${point.pointIndex+1}`,message}]:[];}),
     ];
+    const retry=pesOriginRetry(run);
     return {header:<>
+      {retry&&<p className="postprocess-note" role="note">前段计算曲率时电子自洽未收敛。后段从原始输入独立重求，两段轨迹不连续。</p>}
       {irc&&<PesDetails title="IRC 分支结果" sectionKey={`${run.request.id}:irc-branches`} defaultOpen>
         {typeof irc.mode==='number'&&<p>选用模态 {irc.mode} · 虚频 {irc.imaginaryCount??'—'}</p>}
         {irc.branches?.map(branch=><p key={branch.direction}>{ircDirectionLabels[branch.direction]??branch.direction} · {ircStatusLabels[branch.status]??branch.status} · {branch.acceptedSteps} 个有效点 / {branch.attemptedSteps} 步
@@ -86,10 +92,17 @@ export function PesResultDetails({run,frameId,seek}:{run:PesRun;frameId?:string;
   },[run,irc,counts,framesById,seek]);
   return <>
     {staticDetails.header}
+    {separation&&<p className="postprocess-note" role="note">末帧{separation}。请检查轨迹，数值收敛不能确认片段稳定结合。</p>}
+    <PesRelayDetails relay={run.result?.provenance.relay} runId={run.request.id}/>
     {frame&&<InputSettingsCard title="当前帧" stack sectionKey={`${run.request.id}:frame-details`}>
       <p>{labels[frame.status]??frame.status}{typeof frame.bead==='number'?` · 珠子 ${frame.bead}`:axes.length?` · 扫描点 ${frame.step+1}`:''}</p>
       {axes.map((axis,index)=><p key={index}>{axis.name} · 目标 {formatResultValue(Array.isArray(frame.cvTargets)?frame.cvTargets[index]:null,6)} / 实际 {formatResultValue(frame.cv?.[index],6)} {axis.unit}</p>)}
       {typeof frame.ircDirection==='string'&&<p>{ircDirectionLabels[frame.ircDirection]??frame.ircDirection} · 路径长度 {formatResultValue(frame.cv?.[0],6)} Å·√amu</p>}
+      {run.result?.provenance.verificationMode==='lanczos-3mode-check' && frame.id===frames?.at(-1)?.id && <>
+        <p>已完成最低三模 Lanczos 快检。完整频率可从此帧计算。</p>
+        {Array.isArray(quickModes?.eigenvalues)&&quickModes.eigenvalues.slice(0,3).map((value,index)=>
+          <p key={index}>模态 {index+1} · 曲率 {formatResultValue(typeof value==='number'?value:null,6)} Eh/bohr²</p>)}
+      </>}
       {hessian?.frameId===frame.id&&<p>虚频 {hessian.imaginaryCount??'—'} · 约束切空间 {hessian.projectedDegreesOfFreedom??'—'} 维{typeof stationarity==='string'?` · ${stationaryLabels[stationarity]??stationarity}`:''}</p>}
     </InputSettingsCard>}
     {staticDetails.other}

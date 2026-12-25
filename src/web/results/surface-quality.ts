@@ -18,6 +18,11 @@ export const SURFACE_CUBE_QUALITY_OPTIONS = [
 ] as const satisfies readonly CalculationQualityOption[];
 export type SurfaceCubeQualityPreset = typeof SURFACE_CUBE_QUALITY_OPTIONS[number]['value'];
 
+/**
+ * @deprecated Legacy Multiwfn menu 1/2/3 & 256 B/point cube floor helpers.
+ * Native L2 / periodic engines must use `DynamicQualityControl` & `QualityProfile[]`
+ * from `src/web/results/compute-quality-profiles.ts` (DEC-34 / J-13 FOUND-06).
+ */
 /** Menu 1/2/3 target counts verified without evaluating a field. This is only a
  * geometric estimate; generation still receives the unchanged quality request. */
 export function surfaceGridPreview(quality:SurfaceCubeQuality,structure:Structure,extensionBohr:number,reference?:SurfaceGrid|null) {

@@ -1,3 +1,4 @@
+import {observedOptimizerMethods} from './geometry-optimizer-methods';
 import { fingertipFrameRef, type FingertipFrame, type FingertipRun, type FingertipState } from '../modeling/fingertip/contracts';
 import { stableToken } from './identity';
 import { collectNetCorrectionFacts, netCitationEvidence, netEvaluationObserved } from './net-facts';
@@ -18,7 +19,7 @@ function recordedSegments(run: Pick<FingertipRun, 'segments' | 'request' | 'stat
  * frames can belong to the preceding segment, so try the next accepted frame. */
 export function fingertipCitationIndices(run: Pick<FingertipRun, 'segments' | 'request' | 'status' | 'provenance'>, visibleCount: number) {
   return [...new Set(recordedSegments(run).flatMap(segment => segment.provenance && terminal.has(segment.status)
-    ? [segment.startFrame, segment.startFrame + 1] : []))].filter(index => index < visibleCount);
+    ? [segment.startFrame, segment.startFrame + 1,...(segment.provenance.releaseOptimizer?[segment.endFrame??visibleCount-1]:[])] : []))].filter(index => index < visibleCount);
 }
 
 /** Consume already retained frames only. Historic redo frames and pending
@@ -66,6 +67,14 @@ export function collectFingertipRunCitationFacts(documentId: string, run: Citati
       feature, method, software, version: typeof version === 'string' ? version : undefined,
       kind: feature === 'runtime-dependency' ? 'runtime-dependency' : base.kind,
     });
+    const final=witnesses.find(f=>f.relaxationStage==='release' && !f.pendingObservation && Number.isFinite(f.energyHartree) && fingertipFrameRef(identity,f).segmentId===segment.id);
+    const release=evidence.releaseOptimizer;
+    if(final && release && typeof release==='object'){
+      const ref=fingertipFrameRef(identity,final);
+      for(const method of observedOptimizerMethods(release as Record<string,unknown>,final.steps))
+        output.push({...base,id:'citation:'+stableToken(JSON.stringify([documentId,run.id,segment.id,ref.frameId,method])),frameId:ref.frameId,feature:'pes-method',method,
+          purpose:'指尖松手精修实际接受的几何步',evidence:[{kind:'metadata',locator:'fingertip:'+documentId+':'+segment.id+':'+ref.frameId,detail:JSON.stringify(release)}]});
+    }
     const receipt = { ...evidence, engine: evidence.backend };
     const net = netCitationEvidence(requested, receipt);
     if (net && netEvaluationObserved(receipt)) {

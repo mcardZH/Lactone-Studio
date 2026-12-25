@@ -938,11 +938,11 @@ export default function GridWorkbench(props: GridWorkbenchProps) {
   function toggleWrap(card: GridWorkbenchCard, wrapped: boolean) {
     if (!wrapped) { patchCard(card, { wrapped: false }); return; }
     const cell = primaryStructure?.cell, provenance = cell?.pbcProvenance;
-    if (!cell || !cell.pbc.some(Boolean) || !provenance || provenance.kind === 'unconfirmed') {
+    if (!cell || !cell.pbc.some(Boolean) || provenance?.kind === 'unconfirmed') {
       cardNote(card.id, '当前模型没有已确认的周期晶胞。', true); return;
     }
     patchCard(card, { wrapped: true, periodicity: { vectors: cell.vectors, periodic: cell.pbc, coordinateUnit: 'angstrom',
-      evidence: (primaryStructure?.name ?? '当前模型') + ' · ' + provenance.evidence } });
+      evidence: (primaryStructure?.name ?? '当前模型') + (provenance?.evidence ? ' · ' + provenance.evidence : ' · 周期晶胞') } });
   }
   async function exportField(id:string) {
     const controller = new AbortController();

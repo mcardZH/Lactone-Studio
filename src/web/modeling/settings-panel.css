@@ -207,14 +207,16 @@
 .portable-update-version, .portable-update-progress-meta { color:var(--ui-note-ink); }
 .portable-update-progress-meta { display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px 10px; }
 .portable-update-progress-meta span:last-child { flex:0 0 auto; font-variant-numeric:tabular-nums; }
-.portable-update-progress .settings-transfer-progress { display:grid; position:relative; overflow:hidden; border-radius:999px; }
+.portable-update-progress .settings-transfer-progress:not(:has(> output)) { display:grid; position:relative; overflow:hidden; border-radius:999px; }
+.portable-update-progress .settings-transfer-progress:has(> output) { display:flex; align-items:center; gap:10px; flex-wrap:nowrap; }
+.portable-update-progress .settings-transfer-progress:has(> output) progress { flex:1 1 auto; width:auto; border-radius:999px; }
 .portable-update-progress .settings-transfer-progress progress {
   appearance:none; width:100%; height:.72em; border:0; border-radius:inherit; background:var(--ui-sidebar-bg);
 }
 .portable-update-progress .settings-transfer-progress progress::-webkit-progress-bar {
   background:color-mix(in srgb,var(--ui-section-ink) 12%,var(--ui-page-bg));
 }
-.portable-update-progress .settings-transfer-progress:has(progress:indeterminate)::after {
+.portable-update-progress .settings-transfer-progress:not(:has(> output)):has(progress:indeterminate)::after {
   content:''; position:absolute; inset-block:0; inset-inline-start:-32%; width:32%; background:var(--ui-section-ink);
   border-radius:inherit; animation:portable-update-sweep 1.6s ease-in-out infinite;
 }

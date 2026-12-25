@@ -39,6 +39,14 @@ function createDirectory(fs, root, target) {
   let cursor = root;
   for (const part of relative.split(path.sep).filter(Boolean)) { cursor = path.join(cursor, part); atStep('create-directory', cursor, () => { try { fs.mkdirSync(cursor); } catch (error) { if (error.code !== 'EEXIST') throw error; } }); checkedDirectory(fs, cursor); }
 }
+function createOwnedRoot(fs, directory) {
+  let parent = directory;
+  while (true) {
+    try { checkedDirectory(fs, parent); break; }
+    catch (error) { if (error.code !== 'ENOENT') throw error; parent = path.dirname(parent); }
+  }
+  createDirectory(fs, parent, directory);
+}
 // Proves the existing stores' exclusive publication and atomic replacement semantics.
 // Unsupported filesystems are not silently downgraded to overwriting rename.
 function probeWritable(fs, directory) {
@@ -102,17 +110,28 @@ function prepareWritableDirectory(fs, directory, retries) {
   }
 }
 function createPortableProfile({ app, fs = nativeFS, executable, version, revision = '', root: trustedRoot, layout, runId = randomUUID() }) {
-  if (!app || typeof app.setPath !== 'function' || typeof executable !== 'string' || !path.isAbsolute(executable) || !/^\d+\.\d+\.\d+(?:-dev\.[1-9]\d*)?$/.test(version) || (revision && !/^r(?:[2-9]|[1-9]\d+)$/.test(revision)) || !/^[A-Za-z0-9_-]{1,80}$/.test(runId)) throw new Error('Invalid host portable identity');
+  if (!app || typeof app.setPath !== 'function' || typeof executable !== 'string' || !path.isAbsolute(executable) || !/^\d+\.\d+\.\d+(?:-dev(?:\.[1-9]\d*|[1-9]\d{0,7}))?$/.test(version) || (revision && !/^r(?:[2-9]|[1-9]\d+)$/.test(revision)) || !/^[A-Za-z0-9_-]{1,80}$/.test(runId)) throw new Error('Invalid host portable identity');
   const root = path.resolve(trustedRoot ?? path.dirname(executable)), tag = 'v' + version + (revision ? '-' + revision : '');
   try {
+    const layered = layout?.layoutVersion === 3;
     if (layout) {
-      if (![1, 2].includes(layout.layoutVersion) || root !== path.resolve(layout.stateRoot) || path.resolve(executable) !== path.join(layout.runtimeRoot, path.basename(executable))) throw new Error('Portable profile/layout identity differs');
+      if (![1, 2, 3].includes(layout.layoutVersion) || root !== path.resolve(layout.stateRoot) || path.resolve(executable) !== path.join(layout.runtimeRoot, path.basename(executable))) throw new Error('Portable profile/layout identity differs');
       if (layout.layoutVersion === 2 && (layout.distributionRoot !== path.dirname(layout.runtimeRoot) || root !== path.join(layout.runtimeRoot, 'state') || layout.provenanceRoot !== path.join(layout.runtimeRoot, 'provenance'))) throw new Error('Invalid compact portable roots');
       checkedDirectory(fs, layout.distributionRoot); checkedDirectory(fs, layout.runtimeRoot);
-      createDirectory(fs, layout.runtimeRoot, root);
+      if (layered) {
+        if (!['installed', 'portable'].includes(layout.mode) || !['stable', 'beta'].includes(layout.channel) ||
+          !path.isAbsolute(layout.sharedDataRoot) || root !== path.join(layout.sharedDataRoot, 'channels', layout.channel)) throw new Error('Invalid installed roots');
+        createOwnedRoot(fs, layout.sharedDataRoot);
+        createDirectory(fs, layout.sharedDataRoot, root);
+      } else createDirectory(fs, layout.runtimeRoot, root);
     }
-    const rootIdentity = checkedDirectory(fs, root), paths = { data: path.join(root, 'data'), profile: path.join(root, 'data', 'profiles', tag), cache: path.join(root, 'cache', tag), temp: path.join(root, 'temp', tag, runId), logs: path.join(root, 'logs', tag), crashDumps: path.join(root, 'logs', tag, 'crash-dumps') };
-    for (const directory of Object.values(paths)) createDirectory(fs, root, directory);
+    const rootIdentity = checkedDirectory(fs, root);
+    const localData = path.join(root, 'data');
+    const profile = layered ? path.join(localData, 'profile') : path.join(localData, 'profiles', tag);
+    const data = layered ? path.join(layout.sharedDataRoot, 'data') : localData;
+    const paths = { data, profile, cache: path.join(root, 'cache', layered ? 'chromium' : tag), temp: path.join(root, 'temp', tag, runId), logs: path.join(root, 'logs', tag), crashDumps: path.join(root, 'logs', tag, 'crash-dumps') };
+    if (layered) Object.assign(paths, { license: localData, taskGlobal: path.join(localData, 'task-system'), netWeights: path.join(data, 'net-models') });
+    for (const directory of Object.values(paths)) createDirectory(fs, layered ? layout.sharedDataRoot : root, directory);
     const retries = [];
     const filesystem = prepareWritableDirectory(fs, paths.profile, retries);
     for (const key of ['cache', 'temp', 'logs', 'crashDumps']) prepareWritableDirectory(fs, paths[key], retries);
@@ -120,9 +139,9 @@ function createPortableProfile({ app, fs = nativeFS, executable, version, revisi
     // If the stable cache is unavailable, use this run's checked temporary
     // directory and leave the rest of the portable profile usable.
     let warpCache = paths.temp;
-    const stableWarpCache = path.join(path.dirname(paths.cache), 'warp', tag);
+    const stableWarpCache = path.join(layered ? layout.sharedDataRoot : root, 'cache', 'warp');
     try {
-      createDirectory(fs, root, stableWarpCache);
+      createDirectory(fs, layered ? layout.sharedDataRoot : root, stableWarpCache);
       prepareWritableDirectory(fs, stableWarpCache, retries);
       warpCache = stableWarpCache;
     } catch { /* Warp can still use the owned, writable run directory. */ }
@@ -133,7 +152,7 @@ function createPortableProfile({ app, fs = nativeFS, executable, version, revisi
     for (const [name, key] of [['userData', 'profile'], ['sessionData', 'cache'], ['temp', 'temp'], ['logs', 'logs'], ['crashDumps', 'crashDumps']]) app.setPath(name, paths[key]);
     const run = { schema: 'sciyue-portable-run-v1', version, revision, runId, pid: process.pid, startedAt: new Date().toISOString(), state: 'active' };
     const runFile = path.join(paths.temp, '.portable-run.json'); atStep('run-marker', runFile, () => fs.writeFileSync(runFile, JSON.stringify(run) + '\n', { flag: 'wx' }));
-    return { schema: 1, mode: 'portable', version, revision, root, ...(layout ? { layout } : {}), paths, runId, writable: true, filesystem, identities: { root: rootIdentity, ...identities }, workerEnv: { TEMP: paths.temp, TMP: paths.temp, WARP_CACHE_PATH: warpCache }, run };
+    return { schema: 1, mode: layered ? layout.mode : 'portable', version, revision, root, ...(layout ? { layout } : {}), paths, runId, writable: true, filesystem, identities: { root: rootIdentity, ...identities }, workerEnv: { TEMP: paths.temp, TMP: paths.temp, WARP_CACHE_PATH: warpCache }, run };
   } catch (error) { error.portableStartupFailure = startupFailure(error, root); error.storage = error.portableStartupFailure; throw error; }
 }
-module.exports = { createPortableProfile, checkedDirectory, probeWritable };
+module.exports = { createPortableProfile, checkedDirectory, createDirectory, probeWritable };

@@ -35,7 +35,7 @@ export const OPUS_FONT_PRESETS: ReadonlyArray<OpusFontPresetMeta> = [
     note: '零下载离线科研无衬线搭配，字距匀净，表单与长文久看不累（默认推荐）',
     uiFamily: '"Segoe UI Variable Text", "PingFang SC", "HarmonyOS Sans SC", "Source Han Sans SC", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif',
     headingFamily: '"Segoe UI Variable Display", "PingFang SC", "HarmonyOS Sans SC", "Source Han Sans SC", "Microsoft YaHei UI", sans-serif',
-    monoFamily: '"Cascadia Mono", "Consolas", "SFMono-Regular", ui-monospace, monospace',
+    monoFamily: '"Cascadia Mono", "Consolas", "SFMono-Regular", "PingFang SC", "Microsoft YaHei UI", ui-monospace, monospace',
     letterSpacing: '0.004em',
   },
   {
@@ -46,8 +46,8 @@ export const OPUS_FONT_PRESETS: ReadonlyArray<OpusFontPresetMeta> = [
     pairing: 'Georgia / 华文中宋标题 + 无衬线正文 + Cascadia Mono',
     note: '卡片主标题带期刊衬线韵味，参数表单保持清晰无衬线易读',
     uiFamily: '"Segoe UI Variable Text", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif',
-    headingFamily: '"Georgia", "Source Han Serif SC", "Noto Serif SC", "STZhongsong", "SimSun", serif',
-    monoFamily: '"Cascadia Mono", "Consolas", ui-monospace, monospace',
+    headingFamily: '"Georgia", "Source Han Serif SC", "Noto Serif SC", "STZhongsong", "Microsoft YaHei UI", serif',
+    monoFamily: '"Cascadia Mono", "Consolas", "PingFang SC", "Microsoft YaHei UI", ui-monospace, monospace',
     letterSpacing: '0.002em',
   },
   {
@@ -58,8 +58,8 @@ export const OPUS_FONT_PRESETS: ReadonlyArray<OpusFontPresetMeta> = [
     pairing: '本机楷体 / 文楷 + 现代无衬线数字 + Cascadia Mono',
     note: '优先启用本机已装文楷或系统楷体，柔和如手书实验记录本',
     uiFamily: '"Segoe UI Variable Text", "LXGW WenKai", "Kaiti", "STKaiti", "KaiTi", "Microsoft YaHei UI", sans-serif',
-    headingFamily: '"Segoe UI Variable Display", "LXGW WenKai", "Kaiti", "STKaiti", "KaiTi", serif',
-    monoFamily: '"Cascadia Mono", "Consolas", ui-monospace, monospace',
+    headingFamily: '"Segoe UI Variable Display", "LXGW WenKai", "Kaiti", "STKaiti", "KaiTi", "Microsoft YaHei UI", serif',
+    monoFamily: '"Cascadia Mono", "Consolas", "PingFang SC", "Microsoft YaHei UI", ui-monospace, monospace',
     letterSpacing: '0.008em',
   },
   {
@@ -71,7 +71,7 @@ export const OPUS_FONT_PRESETS: ReadonlyArray<OpusFontPresetMeta> = [
     note: '所有化学式、基组名、坐标与能量数值严格等宽对齐，适合重度核对数据',
     uiFamily: '"Cascadia Mono", "Consolas", "PingFang SC", "Microsoft YaHei UI", ui-monospace, monospace',
     headingFamily: '"Cascadia Mono", "Consolas", "Microsoft YaHei UI", sans-serif',
-    monoFamily: '"Cascadia Mono", "Consolas", ui-monospace, monospace',
+    monoFamily: '"Cascadia Mono", "Consolas", "PingFang SC", "Microsoft YaHei UI", ui-monospace, monospace',
     letterSpacing: '-0.01em',
   },
 ];
@@ -189,6 +189,7 @@ export function applyFontAndScopeToDoc(doc: Document) {
     root.style.setProperty('--ui-font-family', preset.uiFamily);
     root.style.setProperty('--opus-heading-font', preset.headingFamily);
     root.style.setProperty('--opus-mono-font', preset.monoFamily);
+    root.style.setProperty('--opus-code-font', preset.monoFamily);
     root.style.setProperty('--opus-letter-spacing', preset.letterSpacing ?? '0em');
   }
 }

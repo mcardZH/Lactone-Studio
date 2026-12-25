@@ -61,6 +61,9 @@ export default function FilePreview({
 		search = useRef<AbortController | null>(null),
 		surface = useRef<HTMLDivElement>(null),
 		live = useRef(true),
+		pendingRef = useRef(false),
+		statusCheckingRef = useRef(false),
+		statusFallbackDetails = useRef(false),
 		follow = useRef(true),
 		matchByte = useRef<number | null>(null),
 		programmatic = useRef<number | null>(null),
@@ -82,6 +85,7 @@ export default function FilePreview({
 		current.current?.abort();
 		const own = new AbortController();
 		current.current = own;
+		pendingRef.current = true;
 		setPending(true);
 		try {
 			const value = await bridge.request(
@@ -122,7 +126,10 @@ export default function FilePreview({
 			}
 			if (live.current && !own.signal.aborted && current.current === own && !isAbort(e)) fail(e);
 		} finally {
-			if (live.current && current.current === own) setPending(false);
+			if (live.current && current.current === own) {
+				pendingRef.current = false;
+				setPending(false);
+			}
 		}
 	}
 	useLayoutEffect(() => {
@@ -156,22 +163,44 @@ export default function FilePreview({
 	useEffect(() => {
 		const seconds = Number(intervalDraft);
 		if (file.kind !== "text" || !automatic || !/^\d+$/.test(intervalDraft) || seconds < 1) return;
+		const checkTaskStatus = async (id: string) => {
+			if (statusCheckingRef.current) return;
+			statusCheckingRef.current = true;
+			try {
+				let executionState: string | undefined;
+				if (!statusFallbackDetails.current) {
+					try {
+						const light = await (bridge.request as unknown as (
+							method: string,
+							input: { taskId: string }
+						) => Promise<{ executionState?: string; task?: { executionState?: string } }>)("task.status", { taskId: id });
+						executionState = light?.executionState ?? light?.task?.executionState;
+					} catch {
+						statusFallbackDetails.current = true;
+					}
+				}
+				if (executionState === undefined) {
+					const detail = await bridge.request("task.details", { taskId: id });
+					executionState = detail.task.executionState;
+				}
+				if (!live.current) return;
+				if (executionState === "ended") {
+					setEnded(true);
+					setAutomatic(false);
+				}
+			} catch (cause) {
+				if (live.current) errors.automatic("status")(cause);
+			} finally {
+				statusCheckingRef.current = false;
+			}
+		};
 		const timer = setInterval(() => {
-			if (follow.current && !pending) void read("tail");
-			if (taskId && !ended)
-				void bridge
-					.request("task.details", { taskId })
-					.then((value) => {
-						if (!live.current) return;
-						if (value.task.executionState === "ended") {
-							setEnded(true);
-							setAutomatic(false);
-						}
-					})
-					.catch(errors.automatic("status"));
+			if (typeof document !== "undefined" && document.hidden) return;
+			if (follow.current && !pendingRef.current) void read("tail");
+			if (taskId && !ended) void checkTaskStatus(taskId);
 		}, seconds * 1000);
 		return () => clearInterval(timer);
-	}, [bridge, file.artifactId, file.kind, pending, intervalDraft, automatic, taskId, ended]);
+	}, [bridge, file.artifactId, file.kind, intervalDraft, automatic, taskId, ended]);
 	useEffect(() => {
 		const node = surface.current;
 		if (!node) return;
@@ -194,6 +223,7 @@ export default function FilePreview({
 		search.current?.abort();
 		search.current = own;
 		current.current?.abort();
+		pendingRef.current = false;
 		setPending(false);
 		setFinding(true);
 		setFollowing(false);

@@ -1,12 +1,17 @@
 """Owned continuous MD control and frame delivery."""
 from __future__ import annotations
 
+import sys
+
+# CPython 3.12 platform queries can wait indefinitely on Windows WMI.
+if sys.platform == 'win32':
+    sys.modules.setdefault('_wmi', None)
+
 from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
 import queue
-import sys
 import threading
 import time
 
@@ -142,11 +147,18 @@ def main():
         emit("stopped", reason="cancelled-or-stdin-closed")
         return 0
     except Exception as exc:
+        from pes_net_cuda_failure import classify_net_gpu_error
+
+        gpu_error = classify_net_gpu_error(exc, original_request.get('device'))
         code = getattr(exc, 'code', None)
         diagnostic = getattr(exc, 'details', None)
-        emit("error", error=dict(code=code or 'native-failure',
-            message=str(exc) if code else 'The dynamics session failed; its last validated frame is retained.',
-            **({'diagnostic': diagnostic} if diagnostic else {})))
+        if gpu_error is not None:
+            code, message = gpu_error
+            diagnostic = None
+        else:
+            message = str(exc) if code else '动力学运行失败。已保留最后一帧有效结构。'
+        emit("error", error=dict(code=code or 'native-failure', message=message,
+                                 **({'diagnostic': diagnostic} if diagnostic else {})))
         return 1
     finally:
         reader_done.set()

@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import type { BuilderAssignments } from '../../core/builder-draft';
 import { builderMaterialSignature, integrateBuilderResult } from '../../core/builder-integration';
 import { buildGaussian } from '../../core/gaussian';
@@ -13,11 +14,11 @@ import { assertNoMol2Source, parsePeriodicStructures, validatePeriodicSourceMeta
 import { exportStructure, geometryPeriodicity, validateGeometryAtomIdentity, validateGeometryAtoms, validateGeometryCell } from '../../core/structure-export';
 import { asciiJson, automaticStem } from '../../core/naming';
 import { makeDocumentStamp } from '../../core/modeling';
-import { canonicalPeriodicBond, cellInverse, validatePeriodicEndpointImages } from '../../core/periodic';
+import { canonicalPeriodicBond, cellInverse, isSelectiveDynamics, validatePeriodicEndpointImages } from '../../core/periodic';
 import { validateStructureLibraryProvenance } from '../../core/structure-library-provenance';
 import { validateBondSemantics, validateBondPerceptionIssues } from '../../core/bond-semantics';
 import { validateAttachmentPorts } from '../../core/modeling/attachment-ports';
-import { effectiveModelCoordinates, modelCoordinateKey, validateGaussianBoundCoordinates, validateSharedConstraints } from '../constraints';
+import { effectiveModelCoordinates, effectiveModelFrozenAtomIds, modelCoordinateKey, validateGaussianBoundCoordinates, validateSharedConstraints } from '../constraints';
 import { defaultTaskOptions, supportsConstraints } from '../../core/tasks';
 import type { Bond, Structure } from '../../core/types';
 import type { ChemistryPort, FormatDescriptor, FragmentSnapshot, ModelDocument, ModelFormat, OpenedModelFile, SaveContext } from '../contracts';
@@ -36,7 +37,7 @@ const formats: FormatDescriptor[] = [
   { id: 'xyz', label: 'XYZ', extensions: ['xyz'] },
   { id: 'extxyz', label: 'Extended XYZ', extensions: ['extxyz'] },
   { id: 'cif', label: 'CIF', extensions: ['cif'] },
-  { id: 'poscar', label: 'VASP POSCAR（需要真实晶胞）', extensions: ['poscar', 'vasp'] },
+  { id: 'poscar', label: 'VASP POSCAR（需要真实晶胞）', extensions: ['vasp', 'poscar'] },
 ];
 export function getFormatDescriptors(context?: { orcaJobRequest?: unknown; purpose?: SaveContext['purpose'] }): FormatDescriptor[] {
   return clone(formats.filter(format => context?.purpose === 'structure' ? format.id !== 'inp' : context?.orcaJobRequest ? !['gjf', 'com'].includes(format.id) : format.id !== 'inp'));
@@ -97,7 +98,7 @@ const SDF_FIELD = 'SCIYUE_MODEL_METADATA_V1';
 const SDF_GEOMETRY_FIELD = 'SCIYUE_GEOMETRY_METADATA_V1';
 type SdfGeometryMetadata = {
   version: 1;
-  atoms: Pick<Structure['atoms'][number], 'id' | 'sourceIndex' | 'element'>[];
+  atoms: Pick<Structure['atoms'][number], 'id' | 'sourceIndex' | 'element' | 'selectiveDynamics'>[];
   structure: Pick<Structure, 'name' | 'charge' | 'multiplicity' | 'cell' | 'periodicSource' | 'periodicWorkingSource'>;
 };
 interface SdfMetadata {
@@ -255,10 +256,20 @@ function parseNativeModel(text: string): FragmentSnapshot {
   const fragment = value.fragment;
   knownObject(fragment, fragmentFields, ['structure', 'assignments', 'auxiliaryRelations', 'deletedBonds']);
   const structure = fragment.structure;
-  knownObject(structure, ['id', 'name', 'format', 'atoms', 'charge', 'multiplicity', 'notes', 'sourceRoute', 'gaussianSource', 'gaussianSources', 'orcaSource', 'sourceAtomIds', 'bonds', 'bondSource', 'bondPerceptionIssues', 'dimension', 'molfile', 'groups', 'mapping', 'preparation', 'cell', 'periodicSource', 'periodicWorkingSource', 'libraryProvenance', 'layout2D', 'revision', 'modelLayers'], ['id', 'name', 'format', 'atoms', 'charge', 'multiplicity', 'notes']);
+  knownObject(structure, ['id', 'name', 'format', 'atoms', 'charge', 'multiplicity', 'notes', 'sourceRoute', 'gaussianSource', 'gaussianSources', 'orcaSource', 'sourceAtomIds', 'bonds', 'bondSource', 'bondPerceptionIssues', 'dimension', 'molfile', 'groups', 'mapping', 'preparation', 'cell', 'periodicSource', 'periodicWorkingSource', 'libraryProvenance', 'layout2D', 'revision', 'modelLayers', 'electronicStateSuggestion'], ['id', 'name', 'format', 'atoms', 'charge', 'multiplicity', 'notes']);
+  if (structure.electronicStateSuggestion != null) {
+    const suggestion = structure.electronicStateSuggestion;
+    knownObject(suggestion, ['kind', 'charge', 'multiplicity'], ['kind', 'charge', 'multiplicity']);
+    if (suggestion.kind !== 'missing-source-state' || !Number.isSafeInteger(suggestion.charge)
+      || !Number.isSafeInteger(suggestion.multiplicity) || (suggestion.multiplicity as number) < 1
+      || suggestion.charge !== structure.charge || suggestion.multiplicity !== structure.multiplicity) {
+      throw new Error('Ester Studio模型电子态建议无效。');
+    }
+  }
   if (typeof structure.id !== 'string' || !structure.id || typeof structure.name !== 'string' || typeof structure.format !== 'string' || !Array.isArray(structure.atoms) || !Array.isArray(structure.notes) || structure.notes.some(note => typeof note !== 'string') || structure.bonds !== undefined && !Array.isArray(structure.bonds) || !Array.isArray(fragment.auxiliaryRelations) || !Array.isArray(fragment.deletedBonds)) throw new Error('Ester Studio模型结构/列表格式无效。');
   for (const atom of structure.atoms) {
-    knownObject(atom, ['id', 'sourceIndex', 'formalCharge', 'element', 'x', 'y', 'z', 'hydrogenMode', 'aromaticHydrogen', 'stereoParity', 'geometryPresetId'], ['id', 'element', 'x', 'y', 'z']);
+    knownObject(atom, ['id', 'sourceIndex', 'formalCharge', 'element', 'x', 'y', 'z', 'hydrogenMode', 'aromaticHydrogen', 'stereoParity', 'geometryPresetId', 'selectiveDynamics'], ['id', 'element', 'x', 'y', 'z']);
+    if (atom.selectiveDynamics !== undefined && !isSelectiveDynamics(atom.selectiveDynamics)) throw new Error('Ester Studio模型 Selective dynamics 标记无效。');
     if (typeof atom.id !== 'string' || !atom.id || typeof atom.element !== 'string' || !/^[A-Z][a-z]?$/.test(atom.element) || atom.formalCharge !== undefined && !Number.isSafeInteger(atom.formalCharge) || atom.sourceIndex !== undefined && (!Number.isSafeInteger(atom.sourceIndex) || (atom.sourceIndex as number) < 1) || atom.hydrogenMode !== undefined && !['auto', 'explicit'].includes(atom.hydrogenMode as string) || atom.aromaticHydrogen !== undefined && typeof atom.aromaticHydrogen !== 'boolean' || atom.stereoParity !== undefined && ![-1, 0, 1].includes(atom.stereoParity as number) || atom.geometryPresetId !== undefined && (typeof atom.geometryPresetId !== 'string' || !atom.geometryPresetId)) throw new Error('Ester Studio模型原子属性无效。');
     elementSymbol(atom.element);
   }
@@ -329,9 +340,10 @@ function restoreSdfGeometryMetadata(fragment: FragmentSnapshot, data: string): F
   if (typeof meta.structure.name !== 'string') throw new Error('SDF几何元数据名称无效。');
   const atoms = original.atoms.map((atom, i) => {
     const identity = meta.atoms[i];
-    knownObject(identity, ['element', 'id', 'sourceIndex'], ['element', 'id', 'sourceIndex']);
+    knownObject(identity, ['element', 'id', 'sourceIndex', 'selectiveDynamics'], ['element', 'id', 'sourceIndex']);
     if (identity.element !== atom.element || typeof identity.id !== 'string' || !Number.isSafeInteger(identity.sourceIndex)) throw new Error('SDF几何元数据的元素顺序或原子身份无效。');
-    return { ...atom, id: identity.id, sourceIndex: identity.sourceIndex };
+    if (identity.selectiveDynamics !== undefined && !isSelectiveDynamics(identity.selectiveDynamics)) throw new Error('SDF几何元数据 Selective dynamics 标记无效。');
+    return { ...atom, id: identity.id, sourceIndex: identity.sourceIndex, ...(identity.selectiveDynamics ? { selectiveDynamics: identity.selectiveDynamics } : {}) };
   });
   if (meta.structure.cell) validateGeometryCell(meta.structure.cell);
   // The record's chemical properties belong to its actual MOL block. This
@@ -351,7 +363,7 @@ function restoreSdfMetadata(fragment: FragmentSnapshot, record: string): Fragmen
   if (meta?.version !== 1 || !Array.isArray(meta.atoms) || meta.atoms.length !== fragment.structure.atoms.length || !meta.structure || !Array.isArray(meta.auxiliaryRelations) || !Array.isArray(meta.deletedBonds)) throw new Error('SDF建模元数据版本/原子数无效。');
   if (Object.keys(meta).some(key => !['version', 'atoms', 'structure', 'bonds', 'assignments', 'auxiliaryRelations', 'deletedBonds', 'internalCoordinates', 'sharedConstraints', 'coordinateObjects', 'gaussianBoundCoordinates', 'attachmentPorts', 'connectionTable'].includes(key))) throw new Error('SDF元数据含未支持的字段。');
   const structureFields = ['name', 'charge', 'multiplicity', 'cell', 'periodicSource', 'periodicWorkingSource', 'libraryProvenance', 'groups', 'modelLayers', 'layout2D', 'dimension', 'gaussianSource', 'gaussianSources', 'orcaSource', 'sourceAtomIds', 'sourceRoute', 'mapping', 'bondPerceptionIssues', 'bondSource'];
-  const atomFields = ['id', 'sourceIndex', 'formalCharge', 'element', 'hydrogenMode', 'aromaticHydrogen', 'stereoParity', 'geometryPresetId'];
+  const atomFields = ['id', 'sourceIndex', 'formalCharge', 'element', 'hydrogenMode', 'aromaticHydrogen', 'stereoParity', 'geometryPresetId', 'selectiveDynamics'];
   if (Object.keys(meta.structure).some(key => !structureFields.includes(key))) throw new Error('SDF元数据含未支持的结构字段。');
   const structure = fragment.structure;
   const restoredAtoms = structure.atoms.map((atom, index) => {
@@ -359,6 +371,7 @@ function restoreSdfMetadata(fragment: FragmentSnapshot, record: string): Fragmen
     if (!props || Object.keys(props).some(key => !atomFields.includes(key)) || props.element !== atom.element) throw new Error('SDF建模元数据与连接表原子顺序不一致或含未知字段。');
     if (props.formalCharge !== undefined && !Number.isSafeInteger(props.formalCharge) || props.sourceIndex !== undefined && !Number.isSafeInteger(props.sourceIndex) || props.hydrogenMode !== undefined && !['auto', 'explicit'].includes(props.hydrogenMode) || props.stereoParity !== undefined && ![-1, 0, 1].includes(props.stereoParity)) throw new Error('SDF原子元数据属性无效。');
     if(props.geometryPresetId!==undefined&&(typeof props.geometryPresetId!=='string'||!props.geometryPresetId||props.geometryPresetId.length>200))throw new Error('SDF几何模板标记无效。');
+    if (props.selectiveDynamics !== undefined && !isSelectiveDynamics(props.selectiveDynamics)) throw new Error('SDF建模元数据 Selective dynamics 标记无效。');
     return { ...props, x: atom.x, y: atom.y, z: atom.z };
   });
   // The real connection table is authoritative for chemistry. Data fields are
@@ -482,7 +495,7 @@ function gaussianExport(document: ModelDocument, context: SaveContext): { text: 
     const connection = s.atoms.map((_atom, index) => [String(index + 1), ...s.bonds!.filter(b => Math.min(b.a, b.b) === index).flatMap(b => [String(Math.max(b.a, b.b) + 1), String(b.aromatic || b.order === 4 ? 1.5 : b.order)])].join(' ')).join('\n');
     sections.splice(3, 0, connection); text = sections.join('\n\n') + '\n\n\n';
   }
-  if (document.draft.assignments.layers.length) losses.push('模型层分区仅供显示；本轮未生成ONIOM层/封端/MM参数。');
+  if (document.draft.assignments.layers.length) losses.push('模型层分区仅供显示。导出时不生成 ONIOM 层、封端原子或 MM 参数。');
   if (s.cell) losses.push('GJF/COM显式有限分子坐标不保存晶胞；周期模型由既有Gaussian校验拒绝。');
   if (document.auxiliaryRelations.length) losses.push('0.5辅助虚线不写成Gaussian连接表化学键。');
   if (document.deletedBonds.length) losses.push('显式删键历史不保存；连接表只表示当前实际键。');
@@ -547,7 +560,7 @@ export async function exportModel(document: ModelDocument, format: ModelFormat, 
     if (context.purpose === 'structure') throw new Error('建模区仅保存结构；完整ORCA计算输入请在输入模块导出。');
     const snapshot = clone(document);
     validateFragment(modelFragment(snapshot));
-    if (s.periodicSource) throw new Error('该格式不能保留来源部分Tv平移信息；请选择Ester Studio模型或支持周期来源元数据的SDF/XYZ/extXYZ/CIF，未改写为有限分子。');
+    if (s.periodicSource) throw new Error('该格式不能保留来源部分Tv平移信息；请选择 Ester Studio 模型或 SDF，未改写为有限分子。');
     if (!withCell) delete snapshot.draft.structure.cell;
     const output = gaussian ? gaussianExport(snapshot, context) : orcaExport(snapshot, context);
     return { text: output.text, losses: [...losses, ...output.losses] };
@@ -557,7 +570,15 @@ export async function exportModel(document: ModelDocument, format: ModelFormat, 
     if (s.periodicSource) losses.push('此格式不写入来源的部分平移矢量；原子坐标按当前模型保留。');
   }
   if (gaussian) return { text: gaussianStructureExport(s), losses };
-  if (format === 'xyz' || format === 'extxyz' || format === 'cif' || format === 'poscar') return { text: exportStructure(s, format, withCell), losses };
+  if (format === 'poscar') {
+    return { text: exportStructure(s, format, withCell, {
+      frozenAtomIds: effectiveModelFrozenAtomIds(document), periodicWrapMode: context.periodicWrapMode,
+    }), losses };
+  }
+  if (format === 'xyz' || format === 'extxyz' || format === 'cif') {
+    if (s.periodicSource && withCell) losses.push('此格式不写入来源的部分平移矢量。请保存为 Ester Studio 模型或 SDF 以保留。');
+    return { text: exportStructure(s, format, withCell, { periodicWrapMode: context.periodicWrapMode }), losses };
+  }
 
   validateGeometryAtoms(s.atoms);
   const defaultAtomId = (i: number) => `atom_${i + 1}`;
@@ -573,7 +594,9 @@ export async function exportModel(document: ModelDocument, format: ModelFormat, 
     validateGeometryAtomIdentity(s.atoms, defaultAtomId);
     meta = {
       version: 1,
-      atoms: s.atoms.map(({ id, sourceIndex, element }, i) => ({ id: id ?? defaultAtomId(i), sourceIndex: sourceIndex ?? i + 1, element })),
+      atoms: s.atoms.map(({ id, sourceIndex, element, selectiveDynamics }, i) => ({
+        id: id ?? defaultAtomId(i), sourceIndex: sourceIndex ?? i + 1, element, ...(selectiveDynamics ? { selectiveDynamics } : {}),
+      })),
       structure: { name: s.name, charge: Number.isSafeInteger(s.charge) ? s.charge : null, multiplicity: Number.isSafeInteger(s.multiplicity) && s.multiplicity! > 0 ? s.multiplicity : null, ...geometryPeriodicity(s, withCell) },
     };
   }
@@ -582,7 +605,7 @@ export async function exportModel(document: ModelDocument, format: ModelFormat, 
   const geometryDocument = { ...document, draft: { ...document.draft, structure: geometry, assignments: emptyAssignments() }, internalCoordinates: [], coordinateObjects: [], gaussianBoundCoordinates: [], sharedConstraints: undefined };
   const stamp = makeDocumentStamp(geometryDocument, []);
   const result = await chemistry.start({ operation: 'convert', stamp, structure: geometry, movableAtomIds: [], format }).promise;
-  if (result.operation !== 'convert' || result.format !== format || JSON.stringify(result.stamp) !== JSON.stringify(stamp) || !result.text?.trim()) throw new Error('原生转换响应身份/格式不匹配或没有文本。');
+  if (result.operation !== 'convert' || result.format !== format || !deepJsonEqual(result.stamp, stamp) || !result.text?.trim()) throw new Error('原生转换响应身份/格式不匹配或没有文本。');
   if (result.structure.atoms.length !== geometry.atoms.length || result.structure.atoms.some((atom, i) => atom.id !== geometry.atoms[i].id || atom.element !== geometry.atoms[i].element)) throw new Error('原生转换改变了显式原子身份或顺序。');
   let text = result.text.replace(/\r\n?/g, '\n');
   const parsed = parseStructures(text, `converted.${format}`);

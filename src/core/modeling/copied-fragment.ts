@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../deep-equal';
 import type { Structure, Vector3 } from '../types';
 import type { ClipboardPayload, FragmentSnapshot, ModelCoordinate, PastePolicy } from '../../modeling/contracts';
 import { createBuilderDraft } from '../builder-draft';
@@ -81,7 +82,7 @@ function validateSnapshot(input:FragmentSnapshot):FragmentSnapshot {
   validateAttachmentPorts(fragment.attachmentPorts,s);
   validateSharedConstraints(fragment.sharedConstraints ?? emptySharedConstraints(), fragment.coordinateObjects ?? [], s);
   validateGaussianBoundCoordinates(fragment.gaussianBoundCoordinates??[],fragment.coordinateObjects??[],s);
-  for (const row of fragment.internalCoordinates ?? []) if (row.objectId && !(fragment.coordinateObjects ?? []).some(object => object.id === row.objectId && object.type === row.type && (JSON.stringify(object.atomIds) === JSON.stringify(row.atomIds) || JSON.stringify([...object.atomIds].reverse()) === JSON.stringify(row.atomIds)))) throw new Error('复制片段内坐标对象引用无效。');
+  for (const row of fragment.internalCoordinates ?? []) if (row.objectId && !(fragment.coordinateObjects ?? []).some(object => object.id === row.objectId && object.type === row.type && (deepJsonEqual(object.atomIds, row.atomIds) || deepJsonEqual([...object.atomIds].reverse(), row.atomIds)))) throw new Error('复制片段内坐标对象引用无效。');
   // Reuse clipboard's conflict boundary, excluding only valid editable empty
   // draft rows. Ordinary empty regions and overlapping scientific definitions
   // are not silently discarded or converted into a fresh scientific setup.

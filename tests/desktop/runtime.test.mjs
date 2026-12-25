@@ -253,7 +253,7 @@ test('chemistryRuntime resolves packaged engine, SCIYUE_PYTHON override, and loc
       environment: { SCIYUE_PYTHON: customPy }
     });
     assert.equal(overrideRuntime.executable, customPy);
-    assert.deepEqual(overrideRuntime.args, ['-B', path.join(overrideApp, 'desktop/chemistry/engine.py')]);
+    assert.deepEqual(overrideRuntime.args, ['-B', '-X', 'utf8', path.join(overrideApp, 'desktop/chemistry/engine.py')]);
     assert.equal(overrideRuntime.bundled, false);
     assert.equal(overrideRuntime.provenance.source, 'explicit-user-override');
     assert.equal(overrideRuntime.provenance.locked, false);
@@ -272,7 +272,7 @@ test('chemistryRuntime resolves packaged engine, SCIYUE_PYTHON override, and loc
         platformId
       });
       assert.equal(rt.executable, pythonExecutablePath);
-      assert.deepEqual(rt.args, ['-I', '-S', '-B', bootstrapPath]);
+      assert.deepEqual(rt.args, ['-I', '-B', '-X', 'utf8', bootstrapPath]);
       assert.equal(rt.cwd, engineDir);
       assert.equal(rt.bundled, false);
       assert.equal(rt.provenance.locked, true);

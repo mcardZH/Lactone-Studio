@@ -42,8 +42,10 @@ function ownNumericRows(value:unknown):void{
 
 /** The caller has just adopted this result from its verified scientific owner. */
 export function ownPesResultNumerics(result:PesResult|undefined):void{
-  ownNumericRows(recordValue(result?.hessian)?.matrixHartreePerBohr2);
-  if(Array.isArray(result?.frequencies))for(const mode of result.frequencies)ownNumericRows(recordValue(mode)?.displacements);
+  for(const frequency of [result,...(result?.ociVibrations??[])]){
+    ownNumericRows(recordValue(frequency?.hessian)?.matrixHartreePerBohr2);
+    if(Array.isArray(frequency?.frequencies))for(const mode of frequency.frequencies)ownNumericRows(recordValue(mode)?.displacements);
+  }
 }
 
 /** Detach editable records without duplicating certified fixed numerical payloads. */
@@ -53,19 +55,25 @@ export function clonePesSnapshotForPersistence(snapshot:PesProjectSnapshot):PesP
   const groups=snapshot.groups.map((group,index)=>({...group,runs:Object.fromEntries(Object.entries(group.runs).map(([runId,run])=>{
     const initial=run.request.parameters.initialHessian;
     if(adopt){ownNumericRows(recordValue(initial)?.matrixHartreePerBohr2);ownPesResultNumerics(run.result);}
-    const withoutRows=(owner:unknown,key:string,path:(string|number)[])=>{
+    const withoutRows=<Owner>(owner:Owner,key:string,path:(string|number)[]):Owner=>{
       const item=recordValue(owner),rows=item?.[key];
       if(!Array.isArray(rows)||!fixedNumericRows.has(rows))return owner;
       borrowed.push({group:index,runId,path,key,rows});
-      return {...item,[key]:undefined};
+      return {...item,[key]:undefined} as Owner;
     };
     const result=run.result;
     const hessian=withoutRows(result?.hessian,'matrixHartreePerBohr2',['result','hessian']);
     const frequencies=Array.isArray(result?.frequencies)?result.frequencies.map((mode,modeIndex)=>withoutRows(mode,'displacements',['result','frequencies',modeIndex])):result?.frequencies;
+    const oci=result?.ociVibrations?.map((entry,entryIndex)=>({...entry,
+      ...(entry.hessian?{hessian:withoutRows(entry.hessian,'matrixHartreePerBohr2',['result','ociVibrations',entryIndex,'hessian'])}:{}),
+      ...(Array.isArray(entry.frequencies)?{frequencies:entry.frequencies.map((mode,index)=>
+        withoutRows(mode,'displacements',['result','ociVibrations',entryIndex,'frequencies',index]))}:{}),
+    }));
     const initialHessian=withoutRows(initial,'matrixHartreePerBohr2',['request','parameters','initialHessian']);
     return [runId,{...run,
       ...(initialHessian===initial?{}:{request:{...run.request,parameters:{...run.request.parameters,initialHessian}}}),
-      ...(result?{result:{...result,...(hessian===result.hessian?{}:{hessian}),...(frequencies===result.frequencies?{}:{frequencies})}}:{}),
+      ...(result?{result:{...result,...(hessian===result.hessian?{}:{hessian}),...(frequencies===result.frequencies?{}:{frequencies}),
+        ...(oci?{ociVibrations:oci}:{})}}:{}),
     }];
   }))}));
   const copy=structuredClone({...snapshot,groups});
@@ -159,6 +167,16 @@ function checkPes(value: unknown): asserts value is SavedPes {
         if (!series) frameIds.set(frame.seriesId, series = new Set());
         if (series.has(frame.id)) throw invalid();
         series.add(frame.id);
+      }
+      if(run.result.ociVibrations!==undefined){
+        const terminal=records.find(item=>item.id===run.result?.lastPathRecordId);
+        const entries=run.result.ociVibrations;
+        if(terminal?.phase!=='ci-neb-v2-final'||!Array.isArray(entries)||!entries.length||entries.length>3||
+          new Set(entries.map(item=>item?.frameId)).size!==entries.length||
+          entries.some((item,index)=>!record(item)||!record(item.provenance)||typeof item.algorithm!=='string'||
+            !frameIds.get('path')?.has(item.frameId)||!terminal.frames.some(frame=>frame.id===item.frameId&&frame.bead===item.bead)||
+            (index===0?recordValue(run.result?.hessian)?.frameId!==item.frameId:item.hessian?.frameId!==item.frameId||
+              !Array.isArray(item.frequencies))))throw invalid();
       }
     }
   }

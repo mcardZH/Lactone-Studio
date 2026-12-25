@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../deep-equal';
 import type { Bond, PeriodicCell, Structure, Vector3 } from '../types';
 import type { FragmentSnapshot } from './contracts';
 import { createBuilderDraft } from '../builder-draft';
@@ -23,8 +24,7 @@ const zero = (): Vector3 => [0, 0, 0];
 export function retainsSelectedLattice(source: Structure, target: PeriodicCell): boolean {
   const cell = source.cell;
   return Boolean(cell && source.notes.some(note => note.startsWith('Ester Studio periodic selection: ')) &&
-    JSON.stringify([cell.vectors,cell.pbc,cell.origin ?? zero()]) ===
-    JSON.stringify([target.vectors,target.pbc,target.origin ?? zero()]));
+    deepJsonEqual([cell.vectors,cell.pbc,cell.origin ?? zero()], [target.vectors,target.pbc,target.origin ?? zero()]));
 }
 const sourceConnection = (structure: Structure, bond: Bond): SourceConnection => {
   const { a, b, ...properties } = bond;

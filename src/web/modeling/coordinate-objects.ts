@@ -38,8 +38,8 @@ export function coordinateAssociations(store:ModelStore,object:ModelCoordinateOb
 }
 
 /** Observe/delete authority is view-owned; imported IDs cannot impersonate it. */
-export function isObservationCoordinateRecord(store:ModelStore,session:MeasurementSession,ownership:ObservationCoordinateOwnership,id:string):boolean {
-  const document=store.getSnapshot(),record=session.records.find(record=>record.id===id);
+export function isObservationCoordinateRecord(store:ModelStore,session:MeasurementSession,ownership:ObservationCoordinateOwnership,id:string,documentOverride?:ModelDocument):boolean {
+  const document=documentOverride??store.getSnapshot(),record=session.records.find(record=>record.id===id);
   if(ownership.documentId!==document.id||!ownership.recordIds.has(id)||!record)return false;
   if(!record.atomIds.every(id=>document.draft.structure.atoms.some(atom=>atom.id===id)))return false;
   const object=recordObject(record),key=modelCoordinateKey(object);

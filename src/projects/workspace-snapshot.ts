@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../core/deep-equal';
 import type {WorkspaceRegistry,WorkspaceProjectState} from '../modeling/workspace-registry';
 import {isScientificFileDocument,type PostprocessDocument,type PostprocessScientificFileDocument} from '../results/postprocess-document';
 import type {TrajectoryResult} from '../results/contracts';
@@ -53,7 +54,7 @@ function checkpointSources(prior:unknown,snapshots:ReadonlyMap<string,WorkspaceM
  const records=structuredClone(source?.records??[]);
  for(const [documentId,value]of snapshots){
   const record:WorkspaceMDCheckpointSource={documentId,sourceRevision:value.sourceRevision,frameSeq:value.frameSeq,snapshotRevision:value.document.revision,graphFingerprint:graphFingerprint(value.document.draft.structure),...(value.observation?{observation:structuredClone(value.observation)}:{})};
-  if(!records.some(row=>JSON.stringify(row)===JSON.stringify(record)))records.push(record);
+  if(!records.some(row=>deepJsonEqual(row, record)))records.push(record);
  }
  return {...source,schema:1,records};
 }
@@ -71,7 +72,7 @@ export async function captureWorkspaceModelSnapshots(input:{registry:WorkspaceRe
  });
  const captured=await Promise.all(rows.map(async({entry,owner,guard})=>{
   const snapshot=await owner.captureSnapshot();guard.afterSnapshot(snapshot);
-  if(!snapshot.detached||!snapshot.modelDocument||snapshot.modelDocument.id!==entry.id||JSON.stringify(snapshot.modelDocument.draft.structure)!==JSON.stringify(snapshot.structure))throw Error('MD项目快照缺少已接受的完整模型状态。');
+  if(!snapshot.detached||!snapshot.modelDocument||snapshot.modelDocument.id!==entry.id||!deepJsonEqual(snapshot.modelDocument.draft.structure, snapshot.structure))throw Error('MD项目快照缺少已接受的完整模型状态。');
   return [entry.id,{document:structuredClone(snapshot.modelDocument),sourceRevision:snapshot.workingSource!.revision,frameSeq:snapshot.seq,...(snapshot.observation?{observation:structuredClone(snapshot.observation)}:{}),assertCurrent:guard.assertCurrent}] as const;
  }));
  const snapshots=new Map(captured);for(const value of snapshots.values())value.assertCurrent();return snapshots;

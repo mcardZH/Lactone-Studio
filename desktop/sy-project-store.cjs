@@ -1,4 +1,5 @@
 'use strict';
+const { isDeepStrictEqual } = require('node:util');
 // The renderer supplies frozen metadata and byte chunks. Only the trusted main
 // process chooses a project path or imports an already identified source file.
 const fs = require('node:fs/promises');
@@ -104,9 +105,16 @@ async function digestFile(file, expected) {
 function createSyProjectStore({ appVersion = 'unknown', maxChunkBytes = DEFAULT_CHUNK, ownerIdentity = storageOwnerIdentity } = {}) {
   if (!Number.isSafeInteger(maxChunkBytes) || maxChunkBytes < 1 || maxChunkBytes > 16 * 1024 * 1024) fail('SY_INVALID_REQUEST', 'Invalid chunk budget.');
   const sessions = new Map();
-  const sessionFor = id => { const s = sessions.get(id); if (!s || s.closed) fail('SY_SESSION_CLOSED', 'Project session is closed.'); return s; };
+  const sessionFor = id => { const s = sessions.get(id); if (!s || s.closed || s.closing) fail('SY_SESSION_CLOSED', 'Project session is closed.'); return s; };
   // Every mutation in one store, including GC and close, shares this queue.
-  const enqueue = (s, action) => { const next = s.queue.then(action); s.queue = next.catch(() => {}); return next; };
+  const enqueue = (s, action) => {
+    const next = s.queue.then(() => {
+      if (s.closed) fail('SY_SESSION_CLOSED', 'Project session is closed.');
+      return action();
+    });
+    s.queue = next.catch(() => {});
+    return next;
+  };
   async function checkRoot(s) { await safe.checkDirectory(s.root, s.rootIdentity); }
   async function managedDirectory(s, category) {
     await checkRoot(s); const directory = path.join(s.root, category);
@@ -270,7 +278,7 @@ function createSyProjectStore({ appVersion = 'unknown', maxChunkBytes = DEFAULT_
     if (!create && !selected) fail('SY_RECOVERY_MISSING', 'Selected project recovery point is unavailable.');
     const projectId = selected?.projectId || randomUUID();
     if ((previous && previous.projectId !== projectId) || (auto && auto.projectId !== projectId) || (main && main.manifest.projectId !== projectId)) fail('SY_PROJECT_CHANGED', 'Recovery point belongs to another project.');
-    const s = { id: randomUUID(), root, indexPath: absolute, rootIdentity, projectId, manifest: selected || null, manual: main?.manifest || null, previous, auto, recoveryFiles, expectedIndex: main?.current || brokenMain || null, lockPath: path.join(root, '.sy-writer.lock'), readOnly, ...(unsupported.length ? { writeProtection: { code: 'SY_SCHEMA_UNSUPPORTED', points: unsupported } } : {}), formatVersion: Math.max(1, ...[selected, main?.manifest, previous, auto].map(point => point?.formatVersion || 1)), queue: Promise.resolve(), transaction: null, leases: new Map(), readers: new Map(), deleting: new Set(), knownAssets: {}, directoryTokens: new Map(), closed: false };
+    const s = { id: randomUUID(), root, indexPath: absolute, rootIdentity, projectId, manifest: selected || null, manual: main?.manifest || null, previous, auto, recoveryFiles, expectedIndex: main?.current || brokenMain || null, lockPath: path.join(root, '.sy-writer.lock'), readOnly, ...(unsupported.length ? { writeProtection: { code: 'SY_SCHEMA_UNSUPPORTED', points: unsupported } } : {}), formatVersion: Math.max(1, ...[selected, main?.manifest, previous, auto].map(point => point?.formatVersion || 1)), queue: Promise.resolve(), transaction: null, leases: new Map(), readers: new Map(), verified: new Map(), verifying: new Map(), deleting: new Set(), knownAssets: {}, directoryTokens: new Map(), closed: false };
     s.catalogPath = path.join(root, 'recovery', 'assets.json');
     s.catalogFile = await safe.currentFile(s.catalogPath, fs, MAX_INDEX);
     if (s.catalogFile) {
@@ -492,7 +500,7 @@ function createSyProjectStore({ appVersion = 'unknown', maxChunkBytes = DEFAULT_
         s.manual = upgraded; s.formatVersion = formatVersion;
         if (s.manifest === original) s.manifest = upgraded;
       }
-      if (t.kind === 'auto' && s.manifest && JSON.stringify(state) === JSON.stringify(s.manifest.state) && JSON.stringify(assetIds) === JSON.stringify(s.manifest.assetIds)) {
+      if (t.kind === 'auto' && s.manifest && isDeepStrictEqual(state, s.manifest.state) && isDeepStrictEqual(assetIds, s.manifest.assetIds)) {
         await clearStagingRecord(s, t); s.transaction = null; return { ...describe(s), unchanged: true };
       }
       const manifest = { schema: SCHEMA, formatVersion, projectId: s.projectId, generation: Math.max(s.manual?.generation || 0, s.auto?.generation || 0, s.manifest?.generation || 0) + 1, appVersion, savedAt: new Date().toISOString(), kind: t.kind, assets: Object.fromEntries(assetIds.map(id => [id, clone(s.knownAssets[id])])), assetIds, state };
@@ -517,6 +525,55 @@ function createSyProjectStore({ appVersion = 'unknown', maxChunkBytes = DEFAULT_
     await clearStagingRecord(s, t); s.transaction = null;
   }
   async function abort(sessionId, transactionId) { const s = sessionFor(sessionId); return enqueue(s, async () => { transactionFor(s, transactionId); await abortInner(s); }); }
+  async function selectAsset(s, asset) {
+    await checkRoot(s);
+    const directory = path.join(s.root, asset.category);
+    const token = s.directoryTokens.get(asset.category);
+    await safe.checkDirectory(directory, token);
+    const file = path.join(s.root, asset.relativePath);
+    const stat = await fs.lstat(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink > 1 || stat.size !== asset.bytes) {
+      fail('SY_ASSET_MISSING_OR_DAMAGED', 'Project asset is missing or damaged.');
+    }
+    return { file, directory, token, identity: safe.identity(stat) };
+  }
+  async function verifyAsset(s, assetId, asset, selected) {
+    if (s.verified.get(assetId) === selected.identity) return;
+    const active = s.verifying.get(assetId);
+    if (active?.identity === selected.identity) return active.promise;
+    const promise = (async () => {
+      const digest = await digestFile(selected.file, selected.identity);
+      if (digest.sha256 !== asset.sha256 || digest.bytes !== asset.bytes) {
+        fail('SY_ASSET_MISSING_OR_DAMAGED', 'Project asset checksum failed.');
+      }
+      await safe.checkDirectory(selected.directory, selected.token);
+      s.verified.set(assetId, selected.identity);
+    })();
+    s.verifying.set(assetId, { identity: selected.identity, promise });
+    try { await promise; }
+    finally {
+      if (s.verifying.get(assetId)?.promise === promise) s.verifying.delete(assetId);
+    }
+  }
+  async function readSelectedAsset(selected, offset, length) {
+    const handle = await fs.open(selected.file, 'r');
+    try {
+      if (safe.identity(await handle.stat()) !== selected.identity) fail('SY_ASSET_CHANGED', 'Project asset changed.');
+      const bytes = Buffer.alloc(length);
+      let read = 0;
+      while (read < length) {
+        const { bytesRead } = await handle.read(bytes, read, length - read, offset + read);
+        if (!bytesRead) break;
+        read += bytesRead;
+      }
+      if (safe.identity(await handle.stat()) !== selected.identity
+        || safe.identity(await fs.lstat(selected.file)) !== selected.identity) {
+        fail('SY_ASSET_CHANGED', 'Project asset changed while reading.');
+      }
+      if (read !== length) fail('SY_ASSET_MISSING_OR_DAMAGED', 'Project asset ended before its declared size.');
+      return bytes;
+    } finally { await handle.close(); }
+  }
   async function readAsset(sessionId, assetId, { offset = 0, length = maxChunkBytes } = {}) {
     const s = sessionFor(sessionId); const asset = s.knownAssets[assetId];
     if (!asset) fail('SY_ASSET_UNKNOWN', 'Unknown project asset.');
@@ -524,23 +581,14 @@ function createSyProjectStore({ appVersion = 'unknown', maxChunkBytes = DEFAULT_
     if (s.deleting.has(assetId)) { await s.queue; return readAsset(sessionId, assetId, { offset, length }); }
     s.readers.set(assetId, (s.readers.get(assetId) || 0) + 1);
     try {
-      await checkRoot(s); const directory = path.join(s.root, asset.category); await safe.checkDirectory(directory, s.directoryTokens.get(asset.category));
-      const file = path.join(s.root, asset.relativePath); const stat = await fs.lstat(file);
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink > 1 || stat.size !== asset.bytes) fail('SY_ASSET_MISSING_OR_DAMAGED', 'Project asset is missing or damaged.');
-      // The first use verifies content once, then later chunks verify identity.
-      if (!s.verified) s.verified = new Map();
-      if (s.verified.get(assetId) !== safe.identity(stat)) { const digest = await digestFile(file); if (digest.sha256 !== asset.sha256) fail('SY_ASSET_MISSING_OR_DAMAGED', 'Project asset checksum failed.'); s.verified.set(assetId, digest.identity); }
-      const handle = await fs.open(file, 'r');
-      try {
-        if (safe.identity(await handle.stat()) !== s.verified.get(assetId)) fail('SY_ASSET_CHANGED', 'Project asset changed.');
-        const bytes = Buffer.alloc(Math.max(0, Math.min(length, asset.bytes - offset))); const read = await handle.read(bytes, 0, bytes.length, offset);
-        if (safe.identity(await handle.stat()) !== s.verified.get(assetId) || safe.identity(await fs.lstat(file)) !== s.verified.get(assetId)) fail('SY_ASSET_CHANGED', 'Project asset changed while reading.');
-        return { bytes: bytes.subarray(0, read.bytesRead), eof: offset + read.bytesRead >= asset.bytes, totalBytes: asset.bytes };
-      } finally { await handle.close(); }
+      const selected = await selectAsset(s, asset);
+      await verifyAsset(s, assetId, asset, selected);
+      const bytes = await readSelectedAsset(selected, offset, Math.max(0, Math.min(length, asset.bytes - offset)));
+      return { bytes, eof: offset + bytes.length >= asset.bytes, totalBytes: asset.bytes };
     } finally { const count = (s.readers.get(assetId) || 1) - 1; if (count) s.readers.set(assetId, count); else s.readers.delete(assetId); }
   }
-  /** Complete small assets only. Pin the entire group before the first await,
-   * reuse ordinary per-file identity checks, and never return a partial group. */
+  /** Complete small assets only. Pin the entire group before the first await
+   * and verify the returned bytes directly. Never return a partial group. */
   async function readAssets(sessionId, request) {
     const s = sessionFor(sessionId), assetIds = request?.assetIds;
     if (!request || Object.keys(request).some(key => key !== 'assetIds') || !Array.isArray(assetIds) || assetIds.length < 1 || assetIds.length > ASSET_BATCH_ITEMS) fail('SY_INVALID_REQUEST', 'A complete asset read requires 1–32 identities.');
@@ -556,9 +604,13 @@ function createSyProjectStore({ appVersion = 'unknown', maxChunkBytes = DEFAULT_
     for (const id of unique) s.readers.set(id, (s.readers.get(id) || 0) + 1);
     try {
       const completed = await Promise.allSettled(unique.map(async assetId => {
-        const asset = s.knownAssets[assetId], result = await readAsset(sessionId, assetId, { offset: 0, length: Math.max(1, asset.bytes) });
-        if (!result.eof || result.totalBytes !== asset.bytes || result.bytes.length !== asset.bytes || createHash('sha256').update(result.bytes).digest('hex') !== asset.sha256) fail('SY_ASSET_MISSING_OR_DAMAGED', 'Complete asset bytes do not match their immutable metadata.');
-        return { assetId, bytes: result.bytes, asset: clone(asset) };
+        const asset = s.knownAssets[assetId], selected = await selectAsset(s, asset);
+        const bytes = await readSelectedAsset(selected, 0, asset.bytes);
+        if (createHash('sha256').update(bytes).digest('hex') !== asset.sha256) {
+          fail('SY_ASSET_MISSING_OR_DAMAGED', 'Complete asset bytes do not match their immutable metadata.');
+        }
+        s.verified.set(assetId, selected.identity);
+        return { assetId, bytes, asset: clone(asset) };
       }));
       for (const result of completed) if (result.status === 'rejected') throw result.reason;
       await checkRoot(s);
@@ -602,13 +654,16 @@ function createSyProjectStore({ appVersion = 'unknown', maxChunkBytes = DEFAULT_
   async function close(sessionId) {
     const s = sessionFor(sessionId); return enqueue(s, async () => {
       if (s.readers.size) fail('SY_READ_IN_PROGRESS', 'Wait for project reads before closing.');
-      await abortInner(s);
-      if (!s.readOnly) {
-        await checkRoot(s); const current = await safe.readChecked(s.lockPath, 4096);
-        if (current.sha256 !== s.lockHash || current.identity !== s.lockIdentity) fail('SY_WRITE_CONFLICT', 'Project lock changed; it was retained.');
-        await fs.unlink(s.lockPath);
-      }
-      s.closed = true; s.leases.clear(); sessions.delete(sessionId);
+      s.closing = true;
+      try {
+        await abortInner(s);
+        if (!s.readOnly) {
+          await checkRoot(s); const current = await safe.readChecked(s.lockPath, 4096);
+          if (current.sha256 !== s.lockHash || current.identity !== s.lockIdentity) fail('SY_WRITE_CONFLICT', 'Project lock changed; it was retained.');
+          await fs.unlink(s.lockPath);
+        }
+        s.closed = true; s.leases.clear(); sessions.delete(sessionId);
+      } finally { s.closing = false; }
     });
   }
   async function inspectRecovery(indexPath) {

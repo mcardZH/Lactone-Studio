@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
-import {activateMultiframeDisplay,acquirePinnedMultiframeDisplay,type MultiframeDisplayPlan,type MultiframeDisplayFit} from '../../modeling/view-multiframe';
+import {periodicPlayback,activateMultiframeDisplay,acquirePinnedMultiframeDisplay,type MultiframeDisplayPlan,type MultiframeDisplayFit} from '../../modeling/view-multiframe';
 import type {TrajectoryResult} from '../../results/contracts';
 import type {PreparedTrajectoryView} from '../../results/prepared-trajectory';
 import {createPlaybackCollection,playbackCollectionComplete,playbackCollectionKey,playbackCollectionRestriction,restorePlaybackOverlay,type PlaybackCollection,type PlaybackOverlayState} from '../../results/playback-collection';
@@ -13,6 +13,7 @@ interface Snapshot {key:string;busy:boolean;plan?:MultiframeDisplayPlan;error?:s
 /** One display transform owner. Full membership is independent of the player's
  * range, cursor and table selection; no physical coordinate is written. */
 export function usePostprocessMultiframe(p:Options){
+ const fixedCellView=p.fixedCellView||periodicPlayback(p.result.initialStructure);
  // An explicit canonical collection may concatenate independent native runs.
  // Their local ordinals are not unique identities for an unused fallback.
  const collection=useMemo(()=>p.collection??createPlaybackCollection(p.result,{ownerId:p.documentId,stageId:p.stageId,revision:p.sourceRevision}),[p.collection,p.result,p.documentId,p.stageId,p.sourceRevision]),key=playbackCollectionKey(collection);
@@ -30,11 +31,11 @@ export function usePostprocessMultiframe(p:Options){
  let selected=restorePlaybackOverlay(saved?.collectionKey===key?saved.state:undefined,collection);
  const staleCenter=selected.reference.kind==='center'&&selected.reference.cacheKey!==centerCacheKey({collection,structures:[],fitAtoms:selected.fitAtoms});
  if(staleCenter&&selected.reference.kind==='center')selected={...selected,reference:{kind:'frame',frameId:selected.reference.frameId}};
- const selectionKey=JSON.stringify([collection.identity,p.fixedCellView?{enabled:selected.enabled,mode:'fixed-cell'}:selected]);
+ const selectionKey=JSON.stringify([collection.identity,fixedCellView?{enabled:selected.enabled,mode:'fixed-cell'}:selected]);
  const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[center,setCenter]=useState<{key:string;busy:boolean;progress?:CenterProgress;error?:string}|null>(null);
  const centerRequest=useRef(0),centerRead=useRef<AbortController|null>(null),mounted=useRef(true);
  const centerOwner=useMemo(()=>new TrajectoryCenterOwner(),[key]);
- const latest=useRef({collection,frameLookup,selected,selectionKey,currentIndex:p.currentIndex,fixedCellView:p.fixedCellView});latest.current={collection,frameLookup,selected,selectionKey,currentIndex:p.currentIndex,fixedCellView:p.fixedCellView};
+ const latest=useRef({collection,frameLookup,selected,selectionKey,currentIndex:p.currentIndex,fixedCellView});latest.current={collection,frameLookup,selected,selectionKey,currentIndex:p.currentIndex,fixedCellView};
  const resourceIdentity=trajectoryCenterCollectionIdentity(collection);
  const defaultResources=useMemo(()=>createTrajectoryCenterResourcePort({collection,prepared:p.prepared,documentId:p.documentId,isCurrent:()=>mounted.current&&latest.current.collection.fixed&&trajectoryCenterCollectionIdentity(latest.current.collection)===resourceIdentity}),[resourceIdentity,p.prepared,p.documentId]);
  const resources=p.centerResources??defaultResources;
@@ -46,7 +47,7 @@ export function usePostprocessMultiframe(p:Options){
  const centerReason=restriction??(!collection.fixed?'增长中的集合不能寻找自动中心帧。':!complete?'全部帧载入并校验完成后可寻找自动中心帧。':!resources&&collection.frames.length>1?'当前宿主尚未提供后台分析资源。':undefined);
  const cancelCenter=useCallback(()=>{centerRequest.current++;centerRead.current?.abort();centerRead.current=null;return centerOwner.cancel();},[centerOwner]);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;void cancelCenter();};},[cancelCenter]);
- useEffect(()=>{void cancelCenter();setCenter(null);},[cancelCenter,collection.identity.revision,collection.atomCorrespondenceKey,collection.fixed]);
+ useEffect(()=>{void cancelCenter();setCenter(null);},[cancelCenter,collection.identity.revision,collection.atomCorrespondenceKey,collection.fixed,fixedCellView]);
  useLayoutEffect(()=>{
   if(!selected.enabled||restriction){setSnapshot(null);return;}
   const abort=new AbortController();let release:(()=>void)|undefined;
@@ -54,7 +55,7 @@ export function usePostprocessMultiframe(p:Options){
   void(async()=>{
    const local=collection.frames.map(frame=>frame.sourceFrameIndex!),indices=local.map(index=>p.prepared.indices[index]),bySource=new Map(indices.map((index,i)=>[index,collection.frames[i]]));
    let fit:MultiframeDisplayFit={kind:'raw'};
-   if(!p.fixedCellView){
+   if(!fixedCellView){
     const ref=reference.kind==='initial'?initial?.structure: p.prepared.get(referenceIndex)?.structure??(await p.prepared.ensure(referenceIndex,abort.signal)).structure;
     if(!ref)throw Error('本次初始来源不可用。');
     const atomIds=centerAtomIds(ref,selected.fitAtoms);
@@ -66,7 +67,7 @@ export function usePostprocessMultiframe(p:Options){
    if(abort.signal.aborted){value.dispose();return;}release=value.dispose;setSnapshot({key:selectionKey,busy:false,plan:value.plan});
   })().catch(error=>{if(!abort.signal.aborted)setSnapshot({key:selectionKey,busy:false,error:error instanceof Error?error.message:String(error)});});
   return()=>{abort.abort();release?.();};
- },[p.prepared,selectionKey,restriction,p.projectDisplayFrame,p.fixedCellView]);
+ },[p.prepared,selectionKey,restriction,p.projectDisplayFrame,fixedCellView]);
  const live=snapshot?.key===selectionKey?snapshot:null,currentKey=frameLookup.bySourceIndex.get(p.currentIndex)?.frameId;
  const plan=useMemo(()=>p.active&&selected.enabled&&live?.plan&&currentKey?activateMultiframeDisplay(live.plan,currentKey):undefined,[p.active,selected.enabled,live?.plan,currentKey]);
  const update=useCallback((patch:Partial<PlaybackOverlayState>)=>{void cancelCenter();setCenter(null);setSaved({...latest.current.selected,...patch});},[cancelCenter,setSaved]);
@@ -98,9 +99,9 @@ export function usePostprocessMultiframe(p:Options){
  const onCurrentReference=useCallback(()=>{const own=latest.current;if(own.fixedCellView)return;const frame=own.frameLookup.bySourceIndex.get(own.currentIndex);if(frame)update({reference:{kind:'frame',frameId:frame.frameId}});},[update]);
  const onCancelCenter=useCallback(()=>{void cancelCenter();setCenter(null);},[cancelCenter]);
  const referenceKind=reference.kind==='frame'?'specified':reference.kind;
- return{enabled:selected.enabled,fixedCellView:p.fixedCellView,busy:!!live?.busy,plan,displayedFrameCount:live?.plan?.frameCount,atomInstances:live?.plan?.atomInstances,
-  total:collection.frames.length,fitAtoms:selected.fitAtoms,referenceKind,referenceIndex,initialAvailable:!!initial,centerAvailable:!p.fixedCellView&&!centerReason,centerReason,
-  centerBusy:!p.fixedCellView&&!!center?.busy,centerProgress:center?.progress,centerError:p.fixedCellView?undefined:center?.error??(staleCenter?'中心缓存已失效，原参考保留；请重新选择自动中心帧。':undefined),meanRmsd:reference.kind==='center'?reference.meanRmsd:undefined,
+ return{enabled:selected.enabled,fixedCellView,busy:!!live?.busy,plan,displayedFrameCount:live?.plan?.frameCount,atomInstances:live?.plan?.atomInstances,
+  total:collection.frames.length,fitAtoms:selected.fitAtoms,referenceKind,referenceIndex,initialAvailable:!!initial,centerAvailable:!fixedCellView&&!centerReason,centerReason,
+  centerBusy:!fixedCellView&&!!center?.busy,centerProgress:center?.progress,centerError:fixedCellView?undefined:center?.error??(staleCenter?'中心缓存已失效，原参考保留；请重新选择自动中心帧。':undefined),meanRmsd:!fixedCellView&&reference.kind==='center'?reference.meanRmsd:undefined,
   error:restriction??live?.error,onToggle,onFitAtoms,onReference,onReferenceIndex,onCurrentReference,onCancelCenter,
  };
 }

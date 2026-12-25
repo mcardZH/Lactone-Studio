@@ -8,11 +8,13 @@ const {sessionIdentity,validateStart,xyzInput,xcontrolInput,invocation,nativeSol
 const {nativePeriodicOptimization,periodicCoordinatesInput,periodicOptimizedCoordinates,periodicEvidence,createFireTrajectoryParser}=require('./xtb-native-periodic.cjs');
 const {createPeriodicXtbHost}=require('./xtb-periodic-host.cjs');
 const {cleanTaskDirectory}=require('./task-cache.cjs');
+const {isWindowsJobChild,nativeWorkerPid}=require('./native-process.cjs');
 const {DEFAULT_OUTPUT_BUDGET_BYTES,outputBudget,boundedLog,scientificLog}=require('./output-budget.cjs');
 const {createXtbOptimizationCache}=require('./xtb-optimization-cache.cjs');
 const {verifyGxtbRuntime}=require('./gxtb-backend.cjs');
 const {armWallDeadline}=require('./wall-deadline.cjs');
 const {prepareFixedFf,verifyFixedFf}=require('./xtb-fixed-ff.cjs');
+const {verifySharedXtbExecutable}=require('./xtb-runtime.cjs');
 
 /** owner is a trusted webContents ID. Runtime paths and jobRoot are host-only. */
 function createXtbHost({spawn,resolveRuntime,resolvePeriodicRuntime,prepareElectronicArtifacts,retainElectronicArtifacts,admit,resolveResources,jobRoot,sendToWindow,fs=nativeFS,now=Date.now,monotonicNow,setTimeout:later=setTimeout,clearTimeout:clearLater=clearTimeout,limits={}}){
@@ -31,7 +33,12 @@ function createXtbHost({spawn,resolveRuntime,resolvePeriodicRuntime,prepareElect
     const basename=runtime&&path.basename(runtime.executable).toLowerCase();
     assert(runtime&&path.isAbsolute(runtime.executable)&&path.isAbsolute(runtime.directory)&&path.isAbsolute(runtime.dataDirectory)&&within(runtime.root??runtime.directory,runtime.executable)&&within(runtime.root??runtime.directory,runtime.dataDirectory)
       &&(request.method==='gxtb'&&runtime.engineIdentity?.kind==='external-user-program'||['xtb','xtb.exe'].includes(basename)||request.method==='gfn0'&&basename==='xtb680-stack64.exe')&&typeof runtime.version==='string'&&(runtime.version==='unknown'&&request.method==='gxtb'||/^\d+\.\d+\.\d+(?:pre)?$/.test(runtime.version)),'Trusted fixed xTB runtime required');
-    await directory(runtime.directory);if(runtime.engineIdentity?.kind!=='external-user-program')await directory(runtime.dataDirectory);const stat=await fs.lstat(runtime.executable);assert(stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1&&samePath(await fs.realpath(runtime.executable),runtime.executable),'xTB executable must be a regular independent runtime member');return {...runtime};
+    await directory(runtime.directory);
+    if(runtime.engineIdentity?.kind!=='external-user-program')await directory(runtime.dataDirectory);
+    const stat=await fs.lstat(runtime.executable);
+    assert(stat.isFile()&&!stat.isSymbolicLink()&&samePath(await fs.realpath(runtime.executable),runtime.executable)
+      &&(stat.nlink===1||verifySharedXtbExecutable(runtime)),'xTB executable must be an independent file or a verified signed slot member');
+    return {...runtime};
   }
   const periodicHost=createPeriodicXtbHost({spawn,resolveRuntime:resolvePeriodicRuntime,resolveXtbRuntime:runtimeInput,resolveResources,admit:resolveResources?admit:undefined,jobRoot,sendToWindow,fs,limits:policy,monotonicNow,later,clearLater});
   function emit(session,event,extra={}){
@@ -90,7 +97,8 @@ function createXtbHost({spawn,resolveRuntime,resolvePeriodicRuntime,prepareElect
       elapsedSeconds:session.startedMs===undefined?undefined:(now()-session.startedMs)/1000,
       runtime:session.runtime?{executable:session.runtime.executable,dataDirectory:session.runtime.dataDirectory,version:session.runtime.version,engineIdentity:session.runtime.engineIdentity}:undefined,
       configuredResources:resourceEvidence(session.configuredResources),effectiveResources:resourceEvidence(session.effectiveResources),
-      invocation:session.argv,environment:session.threadEnvironment,pid:session.child?.pid,hostPid:process.pid,inputs:session.inputEvidence,
+      invocation:session.argv,environment:session.threadEnvironment,pid:nativeWorkerPid(session.child),
+      ...(isWindowsJobChild(session.child)?{supervisorPid:session.child.pid}:{}),hostPid:process.pid,inputs:session.inputEvidence,
       fixedFf:session.fixedFf,
       receivedOutputBytes:session.outputBytes,storedLogBytes:session.logBytes,
       lastCompleteFrameStep:session.trace?.lastFrameStep??null,lastOutputAt:session.lastOutputMs===undefined?undefined:new Date(session.lastOutputMs).toISOString(),

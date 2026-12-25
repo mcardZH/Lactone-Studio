@@ -240,7 +240,7 @@ function createExecutionService({
 		);
 		if (
 			request.payload.manifest.scratch &&
-			JSON.stringify(request.payload.manifest.scratch) !== JSON.stringify(scratch)
+			!isDeepStrictEqual(request.payload.manifest.scratch, scratch)
 		)
 			fail("SCRATCH_IDENTITY_CONFLICT");
 		request.payload.manifest = {
@@ -321,7 +321,7 @@ function createExecutionService({
 			? submit.results.filter(result => result.action === "submit" && result.responseState === "completed" &&
 				result.schedulerSubmissionIdentity).map(result => result.schedulerSubmissionIdentity) : [];
 		if (schedulerBindings.length > 1 && schedulerBindings.some(identity =>
-			JSON.stringify(identity) !== JSON.stringify(schedulerBindings[0]))) fail("SLURM_SUBMISSION_IDENTITY_CONFLICT");
+			!isDeepStrictEqual(identity, schedulerBindings[0]))) fail("SLURM_SUBMISSION_IDENTITY_CONFLICT");
 		const payload = { ...request.payload, submitOperationId: run.submitOperationId };
 		delete payload.schedulerSubmissionIdentity;
 		if (schedulerBindings.length) payload.schedulerSubmissionIdentity = schedulerBindings[0];

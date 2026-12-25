@@ -1,5 +1,5 @@
 import { scientificLinePresets, type ScientificLinePresetId } from './scientific-line-presets';
-import { plotTicks, type ScientificPlotViewport } from './scientific-plot';
+import { MAX_PLOT_TICKS, plotTicks, type ScientificPlotViewport } from './scientific-plot';
 import {scientificHeatmapScaleAppearance} from './scientific-scatter-scale';
 import type {ScatterColorScaleValue, ScatterScaleAppearance} from './scientific-scatter-scale';
 import type {ResultQuantity} from './contracts';
@@ -293,18 +293,20 @@ export function editedPlotTicks(range: [number, number], pixels: number, style: 
   if (!automatic.step) return automatic;
   const [lo, hi] = range;
   const whole = style.tickNumbers?.[axis] === 'integer';
-  const preferred = step && step > 0 ? step : automatic.step;
+  const preferred = step && Number.isFinite(step) && step > 0 ? step : automatic.step;
   const natural = whole ? Math.max(1,Math.ceil(preferred)) : preferred;
   // In a compact pane a manual interval controls the marks. The drawing can thin their labels independently.
   const markSpacing = step && minSpacing !== undefined ? Math.max(1.5, style.width * 2) : 15;
-  const visibleIntervals = Math.max(2, Math.floor(pixels / markSpacing));
+  const divisions = whole ? 1 : 1 + Math.max(0, Math.min(12, axis === 'x' ? style.xMinor : style.yMinor));
+  const visibleIntervals = Math.min(Math.floor((MAX_PLOT_TICKS - 1) / divisions), Math.max(2, Math.floor(pixels / markSpacing)));
   const majorStep = natural * Math.max(1, Math.ceil((hi - lo) / natural / visibleIntervals));
-  const divisions = 1 + Math.max(0, Math.min(12, axis === 'x' ? style.xMinor : style.yMinor));
   const interval = majorStep / divisions;
+  if (!(interval > 0) || !Number.isFinite(interval)) return automatic;
   const start = Math.ceil(lo / interval - 1e-7), end = Math.floor(hi / interval + 1e-7);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || !Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return automatic;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return automatic;
   const major: number[] = [], minor: number[] = [];
-  for (let ordinal = start; ordinal <= end; ordinal++) {
+  for (let i = 0; i < MAX_PLOT_TICKS && i <= end - start; i++) {
+    const ordinal = start + i;
     const value = Number((ordinal * interval).toPrecision(14));
     (ordinal % divisions ? minor : major).push(Object.is(value, -0) ? 0 : value);
   }

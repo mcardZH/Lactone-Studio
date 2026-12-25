@@ -186,9 +186,8 @@ async function recoverClosedTask(root, recovery, stillInactive) {
 
 function createTaskCache({root, pid = process.pid, alive, ownerIdentity = storageOwnerIdentity, report = () => {}}) {
   const owner = `${pid}-${randomUUID()}`, ownerRoot = path.join(root, owner);
-  const currentOwner = pid === process.pid ? ownerIdentity.current() : undefined;
   const children = new Set();
-  let ready, finishing;
+  let ownerPrepared, ready, finishing, ownerProof;
   async function readOwnership(root, name) {
     await directory(root);
     const marker = path.join(root, 'owner.json'), stat = await fs.lstat(marker);
@@ -208,11 +207,25 @@ function createTaskCache({root, pid = process.pid, alive, ownerIdentity = storag
     assert(token(await fs.lstat(marker)) === markerIdentity, 'TASK_CACHE_OWNER_CHANGED');
     return { value, children, markerIdentity };
   }
-  async function initialize() {
+  async function initializeOwner() {
     await fs.mkdir(root, {recursive:true}); await directory(root);
+    await fs.mkdir(ownerRoot); await directory(ownerRoot);
+    await fs.writeFile(path.join(ownerRoot, 'owner.json'), JSON.stringify({schema:1, owner, pid})+'\n', {flag:'wx'});
+    return ownerRoot;
+  }
+  async function strengthenCurrentOwner() {
+    if (pid !== process.pid) return;
+    await ownerPrepared;
+    const marker = await readRecord(fs, path.join(ownerRoot, 'owner.json'));
+    if (marker.value.schema !== 1 || marker.value.owner !== owner || marker.value.pid !== pid) return;
+    const identity = await ownerIdentity.current();
+    if (identity) await writeRecord(fs, ownerRoot, 'owner.json',
+      Buffer.from(JSON.stringify({ ...marker.value, ownerIdentity: identity }) + '\n'), marker.identity);
+  }
+  async function recoverPriorOwners() {
     const oldOwners = [];
     for (const name of await fs.readdir(root)) {
-      if (!/^\d+-[a-f0-9-]{36}$/.test(name)) continue;
+      if (name === owner || !/^\d+-[a-f0-9-]{36}$/.test(name)) continue;
       const old = path.join(root, name);
       try { oldOwners.push({name, old, ...await readOwnership(old, name)}); }
       catch (error) { report({event:'retained', owner:name, message:error.message}); }
@@ -239,29 +252,55 @@ function createTaskCache({root, pid = process.pid, alive, ownerIdentity = storag
         } else if (ownership !== 'alive') report({event:'retained', owner:name, message:ownership === 'dead' ? 'TASK_CACHE_CHILDREN_ACTIVE_OR_UNVERIFIED' : 'TASK_CACHE_OWNER_UNVERIFIED'});
       } catch (error) {report({event:'retained', owner:name, message:error.message});}
     }
-    await fs.mkdir(ownerRoot); await directory(ownerRoot);
-    const identity = await currentOwner;
-    await fs.writeFile(path.join(ownerRoot, 'owner.json'), JSON.stringify({schema:1, owner, pid, ownerIdentity: identity})+'\n', {flag:'wx'});
     return ownerRoot;
   }
   return {
     root:ownerRoot,
-    ready() {return ready ??= initialize();},
+    prepareOwner() { return ownerPrepared ??= initializeOwner(); },
+    ready() { return ready ??= this.prepareOwner().then(recoverPriorOwners); },
     track(child) {
       children.add(child);
-      child.once('close', () => children.delete(child));
-      if (!Number.isSafeInteger(child.pid) || !syncFS.existsSync(ownerRoot)) return child;
-      const marker = path.join(ownerRoot, `child-${child.pid}.json`);
-      let identity;
-      try {syncFS.writeFileSync(marker, JSON.stringify({pid:child.pid,owner})+'\n', {flag:'wx'});identity=token(syncFS.lstatSync(marker));}
-      catch(error) {report({event:'retained',message:`Child ownership marker failed: ${error.message}`});return child;}
-      child.once('close', () => {try {const current=syncFS.lstatSync(marker);if(!current.isSymbolicLink()&&token(current)===identity)syncFS.unlinkSync(marker);else report({event:'retained',message:'Child ownership marker changed'});} catch (error) {if(error.code!=='ENOENT')report({event:'retained',message:error.message});}});
+      child.once('close', () => {
+        children.delete(child);
+        child.removeListener('spawn', recordChild);
+      });
+      function recordChild() {
+        if (!Number.isSafeInteger(child.pid) || !syncFS.existsSync(ownerRoot)) return;
+        const marker = path.join(ownerRoot, `child-${child.pid}.json`);
+        let identity;
+        try {
+          syncFS.writeFileSync(marker, JSON.stringify({pid:child.pid,owner})+'\n', {flag:'wx'});
+          identity = token(syncFS.lstatSync(marker));
+        } catch (error) {
+          report({event:'retained',message:`Child ownership marker failed: ${error.message}`});
+          return;
+        }
+        // The durable PID marker and child receipt exist before any probe.
+        // Until machine/boot/PID identity is available, future recovery keeps
+        // the directory as unverified. Empty startups never invoke this path.
+        ownerProof ??= strengthenCurrentOwner().catch(error => {
+          report({ event: 'retained', owner, message: error.message });
+        });
+        child.once('close', () => {
+          try {
+            const current=syncFS.lstatSync(marker);
+            if(!current.isSymbolicLink()&&token(current)===identity)syncFS.unlinkSync(marker);
+            else report({event:'retained',message:'Child ownership marker changed'});
+          } catch (error) {
+            if(error.code!=='ENOENT')report({event:'retained',message:error.message});
+          }
+        });
+      }
+      if (Number.isSafeInteger(child.pid)) recordChild();
+      else child.once('spawn', recordChild);
       return child;
     },
     finish() {
       // A kill/error is not actual close. Failed attempts retain the directory
       // and may be retried after its owned handles close; success is idempotent.
       if (!finishing) finishing = this.ready().then(async () => {
+        assert(children.size === 0, 'TASK_CACHE_CHILDREN_ACTIVE');
+        await ownerProof;
         assert(children.size === 0, 'TASK_CACHE_CHILDREN_ACTIVE');
         const result = await cleanTaskDirectory(ownerRoot); report({event:'closed', owner, ...result}); return result;
       }).catch(error => { finishing = undefined; throw error; });

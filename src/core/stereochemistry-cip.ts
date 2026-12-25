@@ -1,3 +1,4 @@
+import { deepJsonEqual } from './deep-equal';
 import { ELEMENTS } from './elements';
 import type { Bond, Structure } from './types';
 
@@ -193,7 +194,7 @@ export function readCarbonCipLabels(input: CipGeometryInput, ket: string): Reado
     }
   }
   const expected = bonds!.map(bond => key(input.sourceIndices[bond.a], input.sourceIndices[bond.b], bond.aromatic ? 4 : bond.order)).sort();
-  if (found.size !== atoms.length || JSON.stringify(edges.sort()) !== JSON.stringify(expected)) {
+  if (found.size !== atoms.length || !deepJsonEqual(edges.sort(), expected)) {
     throw Error('立体化学解析未保留当前完整键图。');
   }
   return labels;

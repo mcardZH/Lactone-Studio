@@ -235,7 +235,15 @@ async function createHostScientificMonitor({
 					// A fixed archived SHA is a full-content contract. Never label an
 					// unchecked partial digest as that archived version.
 					if (selection?.sha256 && prepared.observedSha256 !== selection.sha256) return;
-					onIntermediatePublication?.(publication(prepared));
+					if (!onIntermediatePublication) return;
+					const leased = prepared.retain();
+					try {
+						const work = onIntermediatePublication(publication(leased));
+						void Promise.resolve(work).finally(() => leased.release()).catch(() => {});
+					} catch (error) {
+						leased.release();
+						throw error;
+					}
 				}
 			});
 			if (location.role === "archive") observedSource = true;

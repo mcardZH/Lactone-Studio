@@ -27,7 +27,7 @@ export default defineConfig(async ({ mode }) => {
     // Ketcher 3.18 uses `global` for its UI state and browser FileReader/Blob.
     // assert@2 -> util@0.12.5 also reads three Node diagnostic fields. Map the
     // browser's existing global and absent diagnostics, without a process shim.
-    define: { global: 'globalThis', 'process.env.NODE_DEBUG': '""', 'process.stderr': 'undefined', 'process.emitWarning': 'undefined' },
+    define: { global: 'globalThis', 'process.env.NODE_DEBUG': '""', 'process.stderr': 'undefined', ...(mode === 'test' ? {} : { 'process.emitWarning': 'undefined' }) },
     resolve: { alias: {
       'events': resolve(import.meta.dirname, 'node_modules/events/events.js'),
       'element-closest-polyfill': resolve(import.meta.dirname, 'src/web/modeling/two-d-native-dom.ts'),
@@ -35,6 +35,16 @@ export default defineConfig(async ({ mode }) => {
       'miew-react': resolve(import.meta.dirname, 'src/web/modeling/two-d-editor-disabled-macro.tsx'),
     } },
     plugins: [react(), ...noNetPlugins, {
+      name: 'application-version-html',
+      transformIndexHtml() {
+        const { version, displayVersion, releaseChannel, productName, modificationNotice } = JSON.parse(readFileSync(resolve(import.meta.dirname, 'package.json'), 'utf8'));
+        return [{
+          tag: 'script', attrs: { id: 'es-application-version', type: 'application/json' },
+          children: JSON.stringify({ version, displayVersion, releaseChannel, productName, modificationNotice }).replaceAll('<', '\\u003c'),
+          injectTo: 'head',
+        }];
+      },
+    }, {
       name: 'require-selected-desktop-assets',
       apply: 'build',
       buildStart() {

@@ -1,4 +1,5 @@
 'use strict';
+const { isDeepStrictEqual } = require('node:util');
 const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const { assert, plain } = require('./security.cjs');
 const { createConformerBatchStore } = require('./conformer-batch-store.cjs');
@@ -442,7 +443,7 @@ function createConformerOptimizationBatch({ root, store = createConformerBatchSt
     async discard({ descriptor, manifestHash, slots }) {
       const current = await loadRecovery(descriptor.id);
       assert(current.manifestHash === manifestHash && !current.descriptor.issues?.length
-        && JSON.stringify(current.slots) === JSON.stringify(slots), 'Conformer recovery changed before explicit discard');
+        && isDeepStrictEqual(current.slots, slots), 'Conformer recovery changed before explicit discard');
       await store.destroy(descriptor.id);
     },
   });

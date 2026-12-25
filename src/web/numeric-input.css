@@ -1,7 +1,38 @@
-/* Direct fields have no spinner. Stepped fields share a unified inner SVG chevron rail. */
+/* Direct fields have no spinner. Stepped fields share a unified inner SVG chevron rail.
+ * Standalone self-styling guarantees crisp ES control chrome even outside .input-settings-layout. */
 input.numeric-input-direct[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 input.numeric-input-direct[type="number"]::-webkit-inner-spin-button,
 input.numeric-input-direct[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+:where(input.numeric-input-direct[type="number"]) {
+  box-sizing: border-box;
+  min-height: var(--ui-control-height, 29px);
+  padding: var(--ui-control-padding, 4px 8px);
+  border: 1px solid var(--ui-control-border, #cbd5e1);
+  border-radius: var(--ui-control-radius, 6px);
+  background: var(--ui-control-bg, #ffffff);
+  color: var(--ui-field-ink, #1e293b);
+  font: 400 var(--ui-control-font, 13px)/var(--ui-control-line, 1.35) var(--ui-font-family, "Segoe UI", "Microsoft YaHei UI", sans-serif);
+  font-variant-numeric: tabular-nums;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+:where(input.numeric-input-direct[type="number"]:hover:not(:disabled):not([readonly])) {
+  border-color: color-mix(in srgb, var(--opus-accent, var(--ui-control-accent, #2563eb)) 48%, var(--ui-control-border, #cbd5e1));
+}
+:where(input.numeric-input-direct[type="number"]:focus-visible) {
+  outline: none;
+  border-color: var(--opus-accent, var(--ui-control-focus, #2563eb));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--opus-accent, var(--ui-control-focus, #2563eb)) 22%, transparent);
+}
+:where(input.numeric-input-direct[type="number"]:disabled) {
+  background: var(--ui-action-disabled-bg, #f1f5f9);
+  color: var(--ui-action-disabled-ink, #64748b);
+  border-color: var(--ui-action-disabled-border, #d8e1eb);
+  cursor: default;
+}
+:where([data-numeric-size="xs"]) { width: 5.2em; }
+:where([data-numeric-size="sm"]) { width: 6.2em; }
+:where([data-numeric-size="md"]) { width: 7.6em; }
+:where([data-numeric-size="lg"]) { width: 9.4em; }
 .numeric-adaptive { position: relative; display: inline-flex; align-items: stretch; min-width: 0; max-width: 100%; vertical-align: middle; box-sizing: border-box; }
 .numeric-adaptive > input.numeric-input-direct { width: 100% !important; min-width: 0 !important; flex: 1 1 auto !important; box-sizing: border-box; padding-inline-end: calc(22px * var(--ui-font-scale,1)) !important; }
 .numeric-adaptive-arrows { position: absolute; inset-inline-end: 1px; top: 1px; bottom: 1px; width: calc(19px * var(--ui-font-scale,1)); display: flex; flex-direction: column; overflow: hidden; border-radius: 0 calc(var(--ui-control-radius, 6px) - 1px) calc(var(--ui-control-radius, 6px) - 1px) 0; opacity: 0.62; transition: opacity 120ms ease; }
@@ -9,8 +40,8 @@ input.numeric-input-direct[type="number"]::-webkit-outer-spin-button { -webkit-a
 .numeric-adaptive:has(input:disabled) .numeric-adaptive-arrows,
 .numeric-adaptive:has(input[readonly]) .numeric-adaptive-arrows { opacity: 0.32; }
 .numeric-adaptive .numeric-adaptive-arrows > button { display: flex !important; align-items: center !important; justify-content: center !important; flex: 1 1 50% !important; min-width: 0 !important; width: 100% !important; min-height: 0 !important; height: 50% !important; padding: 0 !important; margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; color: var(--ui-control-muted, currentColor) !important; line-height: 1 !important; cursor: pointer; transform: none !important; transition: background-color 110ms ease, color 110ms ease; }
-.numeric-adaptive .numeric-adaptive-arrows > button:hover:not(:disabled) { background: var(--ui-control-hover-bg,#edf7f1) !important; color: var(--ui-action-primary-bg, currentColor) !important; }
-.numeric-adaptive .numeric-adaptive-arrows > button:active:not(:disabled) { transform: none !important; background: var(--ui-control-selected-bg,#e1f5ea) !important; }
+.numeric-adaptive .numeric-adaptive-arrows > button:hover:not(:disabled) { background: var(--ui-control-hover-bg, #eff6ff) !important; color: var(--opus-accent, var(--ui-action-primary-bg, currentColor)) !important; }
+.numeric-adaptive .numeric-adaptive-arrows > button:active:not(:disabled) { transform: none !important; background: var(--ui-control-selected-bg, #dbeafe) !important; }
 .numeric-adaptive .numeric-adaptive-arrows > button:disabled { background: transparent !important; opacity: 0.35 !important; cursor: default; }
 .numeric-stepper-chevron { width: 8px; height: 8px; display: block; flex: none; }
 .numeric-stepper-chevron:is(.is-up, .is-down) { background-color: currentColor; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-position: center; mask-position: center; -webkit-mask-size: contain; mask-size: contain; }

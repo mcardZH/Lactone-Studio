@@ -8,6 +8,7 @@ import { advancedElectronicDraftIdentity,advancedElectronicSourceConfirmationKey
 /** Editing context only. Unlike AdvancedFrameSource, absent electronic metadata
  * is retained and never becomes an executable scientific input. */
 export interface ElectronicStateSourceContext {
+  electronicStateConfirmed?: boolean;
   ref: Readonly<AdvancedFrameRef>;
   stamp: DocumentStamp;
   structure: Structure;

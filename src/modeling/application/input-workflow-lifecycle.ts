@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import type {ModelDocument} from '../../core/modeling/contracts';
 import type {ModelStore} from '../contracts';
 import type {GaussianSettings} from '../../core/types';
@@ -14,7 +15,7 @@ export function inputNeedsModelReconfirmation(previous:ModelDocument,next:ModelD
   const changed=modelChange(before,after);
   return previous.id!==next.id||changed.inventory||changed.geometry||changed.graph
     ||before.charge!==after.charge||before.multiplicity!==after.multiplicity
-    ||JSON.stringify(previous.sharedConstraints??null)!==JSON.stringify(next.sharedConstraints??null);
+    ||!deepJsonEqual(previous.sharedConstraints??null, next.sharedConstraints??null);
 }
 
 /** Replace the private input contexts together with a deliberate task/software

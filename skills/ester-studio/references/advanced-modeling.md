@@ -32,5 +32,7 @@
 - 用 `edit:{type:"enable-finger",enabled:true}` 打开所属指尖标签。用返回的 `target` 和配置修订，加 `positionAngstrom` 和可选 `atomIds`，调用 `es_fingertip_drag` 的 `action:"start"` 抓取。之后沿回执的 `target`、`runId` 和 `gestureId` 用 `target` 更新笛卡尔目标。`release` 按该手势配置完成松手后的最后一段松弛，`cancel` 请求取消本手势。用释放回执的 `wait.arguments` 等到同一次手势实际结算。选中指尖任务后，`es_fingertip_configure` 的 `undo`、`redo` 沿工作台手势历史回放。
 
 柔性原子约束可用于受控 MD、步进优化和指尖拖动。逐原子软冻结请在弹簧对象显式传入 `mode:"per-atom"`、稳定的 `atoms` 与非负刚度 `stiffness`（eV/Å²）。每个原子独立回到轨迹首次启用该约束时的位置，续算和保存重开沿用同一锚点，新增原子锚在加入时的位置。周期结构按固定晶胞的最小像位移计算。防止整组漂移时使用 `mode:"centroid"` 并提供质量加权质心的空间锚点 `anchor`（Å）。旧弹簧省略模式时沿用质心行为。刚度为零表示无恢复力。
-- 松手精修期间可以重新抓取。新手势从当前实际已接收的帧接续，并在上一段停止后提交原生计算。用各自的 `gestureId` 或 `segmentId` 读取两段结果。新建设置在拖动时默认最多松弛 5 步，在有效接受点检查约 40 ms 软预算。已有步数设置与松手精修设置继续按各自值执行。
+- 松手精修期间可以重新抓取。新手势从当前实际已接收的帧接续，并在上一段停止后提交原生计算。用各自的 `gestureId` 或 `segmentId` 读取两段结果。新建握持和软边界形变每帧默认使用投影 L-BFGS，最多 15 步。握持以 40 ms 起步，按实际求值与松弛步耗时调整软预算。已有步数设置与松手精修设置继续按各自值执行。
 - 轨迹读取分页按 `nextOffset`，保留帧的 `index`、`segmentId`、`gestureId`、真实时间或步进横坐标，以及按对象 ID 返回的 `objects` 姿态和指标。用 `action:"set-measurements"` 与 `measurements` 更新轨迹的观测内坐标定义。确切 `frameIndex` 可读取几何，坐标按 `atomIds` 顺序，缺失能量记为 `null`。创建独立可编辑快照时，把等待或读取回执的 `sourceFrame` 原样交给 `es_fingertip_snapshot({target,runId,sourceFrame})`。其 `snapshot` 回执给出新模型身份。兼容名 `es_fingertip_adopt` 调用同一操作，仍用 `adoption` 返回。
+
+指尖软约束按尺寸设置每帧默认值。孤立体系 ≤250、251–500、>500 原子分别使用 TRIC-RFO 5 步、TRIC 8 步、SQNM 6 步。固定晶胞 ≤500 可动原子使用 Exp-BFGS 8 步，更大体系使用 SQNM 6 步。可调整算法与步数，实时 L-BFGS 上限 15 步。硬边界使用 SLSQP。松手精修与 CI-NEB 端点采用普通优化路由，可单独选择优化器。CI-NEB 弦步默认 BoundedBand L-BFGS。

@@ -1,16 +1,18 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import type { Structure } from '../../core/types';
 import { graphFingerprint } from '../../core/modeling/graph';
 import { acceptTransportedFixedAtom } from '../../core/modeling/transported-cartesian';
 import { isPeriodic, requireConfirmedPeriodicity } from '../../core/periodic';
 import type { DynamicsOperation, DynamicsError, DynamicsRequest } from './contracts';
 import { supportsMDIntegrator } from './md-methods';
+import { isPesNetMethod } from '../pes/contracts';
 
 const exactBonds = (structure: Structure) => JSON.stringify((structure.bonds ?? []).map(bond => [bond.a, bond.b, bond.order, bond.aromatic ?? false, bond.stereo ?? 0, bond.kind ?? 'covalent', bond.fractional ?? false, bond.image ?? null, bond.orderKnown ?? null, bond.perception ?? null]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
 
 /** Native coordinate frames normally preserve the input atom and bond order. */
 function sameOrderedDynamicsGraph(reference: Structure, candidate: Structure): boolean {
   if (reference.charge !== candidate.charge || reference.multiplicity !== candidate.multiplicity
-    || JSON.stringify(reference.cell ?? null) !== JSON.stringify(candidate.cell ?? null)) return false;
+    || !deepJsonEqual(reference.cell ?? null, candidate.cell ?? null)) return false;
   if (!candidate.atoms.every((atom, index) => {
     const original = reference.atoms[index];
     return (atom.formalCharge ?? 0) === (original.formalCharge ?? 0)
@@ -36,7 +38,7 @@ export function validateDynamicsAdmission(structure: Structure, mode: DynamicsOp
   const periodic=isPeriodic(structure);
   if (periodic) {
     const cell=requireConfirmedPeriodicity(structure);
-    if(options.integrator==='ase'&&!cell.pbc.every(Boolean))throw new Error('固定晶胞 ASE MD需要工作模型启用 XYZ 三个周期轴。');
+    if(options.integrator==='ase'&&!cell.pbc.every(Boolean)&&!isPesNetMethod(options.method??''))throw new Error('固定晶胞 xTB MD 需要 XYZ 周期，请改用周期 NET。');
     if (options.attachmentPorts?.length) throw new Error('周期MD需要完成连接端口。');
   }
   if ((options.method || periodic) && !supportsMDIntegrator(options.method ?? '', periodic, options.integrator)) throw new Error('所选方法与积分器不支持当前模型。');
@@ -84,7 +86,7 @@ function checkDynamicsStructure(reference: Structure, candidate: Structure, mova
   if (candidate.atoms.some(atom => ![atom.x, atom.y, atom.z].every(Number.isFinite))) throw new Error('动态帧存在非有限坐标。');
   const sameOrderedGraph = sameOrderedDynamicsGraph(reference, candidate);
   if (!sameOrderedGraph && graphFingerprint(reference) !== graphFingerprint(candidate)) throw new Error('动态帧键图、晶胞或电子态改变。');
-  if (JSON.stringify(reference.periodicSource ?? null) !== JSON.stringify(candidate.periodicSource ?? null)) throw new Error('动态帧周期来源改变。');
+  if (!deepJsonEqual(reference.periodicSource ?? null, candidate.periodicSource ?? null)) throw new Error('动态帧周期来源改变。');
   if ((!sameOrderedGraph && exactBonds(reference) !== exactBonds(candidate)) || reference.atoms.some((atom, index) => atom.stereoParity !== candidate.atoms[index].stereoParity)) throw new Error('动态帧真实键级或立体定义改变。');
   const movable = new Set(movableAtomIds);
   if (movable.size !== movableAtomIds.length || movableAtomIds.some(id => !ids.has(id))) throw new Error('动态可动原子身份无效。');

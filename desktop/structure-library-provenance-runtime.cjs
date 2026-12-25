@@ -1,9 +1,10 @@
-// Generated from src/core/structure-library-provenance.ts; SHA256 83facaa1eb96e456c357f55dd089b32880b18ac8f5f025ad24a212152848128b
+// Generated from src/core/structure-library-provenance.ts; SHA256 98c19591e2d4646b56f174291df59cbe05391623aa9a1b8517091d6d53bf89ab
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.validateLibraryAttribution = validateLibraryAttribution;
 exports.validateStructureLibraryProvenance = validateStructureLibraryProvenance;
 const categories = new Set(['metals', 'nonmetals', 'metal-oxides', 'nonmetal-oxides', 'semiconductors', 'two-dimensional', 'layered-crystals', 'mof', 'cof', 'catalysts', 'ceramics', 'glasses', 'minerals', 'molecular-crystals', 'nanotubes', 'organics', 'polymers', 'repeat-units', 'zeolites']);
-const sourceKeys = ['name', 'recordId', 'url', 'license', 'licenseUrl', 'structureKind', 'citation', 'doi', 'version', 'conditions', 'retrievedAt'];
+const sourceKeys = ['name', 'recordId', 'url', 'license', 'licenseUrl', 'structureKind', 'citation', 'doi', 'version', 'conditions', 'retrievedAt', 'authors', 'datasets', 'attributionVerifiedAt'];
 function object(value, keys) {
     if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key)))
         throw new Error('结构库来源含无效或未支持的字段。');
@@ -24,6 +25,23 @@ function web(value) {
         throw new Error('结构库来源链接无效。');
     }
 }
+/** Preserve optional attribution from curated records, with identical intake and IPC validation. */
+function validateLibraryAttribution(source) {
+    for (const key of ['authors', 'datasets']) {
+        const values = source[key];
+        if (values === undefined)
+            continue;
+        if (!Array.isArray(values) || values.length === 0 || values.length > 1024)
+            throw new Error('结构库署名列表无效。');
+        for (const value of values)
+            text(value, 1024);
+    }
+    const date = source.attributionVerifiedAt;
+    if (date !== undefined && (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)
+        || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date)) {
+        throw new Error('结构库署名核验日期无效。');
+    }
+}
 /** Validate on persistence/IPC boundaries; never interpret provenance as live science. */
 function validateStructureLibraryProvenance(value) {
     const row = object(value, ['entryId', 'category', 'name', 'formula', 'phase', 'source', 'normalization']);
@@ -33,6 +51,7 @@ function validateStructureLibraryProvenance(value) {
     for (const key of ['name', 'formula', 'phase'])
         text(row[key], 1024);
     const source = object(row.source, sourceKeys);
+    validateLibraryAttribution(source);
     for (const key of ['name', 'recordId', 'license', 'structureKind'])
         text(source[key], 1024);
     if (!['experimental', 'computed', 'curated', 'derived'].includes(String(source.structureKind)))

@@ -1,4 +1,5 @@
 'use strict';
+const { isDeepStrictEqual } = require('node:util');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
@@ -7,6 +8,7 @@ const { validateModelDisplay } = require('./model-display-preferences.cjs');
 const { assertExportDestination } = require('./portable-export.cjs');
 const { hash, identity, failure, classifyStorageError, directoryIdentity, checkDirectory, checkWritable, readChecked, currentFile, sameFile, atomicWrite, inventory } = require('./portable-storage.cjs');
 const TTL = 120000, BUNDLE_SCHEMA = 'sciyue-portable-preferences-v1';
+const preferenceVersion = /^\d+\.\d+\.\d+(?:-r\d+|-dev[1-9]\d*)?$/;
 const RUNTIME_ERRORS = Object.freeze({
   RUNTIME_CHECK_CANCELLED: '原生检查已取消；没有修改模型。',
   RUNTIME_CHECK_SPAWN: '原生引擎无法启动，请保留完整程序目录。',
@@ -38,7 +40,7 @@ const exact = (value, keys) => { if (!value || typeof value !== 'object' || Arra
 const parse = bytes => JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 function validateBundle(value) {
   exact(value, ['schema', 'version', 'layout', 'display']);
-  if (value.schema !== BUNDLE_SCHEMA || typeof value.version !== 'string' || !/^\d+\.\d+\.\d+(?:-r\d+)?$/.test(value.version)) throw failure('PORTABLE_SCHEMA', 'Unsupported preference bundle schema/version');
+  if (value.schema !== BUNDLE_SCHEMA || typeof value.version !== 'string' || !preferenceVersion.test(value.version)) throw failure('PORTABLE_SCHEMA', 'Unsupported preference bundle schema/version');
   return { schema: BUNDLE_SCHEMA, version: value.version, layout: validateWorkbenchPreferences(value.layout), display: validateModelDisplay(value.display) };
 }
 function validateRequest(request) {
@@ -65,7 +67,7 @@ function validateRequest(request) {
  * No response includes imported model/source data; imports affect persistent defaults only.
  */
 function createPortableServices({ profile, workbenchStore, displayStore, dialog = {}, openPath, clearCache, runtimeCheck, isBusy = () => true, backendInfo = () => ({ name: 'unknown', verified: false }), clock = Date.now }) {
-  if (profile?.mode !== 'portable' || !workbenchStore?.exclusive || !displayStore?.exclusive) throw new Error('Portable host and exclusive preference stores required');
+  if (!['portable','installed'].includes(profile?.mode) || !workbenchStore?.exclusive || !displayStore?.exclusive) throw new Error('ES host and exclusive preference stores required');
   const tokens = new Map(), epochs = new Map(); let closed = false, queue = Promise.resolve(), lastNativeCheck;
   const epoch = owner => epochs.get(owner) ?? 0;
   const active = context => { if (closed || context.epoch !== epoch(context.owner)) throw failure('PORTABLE_OWNER_CLOSED', 'Window/portable service closed'); };
@@ -92,8 +94,9 @@ function createPortableServices({ profile, workbenchStore, displayStore, dialog 
     for (const name of ['workbench-layout-v3.json', 'workbench-layout-v2.json', 'workbench-layout-v1.json']) { try { const record = await readChecked(path.join(selected, name)); layout = validateWorkbenchPreferences(parse(record.bytes)); records.push(record); break; } catch (error) { if (error.code !== 'ENOENT') throw error; } }
     if (!layout) throw failure('PORTABLE_SCHEMA', 'Selected profile has no layout preferences');
     const record = await readChecked(path.join(selected, 'model-display-preferences-v1.json')); const display = parse(record.bytes); exact(display, ['schemaVersion', 'display']); if (display.schemaVersion !== 1) throw failure('PORTABLE_SCHEMA', 'Unsupported display schema'); records.push(record);
-    const match = /^v(\d+\.\d+\.\d+(?:-r\d+)?)$/.exec(path.basename(selected)); if (!match) throw failure('PORTABLE_SCHEMA', 'Select a versioned profile directory or export bundle');
-    await checkDirectory(selected, parent); return { bundle: validateBundle({ schema: BUNDLE_SCHEMA, version: match[1], layout, display: display.display }), records, sourceParent: parent, sourceDirectory: selected };
+    const tag = path.basename(selected), version = tag.slice(1);
+    if (!tag.startsWith('v') || !preferenceVersion.test(version)) throw failure('PORTABLE_SCHEMA', 'Select a versioned profile directory or export bundle');
+    await checkDirectory(selected, parent); return { bundle: validateBundle({ schema: BUNDLE_SCHEMA, version, layout, display: display.display }), records, sourceParent: parent, sourceDirectory: selected };
   }
   async function usage() {
     const result = {}; for (const key of ['data', 'cache', 'temp', 'logs']) { try { const scan = await inventory(profile.paths[key], profile.identities[key]); result[key] = { files: scan.files.length, bytes: scan.bytes, complete: true }; } catch (error) { result[key] = { files: 0, bytes: 0, complete: false, error: classifyStorageError(error).code }; } } return result;
@@ -122,7 +125,7 @@ function createPortableServices({ profile, workbenchStore, displayStore, dialog 
   }
   async function execute(request, context) {
     validateRequest(request); active(context); await guard(); active(context);
-    if (request.action === 'info') return { info: { version: profile.version, mode: profile.mode, backend: await backendInfo(), paths: { root: profile.layout?.distributionRoot ?? profile.root, ...(profile.layout?.layoutVersion === 2 ? { runtime: profile.layout.runtimeRoot, state: profile.root } : {}), ...profile.paths }, ...await writable(), filesystem: profile.filesystem, usage: await usage() } };
+    if (request.action === 'info') return { info: { version: profile.version, mode: profile.mode, backend: await backendInfo(), paths: { root: profile.layout?.distributionRoot ?? profile.root, ...(profile.layout?.layoutVersion >= 2 ? { runtime: profile.layout.runtimeRoot, state: profile.root } : {}), ...profile.paths }, ...await writable(), filesystem: profile.filesystem, usage: await usage() } };
     if (request.action === 'open-location') { if (typeof openPath !== 'function') throw failure('PORTABLE_UNAVAILABLE', 'Host open-location unavailable'); const error = await openPath(profile.paths[request.location]); active(context); if (error) throw failure('PORTABLE_OPEN_FAILED', error); return { opened: true }; }
     if (request.action === 'diagnostics') return { diagnostic: await diagnostic() };
     if (request.action === 'runtime-check') {
@@ -182,7 +185,7 @@ function createPortableServices({ profile, workbenchStore, displayStore, dialog 
     if (request.action === 'cache-apply') {
       const preview = consume(context, request.token, 'cache'); if (await isBusy()) throw failure('PORTABLE_BUSY', '有活跃任务，拒绝清理。'); active(context); await guard(); const plan = preview.plan;
       await checkDirectory(plan.parent, plan.parentIdentity);
-      for (const scan of plan.scans) { const current = await inventory(scan.directory, scan.identity); if (JSON.stringify(current) !== JSON.stringify({ files: scan.files, directories: scan.directories, bytes: scan.bytes })) throw failure('PORTABLE_PATH_CHANGED', 'Cache manifest changed after preview'); await sameFile(scan.marker.path, scan.marker); }
+      for (const scan of plan.scans) { const current = await inventory(scan.directory, scan.identity); if (!isDeepStrictEqual(current, { files: scan.files, directories: scan.directories, bytes: scan.bytes })) throw failure('PORTABLE_PATH_CHANGED', 'Cache manifest changed after preview'); await sameFile(scan.marker.path, scan.marker); }
       let removedFiles = 0, removedBytes = 0, browserCacheCleared = false, browserCacheAttempted = false;
       try {
         for (const scan of plan.scans) {
@@ -213,7 +216,7 @@ function createPortableServices({ profile, workbenchStore, displayStore, dialog 
 }
 async function finishPortableRun(profile) {
   await checkDirectory(profile.paths.temp, profile.identities.temp); const file = path.join(profile.paths.temp, '.portable-run.json'), current = await readChecked(file, 4096); const run = parse(current.bytes);
-  if (JSON.stringify(run) !== JSON.stringify(profile.run)) throw failure('PORTABLE_PATH_CHANGED', 'Run marker changed');
+  if (!isDeepStrictEqual(run, profile.run)) throw failure('PORTABLE_PATH_CHANGED', 'Run marker changed');
   await atomicWrite(file, Buffer.from(JSON.stringify({ ...run, state: 'closed' }) + '\n'), current, profile.identities.temp);
 }
 module.exports = { createPortableServices, finishPortableRun, validateBundle, validateRequest, BUNDLE_SCHEMA, TTL };

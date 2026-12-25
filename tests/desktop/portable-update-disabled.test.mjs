@@ -41,6 +41,13 @@ test('createPortableUpdateHost defaults to disabled static unavailable controlle
 test('desktop/main.cjs disables startup update migration & remote release fetching and registers static unavailable portable-update IPC', () => {
   const mainSource = fs.readFileSync(path.join(ROOT, 'desktop', 'main.cjs'), 'utf8');
 
+  // Syntax & startup regression guards for desktop/main.cjs
+  assert.doesNotThrow(
+    () => new vm.Script(`(function(exports, require, module, __filename, __dirname) {\n${mainSource}\n})`, { filename: 'desktop/main.cjs' }),
+    'desktop/main.cjs must parse cleanly without duplicate declarations or syntax errors',
+  );
+  assert.equal(mainSource.includes('cleanRenderCaches('), false, 'desktop/main.cjs must not call unimported cleanRenderCaches');
+
   // Startup migration & updater launch flags must remain disabled
   assert.match(mainSource, /const updateLaunch = null;/);
   assert.equal(mainSource.includes('migrateUpdateProfile('), false);

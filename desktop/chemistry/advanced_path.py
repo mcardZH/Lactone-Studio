@@ -4,13 +4,18 @@ Physical calculator calls only occur inside an explicit run. IDPP preview uses
 its geometric objective, never a physical calculator or a physical energy.
 """
 from __future__ import annotations
+import sys
+
+# CPython 3.12 platform queries can wait indefinitely on Windows WMI.
+if sys.platform == 'win32':
+    sys.modules.setdefault('_wmi', None)
+
 import copy
 import itertools
 import json
 import math
 import os
 import re
-import sys
 import threading
 import time
 
@@ -639,6 +644,55 @@ class Session:
             result=dict(stageId=stage,searchConverged=True,curvatureEVPerAngstrom2=curvature,energyEV=packet['energyEV'],initialModeSource=source)
             self.stages.append(result); self.stage(stage,'completed',**{k:v for k,v in result.items() if k!='stageId'})
             return dict(resultKind='ts-candidate',searchConverged=True,stationaryPointValidation='not-run',curvatureEVPerAngstrom2=curvature)
+    def optimize_endpoint(self, atoms, stage):
+        from ase.calculators.singlepoint import SinglePointCalculator
+        from pes_core import BOHR_ANGSTROM, HARTREE_EV, PesContext
+        from pes_convergence import thresholds
+        from pes_opt import default_geometry_optimizer
+        from pes_opt_state import OptimizationPoint
+        from pes_scan_ts import relax_projected
+        from pes_tric import TricTopology
+        request = dict(structure=self.source, method=self.request['method'], charge=self.request['charge'],
+                       uhf=self.request['uhf'], constraints=dict(frozenAtomIds=self.request['frozenAtomIds'],
+                       coordinates=[dict(row, id=f'endpoint-{i}') for i,row in enumerate(self.constraints)]))
+        # Keep the original physical calculator, evaluation counts, cancellation and wall limit.
+        probe = atoms.copy()
+        probe.set_constraint()
+        probe.calc = atoms.calc
+        def evaluate(xyz, *, need_bond_orders=False):
+            self.check()
+            probe.positions = xyz
+            return dict(energyHartree=probe.get_potential_energy()/HARTREE_EV,
+                        gradientHartreePerBohr=-probe.get_forces()*BOHR_ANGSTROM/HARTREE_EV)
+        ctx = PesContext(request,evaluate,cancelled=self.cancelled.is_set)
+        solver = (self.request.get('neb') or {}).get('endpointOptimizer', 'auto')
+        if solver == 'auto':
+            solver = default_geometry_optimizer(request, atoms.positions)
+        topology = TricTopology(atoms.positions,atoms.numbers,self.source.get('bonds')) if solver in ('tric','tric-rfo') else None
+        accepted = 0
+        def publish(xyz, value):
+            nonlocal accepted
+            saved = atoms.copy()
+            saved.positions = xyz
+            saved.calc = SinglePointCalculator(saved,energy=value['energyHartree']*HARTREE_EV,
+                forces=-value['gradientHartreePerBohr']*HARTREE_EV/BOHR_ANGSTROM)
+            self.frame(saved,stage,accepted)
+            accepted += 1
+        try:
+            with OptimizationPoint(ctx) as point:
+                publish(atoms.positions,point.start(atoms.positions))
+                result = relax_projected(atoms.positions,ctx,ctx.constraints,self.request['maxSteps'],
+                    self.request['forceToleranceEVPerAngstrom']*BOHR_ANGSTROM/HARTREE_EV,.1,
+                    publish,solver,point=point,tric_topology=topology,geometry_limits=thresholds(dict(
+                        convergencePreset=self.request['neb'].get('endpointConvergencePreset','normal'),
+                        convergenceLimits=self.request['neb'].get('endpointConvergenceLimits',{}))))
+            atoms.positions=result['positions']
+            self.check()
+            require(result['converged'],'Endpoint preoptimization did not converge','PATH_ENDPOINT_NOT_CONVERGED')
+            return dict(stageId=stage,searchConverged=True,optimizer=result['optimizer'])
+        finally:
+            ctx.close()
+
     def neb(self):
         settings=self.request['neb']; products={a['id']:a for a in settings['product']['atoms']}; mapping={p['reactantAtomId']:p['productAtomId'] for p in settings['mapping']}
         endpoint=np.array([[products[mapping[id]][k] for k in ('x','y','z')] for id in self.ids])
@@ -647,10 +701,8 @@ class Session:
         if settings['preoptimizeEndpoints']:
             for id,atoms in (('reactant-opt',first),('product-opt',last)):
                 self.stage(id,'started',sourceRole='endpoint-copy')
-                with FIRE(atoms,logfile=None,trajectory=None,maxstep=.1) as opt:
-                    opt.attach(lambda a=atoms,s=id,o=opt:self.frame(a,s,o.nsteps),interval=1)
-                    converged=bool(opt.run(fmax=self.request['forceToleranceEVPerAngstrom'],steps=self.request['maxSteps']))
-                require(converged,'Endpoint preoptimization did not converge','PATH_ENDPOINT_NOT_CONVERGED'); self.stages.append(dict(stageId=id,searchConverged=True)); self.stage(id,'completed',searchConverged=True)
+                receipt=self.optimize_endpoint(atoms,id)
+                self.stages.append(receipt); self.stage(id,'completed',searchConverged=True,optimizer=receipt['optimizer'])
         images=[first]+[self.atoms(first.positions,physical=False) for _ in range(settings['imageCount']-2)]+[last]
         band=NEB(images,k=settings['springConstantEVPerAngstrom2'],method='improvedtangent',climb=False,parallel=False,remove_rotation_and_translation=False)
         self.stage('initial-path','started',configuration=copy.deepcopy(settings))

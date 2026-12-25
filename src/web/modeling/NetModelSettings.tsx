@@ -1,16 +1,27 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronRight, Download, Upload, X } from 'lucide-react';
+import { Check, ChevronRight, Download, Globe, Upload, X } from 'lucide-react';
 import { ANYSOLV_INSTALL_ASSET, type NetInstallDevice, type NetInstallEnvironment, type NetInstallSnapshot } from '../../modeling/pes/net-install';
 import { NET_MODELS_CHANGED, type NetModelLinkRequest, type NetModelSnapshot, type NetModelStatus } from '../../modeling/pes/net-model-settings';
 import { DismissibleNotice } from '../DismissibleNotice';
 import { InputSettingsAction, InputSettingsCheckbox } from '../InputSettingsLayout';
+import { NetInstallDiagnostic } from './net-diagnostic-format';
 import OpusInfoBadge from '../OpusInfoBadge';
 import type { SettingsNavigation } from './SettingsPanel';
+import { defaultNetDevice, setDefaultNetDevice } from './tool-session';
+import {
+  createWaveAPreviewBridges,
+  isWaveAPreviewEnabled,
+  readWaveADesktop,
+  SHARED_TORCH_INSTALL_ASSET,
+  type NetInstallSnapshotV2,
+  type NetMirrorPolicy,
+} from './wave-a-contracts';
 import {
   findActiveNetJob,
   findNetJobIssue,
   formatNetJobStatus,
   NetDeviceControl,
+  NetInstallLiveProgress,
   NetInstallParts,
   NetJobProgress,
   NetLocalWeightParts,
@@ -21,7 +32,7 @@ import {
   useNetInstallPlan,
 } from './NetInstallAction';
 import { NetPeriodicTable } from './NetPeriodicTable';
-import { anysolvLeadProfile, formatShortSourceUrl, netAssetToPrimaryProfile, netModelAssets } from './net-model-picker-data';
+import { anysolvLeadProfile, formatShortSourceUrl, netAssetToPrimaryProfile, netModelAssets, netModelMirrorSources } from './net-model-picker-data';
 import { useNetGpuPrewarmOptIn } from './net-prewarm';
 import { transferSize } from './TransferProgress';
 import './net-model-picker.css';
@@ -49,19 +60,21 @@ function NetModelAccordionRow({
   managed,
   installation,
   device,
+  mirrorPolicy,
   active,
 }: {
   model: NetModelStatus;
   open: boolean;
   onToggle(): void;
   importWeights?: (model: NetModelStatus) => void;
-  openLink?: (model: NetModelStatus, kind: NetModelLinkRequest['kind']) => void;
+  openLink?: (model: NetModelStatus, kind: NetModelLinkRequest['kind'], mirror?: 'official' | 'hf-mirror') => void;
   detect?: (model: NetModelStatus) => void;
   working: boolean;
   navigation?: SettingsNavigation;
   managed: boolean;
   installation: ReturnType<typeof useNetInstallation>;
   device: NetInstallDevice;
+  mirrorPolicy?: NetMirrorPolicy;
   active: boolean;
 }) {
   const { plan, error: planError } = useNetInstallPlan(
@@ -82,13 +95,14 @@ function NetModelAccordionRow({
   const running = Boolean(activeRun);
   const activeJobText = formatNetJobStatus(activeRun?.job);
   const jobIssue = managed && !running ? findNetJobIssue(installation.jobs, model.assetId, device) : undefined;
-  const manual = model.distribution === 'user' || plan?.weight?.requiresImport === true;
+  const catalogAsset = netModelAssets[model.assetId];
+  const manual = plan?.weight?.requiresImport ?? (model.distribution === 'user' && !catalogAsset?.downloadUrl);
 
   const statusText = running
     ? activeJobText ?? '正在处理…'
-    : jobIssue ? '安装未完成'
+    : jobIssue ? (manual && !weightReady ? '环境未完成 · 需导权重' : '安装未完成')
     : managed
-      ? ready ? '模型可用' : partial ? '气相可用' : model.status === 'damaged' ? '文件不匹配' : '待配置'
+      ? ready ? '模型可用' : partial ? '气相可用' : model.status === 'damaged' ? '文件不匹配' : manual && !weightReady ? '需导权重' : '待配置'
       : `${netWeightStatusLabel(model)}${model.runtimeAvailable ? '' : ' · 运行组件不可用'}`;
   const statusState: 'ready' | 'error' | 'partial' | 'unconfigured' =
     model.status === 'damaged' || jobIssue ? 'error'
@@ -99,10 +113,10 @@ function NetModelAccordionRow({
 
   const heads = model.methods.flatMap(method => method.head ? [method.head] : []);
   const importLabel = model.status === 'imported' || model.status === 'damaged' ? '重新导入' : '导入';
-  const catalogAsset = netModelAssets[model.assetId];
+  const mirrorSource = netModelMirrorSources[model.assetId];
   const profile = netAssetToPrimaryProfile[model.assetId];
-  const distDesc = model.distribution === 'user'
-    ? '外置用户权重 (ASL)'
+  const distDesc = manual
+    ? `外置用户权重 (${model.license})`
     : model.status === 'bundled' && !model.installedOnDemand
       ? '随包内置权重'
       : '官方直连权重（按需下载）';
@@ -260,7 +274,23 @@ function NetModelAccordionRow({
           <NetJobProgress job={activeRun?.job} label={model.label}/>
         </div>
       )}
-      {!open && jobIssue && <DismissibleNotice identity={jobIssue}>{jobIssue}</DismissibleNotice>}
+      {!open && jobIssue && (
+        <DismissibleNotice identity={jobIssue}>
+          <NetInstallDiagnostic raw={jobIssue}/>
+          <div className="settings-tool-actions">
+            {managed && (
+              <InputSettingsAction variant="surface" onClick={() => void installation.start(model.assetId, device, !envReady ? 'environment' : 'weight')}>
+                重试
+              </InputSettingsAction>
+            )}
+            {importWeights && !weightReady && (
+              <InputSettingsAction variant="surface" onClick={() => importWeights(model)}>
+                导入本地权重…
+              </InputSettingsAction>
+            )}
+          </div>
+        </DismissibleNotice>
+      )}
 
       {open && (
         <div className="net-accordion-body" id={panelId}>
@@ -279,6 +309,18 @@ function NetModelAccordionRow({
                     <span className="net-source-link-text">{formatShortSourceUrl(catalogAsset.source)}</span>
                     <span className="net-source-link-arrow" aria-hidden="true">↗</span>
                   </button>
+                  {mirrorSource && (
+                    <button
+                      type="button"
+                      className="net-source-link-btn"
+                      disabled={!openLink}
+                      title={mirrorSource.pageUrl}
+                      onClick={() => openLink?.(model, 'source', 'hf-mirror')}
+                    >
+                      <span className="net-source-link-text">{mirrorSource.label}</span>
+                      <span className="net-source-link-arrow" aria-hidden="true">↗</span>
+                    </button>
+                  )}
                   {catalogAsset.licenseUrl && (
                     <button
                       type="button"
@@ -326,6 +368,7 @@ function NetModelAccordionRow({
               plan={plan}
               planError={planError}
               device={device}
+              mirrorPolicy={mirrorPolicy}
               disabled={working}
               importWeights={importWeights && (() => importWeights(model))}
             />
@@ -360,24 +403,94 @@ function NetModelAccordionRow({
   );
 }
 
-function SharedNetEnvironment({ environment, device, consumers }: {
+export function SharedNetEnvironment({
+  environment,
+  device,
+  consumers,
+  installation,
+  active,
+  initialPlan,
+}: {
   environment?: NetInstallEnvironment;
   device: NetInstallDevice;
   consumers: NetModelStatus[];
+  installation: ReturnType<typeof useNetInstallation>;
+  active: boolean;
+  initialPlan?: NetInstallSnapshotV2;
 }) {
   const [gpuPrewarm, setGpuPrewarm] = useNetGpuPrewarmOptIn();
-  const ready = !!(environment?.ready || environment?.sharedReady && environment.sharedPath);
-  const label = ready ? '环境就绪' : environment?.sharedReady ? '共用组件已下载' : '环境待配置';
-  const statusState: 'ready' | 'partial' | 'unconfigured' = ready ? 'ready' : environment?.sharedReady ? 'partial' : 'unconfigured';
-  const meta = environment ? [environment.python && `Python ${environment.python}`, environment.cuda && `CUDA ${environment.cuda}`].filter(Boolean).join(' · ') : '';
-  return <section className="sy-settings-card net-settings-card" aria-label="共用运行环境">
+  const { plan: fetchedTorchPlan } = useNetInstallPlan(installation, SHARED_TORCH_INSTALL_ASSET, device, active && Boolean(installation.install));
+  const sharedTorchPlan = fetchedTorchPlan ?? initialPlan;
+  const effectiveEnv = sharedTorchPlan?.environment ?? environment;
+  const activeRun = findActiveNetJob(installation, SHARED_TORCH_INSTALL_ASSET, device);
+  const running = Boolean(activeRun);
+  const jobIssue = !running ? findNetJobIssue(installation.jobs, SHARED_TORCH_INSTALL_ASSET, device) : undefined;
+  const ready = Boolean(
+    sharedTorchPlan
+      ? sharedTorchPlan.environment?.ready && sharedTorchPlan.environment?.deviceVerified !== false
+      : environment?.ready && environment?.deviceVerified !== false,
+  );
+  const downloadBytes = sharedTorchPlan?.environment?.downloadBytes ?? environment?.downloadBytes;
+  const localFilesReady = !ready && Boolean(
+    (downloadBytes !== undefined && downloadBytes === 0) ||
+    effectiveEnv?.sharedReady ||
+    effectiveEnv?.sharedPath,
+  );
+  const canStandaloneInstall = Boolean((sharedTorchPlan ? sharedTorchPlan.phase === 'idle' : localFilesReady) && !ready);
+  const deviceLabel = device === 'gpu' ? 'GPU' : 'CPU';
+  const label = running
+    ? (formatNetJobStatus(activeRun?.job) ?? '正在安装…')
+    : jobIssue
+      ? '安装未完成'
+      : ready
+        ? `${deviceLabel} 环境就绪`
+        : localFilesReady
+          ? '待验证设备'
+          : `${deviceLabel} 未安装`;
+  const statusState: 'ready' | 'partial' | 'error' | 'unconfigured' =
+    jobIssue ? 'error' : running || localFilesReady ? 'partial' : ready ? 'ready' : 'unconfigured';
+  const metaParts = [
+    effectiveEnv?.python && `Python ${effectiveEnv.python}`,
+    effectiveEnv?.cuda && `CUDA ${effectiveEnv.cuda}`,
+    !ready && downloadBytes !== undefined && downloadBytes > 0 ? `需下载 ${transferSize(downloadBytes)}` : undefined,
+    localFilesReady
+      ? `本地环境文件已就绪（无需重新下载），验证本机 ${deviceLabel} 后即可启用`
+      : '所有神经网络势模型共用，只需安装一次',
+  ].filter(Boolean);
+  return <section className="sy-settings-card net-settings-card wave-a-shared-torch-card" aria-label="共用运行环境">
     <div className="net-settings-row">
-      <div className="settings-tool-heading"><h4>共用运行环境</h4>{environment?.torch && <p className="net-settings-main">Torch {environment.torch}</p>}</div>
-      {environment ? <output className="net-settings-status settings-tool-status" data-state={statusState}>
-        {device === 'gpu' ? 'GPU' : 'CPU'} {label}
-      </output> : <output className="net-settings-status settings-tool-status" data-state="unconfigured">待检测</output>}
+      <div className="settings-tool-heading">
+        <h4>共用运行环境</h4>
+        {effectiveEnv?.torch && <p className="net-settings-main">Torch {effectiveEnv.torch}</p>}
+      </div>
+      <div className="settings-tool-actions">
+        {effectiveEnv ? <output className="net-settings-status settings-tool-status" data-state={statusState}>
+          {label}
+        </output> : <output className="net-settings-status settings-tool-status" data-state="unconfigured">待检测</output>}
+        {running && (
+          <InputSettingsAction variant="surface" ariaLabel="取消安装共用运行环境" onClick={() => void installation.cancel(SHARED_TORCH_INSTALL_ASSET, device, 'environment')}>
+            <X size={13} aria-hidden="true" /> 取消
+          </InputSettingsAction>
+        )}
+        {!running && canStandaloneInstall && (
+          <InputSettingsAction variant="primary" onClick={() => void installation.start(SHARED_TORCH_INSTALL_ASSET, device, 'environment')}>
+            {localFilesReady ? <><Check size={13} aria-hidden="true" /> 验证并启用环境</> : <><Download size={13} aria-hidden="true" /> 安装共用环境</>}
+          </InputSettingsAction>
+        )}
+      </div>
     </div>
-    {meta && <p className="settings-tool-desc net-settings-meta">{meta}</p>}
+    {metaParts.length > 0 && <p className="settings-tool-desc net-settings-meta">{metaParts.join(' · ')}</p>}
+    {running && <NetInstallLiveProgress title="共用运行环境" isEnvironment status={activeRun?.job} />}
+    {!running && jobIssue && (
+      <DismissibleNotice identity={jobIssue}>
+        <NetInstallDiagnostic raw={jobIssue}/>
+        <div className="settings-tool-actions">
+          <InputSettingsAction variant="surface" onClick={() => void installation.start(SHARED_TORCH_INSTALL_ASSET, device, 'environment')}>
+            重试
+          </InputSettingsAction>
+        </div>
+      </DismissibleNotice>
+    )}
     <div className="net-prewarm-row">
       <InputSettingsCheckbox label="提前预载 NET 权重至 GPU（显著缩短首次计算等待）" checked={gpuPrewarm} onChange={setGpuPrewarm}/>
       <OpusInfoBadge label="NET 预热说明" align="right" items={[
@@ -385,11 +498,11 @@ function SharedNetEnvironment({ environment, device, consumers }: {
         '开启后：选中 GPU 模式 NET 模型时会在显存充足（保留 ≥3 GiB 余量）的前提下提前载入权重；若显存不足将自动安全退让，不影响正常计算。',
       ]}/>
     </div>
-    {ready && (environment?.sharedPath || consumers.length > 0) && <details>
+    {ready && (effectiveEnv?.sharedPath || consumers.length > 0) && <details>
       <summary>环境详情</summary>
       <dl className="net-settings-facts">
         {consumers.length > 0 && <><dt>已启用的模型</dt><dd>{consumers.map(model => model.label).join('、')}</dd></>}
-        {environment?.sharedPath && <><dt>安装位置</dt><dd><code>{environment.sharedPath}</code></dd></>}
+        {effectiveEnv?.sharedPath && <><dt>安装位置</dt><dd><code>{effectiveEnv.sharedPath}</code></dd></>}
       </dl>
     </details>}
   </section>;
@@ -397,7 +510,7 @@ function SharedNetEnvironment({ environment, device, consumers }: {
 
 function NetTemporaryDownloads({ installation }: { installation: ReturnType<typeof useNetInstallation> }) {
   const { install, busy } = installation;
-  const [storage, setStorage] = useState<NetInstallSnapshot>();
+  const [storage, setStorage] = useState<NetInstallSnapshotV2>();
   const [confirmed, setConfirmed] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [error, setError] = useState('');
@@ -449,7 +562,7 @@ function NetTemporaryDownloads({ installation }: { installation: ReturnType<type
         onClick={() => setConfirmed(true)}>清理临时下载…</InputSettingsAction>}
     </div>
     {confirmed && <div className="net-settings-confirm">
-      <p className="settings-tool-desc">清理 {bytes === undefined ? '' : transferSize(bytes)} 临时下载文件。已安装的环境和权重继续可用。</p>
+      <p className="settings-tool-desc">清理 NET 与结构识别的临时下载文件{bytes === undefined ? '' : `（${transferSize(bytes)}）`}。已安装的环境和权重继续可用。</p>
       <div className="settings-tool-actions">
         <InputSettingsAction variant="surface" onClick={() => setConfirmed(false)}>取消</InputSettingsAction>
         <button type="button" className="shared-input-action button button-primary opus-danger-confirm-btn" data-input-action="true" data-input-variant="primary" data-danger="true" disabled={!bytes || clearing} onClick={() => void clear()}><span>确认清理</span></button>
@@ -460,13 +573,15 @@ function NetTemporaryDownloads({ installation }: { installation: ReturnType<type
   </section>;
 }
 
-function AnySolvInstallation({ installation, device }: {
+function AnySolvInstallation({ installation, device, mirrorPolicy, active }: {
   installation: ReturnType<typeof useNetInstallation>;
   device: NetInstallDevice;
+  mirrorPolicy?: NetMirrorPolicy;
+  active: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
-  const { plan, error } = useNetInstallPlan(installation, ANYSOLV_INSTALL_ASSET, device, true);
+  const { plan, error } = useNetInstallPlan(installation, ANYSOLV_INSTALL_ASSET, device, active);
   const envReady = netInstallEnvironmentReady(plan?.environment, undefined, device);
   const activeRun = findActiveNetJob(installation, ANYSOLV_INSTALL_ASSET, device);
   const running = Boolean(activeRun);
@@ -515,7 +630,7 @@ function AnySolvInstallation({ installation, device }: {
             <div className="net-lead-callout">
               <p className="net-picker-scope-line">{anysolvLeadProfile.scopeSummary}</p>
             </div>
-            <NetInstallParts assetId={ANYSOLV_INSTALL_ASSET} installation={installation} plan={plan} planError={error} device={device} />
+            <NetInstallParts assetId={ANYSOLV_INSTALL_ASSET} installation={installation} plan={plan} planError={error} device={device} mirrorPolicy={mirrorPolicy} />
           </div>
         )}
       </article>
@@ -633,16 +748,54 @@ function LocalPythonEnvironmentCard({ snapshot, models, detecting, onDetect }: {
   );
 }
 
-export default function NetModelSettings({ ownerWindow = window, active = true, navigation, externalOnly = false, initialSnapshot, onSnapshot }: {
-  ownerWindow?: Window; active?: boolean; navigation?: SettingsNavigation; externalOnly?: boolean;
+export default function NetModelSettings({
+  ownerWindow = window,
+  active = true,
+  navigation,
+  externalOnly = false,
+  hideTempDownloads = false,
+  initialSnapshot,
+  onSnapshot,
+  mirrorPolicy: controlledMirrorPolicy,
+  onMirrorPolicyChange,
+}: {
+  ownerWindow?: Window; active?: boolean; navigation?: SettingsNavigation; externalOnly?: boolean; hideTempDownloads?: boolean;
   initialSnapshot?: NetModelSnapshot; onSnapshot?(snapshot: NetModelSnapshot): void;
+  mirrorPolicy?: NetMirrorPolicy; onMirrorPolicyChange?(policy: NetMirrorPolicy): void;
 }) {
   const bridge = ownerWindow.sciyueDesktop;
+  const waveADesktop = readWaveADesktop(ownerWindow);
+  const waveAPreview = isWaveAPreviewEnabled(ownerWindow);
+  const previewNet = !bridge?.readNetModels && waveAPreview ? createWaveAPreviewBridges().net : undefined;
+  const readNetModelsFn = bridge?.readNetModels ?? previewNet?.readNetModels;
+  const importNetModelFn = bridge?.importNetModel ?? previewNet?.importNetModel;
+  const openNetModelLinkFn = bridge?.openNetModelLink ?? previewNet?.openNetModelLink;
   const installation = useNetInstallation(ownerWindow, active);
   const section = useRef<HTMLElement>(null);
   const [snapshot, setSnapshot] = useState(initialSnapshot);
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
-  const [device, setDevice] = useState<NetInstallDevice>('gpu');
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>(() => (waveAPreview ? { 'orbmol-v2': true } : {} as Record<string, boolean>));
+  const [device, setDevice] = useState<NetInstallDevice>(defaultNetDevice);
+  const userPickedDevice = useRef(false);
+  const handleDeviceChange = (next: NetInstallDevice) => {
+    userPickedDevice.current = true;
+    setDevice(next);
+  };
+  useEffect(() => {
+    const infoFn = (bridge as { info?: () => Promise<{ emulatedX64OnArm64?: boolean }> } | undefined)?.info;
+    if (!infoFn) return;
+    let current = true;
+    void infoFn().then(info => {
+      if (!current) return;
+      if (info?.emulatedX64OnArm64 === true) {
+        setDefaultNetDevice('cpu');
+        if (!userPickedDevice.current) setDevice('cpu');
+      }
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [bridge]);
+  const [localMirrorPolicy, setLocalMirrorPolicy] = useState<NetMirrorPolicy>('auto-cn');
+  const hydratedPolicy = useRef(false);
+  const mirrorPolicy = controlledMirrorPolicy ?? localMirrorPolicy;
   const [refresh, setRefresh] = useState(0);
   const [workingAsset, setWorkingAsset] = useState<NetModelStatus['assetId']>();
   const [working, setWorking] = useState<'import' | 'detect'>();
@@ -657,15 +810,34 @@ export default function NetModelSettings({ ownerWindow = window, active = true, 
   const managed = !localPython && Boolean(installation.install);
 
   useEffect(() => {
-    if (!active || !bridge?.readNetModels) return;
+    const serverPolicy = installation.state?.mirrorPolicy;
+    if (!hydratedPolicy.current && (serverPolicy === 'auto-cn' || serverPolicy === 'official')) {
+      hydratedPolicy.current = true;
+      setLocalMirrorPolicy(serverPolicy);
+      onMirrorPolicyChange?.(serverPolicy);
+    }
+  }, [installation.state?.mirrorPolicy, onMirrorPolicyChange]);
+
+  async function updateMirrorPolicy(next: NetMirrorPolicy) {
+    hydratedPolicy.current = true;
+    setLocalMirrorPolicy(next);
+    onMirrorPolicyChange?.(next);
+    const fn = waveADesktop?.netInstall ?? previewNet?.netInstall;
+    if (fn) {
+      try { await fn({ action: 'set-mirror-policy', policy: next }); } catch { /* Older host ignores additive action */ }
+    }
+  }
+
+  useEffect(() => {
+    if (!active || !readNetModelsFn) return;
     let current = true;
-    const read = () => void bridge.readNetModels!({ verify: false }).then(value => { if (current && !busy.current) setSnapshot(value); }, error => {
+    const read = () => void readNetModelsFn({ verify: false }).then(value => { if (current && !busy.current) setSnapshot(value); }, error => {
       if (current) setNotice({ text: error instanceof Error ? error.message : String(error), error: true });
     });
     read();
     ownerWindow.addEventListener(NET_MODELS_CHANGED, read);
     return () => { current = false; ownerWindow.removeEventListener(NET_MODELS_CHANGED, read); };
-  }, [active, bridge, ownerWindow, refresh]);
+  }, [active, readNetModelsFn, ownerWindow, refresh]);
 
   useLayoutEffect(() => {
     if (assetId && navigation?.isCurrent() && models.some(m => m.assetId === assetId)) {
@@ -696,13 +868,13 @@ export default function NetModelSettings({ ownerWindow = window, active = true, 
   }, [active, assetId, bridge, externalOnly, navigation, notice, snapshot]);
 
   async function importWeights(model: NetModelStatus) {
-    if (!snapshot || !bridge?.importNetModel || busy.current) return;
+    if (!snapshot || !importNetModelFn || busy.current) return;
     busy.current = true;
     setWorkingAsset(model.assetId);
     setWorking('import');
     setNotice(undefined);
     try {
-      const next = await bridge.importNetModel({ assetId: model.assetId, baseVersion: snapshot.version, device });
+      const next = await importNetModelFn({ assetId: model.assetId, baseVersion: snapshot.version, device });
       if (!next) return;
       setSnapshot(next);
       onSnapshot?.(next);
@@ -714,19 +886,19 @@ export default function NetModelSettings({ ownerWindow = window, active = true, 
     } finally { busy.current = false; setWorking(undefined); }
   }
 
-  async function openLink(model: NetModelStatus, kind: NetModelLinkRequest['kind']) {
-    try { await bridge?.openNetModelLink?.({ assetId: model.assetId, kind }); }
+  async function openLink(model: NetModelStatus, kind: NetModelLinkRequest['kind'], mirror?: 'official' | 'hf-mirror') {
+    try { await openNetModelLinkFn?.({ assetId: model.assetId, kind, mirror }); }
     catch (error) { setNotice({ text: error instanceof Error ? error.message : String(error), error: true }); }
   }
 
   async function detect(model: NetModelStatus) {
-    if (!bridge?.readNetModels || busy.current) return;
+    if (!readNetModelsFn || busy.current) return;
     busy.current = true;
     setWorkingAsset(model.assetId);
     setWorking('detect');
     setNotice(undefined);
     try {
-      const next = await bridge.readNetModels();
+      const next = await readNetModelsFn();
       setSnapshot(next);
       onSnapshot?.(next);
       const item = next.models.find(row => row.assetId === model.assetId);
@@ -761,13 +933,47 @@ export default function NetModelSettings({ ownerWindow = window, active = true, 
         <div className="net-settings-header">
           <h3>{externalOnly ? '外部权重' : '神经网络势'}</h3>
           <div className="settings-tool-actions net-settings-device">
-            <NetDeviceControl device={device} setDevice={setDevice} />
+            <NetDeviceControl device={device} setDevice={handleDeviceChange} />
           </div>
         </div>
       ) : <h3>{externalOnly ? '外部权重' : '神经网络势'}</h3>}
 
-      {!bridge?.readNetModels && !snapshot && <p role="status">权重管理在桌面应用中可用。</p>}
-      {bridge?.readNetModels && !snapshot && !notice && <p role="status">正在读取权重状态…</p>}
+      {((managed && !externalOnly) || waveAPreview) && (
+        <div className="wave-a-net-mirror-bar" aria-label="下载线路设置">
+          <div className="wave-a-mirror-group">
+            <Globe size={14} aria-hidden="true" />
+            <span className="wave-a-inline-label">下载线路</span>
+            <div className="wave-a-segmented" role="group" aria-label="下载线路选择">
+              <button
+                type="button"
+                aria-pressed={mirrorPolicy === 'auto-cn'}
+                onClick={() => void updateMirrorPolicy('auto-cn')}
+              >
+                自动（推荐）
+              </button>
+              <button
+                type="button"
+                aria-pressed={mirrorPolicy === 'official'}
+                onClick={() => void updateMirrorPolicy('official')}
+              >
+                官方源
+              </button>
+            </div>
+          </div>
+          <div className="wave-a-mirror-actions">
+            <span className="settings-tool-desc">
+              {device === 'cpu'
+                ? 'CPU 轻量模式（不含显卡运行库）'
+                : mirrorPolicy === 'auto-cn'
+                  ? '优先走国内高校与镜像源，异常自动回退官方源'
+                  : '直连上游官方源下载环境与权重'}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {!readNetModelsFn && !snapshot && <p role="status">权重管理在桌面应用中可用。</p>}
+      {readNetModelsFn && !snapshot && !notice && <p role="status">正在读取权重状态…</p>}
 
       {localPython && snapshot && (
         <LocalPythonEnvironmentCard
@@ -783,6 +989,8 @@ export default function NetModelSettings({ ownerWindow = window, active = true, 
           environment={sharedPlan?.environment}
           device={device}
           consumers={models.filter(model => netRuntimeReady(model, device) && netWeightReady(model))}
+          installation={installation}
+          active={active}
         />
       )}
 
@@ -808,20 +1016,21 @@ export default function NetModelSettings({ ownerWindow = window, active = true, 
                 managed={managed}
                 installation={installation}
                 device={device}
+                mirrorPolicy={mirrorPolicy}
                 active={active}
-                importWeights={bridge?.importNetModel ? importWeights : undefined}
-                detect={bridge?.readNetModels ? detect : undefined}
-                openLink={bridge?.openNetModelLink ? openLink : undefined}
+                importWeights={importNetModelFn ? importWeights : undefined}
+                detect={readNetModelsFn ? detect : undefined}
+                openLink={openNetModelLinkFn ? openLink : undefined}
               />
             ))}
           </div>
         </section>
       )}
 
-      {managed && active && !externalOnly && (!bridge?.readNetModels || Boolean(snapshot)) && (
-        <AnySolvInstallation installation={installation} device={device} />
+      {managed && active && !externalOnly && (!readNetModelsFn || Boolean(snapshot)) && (
+        <AnySolvInstallation installation={installation} device={device} mirrorPolicy={mirrorPolicy} active={active} />
       )}
-      {managed && active && !externalOnly && (!bridge?.readNetModels || Boolean(snapshot)) && (
+      {managed && active && !externalOnly && !hideTempDownloads && (!readNetModelsFn || Boolean(snapshot)) && (
         <NetTemporaryDownloads installation={installation} />
       )}
       {working && <p role="status">{working === 'import' ? '正在校验并保存权重…' : '正在检测权重与运行组件…'}</p>}

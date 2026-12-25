@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { EsRangeSlider } from '../SliderNumberInput';
 import { DismissibleNotice } from '../DismissibleNotice';
 import { InputSettingsField } from '../InputSettingsFields';
 import { InputSettingsAction } from '../InputSettingsLayout';
@@ -89,12 +90,12 @@ export default function AnalysisColorbarLayoutControls({ layout, onChange, disab
           {position === 'custom' && <option value="custom">手动位置</option>}
         </select></InputSettingsField>
         <InputSettingsField label="长度" controlWidth="short">
-          <input type="range" aria-label="色标长度" min={length.min * 100} max={length.max * 100} step={1}
+          <EsRangeSlider aria-label="色标长度" min={length.min * 100} max={length.max * 100} step={1}
             disabled={disabled} value={Math.round(value.length * 100)} onChange={event => set({ length: event.currentTarget.valueAsNumber / 100 })}/>
           <output>{Math.round(value.length * 100)}%</output>
         </InputSettingsField>
         <InputSettingsField label="厚度" controlWidth="short">
-          <input type="range" aria-label="色标厚度" {...thickness} step={1} disabled={disabled} value={value.thickness}
+          <EsRangeSlider aria-label="色标厚度" {...thickness} step={1} disabled={disabled} value={value.thickness}
             onChange={event => set({ thickness: event.currentTarget.valueAsNumber })}/>
           <output>{value.thickness} px</output>
         </InputSettingsField>
@@ -103,7 +104,7 @@ export default function AnalysisColorbarLayoutControls({ layout, onChange, disab
           {Object.entries(ANALYSIS_COLORBAR_FONTS).map(([id, font]) => <option key={id} value={id}>{font.label}</option>)}
         </select></InputSettingsField>
         <InputSettingsField label="字号" controlWidth="short">
-          <input type="range" aria-label="色标字号" {...fontSize} step={1} disabled={disabled} value={value.fontSize}
+          <EsRangeSlider aria-label="色标字号" {...fontSize} step={1} disabled={disabled} value={value.fontSize}
             onChange={event => set({ fontSize: event.currentTarget.valueAsNumber })}/>
           <output>{value.fontSize} px</output>
         </InputSettingsField>

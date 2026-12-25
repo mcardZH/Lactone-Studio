@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../core/deep-equal';
 import { validateBondPerceptionIssues, validateBondSemantics } from '../core/bond-semantics';
 import { coordinatesFingerprint, graphFingerprint } from '../core/modeling/graph';
 import type { Bond, Structure } from '../core/types';
@@ -93,7 +94,7 @@ function sameSerializedAtoms(left: Structure['atoms'], right: Structure['atoms']
     const keys=Object.keys(atom),otherKeys=Object.keys(other);
     if (keys.length === otherKeys.length && keys.every((key,i)=>
       key === otherKeys[i] && atom[key as keyof typeof atom] === other[key as keyof typeof other])) return true;
-    return JSON.stringify(atom) === JSON.stringify(other);
+    return deepJsonEqual(atom, other);
   });
 }
 function accepted(source: Structure, result: ChemistryResult | EmpiricalFrameBondResult, request: ChemistryRequest): Structure {
@@ -111,7 +112,7 @@ function accepted(source: Structure, result: ChemistryResult | EmpiricalFrameBon
       || 'structure' in result && (result.structure.id !== source.id || result.structure.charge !== source.charge
         || result.structure.multiplicity !== source.multiplicity || !Array.isArray(result.structure.atoms)
         || !sameSerializedAtoms(result.structure.atoms, source.atoms)
-        || JSON.stringify(result.structure.cell ?? null) !== JSON.stringify(source.cell ?? null)))
+        || !deepJsonEqual(result.structure.cell ?? null, source.cell ?? null)))
     throw new Error('经验判断改变了来源原子、几何、电子态或连接回执。');
   const seen = new Set<string>();
   let coordinationCount = 0;

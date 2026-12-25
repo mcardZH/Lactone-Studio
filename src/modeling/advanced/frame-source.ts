@@ -1,3 +1,4 @@
+import { baseElectronicStateError } from '../../core/base-electronic-state';
 import { isPeriodic, requireConfirmedPeriodicity } from '../../core/periodic';
 import type { Structure } from '../../core/types';
 import type { DocumentStamp, SharedModelConstraints } from '../../core/modeling/contracts';
@@ -20,6 +21,8 @@ export interface AdvancedFrameRef {
   sourceFrameIndex?: number;
 }
 export interface AdvancedFrameSource {
+  /** Proven confirmation for the captured composition and its unmodified q/M. */
+  electronicStateConfirmed?: boolean;
   protection?:import('./conformer-protection').ConformerProtectionSnapshot;
   /** Printed/imported state before a caller explicitly confirms task-local q/M. */
   sourceElectronicState?: Readonly<{ charge: number | null; multiplicity: number | null }>;
@@ -54,7 +57,7 @@ export function isCapturedAdvancedStructure(value: object): boolean {
 /** Capture the scientific coordinates, never the displayed/aligned projection. */
 export function captureAdvancedFrame(structure: Structure, ref: AdvancedFrameRef,
   stamp: DocumentStamp, label: string,
-  constraints: SharedModelConstraints = { frozenAtomIds: [], coordinates: [] }): AdvancedFrameSource {
+  constraints: SharedModelConstraints = { frozenAtomIds: [], coordinates: [] }, electronicStateConfirmed = false): AdvancedFrameSource {
   if (!ref.documentId || !ref.documentEpoch || !Number.isSafeInteger(ref.revision) || ref.revision < 0
     || stamp.documentId !== ref.documentId || stamp.revision !== ref.revision) throw new Error('当前帧来源身份不一致。');
   if (ref.sourceFrameIndex !== undefined && (!Number.isSafeInteger(ref.sourceFrameIndex) || ref.sourceFrameIndex < 0)) throw new Error('当前帧源编号无效。');
@@ -76,7 +79,9 @@ export function captureAdvancedFrame(structure: Structure, ref: AdvancedFrameRef
   const scientific = captured ? structure : frozen(structuredClone(structure));
   capturedStructures.add(scientific);
   return Object.freeze({ ref: frozen(structuredClone(ref)), stamp: frozen(structuredClone(stamp)), label,
-    structure: scientific, constraints: frozen(structuredClone(constraints)), coordinateUnit: 'angstrom' as const });
+    structure: scientific, ...(electronicStateConfirmed === true && !baseElectronicStateError(scientific, {
+      charge: scientific.charge!, multiplicity: scientific.multiplicity!,
+    }) ? { electronicStateConfirmed: true } : {}), constraints: frozen(structuredClone(constraints)), coordinateUnit: 'angstrom' as const });
 }
 
 /** All supported successors receive a fresh working copy and preserve parent lineage. */
@@ -91,8 +96,9 @@ export function assertAdvancedIsolated(source: AdvancedFrameSource): void {
     || source.structure.bonds?.some(bond => bond.image?.some(Boolean))) throw new Error('此高级计算仅接受已明确为孤立体系的三维结构。');
 }
 export function assertFixedCellConformerSource(source: AdvancedFrameSource): void {
-  if (source.structure.dimension === 2 || !isPeriodic(source.structure) || !requireConfirmedPeriodicity(source.structure).pbc.every(Boolean))
-    throw new Error('固定晶胞构象搜索需要已确认三轴周期性的三维结构。');
+  if (source.structure.dimension === 2 || !isPeriodic(source.structure))
+    throw new Error('固定晶胞计算需要三维坐标和已确认周期方向的完整晶胞。');
+  requireConfirmedPeriodicity(source.structure);
 }
 export function sameAdvancedFrame(a: AdvancedFrameRef, b: AdvancedFrameRef): boolean {
   return a.documentId === b.documentId && a.documentEpoch === b.documentEpoch && a.revision === b.revision

@@ -37,6 +37,14 @@ export function pairEditedElectronicState(atoms: readonly Atom[], previous: Base
 }
 type BaseStructure = Pick<Structure, 'atoms' | 'charge' | 'multiplicity'>;
 
+export function initializeModelElectronicState(structure: BaseStructure) {
+  if (!structure.atoms.length) {
+    return { charge: structure.charge, multiplicity: structure.multiplicity, inferred: false };
+  }
+  const { charge, multiplicity } = initialBaseElectronicState(structure);
+  return { charge, multiplicity, inferred: charge !== structure.charge || multiplicity !== structure.multiplicity };
+}
+
 /** Missing metadata gets a parity suggestion, never a claim about the ground state.
  * Explicit source values stay visible even when they require correction. */
 export function initialBaseElectronicState(structure: BaseStructure | null): BaseElectronicStateValues {
@@ -46,18 +54,42 @@ export function initialBaseElectronicState(structure: BaseStructure | null): Bas
   return { charge, multiplicity };
 }
 
+export function isCurrentElectronicStateSuggestion(structure: Pick<Structure, 'charge' | 'multiplicity' | 'electronicStateSuggestion'>): boolean {
+  const suggestion = structure.electronicStateSuggestion;
+  return suggestion?.kind === 'missing-source-state'
+    && suggestion.charge === structure.charge && suggestion.multiplicity === structure.multiplicity;
+}
+
+export function clearStaleElectronicStateSuggestion(structure: Structure): void {
+  if (structure.electronicStateSuggestion && !isCurrentElectronicStateSuggestion(structure)) structure.electronicStateSuggestion = null;
+}
+
 /** Initialize working fields for geometry imports. Trajectory frames and
  * Gaussian source metadata continue to carry the printed state. */
 export function editableImportedStructureElectronicState(structure: Structure): Structure {
-  if (!/^(?:XYZ|extended XYZ|CIF|PDB(?: .+)?|GJF \/ COM)$/.test(structure.format) || !structure.atoms.length) return structure;
-  const charge = structure.charge ?? 0;
-  const multiplicity = structure.multiplicity !== null && !electronicStateError(structure.atoms, charge, structure.multiplicity)
-    ? structure.multiplicity : suggestedMultiplicity(structure.atoms, charge);
-  if (charge === structure.charge && multiplicity === structure.multiplicity) return structure;
-  return { ...structure, charge, multiplicity, notes: [
+  const { charge, multiplicity, inferred } = initializeModelElectronicState(structure);
+  if (!inferred || charge === null || multiplicity === null) return structure;
+  return { ...structure, charge, multiplicity, electronicStateSuggestion: { kind: 'missing-source-state', charge, multiplicity }, notes: [
     ...structure.notes,
     `来源电子态：总电荷 ${structure.charge ?? '未知'}，自旋多重度 ${structure.multiplicity ?? '未知'}；导入建模初值：${charge}，${multiplicity}，运行前请核对。`,
   ] };
+}
+
+/** Older project files may have stored only the original import receipt. Read
+ * it during restoration and normalize it into the working model's typed state. */
+export function restoreEditableElectronicState(structure: Structure): Structure {
+  const initialized = editableImportedStructureElectronicState(structure);
+  if (initialized !== structure || structure.electronicStateSuggestion !== undefined
+    || structure.charge == null || structure.multiplicity == null) return initialized;
+  const receipt = /^来源电子态：总电荷 (未知|-?\d+)，自旋多重度 (未知|\d+)；导入建模初值：(-?\d+)，([1-9]\d*)，运行前请核对。$/;
+  const previous = structure.notes.some(note => {
+    const match = receipt.exec(note);
+    return match && (match[1] === '未知' || match[2] === '未知')
+      && Number(match[3]) === structure.charge && Number(match[4]) === structure.multiplicity;
+  });
+  return previous
+    ? { ...structure, electronicStateSuggestion: { kind: 'missing-source-state', charge: structure.charge, multiplicity: structure.multiplicity } }
+    : structure;
 }
 
 /** UI navigation uses the existing input capability, including Ne >= 1. */

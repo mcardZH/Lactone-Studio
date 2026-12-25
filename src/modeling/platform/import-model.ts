@@ -1,4 +1,5 @@
 import { importStructureFiles, type StructureImportFile } from '../../core/file-import';
+import { readStructureImportText } from '../../core/chemistry-text';
 import { editableImportedStructureElectronicState } from '../../core/base-electronic-state';
 import type { DesktopBridge, FragmentSnapshot, OpenedModelFile } from '../contracts';
 import { modelFragmentsFromStructures, parseModelFiles } from './files';
@@ -10,9 +11,9 @@ const aborted = (signal?: AbortSignal) => { if (signal?.aborted) throw new Error
 /** A token is a bounded byte source, never a renderer-side whole-output string. */
 export function desktopFile(file: OpenedModelFile, bridge: DesktopBridge, signal?: AbortSignal): StructureImportFile {
   if (!Number.isSafeInteger(file.bytes) || file.bytes < 0) throw new Error('模型文件字节数无效。');
-  if (file.text !== undefined) return { name: file.name, size: file.bytes, text: async () => { aborted(signal); return file.text!; },
+  if (file.text !== undefined) return { name: file.name, size: file.bytes, decodedText: true, text: async () => { aborted(signal); return file.text!; },
     stream: () => new Blob([file.text!]).stream() };
-  if (!file.streamToken || !streamed(file.name) || !bridge.readFileChunk || !bridge.closeFileStream) throw new Error('桌面流式文件接口缺失或格式不匹配。');
+  if (!file.streamToken || (!streamed(file.name) && !/\.(xyz|extxyz)$/i.test(file.name)) || !bridge.readFileChunk || !bridge.closeFileStream) throw new Error('桌面流式文件接口缺失或格式不匹配。');
   return { name: file.name, size: file.bytes, text: async () => { throw new Error('输出流不能完整载入文本。'); }, stream: () => {
     let offset = 0, closed = false;
     const close = async () => { if (!closed) { closed = true; signal?.removeEventListener('abort', onAbort); await bridge.closeFileStream!(file.streamToken!); } };
@@ -62,7 +63,7 @@ export async function importModelSources(sources: File[] | OpenedModelFile[], br
     aborted(signal);
     const texts = await Promise.all(ordinary.map(async file => {
       aborted(signal);
-      const text = await file.text(); aborted(signal); return { name: file.name, bytes: file.size, text };
+      const text = await readStructureImportText(file); aborted(signal); return { name: file.name, bytes: file.size, text };
     }));
     return [...modelFragmentsFromStructures(structures), ...parseModelFiles(texts)].map(fragment => {
       const structure = editableImportedStructureElectronicState(fragment.structure);

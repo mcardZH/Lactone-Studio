@@ -7,6 +7,7 @@ import type { WorkspaceDesktopBridge, WorkspaceDocumentSnapshot, WorkspaceMember
 import { createWorkspaceReplica, normalizeWorkspaceJSON, isWorkspaceClosePendingError, WorkspaceClosePendingError, type WorkspaceBridgeState } from '../../modeling/platform/workspace-bridge';
 import ModelViewport from './ModelViewport';
 import type {ModelViewportProps} from './ModelViewport';
+import {reportWorkbenchFileCapabilities} from './workbench-file-state';
 import {currentPreparedCipUsage,type CipViewportUsage} from './use-cip-usage';
 import {createViewportDisplayConsumer,openViewportDisplayPort,projectedCipStructure,type ViewportDisplayConsumer,type ProjectedDisplayProperties,type ReadonlyViewportDisplayDocument} from './viewport-display-channel';
 import CanvasClearToolbar from './CanvasClearToolbar';
@@ -15,6 +16,7 @@ import { exportViewportImage, exportBlob, viewportImageDisplay, type OffscreenCa
 import {captureViewportLegend} from '../results/viewport-legend-export';
 import {sameViewportRenderIdentity,type ViewportRenderIdentity} from './render/render-completion';
 import { editableTarget, viewportCommand, workspaceSpacePressAllowed } from './workspace-actions';
+import { hasNonEmptyTextSelection } from './shortcut-guard';
 import { createDetachedTabDrag, type DockTarget } from './detached-window-drag';
 import { assertDetachedFrameTarget,frameBondTargetCurrent,isDetachedFrameAction,isFrameBondViewportEdit,viewportJSON,type DetachedFrameTarget,type FrameBondEditingState,type FrameBondTarget,type WorkspaceViewportEvent,type WorkspaceViewportState } from './workspace-viewport';
 import {isFrameBondCommand} from '../../core/modeling/frame-bond-overrides';
@@ -26,6 +28,7 @@ import TrajectoryControls from '../results/TrajectoryControls';
 import {trajectoryControlCallbacks,trajectoryOverlayControlCallbacks,type TrajectoryPlaybackCommand} from '../results/trajectory-playback-bridge';
 import {captureDisplayedStructureDocument} from './scientific-frame-source';
 import {useStructureExport} from '../results/useStructureExport';
+import {periodicDisplaySettings} from './render/periodic-display';
 import type {StructureExportSource} from '../results/structure-export-source';
 import {PlaybackOverlayControls} from '../MultiframeDisplayControls';
 import {WorkspaceTabTitle,WorkspaceTabActions,WorkspaceTabCloseIcon} from './WorkspaceTab';
@@ -96,7 +99,7 @@ export function sharedWindowFrameBondTarget(viewport:WorkspaceViewportState|null
 function readonlyDrawingEventAllowed(event:WorkspaceViewportEvent,state:FrameBondEditingState|undefined,selectionShortcut?:string,clearSelection?:boolean):boolean{
   if(['save','camera','trajectory-playback','display-settings','axes-visible','display-subscribe'].includes(event.type))return true;
   if(event.type==='file-action')return event.action!=='import';
-  if(event.type==='key'&&(event.key===' '||['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Escape'].includes(event.key)))return true;
+  if(event.type==='key'&&(event.key===' '||['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Escape'].includes(event.key)||!event.release&&(event.ctrlKey||event.metaKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='c'))return true;
   if(event.type==='clear')return event.kind==='selection'&&clearSelection===true;
   if(!state||state.blocked||event.frameBondTarget?.frameKey!==state.frameKey)return false;
   if(['selection','measurement-pick','measurement-select','measurement-delete'].includes(event.type))return true;
@@ -388,8 +391,8 @@ export default function SharedModelWindow({ membership, bridge }: SharedModelWin
   const structureAvailable=!readOnly&&!displayWaiting&&!displayHidden&&
     Boolean(detachedStructureSource(model,viewport,mirrorDisplay,visibleFrameTarget)?.document.draft.structure.atoms.length);
   const structureSource=useMemo<StructureExportSource>(()=>({available:structureAvailable,capture:captureStructure}),[structureAvailable,captureStructure]);
-  const structureExport=useStructureExport(structureSource,setError);structureSaveRequest.current=structureExport.save;
-  useEffect(()=>{void window.sciyueDesktop?.updateWorkbenchFileState?.({canImport:!readOnly,canExportStructure:structureSource.available&&!structureExport.busy,canExportImage:!readOnly&&!displayWaiting&&viewReady&&!imageExporting&&observedModel.draft.structure.atoms.length>0}).catch(()=>{});},[readOnly,displayWaiting,viewReady,imageExporting,observedModel.draft.structure.atoms.length,structureSource.available,structureExport.busy]);
+  const structureExport=useStructureExport(structureSource,setError,periodicDisplaySettings(viewport?.display ?? DEFAULT_DISPLAY).wrapMode);structureSaveRequest.current=structureExport.save;
+  useEffect(()=>{reportWorkbenchFileCapabilities(window.sciyueDesktop,{canImport:!readOnly,canExportStructure:structureSource.available&&!structureExport.busy,canExportImage:!readOnly&&!displayWaiting&&viewReady&&!imageExporting&&observedModel.draft.structure.atoms.length>0});},[readOnly,displayWaiting,viewReady,imageExporting,observedModel.draft.structure.atoms.length,structureSource.available,structureExport.busy]);
   function interactionOwner(): ViewportInteractionOwner {
     // Confirmed replica publication can precede React rendering. Read its owner
     // identity directly, as we already do when restoring the confirmed camera.
@@ -499,9 +502,10 @@ export default function SharedModelWindow({ membership, bridge }: SharedModelWin
       return;
     }
     if (editableTarget(event.target) || event.nativeEvent.isComposing) return;
+    const key = event.key.toLowerCase(), own = latest.current.viewport;
+    if (!release && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && key === 'c' && hasNonEmptyTextSelection(event.currentTarget.ownerDocument)) return;
     if (latest.current.replica?.getState().closing) { event.preventDefault(); return; }
     if(latest.current.displayWaiting){event.preventDefault();return;}
-    const key = event.key.toLowerCase(), own = latest.current.viewport;
     if(own?.workspaceDocumentPickMode){event.preventDefault();if(!release&&key==='escape')emit({type:'cancel-document-pick'});return;}
     // Modifier flags travel on the actionable key. Standalone Control/Meta
     // events have no owner operation and must not add a publication race.
@@ -529,14 +533,15 @@ export default function SharedModelWindow({ membership, bridge }: SharedModelWin
       return;
     }
     if (release && !keys.current.has(event.key)) return;
-    const frameTarget=release?keyFrameTargets.current.get(key):sharedWindowFrameBondTarget(latest.current.viewport,latest.current.mirrorDisplay);
+    const plainCopy=!release&&(event.ctrlKey||event.metaKey)&&!event.altKey&&!event.shiftKey&&key==='c';
+    const frameTarget=plainCopy?undefined:release?keyFrameTargets.current.get(key):sharedWindowFrameBondTarget(latest.current.viewport,latest.current.mirrorDisplay);
     if(release)keyFrameTargets.current.delete(key);else if(frameTarget)keyFrameTargets.current.set(key,frameTarget);
     let heldUsed = false;
     if (release) {
       keys.current.delete(event.key);
       if (held.current?.key === key) { heldUsed = held.current.used; held.current = null; setTemporaryPointerMode(null); }
     } else {
-      if(detachedKeyNeedsRelease(event.key,own?.selectShortcut,own?.freezeShortcut))keys.current.add(event.key);
+      if(!plainCopy&&detachedKeyNeedsRelease(event.key,own?.selectShortcut,own?.freezeShortcut))keys.current.add(event.key);
       if (!event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
         const mode = key === own?.selectShortcut.toLowerCase() ? 'select' : key === own?.freezeShortcut.toLowerCase() ? 'freeze' : null;
         if (mode && !held.current) { held.current = { key, mode, used: false }; setTemporaryPointerMode(mode); }
@@ -544,6 +549,14 @@ export default function SharedModelWindow({ membership, bridge }: SharedModelWin
       }
       if (key === 'escape') { held.current = null; setTemporaryPointerMode(null); }
     }
+    const handledDetachedKey =
+      key === 'escape' ||
+      key === 'delete' ||
+      key === 'backspace' ||
+      key.startsWith('arrow') ||
+      ((event.ctrlKey || event.metaKey) && !event.altKey && ['a', 'c', 'v', 'y', 'z'].includes(key)) ||
+      (!event.ctrlKey && !event.metaKey && !event.altKey && (/^[a-z0-9]$/.test(key) || key === own?.selectShortcut.toLowerCase() || key === own?.freezeShortcut.toLowerCase()));
+    if (!handledDetachedKey) return;
     event.preventDefault();
     emit({ type: 'key', key: event.key, release, ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey, shiftKey: event.shiftKey, repeat: event.repeat, hover: currentHover(), heldUsed, marker: hoveredMarker.current, measurementRecordId: hoveredMeasurement.current,...(frameTarget?{frameBondTarget:frameTarget}:{}) });
   }

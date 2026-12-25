@@ -59,7 +59,7 @@ export function orthogonalCellFrame(cell: PeriodicCell) {
   positiveLengths(lengths);
   const directions = cell.vectors.map((vector, axis) => vector.map(value => value / lengths[axis]) as Vector3) as [Vector3, Vector3, Vector3];
   if (axes.some(i => axes.some(j => i !== j && Math.abs(dot3(directions[i], directions[j])) > 1e-8)))
-    throw new Error('当前为非正交晶胞；本轮仅支持正交晶胞长度编辑。');
+    throw new Error('当前晶胞为非正交晶胞。长度编辑适用于正交晶胞。');
   return { lengths, directions, origin: cell.origin ?? [0, 0, 0] as Vector3 };
 }
 export function structureCoordinateBounds(structure: Structure) {
@@ -82,7 +82,7 @@ export function assignedCellLengths(structure: Structure, request: AssignCellReq
 export function cellOutsideAtomCount(structure: Structure): number {
   if (!structure.cell) return 0;
   return structure.atoms.filter(atom => cartesianToFractional(structure.cell!, [atom.x, atom.y, atom.z])
-    .some(value => value < -1e-8 || value > 1 + 1e-8)).length;
+    .some((value, axis) => structure.cell!.pbc[axis] && (value < -1e-8 || value > 1 + 1e-8))).length;
 }
 /** Immutable candidate for the existing derived-document transaction. */
 export function prepareCellEditorCandidate(document: ModelDocument, request: CellEditorRequest): StructureTransformCandidate {
@@ -122,6 +122,7 @@ export function prepareCellEditorCandidate(document: ModelDocument, request: Cel
     cellInverse(structure.cell);
   }
   delete structure.molfile; delete structure.preparation;
+  clearBondEvidence(structure);
   return { documentId: document.id, expectedRevision: document.revision, operation: request.type,
     structure, atomMapping: original.atoms.map(atom => ({ atomId: atom.id!, sourceAtomId: atom.id!, image: [0, 0, 0] })),
     latticeImageBasis: structuredClone(identity), directionTransforms };

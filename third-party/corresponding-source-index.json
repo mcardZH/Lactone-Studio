@@ -6213,6 +6213,33 @@
       "sha256": "87c4257bbdd283acfec7533d6226f84ffd0032e6106c2cfb49c893259e41d706",
       "role": "source-material-guide",
       "component": "xtb-gnu"
+    },
+    {
+      "path": "third-party/corresponding-sources/fonts/freefont-20060501cvs-12/INDEX.json",
+      "bytes": 2771,
+      "sha256": "b7070f05eac2d61777d0208dad5704f6d8226026491295843eaf10535651aff4",
+      "role": "source-material-guide"
+    },
+    {
+      "path": "third-party/corresponding-sources/fonts/freefont-20060501cvs-12/ttf-freefont_20060501cvs-12.diff.gz",
+      "bytes": 18982,
+      "sha256": "c254c44e75e810e4ebe36b20fa44c06fd3cceec1eb2d2daafd2aef3774f2b617",
+      "role": "build-patch",
+      "url": "https://old-releases.ubuntu.com/ubuntu/pool/main/t/ttf-freefont/ttf-freefont_20060501cvs-12.diff.gz"
+    },
+    {
+      "path": "third-party/corresponding-sources/fonts/freefont-20060501cvs-12/ttf-freefont_20060501cvs-12.dsc",
+      "bytes": 829,
+      "sha256": "081b904628d6f14c113e0b95880a1c51f19a9d447b70251046ef17fc5d46377c",
+      "role": "upstream-build-recipe",
+      "url": "https://old-releases.ubuntu.com/ubuntu/pool/main/t/ttf-freefont/ttf-freefont_20060501cvs-12.dsc"
+    },
+    {
+      "path": "third-party/corresponding-sources/fonts/freefont-20060501cvs-12/ttf-freefont_20060501cvs.orig.tar.gz",
+      "bytes": 4328927,
+      "sha256": "bc842c3041aacabdec7a4a62348d1a9c17bae68d2e0b25ae6c7be72b836be73f",
+      "role": "source-archive",
+      "url": "https://old-releases.ubuntu.com/ubuntu/pool/main/t/ttf-freefont/ttf-freefont_20060501cvs.orig.tar.gz"
     }
   ],
   "componentClosureReport": {

@@ -1,3 +1,4 @@
+import type { CellOptFrameFields, CellOptSettings } from './cell-opt';
 import type { NetDispersionSettings } from './dispersion';
 import { NET_MODELS, NET_MOLECULAR_METHODS, NET_PERIODIC_METHODS, type NetMethod, type NetPeriodicMethod } from './net-model-settings';
 export { NET_SAMPLING_METHODS, NET_PERIODIC_SAMPLING_METHODS } from './net-model-settings';
@@ -21,11 +22,13 @@ export const isPesNetMethod = (method: string): method is PesNetMethod => Object
 /** These fixed-cell weights use their trained state. User q/M describe the source structure. */
 export function isPesTrainedStateNetMethod(method: string, periodic: boolean): boolean {
   return isPesNetMethod(method) && NET_MODELS[method].electronicState === 'trained' &&
-    (method !== 'pet-mad-1.6-xs' || periodic);
+    (periodic || !isPetMadMethod(method));
 }
+export const isPetMadMethod = (id: string) => id === 'pet-mad-1.6-xs' || id === 'pet-mad-1.6-s';
 export type PesMethod = 'gfn0' | 'gfn1' | 'gfn2' | 'gfnff' | 'mcgfnff' | PesNetMethod;
-export type PesOrdinaryOptimizer = 'lbfgs' | 'tric' | 'precon-exp' | 'fire2' | 'sella-xyz' | 'sella-ric';
-export type PesGeometryLimits = Record<'energyDifferenceHartree' | 'gradientNormHartreePerBohr', number>;
+export type PesOrdinaryOptimizer = 'lbfgs' | 'tric' | 'tric-rfo' | 'sqnm' | 'bfgs' | 'precon-exp' | 'fire2' | 'sella-xyz' | 'sella-ric';
+export type PesFourLimits = Record<'maxForceHartreePerBohr' | 'rmsForceHartreePerBohr' | 'maxDisplacementBohr' | 'rmsDisplacementBohr', number>;
+export type PesGeometryLimits = Partial<PesFourLimits & Record<'energyDifferenceHartree' | 'gradientNormHartreePerBohr', number>>;
 /** Serializable reference only. Native calculators and node state never enter a project. */
 export interface PesFfModel {
   schemaVersion: 1;
@@ -39,6 +42,7 @@ export interface PesFfModel {
 export type PesOperation = 'scan' | 'ts' | 'hessian' | 'irc' | 'path' | 'explore' | 'enhanced' | 'opt';
 export const PES_CALC_PROFILE = 'es-calc/v1' as const;
 export interface PesOptimizationInput {
+  cellOpt?: CellOptSettings;
   dispersion?: NetDispersionSettings;
   method: PesMethod | 'gxtb' | 'UFF' | 'MMFF94' | 'auto' | 'geometry';
   algorithm: string;
@@ -71,6 +75,8 @@ export interface PesSourceIdentity {
 }
 export interface PesGeometry {
   structure: Structure;
+  /** Passed only by the owner that verified this exact structure's q/M. */
+  electronicStateConfirmed?: boolean;
   documentId: string;
   revision: number;
   source?: PesSourceIdentity;
@@ -109,6 +115,7 @@ export interface PesHessianReference {
 export type PesParameter = string | number | boolean | null | PesParameter[] | { [key: string]: PesParameter };
 export type PesParameters = Record<string, PesParameter>;
 export interface PesRequestBase {
+  cellOpt?: CellOptSettings;
   dispersion?: NetDispersionSettings;
   schema: typeof PES_SCHEMA;
   id: string;
@@ -131,7 +138,8 @@ export type PesRequest = PesRequestBase & (
   | { operation: Exclude<PesOperation, 'opt'>; method: PesMethod }
   | { operation: 'opt'; method: PesOptimizationInput['method'] }
 );
-export interface PesFrame {
+export interface PesFrame extends Partial<CellOptFrameFields> {
+  convergenceChannel?: 'four-criteria' | 'strict-force-bypass-100x' | 'mlip-half-force-bypass' | 'periodic-force-stable';
   id: string;
   positions: [number, number, number][];
   energyHartree?: number | null;
@@ -145,7 +153,7 @@ export interface PesFrame {
 }
 export interface PesSeries { id: string; label?: string; kind?: string; [field: string]: unknown }
 /** Curve metadata is sent independently from its immutable coordinate asset. */
-export interface PesFrameIndex {
+export interface PesFrameIndex extends Partial<CellOptFrameFields> {
   id: string;
   energyHartree?: number | null;
   step: number;
@@ -185,12 +193,22 @@ export interface PesResult {
   series?: PesSeries[];
   hessian?: unknown;
   frequencies?: unknown;
+  ociVibrations?: readonly PesOciVibrations[];
   pathRecords?: readonly PesPathRecord[];
   lastPathRecordId?: string;
   scanPoints?: readonly PesScanPoint[];
   status: string;
   provenance: Record<string, unknown>;
   [field: string]: unknown;
+}
+export interface PesOciVibrations {
+  bead: number;
+  frameId: string;
+  algorithm: string;
+  provenance: Record<string, unknown>;
+  convergence?: PesFrame['convergence'];
+  hessian?: PesHessianReference;
+  frequencies?: unknown;
 }
 export interface PesProgress {
   stage: string;
@@ -230,6 +248,7 @@ export type PesEvent = { schema: typeof PES_SCHEMA; runIdentity: PesRunIdentity;
   | { event: 'net-batch'; size: number; memoryLimited?: true }
   | { event: 'optimization-timing'; timing: PesOptimizationTiming }
   | ({ event: 'progress' } & PesProgress)
+  | { event: 'relay-reset'; keepThroughFrameId: string | null }
   | { event: 'frame'; frame: PesFrame }
   | { event: 'path-record'; record: PesPathRecord }
   | { event: 'scan-point'; point: PesScanPoint }
@@ -297,6 +316,7 @@ export interface PesRun {
   supersededByRunId?: string;
 }
 export interface PesOptimizationGeometryCommit {
+  variableCell?: true;
   groupId:string;
   nodeId:string;
   runId:string;
@@ -400,6 +420,8 @@ export interface PesGroup {
   electronic: { charge: string; multiplicity: string; confirmed?: BaseElectronicStateValues; sourceKey?: string;
     drafts?: Record<string, { charge: string; multiplicity: string }>;
     pendingUnscopedEdit?: boolean;
+    /** Local draft gates leave earlier group and immutable run receipts readable. */
+    awaitingConfirmation?: Record<string, true>;
     confirmationHistory?: Record<string, BaseElectronicStateValues> };
   submittedComposition?: Record<string, number>;
   constraints: SharedModelConstraints;

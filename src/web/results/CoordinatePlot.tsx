@@ -15,7 +15,7 @@ export default function CoordinatePlot({ trace, currentIndex, onSelectFrame, app
     readoutId: (sourceFrames?.[point.frameIndex]?.sourceFrameIndex ?? point.frameIndex) + 1,
   })) }], [name, sourceFrames, trace]);
   const text = () => [`Frame\t${name} / ${unit}`, ...trace.points.map(point => `${point.frameIndex + 1}\t${point.value ?? ''}`)].join('\n') + '\n';
-  return <ScientificPlot appearanceKey={appearanceKey} title={title} xLabel="Frame Index" yLabel={`${name} (${unit})`} series={series} selectedIndex={currentIndex} onSelectIndex={onSelectFrame} resetKey={title}
+  return <ScientificPlot appearanceKey={appearanceKey} title={title} xLabel="Frame Index" yLabel={`${name} (${unit})`} series={series} selectedIndex={currentIndex} onSelectIndex={onSelectFrame} integerXAxis resetKey={title}
       pointReadout={{ kind: 'Frame', yUnit: unit }}
       exportFileName="Ester-Studio-coordinate" exportText={{ fileName: 'Ester-Studio-coordinate.txt', text }} testId="coordinate-plot-svg" ariaLabel="从来源坐标计算的内坐标；点击曲线横向位置选择结构帧"/>;
 }

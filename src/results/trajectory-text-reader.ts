@@ -47,7 +47,9 @@ class Utf8TrajectoryLines {
       const consume = (line: TrajectoryTextLine) => this.emit(line.text, line.start, line.end);
       prefix.append(bytes, consume);
       prefix.final(consume);
-      throw new Error(`来源第${this.line + 1}行包含${prefix.damageReason ?? '非法UTF-8'}。`);
+      if (prefix.damageReason) throw new Error(`来源第${this.line + 1}行包含${prefix.damageReason}。`);
+      this.position += bytes.length;
+      return;
     }
     const newline = /\r\n?|\n/g;
     let character = 0, byte = 0;
@@ -89,7 +91,8 @@ class Utf8TrajectoryLines {
   }
 }
 
-/** Read physical UTF-8 lines exactly once with bounded work per browser turn. */
+/** Read physical lines with bounded work per browser turn. UTF-8 is the fast
+ * path, with row-wise decoding for legacy text and byte-accurate diagnostics. */
 export async function consumeTrajectoryText(file: ResultInputFile, options: ResultReadOptions, consume: (line: TrajectoryTextLine) => void,
   settleBlock?:()=>void|Promise<void>): Promise<void> {
   assertResultNotAborted(options.signal);

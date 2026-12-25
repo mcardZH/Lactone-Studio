@@ -15,7 +15,7 @@ import { advancedOutputDraftKey, advancedOutputPartialLines, assertAdvancedOutpu
   initialAdvancedFrameOutputDraft, moveAdvancedOutputFrame, prepareAdvancedOutputDraft, reconcileAdvancedFrameOutput, selectAdvancedOutputFrame,
   createAdvancedOutputTokenOwner, prepareAdvancedOutputStreamDraft, stageAdvancedOutputFile, supportsAdvancedOutputStream,
   advancedOutputCandidateLabel,commitAdvancedOutputFrame,
-  type AdvancedFrameOutputCandidate, type AdvancedFrameOutputDraft } from './AdvancedFrameOutputControls-state';
+  type AdvancedFrameOutputCandidate, type AdvancedFrameOutputDraft, type InheritedElectronicProvenance } from './AdvancedFrameOutputControls-state';
 
 export type { AdvancedFrameOutputCandidate } from './AdvancedFrameOutputControls-state';
 export interface AdvancedFrameOutputControlsProps {
@@ -26,6 +26,8 @@ export interface AdvancedFrameOutputControlsProps {
   disabled?: boolean;
   onError(message: string): void;
   compact?: boolean;
+  /** Bound lineage + confirmed structure provenance; candidate must match lineage, inventory and q/M. */
+  inheritedElectronic?: InheritedElectronicProvenance;
 }
 type SelectedDestination = Extract<AdvancedOutputSelection, { status: 'selected' }>;
 type OutputOperation = 'preflight' | 'choose' | 'write';
@@ -48,7 +50,7 @@ export default function AdvancedFrameOutputControls(p: AdvancedFrameOutputContro
   const [open,setOpen]=useState(false);
   const [draft, setDraft] = useState(initialAdvancedFrameOutputDraft);
   const visible = !p.compact || open;
-  const normalized = useMemo(() => visible ? reconcileAdvancedFrameOutput(p.candidates, draft) : draft, [visible, p.candidates, draft]);
+  const normalized = useMemo(() => visible ? reconcileAdvancedFrameOutput(p.candidates, draft, p.inheritedElectronic) : draft, [visible, p.candidates, draft, p.inheritedElectronic]);
   const currentDraft=useRef(normalized);currentDraft.current=normalized;
   const key = useMemo(() => visible ? advancedOutputDraftKey(p.candidates, normalized) : '', [visible, p.candidates, normalized]);
   const [busy, setBusy] = useState<OutputOperation | null>(null);

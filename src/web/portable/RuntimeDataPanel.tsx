@@ -13,7 +13,30 @@ export interface RuntimeDataPanelProps {
   capabilities?: { runtimeCheck?: boolean; diagnosticsExport?: boolean };
 }
 const locations = [['profile', '偏好目录'], ['cache', '缓存目录'], ['temp', '本次临时目录'], ['logs', '日志目录']] as const;
-function scalar(value: unknown, fallback = '未确认'): string { return typeof value === 'string' || typeof value === 'number' ? String(value) : fallback; }
+const runtimeModeLabels: Record<string, string> = {
+  portable: '完整便携',
+  installed: '标准安装',
+  development: '开发模式',
+  dev: '开发模式',
+  browser: '浏览器模式',
+  unknown: '未确认',
+};
+function scalar(value: unknown, fallback = '未确认'): string {
+  if (typeof value === 'number') return String(value);
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'unknown') return fallback;
+    return trimmed;
+  }
+  return fallback;
+}
+function runtimeModeLabel(value: unknown): string {
+  if (typeof value === 'string') {
+    const mapped = runtimeModeLabels[value.trim().toLowerCase()];
+    if (mapped) return mapped;
+  }
+  return scalar(value);
+}
 function backendLabel(value: unknown): string {
   if (typeof value === 'string') return value;
   if (!portableRecord(value)) return '未确认';
@@ -22,7 +45,7 @@ function backendLabel(value: unknown): string {
 }
 function DiagnosticDetails({ value }: { value: Record<string, unknown> }) {
   const fields = [['version', '版本'], ['mode', '运行模式'], ['writable', '目录可写'], ['directoryIdentityVerified', '目录身份已核对'], ['nativeSmokePerformed', '本次报告启动原生检查'], ['customerContentIncluded', '包含模型或客户内容'], ['checkedAt', '手动检查时间'], ['passed', '原生检查通过'], ['operation', '检查内容'], ['engine', '引擎'], ['engineVersion', '引擎版本'], ['protocolValidated', '回执校验'], ['directChildClosed', '自有检查进程已关闭'], ['elapsedMs', '耗时（毫秒）'], ['completeScientificValidation', '完整科学验收']] as const;
-  return <div className="runtime-data-diagnostic"><dl>{fields.filter(([key]) => key in value).map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{typeof value[key] === 'boolean' ? value[key] ? '是' : '否' : scalar(value[key])}</dd></div>)}</dl>
+  return <div className="runtime-data-diagnostic"><dl>{fields.filter(([key]) => key in value).map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{typeof value[key] === 'boolean' ? value[key] ? '是' : '否' : key === 'mode' ? runtimeModeLabel(value[key]) : scalar(value[key])}</dd></div>)}</dl>
     {Array.isArray(value.limitations) && <ul>{value.limitations.filter((item): item is string => typeof item === 'string').map((item, index) => <li key={index}>{item}</li>)}</ul>}
     {Array.isArray(value.checks) && <ul>{value.checks.filter(portableRecord).map((check, index) => <li key={index}>{scalar(check.name, '诊断项')}：{scalar(check.status)}{typeof check.message === 'string' ? ` · ${check.message}` : ''}</li>)}</ul>}
     {portableRecord(value.error) && <DismissibleNotice role="alert">{scalar(value.error.code, '原生检查失败')}：{scalar(value.error.message, '请查看轻诊断')}</DismissibleNotice>}
@@ -46,7 +69,8 @@ export default function RuntimeDataPanel({ request, onClose, disabled = false, c
     <header><h2>运行数据</h2><button type="button" aria-label="关闭运行数据面板" disabled={applying} onClick={close}>×</button></header>
     <div className="runtime-data-scroll">
       <section aria-label="便携运行状态"><div className="runtime-data-heading"><h3>本次运行</h3><button type="button" disabled={busy} onClick={() => run({ action: 'info' })}>刷新状态</button></div>
-        <dl className="runtime-data-facts"><div><dt>版本</dt><dd>{scalar(info?.version)}</dd></div><div><dt>模式</dt><dd>{info?.mode === 'portable' ? '完整便携' : scalar(info?.mode)}</dd></div><div><dt>包记录后端</dt><dd>{backendLabel(info?.backend)}</dd></div><div><dt>保存状态</dt><dd>{info ? info.writable === true ? '可写' : '不可写' : '正在读取'}</dd></div></dl>
+        <dl className="runtime-data-facts"><div><dt>版本</dt><dd>{scalar(info?.version)}</dd></div><div><dt>模式</dt><dd>{runtimeModeLabel(info?.mode)}</dd></div><div><dt>包记录后端</dt><dd>{backendLabel(info?.backend)}</dd></div><div><dt>保存状态</dt><dd>{info ? info.writable === true ? '可写' : '不可写' : '正在读取'}</dd></div></dl>
+        {portableRecord(info) && info.emulatedX64OnArm64 === true && <p className="runtime-data-notice" role="status">Windows ARM64：当前通过 x64 兼容层运行，神经网络势默认使用 CPU 稳定模式。</p>}
         <p className="runtime-data-caption">{scalar(paths.root, '运行目录待读取')}</p>
         <table><thead><tr><th>目录</th><th>位置与状态</th><th>自有占用</th><th>操作</th></tr></thead><tbody>{locations.map(([location, label]) => {
           const measured = portableRecord(usage[location]) ? usage[location] : {}, canWrite = typeof writable[location] === 'boolean' ? writable[location] : info?.writable;

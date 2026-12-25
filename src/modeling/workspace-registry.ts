@@ -1,12 +1,13 @@
+import { deepJsonEqual } from '../core/deep-equal';
 import {withWorkspaceDataGetter} from '../core/modeling/workspace-lazy-data';
 import { createModelStore,getModelStoreProjectLinkGroups,isSelectionOnlyModelChange,restoreModelStoreProjectLinks } from '../core/modeling/model-store';
 import {createLinkedModels,type LinkedModels} from './application/linked-models';
 import { newModelId } from '../core/modeling/hydrogen-policy';
 import type { Structure } from '../core/types';
 import type { ModelDocument } from './contracts';
-import {initialBaseElectronicState} from '../core/base-electronic-state';
+import {baseElectronicStateError,editableImportedStructureElectronicState,initialBaseElectronicState} from '../core/base-electronic-state';
 import { prepareDerivedStructure, derivedDocumentContent } from '../core/modeling/derived-structure-document';
-import { normalizePeriodicModelContentKey, periodicWorkingStructure } from '../core/modeling/periodic-working-structure';
+import { normalizePeriodicModelContentKey, periodicImageReferences, periodicWorkingStructure } from '../core/modeling/periodic-working-structure';
 import { automaticStem } from '../core/naming';
 import { PROJECT_INPUT_ENGINES,inspectProjectInputDraftIssues,readProjectInputDraftsForUi,type ProjectInputEngine } from './application/project-input-draft';
 import { copyProjectInputDrafts } from './application/copy-project-input-draft';
@@ -14,7 +15,9 @@ import type { StructureTransformCandidate, ModelStoreProjectState, ModelProjectL
 import type { FragmentSnapshot,ModelStore } from './contracts';
 import type { TrajectoryResult } from '../results/contracts';
 import {trajectoryFrameBondIdentity} from '../results/frame-bond-identity';
-import type {FrameBondIdentity} from '../core/modeling/frame-bond-overrides';
+import {frameBondScientificFingerprint,type FrameBondIdentity} from '../core/modeling/frame-bond-overrides';
+import {sameElectronicInventory} from '../core/modeling/electronic-state-policy';
+import type {AdvancedFrameSource} from './advanced/frame-source';
 import type { ResultInputIntent } from '../results/continuation';
 import type { PesMethodDraft, PesNode } from './pes/contracts';
 import { checkedNetDispersion } from './pes/dispersion';
@@ -136,7 +139,7 @@ export function createWorkspaceRegistry() {
   const unsubscribers=new Map<string,()=>void>(),listeners=new Set<()=>void>();
   const consumers=new Map<string,Map<string,string>>();
   const projectAttachmentRefs=new Map<string,WorkspaceProjectAttachments>();
-  type DiscardLease={roots:string[];entries:WorkspaceDocumentEntry[];models:ReturnType<ModelStore['getSnapshot']>[];drafts:string[];consumers:Set<string>[];sourceEpochs:number[];resultKeys:string[]};
+  type DiscardLease={entries:WorkspaceDocumentEntry[];models:ReturnType<ModelStore['getSnapshot']>[];drafts:[WorkspaceDocumentEntry['drafts'],WorkspaceDocumentEntry['inputDirty']][];consumers:Set<string>[];sourceEpochs:number[];resultKeys:string[]};
   const discardPlans=new WeakMap<WorkspaceDiscardPlan,DiscardLease>();
   const pendingDiscards=new Map<string,{documentIds:readonly string[];remaining:Set<TrajectoryResult>;release():Promise<void>}>();
   const releasedResults=new WeakSet<TrajectoryResult>(),releasingResults=new WeakMap<TrajectoryResult,Promise<void>>();
@@ -202,7 +205,7 @@ export function createWorkspaceRegistry() {
         const raw=target.drafts[engine];
         if(raw===undefined||!issues[engine])continue;
         const history=retired[engine]??[];
-        if(!history.some(value=>JSON.stringify(value)===JSON.stringify(raw)))retired[engine]=[...history,clone(raw)];
+        if(!history.some(value=>deepJsonEqual(value, raw)))retired[engine]=[...history,clone(raw)];
       }
       if(Object.keys(retired).length)target.retiredInputDrafts=freezeJSON(retired);
       target.drafts={};target.inputDirty={gaussian:false,orca:false};
@@ -282,7 +285,10 @@ export function createWorkspaceRegistry() {
     const sourceLabel=label??structure?.name;
     label=sourceLabel===undefined?automaticDocumentLabel('',undefined,taskSerial+1):automaticDocumentLabel(sourceLabel);
     if(sourceLabel===undefined)taskSerial=Number(label.slice('model_'.length));
-    if(structure)structure=periodicWorkingStructure(structure);
+    if(structure){
+      structure=periodicWorkingStructure(structure,{imageReferences:periodicImageReferences(fragment)});
+      if(!result&&!analysisBinding)structure=editableImportedStructureElectronicState(structure);
+    }
     const initialStructure=structure??{id:newModelId(),name:label,format:'builder' as const,atoms:[],bonds:[],charge:null,multiplicity:null,notes:[],dimension:3 as const};
     const store=preparedStore??createModelStore(initialStructure,fragment?.assignments,fragment?.internalCoordinates,fragment,analysisBinding?.id),id=store.getSnapshot().id;
     if(documents.has(id))throw new Error('模型文档身份已存在，未重复发布。');
@@ -294,7 +300,8 @@ export function createWorkspaceRegistry() {
   /** Allocate a private store identity for source/asset preparation. No tab,
    * activation, dirty change or subscriber is published until commit succeeds. */
   function prepareFragmentDocument(input:FragmentSnapshot,label?:string){
-    const fragment=clone(input);fragment.structure=periodicWorkingStructure(fragment.structure);
+    const fragment=clone(input);
+    fragment.structure=editableImportedStructureElectronicState(periodicWorkingStructure(fragment.structure,{imageReferences:periodicImageReferences(fragment)}));
     const store=createModelStore(fragment.structure,fragment.assignments,fragment.internalCoordinates,fragment);
     const id=store.getSnapshot().id;let phase:'prepared'|'committed'|'cancelled'='prepared';
     return {id,store,
@@ -318,20 +325,40 @@ export function createWorkspaceRegistry() {
   const contextKey=(entry:WorkspaceDocumentEntry)=>JSON.stringify([entry.store.getContext('gaussian'),entry.store.getContext('orca')]);
   /** Independent working copy for a pending edit. Source attachments and native
    * owners are deliberately not cloned; original atom identities are retained. */
-  function copyForModeling(stamp:WorkspaceActivationStamp,options?:{acceptPendingEdit?:boolean}){
+  function copyForModeling(stamp:WorkspaceActivationStamp,options?:{acceptPendingEdit?:boolean;confirmedSource?:AdvancedFrameSource}){
     const parent=assertCurrent(stamp),source=parent.store.getSnapshot();
     const contexts={gaussian:parent.store.getContext('gaussian'),orca:parent.store.getContext('orca')};
-    const activeScope=JSON.stringify(contexts.orca)===JSON.stringify({assignments:source.draft.assignments,coordinates:source.internalCoordinates??[]})?'orca':'gaussian';
+    const activeScope=deepJsonEqual(contexts.orca, {assignments:source.draft.assignments,coordinates:source.internalCoordinates??[]})?'orca':'gaussian';
     const label=`${workspaceDocumentLabel(parent.label)}-model`;
-    const fragment:FragmentSnapshot=clone({structure:parent.store.getPendingScientificEditBase?.()??source.draft.structure,assignments:source.draft.assignments,auxiliaryRelations:source.auxiliaryRelations,deletedBonds:source.deletedBonds,attachmentPorts:source.attachmentPorts,internalCoordinates:source.internalCoordinates,sharedConstraints:source.sharedConstraints,coordinateObjects:source.coordinateObjects,gaussianBoundCoordinates:source.gaussianBoundCoordinates});
-    fragment.structure=periodicWorkingStructure(fragment.structure);
+    const pendingBase=parent.store.getPendingScientificEditBase?.();
+    const fragment:FragmentSnapshot=clone({structure:pendingBase??source.draft.structure,assignments:source.draft.assignments,auxiliaryRelations:source.auxiliaryRelations,deletedBonds:source.deletedBonds,attachmentPorts:source.attachmentPorts,internalCoordinates:source.internalCoordinates,sharedConstraints:source.sharedConstraints,coordinateObjects:source.coordinateObjects,gaussianBoundCoordinates:source.gaussianBoundCoordinates});
+    fragment.structure=editableImportedStructureElectronicState(periodicWorkingStructure(fragment.structure,{imageReferences:[
+      ...periodicImageReferences(fragment),...Object.values(contexts).flatMap(context=>context?.coordinates??[]),
+    ]}));
     const target=createModelStore(fragment.structure,fragment.assignments,fragment.internalCoordinates,fragment);
     if(documents.has(target.getSnapshot().id))throw new Error('模型文档身份已存在，未重复发布。');
     for(const engine of PROJECT_INPUT_ENGINES){const context=contexts[engine];if(context)target.synchronizeContext(context.assignments,context.coordinates,engine);}
     target.synchronizeContext(fragment.assignments,fragment.internalCoordinates??[],activeScope);
     if(source.gaussianBasisState)target.synchronizeGaussianBasisState?.(clone(source.gaussianBasisState));
-    const structure=fragment.structure,sameElectronicSource=structure.charge===source.draft.structure.charge&&structure.multiplicity===source.draft.structure.multiplicity&&JSON.stringify(structure.atoms.map(atom=>[atom.id,atom.element]))===JSON.stringify(source.draft.structure.atoms.map(atom=>[atom.id,atom.element]));
-    if(structure.charge!==null&&structure.multiplicity!==null)target.setElectronicState(structure.charge,structure.multiplicity,sameElectronicSource&&source.electronicStateConfirmed===true);
+    const structure=fragment.structure, frame=options?.confirmedSource, binding=parent.trajectory;
+    if(structure.charge!==null&&structure.multiplicity!==null){
+      const {charge,multiplicity}=structure;
+      const ownsFrame=frame&&(binding
+        ? analysisAvailable(parent.id)&&frame.ref.taskId===binding.identity.taskId&&frame.ref.frameId===binding.currentFrameId
+        : frame.ref.documentId===parent.id&&frame.ref.documentEpoch===parent.epoch&&frame.ref.revision===source.revision
+          &&!frame.ref.sourceId&&!frame.ref.frameId&&!frame.ref.taskId);
+      // A collection may project frames from several runs. The current member's
+      // original ID and task, plus the edit's exact base, identify the source.
+      const frameConfirmed=options?.acceptPendingEdit&&pendingBase&&frame?.electronicStateConfirmed===true&&ownsFrame
+        &&charge===frame.structure.charge&&multiplicity===frame.structure.multiplicity&&sameElectronicInventory(structure,frame.structure)
+        &&frameBondScientificFingerprint(pendingBase)===frameBondScientificFingerprint(frame.structure);
+      const ownStructure=source.draft.structure;
+      const modelConfirmed=!binding&&source.electronicStateConfirmed===true&&charge===ownStructure.charge
+        &&multiplicity===ownStructure.multiplicity&&sameElectronicInventory(structure,ownStructure);
+      const confirmed=Boolean(!baseElectronicStateError(structure,{charge,multiplicity})&&(frameConfirmed||modelConfirmed));
+      // Install the verified base before replay so undo returns its exact state.
+      target.setElectronicState(charge,multiplicity,confirmed);
+    }
     target.select(clone(source.selection));
     const valid=readProjectInputDraftsForUi(parent.drafts,source);
     const issues:Partial<Record<ProjectInputEngine,string>>={};
@@ -357,9 +384,9 @@ export function createWorkspaceRegistry() {
   function deriveDocument(stamp:WorkspaceActivationStamp,candidate:StructureTransformCandidate,operationLabel=candidate.operation,scientificSource?:ModelDocument){
     const parent=assertCurrent(stamp);editableDocument(parent.id);assertInputTaskIdle(parent);
     const owner=parent.store.getSnapshot(),source=scientificSource??owner;
-    if(source.id!==owner.id||source.revision!==owner.revision||JSON.stringify(source.draft.structure.atoms.map(atom=>[atom.id,atom.element]))!==JSON.stringify(owner.draft.structure.atoms.map(atom=>[atom.id,atom.element])))throw Error('派生来源的文档、修订或原子身份已变化。');
+    if(source.id!==owner.id||source.revision!==owner.revision||!deepJsonEqual(source.draft.structure.atoms.map(atom=>[atom.id,atom.element]), owner.draft.structure.atoms.map(atom=>[atom.id,atom.element])))throw Error('派生来源的文档、修订或原子身份已变化。');
     const contexts={gaussian:parent.store.getContext('gaussian'),orca:parent.store.getContext('orca')};
-    const activeScope=JSON.stringify(contexts.orca)===JSON.stringify({assignments:source.draft.assignments,coordinates:source.internalCoordinates??[]})?'orca':'gaussian';
+    const activeScope=deepJsonEqual(contexts.orca, {assignments:source.draft.assignments,coordinates:source.internalCoordinates??[]})?'orca':'gaussian';
     const prepared=prepareDerivedStructure(source,candidate,contexts);
     const label=`${workspaceDocumentLabel(parent.label)}-${workspaceDocumentLabel(operationLabel.trim()||candidate.operation)}`;
     prepared.fragment.structure.id=newModelId();
@@ -504,10 +531,13 @@ export function createWorkspaceRegistry() {
     if(!entry.store.bindAnalysisContext?.(token,snapshot.id,snapshot.revision))throw Error('来源模型已修改，未关联迟到的分析。');
     return token;
   }
+  function hasUnsavedChanges(entry:WorkspaceDocumentEntry){
+    return entry.store.getSnapshot().draft.dirty||entry.inputDirty.gaussian||entry.inputDirty.orca;
+  }
   function closeDocument(id:string,discardUnsaved=false){
     const entry=document(id);
     if(busyPhases.has(entry.runtime.phase))throw new Error('文档仍在运行或暂停，请先停止并取得真实结束回执。');
-    if((entry.store.getSnapshot().draft.dirty||entry.inputDirty.gaussian||entry.inputDirty.orca)&&!discardUnsaved)throw new Error('模型或输入草稿有未保存修改，请明确确认关闭。');
+    if(hasUnsavedChanges(entry)&&!discardUnsaved)throw new Error('模型或输入草稿有未保存修改，请明确确认关闭。');
     unsubscribers.get(id)?.();unsubscribers.delete(id);documents.delete(id);
     consumers.delete(id);
     projectAttachmentRefs.delete(id);
@@ -545,29 +575,20 @@ export function createWorkspaceRegistry() {
     });
   }
   const discardResultKey=(entry:WorkspaceDocumentEntry)=>JSON.stringify([entry.result?.id,entry.legacyResult?.id,entry.analysisBinding?.id,entry.analysisBinding?.result.id,entry.trajectory,entry.conformerGroup,projectAttachmentRefs.get(entry.id)]);
-  function discardDescendants(roots:readonly string[]){
-    const ids=new Set(roots),children=new Map<string,string[]>();for(const id of ids)document(id);
-    for(const child of documents.values()){const parent=child.derivation&&documents.get(child.derivation.parentDocumentId);if(!parent||child.derivation!.parentDocumentEpoch!==parent.epoch)continue;const rows=children.get(parent.id)??[];rows.push(child.id);children.set(parent.id,rows);}
-    for(const id of ids)for(const childId of children.get(id)??[])ids.add(childId);
-    return [...ids];
-  }
   function planDiscardDocuments(rootDocumentIds:readonly string[]):WorkspaceDiscardPlan{
     if(!Array.isArray(rootDocumentIds)||!rootDocumentIds.length||rootDocumentIds.some(id=>typeof id!=='string'||!id))throw Error('丢弃范围必须包含明确的文档身份。');
-    const roots=[...new Set(rootDocumentIds)],entries=discardDescendants(roots).map(document);
+    const roots=[...new Set(rootDocumentIds)],entries=roots.map(document);
     const rows=entries.map(entry=>Object.freeze({id:entry.id,epoch:entry.epoch,revision:entry.store.getSnapshot().revision,sourceEpoch:entry.sourceEpoch,label:entry.label,
-      hasData:Boolean(entry.result||entry.legacyResult||entry.analysisBinding||Object.keys(projectAttachmentRefs.get(entry.id)??{}).length),readOnly:readOnlyResult(entry),consumerIds:Object.freeze([...consumers.get(entry.id)?.keys()??[]]),consumerReasons:Object.freeze([...consumers.get(entry.id)?.values()??[]])}));
-    const plan:WorkspaceDiscardPlan=Object.freeze({id:newModelId(),rootDocumentIds:Object.freeze(roots),documentIds:Object.freeze(entries.map(entry=>entry.id)),documents:Object.freeze(rows),requiresConfirmation:rows.length>1||rows.some(row=>row.hasData||row.consumerReasons.length>0)});
-    discardPlans.set(plan,{roots,entries,models:entries.map(entry=>entry.store.getSnapshot()),drafts:entries.map(entry=>JSON.stringify([entry.drafts,entry.inputDirty])),consumers:entries.map(entry=>new Set(consumers.get(entry.id)?.keys())),sourceEpochs:entries.map(entry=>entry.sourceEpoch),resultKeys:entries.map(discardResultKey)});
+      hasData:Boolean(entry.result||entry.legacyResult||entry.analysisBinding||Object.keys(projectAttachmentRefs.get(entry.id)??{}).length),hasUnsavedChanges:hasUnsavedChanges(entry),readOnly:readOnlyResult(entry),consumerIds:Object.freeze([...consumers.get(entry.id)?.keys()??[]]),consumerReasons:Object.freeze([...consumers.get(entry.id)?.values()??[]])}));
+    const plan:WorkspaceDiscardPlan=Object.freeze({id:newModelId(),rootDocumentIds:Object.freeze(roots),documentIds:Object.freeze(entries.map(entry=>entry.id)),documents:Object.freeze(rows),requiresConfirmation:rows.length>1||rows.some(row=>row.hasData||row.hasUnsavedChanges||row.consumerReasons.length>0)});
+    discardPlans.set(plan,{entries,models:entries.map(entry=>entry.store.getSnapshot()),drafts:entries.map(entry=>clone([entry.drafts,entry.inputDirty])),consumers:entries.map(entry=>new Set(consumers.get(entry.id)?.keys())),sourceEpochs:entries.map(entry=>entry.sourceEpoch),resultKeys:entries.map(discardResultKey)});
     return plan;
   }
   function assertDiscardDocumentsCurrent(plan:WorkspaceDiscardPlan){
     const lease=discardPlans.get(plan);if(!lease)throw Error('丢弃计划不是当前工作区签发的确认范围，请重新确认。');
-    const currentIds=discardDescendants(lease.roots);
-    const plannedIds=new Set(plan.documentIds);
-    if(currentIds.length!==plannedIds.size||currentIds.some(id=>!plannedIds.has(id)))throw Error('待丢弃的下游范围已变化，请重新确认完整影响。');
     lease.entries.forEach((entry,index)=>{
       const current=documents.get(entry.id);
-      if(current!==entry||current.epoch!==plan.documents[index].epoch||current.sourceEpoch!==lease.sourceEpochs[index]||current.store.getSnapshot()!==lease.models[index]||JSON.stringify([current.drafts,current.inputDirty])!==lease.drafts[index]||discardResultKey(current)!==lease.resultKeys[index])throw Error('待丢弃的文档、来源或结果已变化，请重新确认。');
+      if(current!==entry||current.epoch!==plan.documents[index].epoch||current.sourceEpoch!==lease.sourceEpochs[index]||current.store.getSnapshot()!==lease.models[index]||!deepJsonEqual([current.drafts,current.inputDirty],lease.drafts[index])||discardResultKey(current)!==lease.resultKeys[index])throw Error('待丢弃的文档、来源或结果已变化，请重新确认。');
       if([...consumers.get(entry.id)?.keys()??[]].some(id=>!lease.consumers[index].has(id)))throw Error('待丢弃文档新增了下游使用者，请重新确认。');
       assertInputTaskIdle(current);
     });return lease;
@@ -617,11 +638,13 @@ export function createWorkspaceRegistry() {
   function assertRuntimeCurrent(stamp:WorkspaceActivationStamp){const current=documents.get(stamp.documentId);if(stamp.activationEpoch<restoredActivationFloor||!current||current.epoch!==stamp.documentEpoch||current.store.getSnapshot().revision!==stamp.revision)throw new Error('运行所属文档或模型修订已变化。');return current;}
   function source(id:string):WorkspaceTaskSource{
     const entry=document(id);if(readOnlyResult(entry))throw new Error('请先提取结果帧为新模型，再选择为输入来源。');const model=entry.store.getSnapshot(),structure=clone(model.draft.structure);
-    return {documentId:id,documentEpoch:entry.epoch,sourceEpoch:entry.sourceEpoch,revision:model.revision,label:entry.label,structure,charge:structure.charge??0,multiplicity:structure.multiplicity??1,confirmed:entry.electronicStateConfirmed,geometryUnits:'angstrom'};
+    const electronic=initialBaseElectronicState(structure);
+    return {documentId:id,documentEpoch:entry.epoch,sourceEpoch:entry.sourceEpoch,revision:model.revision,label:entry.label,structure,...electronic,
+      confirmed:entry.electronicStateConfirmed&&structure.charge!=null&&structure.multiplicity!=null,geometryUnits:'angstrom'};
   }
   function sourceIsCurrent(bound:WorkspaceTaskSource){const current=documents.get(bound.documentId);return Boolean(current&&!readOnlyResult(current)&&current.epoch===bound.documentEpoch&&current.sourceEpoch===bound.sourceEpoch&&current.store.getSnapshot().revision===bound.revision);}
   function setDraft(id:string,engine:ProjectInputEngine,value:JsonValue,dirty=true){
-    const entry=editableDocument(id),same=JSON.stringify(entry.drafts[engine])===JSON.stringify(value),quarantined=Boolean(quarantinedDrafts.get(entry)?.has(engine));
+    const entry=editableDocument(id),same=deepJsonEqual(entry.drafts[engine], value),quarantined=Boolean(quarantinedDrafts.get(entry)?.has(engine));
     if(!same&&quarantined)return;
     let taskSeeded=false;
     if(!quarantined&&!documentInputTasks.has(id)){
@@ -693,16 +716,30 @@ export function createWorkspaceRegistry() {
     const integer=(value:number)=>Number.isSafeInteger(value)&&value>=0;
     if(!validModules.has(data.module)||![data.activationEpoch,data.inputActivationEpoch,data.taskSerial].every(integer)||![data.documents,data.detachedDocuments,data.views,data.documentInputTasks,data.creations,data.creationRedo,data.linkedGroups].every(Array.isArray))throw new Error('项目工作区索引无效。');
     const prepared=new Map<string,WorkspaceDocumentEntry>(),preparedViews=new Map<string,WorkspaceViewEntry>(),preparedRefs=new Map<string,WorkspaceProjectAttachments>();
+    const sourceElectronicStates=new Set<string>();
     const activeIds=new Set(data.documents.map(entry=>entry.id));
     for(const value of [...data.documents,...data.detachedDocuments]){
-      if(!value.id||typeof value.id!=='string'||!value.epoch||typeof value.epoch!=='string'||typeof value.label!=='string'||prepared.has(value.id)||!integer(value.publicationSerial)||!integer(value.sourceEpoch)||value.model?.document.id!==value.id||!value.initialElectronicState||!Number.isInteger(value.initialElectronicState.charge)||!Number.isInteger(value.initialElectronicState.multiplicity)||value.initialElectronicState.multiplicity<1)throw new Error('项目文档身份或初始状态无效。');
-      const store=createModelStore();store.restoreProjectState!(value.model,{deferLinkedHistory:true});
+      if(!value.id||typeof value.id!=='string'||!value.epoch||typeof value.epoch!=='string'||typeof value.label!=='string'||prepared.has(value.id)||!integer(value.publicationSerial)||!integer(value.sourceEpoch)||value.model?.document.id!==value.id)throw new Error('项目文档身份或初始状态无效。');
+      const initial=value.initialElectronicState;
+      if(initial!=null&&(typeof initial!=='object'||Array.isArray(initial)
+        || initial.charge!=null&&!Number.isSafeInteger(initial.charge)
+        || initial.multiplicity!=null&&(!Number.isSafeInteger(initial.multiplicity)||initial.multiplicity<1)))
+        throw new Error('项目文档初始电子态无效。');
       const attachments=value.attachments??{},actual=options.results?.get(value.id);
+      const preserveScientificElectronicState=Boolean(attachments.result||attachments.analysisBinding||value.trajectory
+        ||protectedFingertipDocument({fingertipGroup:value.fingertipGroup}));
+      if(preserveScientificElectronicState)sourceElectronicStates.add(value.id);
+      const store=createModelStore();
+      store.restoreProjectState!(value.model,{deferLinkedHistory:true,preserveScientificElectronicState});
+      const base=store.getSnapshot().draft.baseStructure;
+      const initialElectronicState=Object.freeze(initialBaseElectronicState(initial==null?base:{
+        atoms:base.atoms,charge:initial.charge??null,multiplicity:initial.multiplicity??null,
+      }));
       if(value.trajectory&&actual?.analysisBinding&&store.getSnapshot().analysisBindingId===actual.analysisBinding.id&&!store.getSnapshot().analysisFrameBondOrigin&&actual.analysisBinding.result.frames.length)store.bindAnalysisFrameBondOrigin?.(actual.analysisBinding.id,trajectoryFrameBondIdentity(actual.analysisBinding.result,0));
       if(actual?.result&&actual.result.id!==attachments.result||actual?.legacyResult&&actual.legacyResult.id!==attachments.legacyResult||actual?.analysisBinding&&(actual.analysisBinding.id!==attachments.analysisBinding?.id||actual.analysisBinding.result.id!==attachments.analysisBinding.resultId))throw new Error('项目结果附件与文档身份不一致。');
       if(value.labelOrigin!==undefined&&value.labelOrigin!=='automatic'&&value.labelOrigin!=='manual')throw new Error('项目文档名称来源无效。');
       const fingertipGroup=checkedFingertipGroup(value.fingertipGroup);
-      const entry:WorkspaceDocumentEntry={id:value.id,epoch:value.epoch,store,label:value.label,labelOrigin:value.labelOrigin,initialElectronicState:Object.freeze(clone(value.initialElectronicState)),
+      const entry:WorkspaceDocumentEntry={id:value.id,epoch:value.epoch,store,label:value.label,labelOrigin:value.labelOrigin,initialElectronicState,
         get electronicStateConfirmed(){return store.getSnapshot().electronicStateConfirmed===true;},drafts:freezeJSON(clone(value.drafts)),inputDirty:clone(value.inputDirty),runtime:{ownerId:null,phase:'idle'},publicationSerial:value.publicationSerial,sourceEpoch:value.sourceEpoch,
         ...(value.retiredInputDrafts?{retiredInputDrafts:freezeJSON(clone(value.retiredInputDrafts))}:{}),...(value.inputDraftCopyIssues?{inputDraftCopyIssues:freezeJSON(clone(value.inputDraftCopyIssues))}:{}),
         ...(value.initialInput?{initialInput:freezeJSON(clone(value.initialInput))}:{}),...(value.derivation?{derivation:freezeJSON(clone(value.derivation))}:{}),...(value.trajectory?{trajectory:freezeJSON(clone(value.trajectory))}:{}),...(value.conformerGroup?{conformerGroup:freezeJSON(clone(value.conformerGroup))}:{}),...(fingertipGroup?{fingertipGroup}:{}),...actual};
@@ -724,7 +761,10 @@ export function createWorkspaceRegistry() {
     const decodeCreation=(value:WorkspaceProjectCreation):Creation=>{
       const entry=prepared.get(value.documentId);if(!entry||!prepared.has(value.parentId)||prepared.get(value.parentId)!.epoch!==value.parentEpoch||![value.baseline,value.contexts,value.parentContent,value.parentViewId].every(part=>typeof part==='string'))throw new Error('项目派生历史归属无效。');
       for(const view of value.views){checkView(view,new Set([entry.id]));}
-      const {documentId:_,...rest}=value;return {...clone(rest),baseline:normalizePeriodicModelContentKey(rest.baseline),parentContent:normalizePeriodicModelContentKey(rest.parentContent),entry};
+      const {documentId:_,...rest}=value;
+      return {...clone(rest),
+        baseline:normalizePeriodicModelContentKey(rest.baseline,{initializeElectronicState:!sourceElectronicStates.has(value.documentId)}),
+        parentContent:normalizePeriodicModelContentKey(rest.parentContent,{initializeElectronicState:!sourceElectronicStates.has(value.parentId)}),entry};
     };
     const preparedCreations=data.creations.map(decodeCreation),preparedRedo=data.creationRedo.map(decodeCreation);
     if(preparedCreations.some(item=>!activeIds.has(item.entry.id))||preparedRedo.some(item=>activeIds.has(item.entry.id)))throw new Error('项目派生历史状态不一致。');

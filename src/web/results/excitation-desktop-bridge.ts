@@ -108,7 +108,7 @@ export function createExcitationDesktopBridge(options: ExcitationDesktopBridgeOp
     task = (async () => { try { current(op); await open(op); current(op);
       trackers.set(requestId, createMultiwfnProgressTracker({ sourceId: context.sourceId, sourceRevision: context.sourceRevision, jobIndex: context.jobIndex, sourceFrameIndex: context.sourceFrameIndex, generation: context.generation, ownerId: options.analysisId, analysisId: options.analysisId, sessionId: sessionId!, runId: requestId, operation: operationName }, publish));
       const value = await action(op); current(op); return value;
-    } catch (error) { if (!op.abort.signal.aborted) { const tracker = trackers.get(requestId), settlement = op.submitted ? tracker?.getSnapshot().settlement : 'not-started'; if (settlement) tracker?.failed(settlement, error instanceof Error ? error.message : String(error)); } throw error; }
+    } catch (error) { if (!op.abort.signal.aborted) { const tracker = trackers.get(requestId), settlement = op.submitted ? tracker?.getSnapshot().settlement : 'not-started'; if (settlement) tracker?.failed(settlement, error instanceof Error ? error.message : String(error)); } current(op); throw error; }
     finally { await op.cancelling?.catch(()=>{}); signal.removeEventListener('abort', abort); if (operation === op) operation = null; tasks.delete(task); } })();
     op.settlement=task; tasks.add(task); return task;
   }

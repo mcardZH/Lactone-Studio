@@ -2,7 +2,6 @@ import { useId, useMemo, useRef, useState } from 'react';
 import { Check, Search, X } from 'lucide-react';
 import { XTB_ALPB_PRESETS, supportsXtbAlpb } from '../../core/xtb-capabilities';
 import { ANYSOLV_EPSILON_INDEX, ANYSOLV_TEMPLATES, anySolvTemplateName, checkedNetSolvation, type NetSolvation, netMethodSupportsSolvation } from '../../modeling/pes/net-solvation';
-import { isPesNetMethod } from '../../modeling/pes/contracts';
 import DialogShell from '../DialogShell';
 import { InputSettingsField, InputSettingsRow, InputSettingsStack } from '../InputSettingsFields';
 import { InputSettingsAction, InputSettingsLayout, InputSettingsSection } from '../InputSettingsLayout';
@@ -242,24 +241,18 @@ function AnySolvTemplateFields({ value, onChange, disabled }: {
   </InputSettingsSection>;
 }
 
-export function NetSolvationFields({ method, periodic, value, onChange, disabled }: {
+export function NetSolvationFields({ method, periodic, value, onChange, disabled, compactReview }: {
   method: string;
+  compactReview?: boolean;
   periodic: boolean;
   value?: NetSolvation;
   onChange(value?: NetSolvation): void;
   disabled?: boolean;
 }) {
   const [libraryOpen, setLibraryOpen] = useState(false);
-  if (periodic && isPesNetMethod(method)) return <InputSettingsRow><InputSettingsField label="溶剂模型" controlWidth="select">
-    <select aria-label="NET 溶剂模型" title="固定晶胞计算使用气相" disabled><option>气相</option></select>
-  </InputSettingsField></InputSettingsRow>;
   if (!netMethodSupportsSolvation(method, periodic)) return null;
-  const isAnySolv = value?.model === 'anysolv';
-  const quickOptions = isAnySolv
-    ? commonAnySolvEntries.map((entry) => ({ id: entry.id, label: anySolvLabel(entry.id) }))
-    : deltaNames;
-  return <InputSettingsLayout><InputSettingsStack><InputSettingsRow className="shared-input-row-compact">
-    <InputSettingsField label="溶剂模型" controlWidth="select"><select aria-label="NET 溶剂模型"
+  const compact = compactReview && !value;
+  const modelField = <InputSettingsField label={compact ? '溶剂' : '溶剂模型'} controlWidth="select"><select aria-label="NET 溶剂模型"
       value={value?.model ?? 'none'} disabled={disabled} onChange={event => {
         const model = event.currentTarget.value;
         onChange(model === 'anysolv' || model === 'delta-alpb' ? { model, solvent: 'water' } : undefined);
@@ -267,7 +260,14 @@ export function NetSolvationFields({ method, periodic, value, onChange, disabled
       <option value="none">气相</option>
       <option value="anysolv">AnySolv (SMD)</option>
       <option value="delta-alpb">Δ-ALPB (GFN2-xTB)</option>
-    </select></InputSettingsField>
+    </select></InputSettingsField>;
+  if (compact) return <div className="conformer-solvent-field">{modelField}</div>;
+  const isAnySolv = value?.model === 'anysolv';
+  const quickOptions = isAnySolv
+    ? commonAnySolvEntries.map((entry) => ({ id: entry.id, label: anySolvLabel(entry.id) }))
+    : deltaNames;
+  return <InputSettingsLayout><InputSettingsStack><InputSettingsRow className="shared-input-row-compact">
+    {modelField}
     {value && <InputSettingsField label="溶剂" controlWidth="select"><select aria-label="NET 溶剂"
       value={value.solvent} disabled={disabled} onChange={event => onChange({ model: value.model, solvent: event.currentTarget.value })}>
       {!quickOptions.some(name => name.id === value.solvent) && <option value={value.solvent}>{isAnySolv ? anySolvLabel(value.solvent) : value.solvent}</option>}

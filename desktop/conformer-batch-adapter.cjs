@@ -1,11 +1,8 @@
 'use strict';
 const { randomUUID } = require('node:crypto');
-const { assert } = require('./security.cjs');
+const { assert, isEqualAfterJsonTransfer: same } = require('./security.cjs');
 const { conformerPesRequest, acceptConformerPesResult, validateAdvancedXtbResult } = require('./conformer-batch-science-runtime.cjs');
-const { NATIVE_RF_PRESETS } = require('./xtb-security.cjs');
-const { XTB_METHOD_LABELS } = require('./xtb-capabilities.cjs');
 const message = error => String(error?.message ?? error).slice(0,8192);
-const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
 function deferred() { let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});void promise.catch(()=>{});return{promise,resolve,reject}; }
 
 function sharedConformerDiagnosticCode(...diagnostics) {
@@ -34,7 +31,7 @@ function failureReason(primary, detail, fallback) {
 /** Trusted adapters reuse the ordinary PES optimization entry and the same scientific
  * acceptance bundle. A separate terminal promise breaks the durable-commit /
  * lease-release handshake without treating a kill request as native close. */
-function createConformerBatchAdapter({ pes, xtb, assertCurrent = () => {}, createId = randomUUID }) {
+function createConformerBatchAdapter({ pes, assertCurrent = () => {}, createId = randomUUID }) {
   return function launch(owner,args) {
     const {input,identity,method}=args,sessionId=createId();
     assertCurrent(owner,input.source);
@@ -71,6 +68,7 @@ function createConformerBatchAdapter({ pes, xtb, assertCurrent = () => {}, creat
       void closing.catch(error=>terminal.reject(Object.assign(error,{nativeStarted})));
     }
     assert(['xtb', 'net'].includes(method.backend)&&method.optimizer,'Shared optimization batch settings are required');
+    assert(!['native-rf','sella-ric','sella-xyz'].includes(method.optimizer.algorithm),'Historical optimizer is read-only');
     const request=structuredClone(input.request?.request);
     assert(input.request?.backend===method.backend&&request&&request.calculation==='optimize'&&request.method===method.options.method
       &&request.maxSteps===method.options.maxSteps&&request.optimizationStepPolicy===method.options.optimizationStepPolicy
@@ -100,44 +98,6 @@ function createConformerBatchAdapter({ pes, xtb, assertCurrent = () => {}, creat
           && same(row.atomIds, original.atomIds) && same(row.images, original.images)
           && (original.value === undefined || row.value === original.value);
       }), 'Batch optimization freeze inventory differs from the source');
-    if(method.optimizer.algorithm==='native-rf'){
-      const preset=NATIVE_RF_PRESETS[method.optimizer.convergencePreset];
-      assert(method.backend==='xtb'&&preset&&typeof xtb?.startBatch==='function','Dedicated native RF candidate adapter required');
-      request.nativeOptimizationPreset=preset;
-      // The stage already captured this choice and holds its trusted grant.
-      delete request.resourceOverrides;
-      const onTerminal=async event=>{
-        nativeStarted=event.nativeStarted===true;settled=true;
-        try {
-          assert(event.sessionId===sessionId&&same(event.stamp,request.stamp)&&same(event.runIdentity,request.runIdentity)
-            &&event.method===request.method,'Native RF terminal event identity mismatch');
-          if(event.event==='completed'){
-            const {metadata}=event;
-            const structure=validateAdvancedXtbResult(request,event.coordinates,metadata,event.effectiveResources);
-            assert(metadata.optimizer==='rf'&&metadata.nativeOptimizationPreset===preset&&metadata.electronicAccuracy===1,
-              'Native RF terminal settings mismatch');
-            const result={structure,energyHartree:metadata.energyHartree,metadata,resourceGrant:event.effectiveResources,sessionId,
-              identity:{method:`${XTB_METHOD_LABELS[request.method]}:${metadata.version}`,solvent:request.solvation?`${request.solvation.model}:${request.solvation.solvent}`:'none',
-                energyKind:request.method==='gfnff'?'forcefield-potential':'electronic',charge:request.charge,multiplicity:structure.multiplicity,
-                settingsKey:JSON.stringify({constraints:request.constraints,frozenAtomIds:request.frozenAtomIds,runtime:metadata.engineIdentity,
-                  nativeOptimizationPreset:metadata.nativeOptimizationPreset,electronicAccuracy:metadata.electronicAccuracy})}};
-            terminal.resolve(metadata.converged&&!metadata.stepLimitExceeded?{status:'succeeded',result}:{status:'discarded',result,
-              reason:{code:'XTB_STEP_LIMIT',message:`原生优化${metadata.converged?'已收敛':'未收敛'}，实际 ${metadata.iterations} 步，本级上限 ${metadata.maxSteps} 步。`},preserveDiagnostics:true});
-          }else if(event.event==='stopped')terminal.resolve(stopped());
-          else failure(event.error??{},'XTB_CANDIDATE_FAILED');
-        }catch(error){failure({code:error?.code,message:message(error)},'XTB_CANDIDATE_RESULT');}
-        return ack.promise;
-      };
-      try {
-        const starting=xtb.startBatch(owner,request,sessionId,beforeStart,onTerminal,args.capturedRuntime);
-        const closed=xtb.waitForSession(owner,sessionId);
-        // Start validates before ownership exists. Preserve that original
-        // rejection in preference to the missing-session look-up.
-        void closed.catch(()=>{});
-        observeStart(Promise.resolve(starting).then(()=>closed));
-      }catch(error){observeStart(Promise.reject(error));}
-      return{promise:terminal.promise,stop:async()=>{if(!settled)await xtb.command(owner,sessionId,{command:'stop'});else await closing;},release};
-    }
     let sharedRequest;
     const onTerminal=async event=>{
       nativeStarted=event.nativeStarted;settled=true;
@@ -153,9 +113,9 @@ function createConformerBatchAdapter({ pes, xtb, assertCurrent = () => {}, creat
           const accepted=acceptConformerPesResult(request,method.optimizer,sessionId,frame,result.provenance,converged,event.resourceGrant);
           const value={structure:accepted.structure,energyHartree:frame.energyHartree,sharedOptimization:accepted.evidence,
             resourceGrant:event.resourceGrant,sessionId,identity:accepted.identity};
-          const invalidFixedAtom=method.backend==='xtb'&&accepted.evidence.maxFrozenDisplacementAngstrom>1e-7;
+          const invalidFixedAtom=accepted.evidence.maxFrozenDisplacementAngstrom>0;
           if(invalidFixedAtom)terminal.resolve({status:'discarded',result:value,...warning,preserveDiagnostics:true,
-            reason:{code:'XTB_CANDIDATE_RESULT',message:`本构象固定原子实际移动 ${accepted.evidence.maxFrozenDisplacementAngstrom} Å。`}});
+            reason:{code:method.backend==='xtb'?'XTB_CANDIDATE_RESULT':'PES_CANDIDATE_CONSTRAINT',message:`本构象固定原子实际移动 ${accepted.evidence.maxFrozenDisplacementAngstrom} Å。`}});
           else terminal.resolve(converged?{status:'succeeded',result:value,...warning,
             ...(accepted.evidence.maxFrozenDisplacementAngstrom ? {preserveDiagnostics:true} : {})}:{status:'discarded',result:value,
             reason:{code:'PES_OPT_NOT_CONVERGED',message:`共用优化未收敛，实际 ${frame.step} 步。`},...warning,preserveDiagnostics:true});

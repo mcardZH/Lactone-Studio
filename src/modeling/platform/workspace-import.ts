@@ -1,4 +1,5 @@
 import { importStructureFiles, reconcileGaussianSources, type StructureImportFile } from '../../core/file-import';
+import { readStructureImportText } from '../../core/chemistry-text';
 import type { Structure } from '../../core/types';
 import type { ScientificSourceFile } from '../../results/input-file';
 import { referencedXyz } from '../../core/orca-readers';
@@ -71,13 +72,17 @@ export async function importWorkspaceSources(sources: ScientificSourceFile[] | O
       if (!Number.isSafeInteger(file.size) || file.size < 0) throw new Error('普通结构/依赖文件字节数无效：' + file.name);
       if (streamed(file.name)) throw new Error('输出流不能作为普通文本包含文件：' + file.name);
       if (!textCache.has(index)) {
-        const text = await file.text(); aborted(signal);
-        if (typeof text !== 'string' || text.includes('\0')) throw new Error('结构/依赖必须为可读UTF-8文本：' + file.name);
+        const text = await readStructureImportText(file); aborted(signal);
+        if (typeof text !== 'string' || text.includes('\0')) throw new Error('结构/依赖必须为可读文本：' + file.name);
         textCache.set(index, text);
       }
       return textCache.get(index)!;
     }
-    const coreFile = (index: number): StructureImportFile => ({ ...files[index], name: files[index].name, size: files[index].size, text: () => read(index), stream: () => files[index].stream() });
+    // Browser File.name and Blob.size are prototype getters, not own enumerable fields.
+    const coreFile = (index: number): StructureImportFile => ({
+      name: files[index].name, size: files[index].size, decodedText: true,
+      text: () => read(index), stream: () => files[index].stream(),
+    });
     // Validate rich SDF through the authoritative decoder before reading potentially
     // GiB-sized quantum streams. Reuse these exact fragments, not a second parse
     // with newly assigned identities or a lossy ordinary-structure fallback.

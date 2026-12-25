@@ -15,10 +15,15 @@ export const inputStructureSourceKey=(source:InputStructureSource)=>JSON.stringi
 export function inputStructureSourceIsCurrent(source:InputStructureSource|null|undefined,candidates:unknown):boolean{
   const identity=inputStructureSourceIdentity(source);if(!identity||!Array.isArray(candidates))return false;
   const matches=candidates.filter(candidate=>object(candidate)&&candidate.documentId===source!.documentId);
-  return matches.length>0&&matches.every(candidate=>inputStructureSourceIdentity(candidate)===identity);
+  const sourceRecord:unknown=JSON.parse(identity);
+  return matches.length>0&&matches.every(candidate=>{
+    const candidateIdentity=inputStructureSourceIdentity(candidate);
+    return candidateIdentity!==null&&deepJsonEqual(JSON.parse(candidateIdentity),sourceRecord);
+  });
 }
 export function inputStructureBodyMatches(source:InputStructureSource,structure:Structure|null|undefined,charge:number,multiplicity:number):boolean{
   if(!inputStructureSourceIdentity(source)||!object(structure)||!Array.isArray(structure.atoms)||structure.atoms.some(a=>!object(a)||![a.x,a.y,a.z].every(v=>typeof v==='number'&&Number.isFinite(v))))return false;
-  const body=(s:Structure)=>JSON.stringify([s.id,s.dimension,s.cell??null,s.atoms.map(a=>[a.id,a.element,a.x,a.y,a.z])]);
-  try{return source.charge===charge&&source.multiplicity===multiplicity&&body(source.structure)===body(structure);}catch{return false;}
+  const body=(s:Structure)=>[s.id,s.dimension,s.cell??null,s.atoms.map(a=>[a.id,a.element,a.x,a.y,a.z])];
+  try{return source.charge===charge&&source.multiplicity===multiplicity&&deepJsonEqual(body(source.structure),body(structure));}catch{return false;}
 }
+import { deepJsonEqual } from './deep-equal';

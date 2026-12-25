@@ -1,3 +1,4 @@
+import type { CellOptFrameFields } from '../modeling/pes/cell-opt';
 import type { Structure } from '../core/types';
 import type { ScientificData } from './scientific-contracts';
 
@@ -60,6 +61,7 @@ export interface PesResultFrameOrigin {
   frameId: string;
 }
 export interface ResultFrameSummary {
+  cellOptimization?: Omit<CellOptFrameFields,'cell'>;
   pesOrigin?: PesResultFrameOrigin;
   /** A geometry-only producer may carry its input graph with new coordinates. */
   sourceBondGraph?: 'inherited';

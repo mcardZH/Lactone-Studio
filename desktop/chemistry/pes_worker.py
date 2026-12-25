@@ -1,7 +1,14 @@
 """Owned PES runs over an NDJSON request, event and stop pipe."""
 from __future__ import annotations
 
+import sys
+
+# CPython 3.12 platform queries can wait indefinitely on Windows WMI.
+if sys.platform == 'win32':
+    sys.modules.setdefault('_wmi', None)
+
 from contextlib import contextmanager, nullcontext
+from functools import lru_cache
 import importlib
 import json
 import hashlib
@@ -11,7 +18,7 @@ from pathlib import Path
 from queue import Queue
 import re
 import stat
-import sys
+import subprocess
 import threading
 import time
 import traceback
@@ -23,11 +30,11 @@ SCHEMA = 'es-pes/v1'
 RESIDENT_SCHEMA = 'es-pes-resident/v1'
 OPERATIONS = {
     'singlepoint': ('pes_core', {'energy'}),
-    'scan': ('pes_scan_ts', {'slsqp', 'sella-scan', 'lbfgs-scan', 'fire2-scan', 'tric-scan'}),
-    'ts': ('pes_scan_ts', {'prfo', 'rfo', 'qn', 'dimer', 'climb'}),
+    'scan': ('pes_scan_ts', {'slsqp', 'lbfgs-scan', 'fire2-scan', 'tric-scan', 'tric-rfo-scan', 'sqnm-scan', 'bfgs-scan', 'precon-exp-scan'}),
+    'ts': ('pes_scan_ts', {'prfo', 'rfo', 'qn', 'dimer', 'climb', 'tric-prfo', 'exp-prfo', 'lanczos-minmode', 'auto-ts'}),
     'hessian': ('pes_scan_ts', {'numeric'}),
     'path': ('pes_paths', {'ci-neb', 'de-gsm', 'fsm'}),
-    'opt': ('pes_opt', {'lbfgs', 'precon-exp', 'tric', 'fire2', 'sella-xyz', 'sella-ric'}),
+    'opt': ('pes_opt', {'lbfgs', 'precon-exp', 'tric', 'fire2', 'tric-rfo', 'bfgs', 'sqnm'}),
     'irc': ('pes_irc', {'sella-irc'}),
 }
 STATUSES = {'completed', 'partial', 'not-converged', 'stopped', 'failed'}
@@ -43,6 +50,10 @@ def solver_module(request):
         raise ValueError('Unsupported PES execution profile')
     if request.get('algorithm') == 'sella-scan' and profile != 'pes-v222':
         raise ValueError('Sella scan requires its PES execution profile')
+    if (request.get('cellOpt') or {}).get('enabled') is True:
+        if request['operation'] != 'opt':
+            raise ValueError('Variable-cell settings require ordinary optimization')
+        return 'pes_cell_driver'
     return operation[0]
 
 
@@ -132,7 +143,8 @@ class Events:
         self.seq = 0
         self.frames = {}
         self.compact_terminal_frames = compact_terminal_frames
-        self.opt_preview_only = compact_terminal_frames and opt_preview_only
+        # The host may still coalesce live view updates. Variable-cell playback needs every accepted frame.
+        self.opt_preview_only = compact_terminal_frames and opt_preview_only and not (request.get('cellOpt') or {}).get('enabled', False)
         self.emitted_frame_receipts = {}
         self.last_opt_preview_time = float('-inf')
         self.numeric_directory = numeric_directory
@@ -146,6 +158,7 @@ class Events:
         self.progress_count = None
         self.last_progress_time = 0.
         self.pending_progress = None
+        self.terminal_started = False
 
     def emit(self, event, **fields):
         packet = dict(schema=SCHEMA, runIdentity=self.request['runIdentity'], seq=self.seq, event=event, **fields)
@@ -155,7 +168,27 @@ class Events:
         self.seq += 1
 
     def observe(self, kind, payload):
-        if kind == 'progress':
+        if kind == 'relay-reset':
+            if self.request['parameters'].get('adaptiveRelay') is not True or self.terminal_started:
+                raise ValueError('Unexpected PES relay reset')
+            anchor = payload['keepThroughFrameId']
+            retained = []
+            if anchor is not None:
+                if anchor not in self.frames:
+                    raise ValueError('Unknown PES relay reset frame')
+                for identity in self.frames:
+                    retained.append(identity)
+                    if identity == anchor:
+                        break
+            self.frames = {key: self.frames[key] for key in retained}
+            self.emitted_frame_receipts = {key: self.emitted_frame_receipts[key] for key in retained
+                                           if key in self.emitted_frame_receipts}
+            self.pending_progress = None
+            self.progress_key = self.progress_count = self.timed_stage = None
+            self.completed = self.stage_started = None
+            self.last_opt_preview_time = float('-inf')
+            self.emit('relay-reset', keepThroughFrameId=anchor)
+        elif kind == 'progress':
             stage = payload.get('stage', payload.get('phase'))
             fields = {key: payload[key] for key in ('completed', 'total', 'elapsedSeconds') if payload.get(key) is not None}
             if 'completed' not in fields and payload.get('acceptedSteps') is not None:
@@ -247,6 +280,7 @@ class Events:
             self.pending_progress = None
 
     def terminal(self, result, error=None):
+        self.terminal_started = True
         self.flush_progress()
         status = result['status']
         if status not in STATUSES:
@@ -257,7 +291,7 @@ class Events:
             if source_error is not None:
                 error['detail'] = detail(source_error)
                 code = source_error.get('code') if isinstance(source_error, dict) else None
-                if isinstance(code, str) and re.fullmatch(r'PES_NET_[A-Z_]+', code):
+                if is_scientific_error_code(code):
                     error['code'] = code
         if error is not None and status in ('completed', 'stopped'):
             raise ValueError(f'Unexpected PES failure attached to a {status} result: {detail(error)}')
@@ -392,10 +426,25 @@ class StopReader:
             self.thread.join(timeout=.2)
 
 
+def is_scientific_error_code(code):
+    return isinstance(code, str) and re.fullmatch(r'PES_[A-Z0-9_]{1,120}', code) is not None
+
+
 def detail(error):
     if isinstance(error, dict):
-        return json.dumps(error, ensure_ascii=False, default=json_value)
-    return str(error)
+        diagnostics = error.get('diagnostics')
+        text = [error.get('message'), error.get('detail')]
+    else:
+        diagnostics = getattr(error, 'diagnostics', None)
+        text = [str(error)]
+    if isinstance(diagnostics, dict):
+        verbose = diagnostics.get('verboseDiagnostic')
+        if isinstance(verbose, dict):
+            text += [verbose.get('message'), verbose.get('nativeLogTail')]
+        text += [diagnostics.get('cleanupWarning'), diagnostics.get('recoveryWarning')]
+    lines = dict.fromkeys(part.strip() for part in text if isinstance(part, str) and part.strip())
+    readable = '\n'.join(lines).replace('\0', '\ufffd')
+    return readable if len(readable) <= 32768 else readable[:32767] + '\u2026'
 
 
 def fallback(request, events, ctx, status):
@@ -547,21 +596,106 @@ class ResidentControl:
             self.last_identity = identity
 
 
+@lru_cache(maxsize=1)
+def windows_x64_on_arm64():
+    if sys.platform != 'win32':
+        return False
+    from ctypes import WinDLL, byref, c_int, c_ushort, c_void_p, POINTER
+    try:
+        query = WinDLL('kernel32').IsWow64Process2
+    except AttributeError:
+        return False
+    query.argtypes = (c_void_p, POINTER(c_ushort), POINTER(c_ushort))
+    query.restype = c_int
+    process, host = c_ushort(), c_ushort()
+    return bool(query(c_void_p(-1), byref(process), byref(host)) and
+                (process.value, host.value) == (0x8664, 0xaa64))
+
+
+@lru_cache(maxsize=1)
+def probe_sella_cpu():
+    # An unsupported native instruction kills its own process even before
+    # Python can raise. Probe the actual imports and one CPU JIT calculation.
+    script = (
+        "import sys; sys.modules.setdefault('_wmi', None); "
+        "import sella, sella.internal, sella.optimize.restricted_step, jax; "
+        "jax.jit(lambda x: x + 1)(0).block_until_ready()"
+    )
+    try:
+        probe = subprocess.run(
+            [sys.executable, '-I', '-B', '-X', 'utf8', '-c', script],
+            env={**os.environ, 'JAX_PLATFORMS': 'cpu'}, stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE, timeout=30, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return 'probe-unavailable', str(error)
+    if probe.returncode == 0:
+        return None
+    detail = probe.stderr[-1200:].decode('utf-8', errors='replace').strip()
+    if probe.returncode & 0xffffffff == 0xc000001d:
+        return 'illegal-instruction', '0xC000001D'
+    if 'avx' in detail.lower() and ('not support' in detail.lower() or 'cannot' in detail.lower()):
+        return 'illegal-instruction', detail
+    return 'probe-failed', f'{probe.returncode}: {detail}'
+
+
+class SellaPlatformError(RuntimeError):
+    code = 'PES_SELLA_PLATFORM'
+
+
+def compatible_solver(request):
+    algorithm = request['algorithm']
+    if not (algorithm.startswith('sella') or algorithm in ('prfo', 'rfo', 'qn')):
+        return algorithm, None
+    if not windows_x64_on_arm64():
+        return algorithm, None
+    failure = probe_sella_cpu()
+    if failure is None:
+        return algorithm, None
+    reason, detail = failure
+    # Retain the same method and constraints for minima and coordinate scans.
+    # An IRC/TS algorithm requires its own validated implementation, so it
+    # must not silently run an unrelated calculation under the old identity.
+    fallback = {'sella-xyz': 'lbfgs', 'sella-ric': 'lbfgs', 'sella-scan': 'lbfgs-scan'}.get(algorithm)
+    if reason == 'illegal-instruction' and fallback:
+        return fallback, dict(requested=algorithm, effective=fallback, reason=reason, detail=detail,
+                              message='当前 Win11 ARM64 转译环境无法运行 Sella，已改用 L-BFGS。建议使用 Win11 24H2 或更新版本。')
+    alternatives = ('可在本机另选 Dimer 搜索过渡态，或在支持 Sella 的设备上重试当前算法。'
+                    if algorithm in ('prfo', 'rfo', 'qn') else
+                    '可升级 Windows 后重试，或在支持 Sella 的设备上继续当前算法。')
+    raise SellaPlatformError(f'Sella 无法在当前 Win11 ARM64 转译环境中运行。建议使用 Win11 24H2 或更新版本。{alternatives}{detail}')
+
+
 def prepare_profile(profile):
     """Load the chosen solver before the resident worker discovers its native thread pools."""
     module = solver_module(profile)
-    algorithm = profile['algorithm']
+    try:
+        algorithm, _ = compatible_solver(profile)
+    except SellaPlatformError:
+        return  # The actual run reports a user-facing terminal failure.
     importlib.import_module(module)
     importlib.import_module('ase.data')
-    if algorithm.startswith('sella') or algorithm in ('prfo', 'rfo', 'qn'):
+    if profile['operation'] == 'opt':
+        importlib.import_module('pes_opt_state')
+    if algorithm.startswith('sella') or algorithm in ('prfo', 'rfo', 'qn', 'auto-ts'):
+        from pes_scan_ts import prepare_sella_runtime
+        prepare_sella_runtime()
         importlib.import_module('sella')
         importlib.import_module('sella.internal')
         importlib.import_module('sella.optimize.restricted_step')
+    if algorithm in ('auto-ts','tric-prfo','exp-prfo','lanczos-minmode'):
+        importlib.import_module('pes_ts_core')
+        if algorithm in ('auto-ts','exp-prfo'):
+            importlib.import_module('ase.optimize.precon')
     elif algorithm == 'slsqp':
         importlib.import_module('scipy.optimize')
     elif profile['operation'] == 'hessian':
         importlib.import_module('scipy.linalg')
         importlib.import_module('scipy.constants')
+    elif algorithm.removesuffix('-scan') in ('tric-rfo', 'bfgs', 'sqnm'):
+        importlib.import_module('pes_second_order')
+        if algorithm.removesuffix('-scan') == 'bfgs':
+            importlib.import_module('ase.optimize.precon')
     elif algorithm == 'precon-exp':
         importlib.import_module('ase.optimize.precon')
     elif algorithm in ('tric', 'tric-scan'):
@@ -572,6 +706,12 @@ def prepare_profile(profile):
         importlib.import_module('ase.mep')
     elif algorithm == 'fsm':
         importlib.import_module('pes_strings')
+    if algorithm == 'auto-ts':
+        importlib.import_module('pes_relay')
+        importlib.import_module('pes_partial_hessian')
+    elif profile['operation'] == 'opt' and algorithm in ('tric-rfo','bfgs'):
+        importlib.import_module('pes_relay')
+        importlib.import_module('ase.optimize')
     elif algorithm == 'ci-neb':
         importlib.import_module('pes_neb')
     elif algorithm == 'de-gsm':
@@ -612,11 +752,19 @@ def run_resident(fd, pending, envelope, protocol):
 
     def prepare(profile):
         nonlocal controller
-        key = (profile['operation'], profile['algorithm'], profile.get('parameters', {}).get('executionProfile'))
+        key = (profile['operation'], profile['algorithm'], profile.get('parameters', {}).get('executionProfile'),
+               (profile.get('cellOpt') or {}).get('enabled') is True)
         if key in prepared_profiles:
             return
+        existing_modules = set(sys.modules) if controller is not None else None
         prepare_profile(profile)
-        controller = ThreadpoolController()
+        # Keep the same controller for a resident process while its native
+        # pools are unchanged. A new profile can load another BLAS library.
+        if existing_modules is not None and any(
+            str(getattr(sys.modules.get(name), '__file__', '')).endswith(('.pyd', '.so'))
+            for name in sys.modules.keys() - existing_modules
+        ):
+            controller = None
         prepared_profiles.add(key)
 
     try:
@@ -647,7 +795,9 @@ def run_resident(fd, pending, envelope, protocol):
                 prepare_resident_api(runtime)
                 if library is None:
                     library = runtime
-                    controller = ThreadpoolController()
+                    controller = None
+            if controller is None:
+                controller = ThreadpoolController()
             os.chdir(workspace)
             try:
                 with controller.limit(limits=solver_threads(request)):
@@ -686,6 +836,8 @@ def execute_owned(request, runtime, workspace, module, stop_reader, *, stop=None
         result = None
         failure = None
         reusable = True
+        effective_algorithm = request['algorithm']
+        fallback_info = None
         try:
             with (workspace / 'request.json').open('x', encoding='ascii') as stream:
                 json.dump(request, stream, ensure_ascii=True, allow_nan=False)
@@ -694,13 +846,17 @@ def execute_owned(request, runtime, workspace, module, stop_reader, *, stop=None
                 if stop.is_set():
                     result = fallback(request, events, ctx, 'stopped')
                 else:
+                    effective_algorithm, fallback_info = compatible_solver(request)
+                    solver_request = request if fallback_info is None else dict(request, algorithm=effective_algorithm)
                     observe_opt = request.get('operation') == 'opt' and request.get('parameters', {}).get('batchFinalOnly') is not True
                     context_started = time.perf_counter() if observe_opt else None
                     from pes_core import PesCancelled, make_context
                     stopped_type = PesCancelled
                     threads = solver_threads(request)
-                    lane_request = {**request, 'threads': threads} if threads != request['threads'] else request
+                    lane_request = {**solver_request, 'threads': threads} if threads != request['threads'] else solver_request
                     ctx = make_context(lane_request, runtime, workspace, cancelled=stop.is_set, emit=events.observe)
+                    if runtime.get('broydenRestart') is not None:
+                        ctx.broyden_restart = runtime['broydenRestart']
                     if observe_opt:
                         events.observe('optimization-timing', dict(phase='worker-context-ready',
                                        contextMs=(time.perf_counter() - context_started) * 1000))
@@ -710,34 +866,45 @@ def execute_owned(request, runtime, workspace, module, stop_reader, *, stop=None
                         result = dict(status='completed', provenance={},
                                       frames=[frame(request, ctx.initial, energy, 0, 'singlepoint', 'energy', 'completed')])
                     else:
-                        result = importlib.import_module(module).run(request, ctx)
+                        result = importlib.import_module(module).run(solver_request, ctx)
             if control.error is not None:
                 raise control.error
             result['provenance'] = dict(ctx.provenance() if ctx is not None else {}, **result['provenance'])
+            if getattr(ctx, 'broyden_check', None):
+                result['provenance']['broydenAnchor'] = ctx.broyden_check
             result['provenance']['sourceDocumentId'] = request['sourceDocumentId']
-            result['provenance']['algorithm'] = request['algorithm']
+            result['provenance']['algorithm'] = effective_algorithm
+            if fallback_info is not None:
+                result['provenance']['algorithmFallback'] = fallback_info
         except stopped_type:
             if control.error is None:
                 result = fallback(request, events, ctx, 'stopped')
             else:
                 traceback.print_exception(control.error, file=sys.stderr)
                 result = fallback(request, events, ctx, 'partial' if events.frames or events.path_records else 'failed')
-                failure = dict(message='PES 停止消息无效。', detail=str(control.error))
+                failure = dict(message='PES 停止消息无效。', detail=detail(control.error))
         except Exception as error:
+            from pes_net_cuda_failure import classify_net_gpu_error
+
             control_error = getattr(control, 'error', None)
             traceback.print_exception(control_error or error, file=sys.stderr)
             result = fallback(request, events, ctx, 'partial' if events.frames or events.path_records else 'failed')
-            failure = dict(message='PES 停止消息无效。' if control_error is not None else 'PES 工作进程执行失败。',
-                           detail=str(control_error or error))
+            gpu_error = classify_net_gpu_error(error, runtime.get('net', {}).get('device')) if control_error is None else None
+            message = str(error) if isinstance(error, SellaPlatformError) or (request.get('cellOpt') or {}).get('enabled') else 'PES 工作进程执行失败。'
+            failure = dict(message='PES 停止消息无效。' if control_error is not None else message,
+                           detail=detail(control_error or error))
             code = getattr(error, 'code', None) if control_error is None else None
-            if isinstance(code, str) and re.fullmatch(r'PES_NET_[A-Z_]+', code):
-                failure['code'] = code
+            if gpu_error is not None:
+                code, message = gpu_error
+                failure.update(message=message, detail=message)
             if control_error is None and request.get('parameters', {}).get('batchFinalOnly') is True:
                 from pes_coordinates import CoordinateError
                 if isinstance(error, CoordinateError):
                     code = 'PES_OPT_COORDINATE'
                 if code:
-                    result['error'] = dict(code=code, message=str(error))
+                    result['error'] = dict(code=code, message=gpu_error[1] if gpu_error else str(error))
+            if is_scientific_error_code(code):
+                failure['code'] = code
         finally:
             close = getattr(ctx, 'close', None)
             if close is not None:
@@ -760,7 +927,7 @@ def execute_owned(request, runtime, workspace, module, stop_reader, *, stop=None
                             result['error'] = dict(code='PES_RESOURCE_CLEANUP', message=str(error))
                         if result['status'] in ('completed', 'stopped'):
                             result['status'] = 'partial'
-                    failure = dict(message='PES 计算资源释放失败。', detail=str(error))
+                    failure = dict(message='PES 计算资源释放失败。', detail=detail(error), code='PES_RESOURCE_CLEANUP')
         # Native handles are released before publishing a terminal packet. The
         # host still waits for the owned worker's actual close before returning
         # the shared grant or announcing workerSettled.

@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../core/deep-equal';
 import type { Structure } from '../core/types';
 import { validatePeriodicEndpointImages } from '../core/periodic';
 import type { GaussianBoundCoordinateDefinition, ModelCoordinate, ModelCoordinateObject, ModelDocument, SharedModelConstraints } from './contracts';
@@ -91,7 +92,7 @@ export function mergeModelCoordinates(privateRows:readonly ModelCoordinate[],sha
     if(old){
       if(old.action!==row.action)throw new Error('同一内坐标不能同时冻结和扫描；请先移除相冲突的来源约束。');
       if(old.action==='freeze'&&(old.value!==undefined||row.value!==undefined)&&old.value!==row.value)throw new Error('同一内坐标的共有当前值冻结与任务指定目标冲突。');
-      if(old.action==='scan'&&JSON.stringify([old.steps,old.increment,old.start,old.end,old.values])!==JSON.stringify([row.steps,row.increment,row.start,row.end,row.values]))throw new Error('同一内坐标含不同扫描定义。');
+      if(old.action==='scan'&&!deepJsonEqual([old.steps,old.increment,old.start,old.end,old.values], [row.steps,row.increment,row.start,row.end,row.values]))throw new Error('同一内坐标含不同扫描定义。');
       continue;
     }
     byKey.set(key,row);rows.push(structuredClone(row));
@@ -105,8 +106,16 @@ export function assertAtomScanCompatibility(frozenAtomIds:readonly string[],coor
   const frozen=new Set(frozenAtomIds);
   if(coordinates.some(row=>row.action==='scan'&&row.atomIds.every(id=>frozen.has(id))))throw new Error('扫描坐标涉及的全部原子均已冻结，不能同时改变该坐标。');
 }
+export function effectiveModelFrozenAtomIds(document: Pick<ModelDocument, 'draft' | 'sharedConstraints'>): string[] {
+  const { draft: { assignments }, sharedConstraints } = document;
+  return [...new Set([
+    ...(sharedConstraints?.canonical ? [] : assignments.frozenAtomIds),
+    ...assignments.layers.filter(layer => layer.frozen).flatMap(layer => layer.atomIds),
+    ...(sharedConstraints?.enabled === false ? [] : sharedConstraints?.frozenAtomIds ?? []),
+  ])];
+}
 export function effectiveModelConstraints(document:Pick<ModelDocument,'draft'|'internalCoordinates'|'sharedConstraints'>):SharedModelConstraints {
-  const result={frozenAtomIds:[...new Set([...(document.sharedConstraints?.canonical?[]:document.draft.assignments.frozenAtomIds),...document.draft.assignments.layers.filter(layer=>layer.frozen).flatMap(layer=>layer.atomIds),...(document.sharedConstraints?.enabled===false?[]:document.sharedConstraints?.frozenAtomIds??[])])],coordinates:effectiveModelCoordinates(document)};
+  const result={frozenAtomIds:effectiveModelFrozenAtomIds(document),coordinates:effectiveModelCoordinates(document)};
   assertAtomScanCompatibility(result.frozenAtomIds,result.coordinates);return result;
 }
 export interface ModelConstraintSource {scope:'shared'|'gaussian'|'orca'|'layer';kind:'atom'|'coordinate';id:string;atomIds:string[];images?:import('../core/types').Vector3[];action:'freeze'|'scan';removable:boolean;objectId?:string;label:string}

@@ -4,7 +4,7 @@
   "structure": {
     "id": "cof-1-curated-05000n2",
     "name": "COF-1",
-    "format": "cif",
+    "format": "CIF",
     "atoms": [
       {
         "id": "cof-1-curated-05000n2-a0001",

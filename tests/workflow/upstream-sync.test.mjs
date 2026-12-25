@@ -101,6 +101,24 @@ describe('upstream history-less snapshot tracking and 3-way macOS merge workflow
         cwd: repoDir,
         releasesJson: [
           {
+            tag_name: 'v2.2.7',
+            name: 'Ester Studio 2.2.7',
+            published_at: '2026-12-14T14:30:15Z',
+            body: '- PET-OMol-S 与变晶优化\n| Ester-Studio-v2.2.7-update.zip | 42594585 | d0eb01bf7324af25641cc9aa69327b54903e17c876e5bf4494b6c9e42468c066 |\n| Ester-Studio-v2.2.7-app-source.zip | 29310168 | a6427796b8b21357bada243593c73b55790888193513e1b8478ef247faed26db |',
+            assets: [
+              {
+                name: 'Ester-Studio-v2.2.7-update.zip',
+                size: 42594585,
+                browser_download_url: 'https://example.com/Ester-Studio-v2.2.7-update.zip',
+              },
+              {
+                name: 'Ester-Studio-v2.2.7-app-source.zip',
+                size: 29310168,
+                browser_download_url: 'https://example.com/Ester-Studio-v2.2.7-app-source.zip',
+              },
+            ],
+          },
+          {
             tag_name: 'v2.0.3',
             name: 'Ester Studio 2.0.3',
             published_at: '2026-11-08T07:11:17Z',
@@ -122,8 +140,15 @@ describe('upstream history-less snapshot tracking and 3-way macOS merge workflow
           },
         ],
       });
-      assert.equal(checkBefore.untrackedReleases.length, 1);
-      assert.equal(checkBefore.untrackedReleases[0].version, 'v2.0.3');
+      assert.equal(checkBefore.untrackedReleases.length, 2);
+      assert.equal(checkBefore.untrackedReleases[0].version, 'v2.2.7');
+      assert.equal(checkBefore.untrackedReleases[0].sourceAsset?.name, 'Ester-Studio-v2.2.7-app-source.zip');
+      assert.equal(
+        checkBefore.untrackedReleases[0].sourceAsset?.sha256,
+        'a6427796b8b21357bada243593c73b55790888193513e1b8478ef247faed26db',
+      );
+      assert.equal(checkBefore.untrackedReleases[1].version, 'v2.0.3');
+      assert.equal(checkBefore.untrackedReleases[1].sourceAsset?.name, 'Ester-Studio-v2.0.3-source-code.zip');
 
       // 4. Construct a history-less v2.0.3 upstream source directory:
       // - Category A (pure upstream change): src/modeling/conformer.ts

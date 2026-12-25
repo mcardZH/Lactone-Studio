@@ -1,3 +1,4 @@
+import { netBoundaryLabel } from '../../modeling/pes/net-boundaries';
 import {netDispersionLabel} from '../../modeling/pes/dispersion';
 import {netSolvationLabel} from '../../modeling/pes/net-solvation';
 import {netModelChoiceLabel} from '../modeling/net-model-picker-data';
@@ -126,6 +127,7 @@ export function ConformerResultCard(p:ConformerStageResultsProps&{collection:Con
   const calculator=selectedProcess?.kind==='sampling'?selectedProcess.data.calculatorEvidence:undefined;
   const potential=selectedResult?.sharedOptimization?.provenance ??
     (calculator?.engine==='net'?calculator.identity as Record<string,unknown>|undefined:undefined);
+  const observedAxes = netBoundaryLabel(potential);
   const dispersion=netDispersionLabel(potential);
   const solvation=netSolvationLabel(potential?.netSolvation);
   const solventEnergy=potential?.netSolvation as {correctionEnergyHartree?:number}|undefined;
@@ -162,6 +164,7 @@ export function ConformerResultCard(p:ConformerStageResultsProps&{collection:Con
           <ConformerEnergyPlot collection={p.collection} selectedFrameId={p.selectedFrameId} onFrame={p.onFrame}/>
         </ResultsMcpPlotScope>}
         {view.optimized&&optimizer&&<p className="conformer-energy-kind">优化算法 {optimizer.algorithm==='native-rf'?'xTB 原生 RF':ordinaryOptimizers[optimizer.algorithm]}{fixedCell?' · 固定晶胞':''}{stageMethod?.backend==='net'?` · ${netMethods[stageMethod.options.method]??netModelChoiceLabel(stageMethod.options.method)} · ${stageMethod.options.device.toUpperCase()}`:''}</p>}
+        {observedAxes&&<p className="conformer-energy-kind">{observedAxes}</p>}
         {dispersion&&<p className="conformer-energy-kind">{dispersion}{Number.isFinite(dispersionEnergy?.dispersionEnergyHartree)&&` · ${dispersionEnergy!.dispersionEnergyHartree} Eh`}</p>}
         {solvation&&<p className="conformer-energy-kind">{solvation}{Number.isFinite(solventEnergy?.correctionEnergyHartree)&&` · ${solventEnergy!.correctionEnergyHartree} Eh`}</p>}
         {!view.optimized&&<ConformerSamplingRunSettings run={p.run}/>}

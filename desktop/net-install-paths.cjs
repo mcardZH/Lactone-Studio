@@ -3,12 +3,14 @@
 const { createHash } = require('node:crypto');
 const { lstatSync, readFileSync, readdirSync, realpathSync } = require('node:fs');
 const path = require('node:path');
-const { ASSETS } = require('./net-model-registry.cjs');
+const { lstat, readdir, realpath } = require('node:fs/promises');
+const { ASSETS, ordinaryPathSpelling } = require('./net-model-registry.cjs');
 const { compileLayers } = require('./net-install-layers.cjs');
 
 const families = new Set(['common', 'aimnet', 'orb', 'deepmd', 'sevennet', 'pet', 'solvent']);
 const devices = ['gpu', 'cpu'];
 const anysolvAssetId = 'anysolv-compact';
+const sharedTorchAssetId = 'shared-torch';
 const anysolvAsset = {
   assetId: anysolvAssetId, family: 'solvent', package: 'anysolv', runtimeVersion: '0.1.0',
   distribution: 'component', methods: [],
@@ -23,6 +25,8 @@ const legacyOrbAssetId = 'orb-v3-omat';
 const legacyOrbKey = '9701e6f69da936ac932b3601217edd4ed62688c5ae02393febef80d063d7da57';
 let bundledRecipe;
 const bundledPlans = new Map();
+const injectedPlans = new WeakMap();
+const absentRecipe = {};
 
 function recipeFromApplication() {
   if (bundledRecipe === undefined) {
@@ -45,12 +49,57 @@ function portableMember(value) {
 }
 
 function requireOrdinary(location, directory) {
-  const stat = lstatSync(location);
-  if ((directory ? !stat.isDirectory() : !stat.isFile())
-      || path.relative(path.resolve(location), realpathSync.native(location))) {
+  const ordinary = ordinaryPathSpelling(location);
+  const stat = lstatSync(ordinary);
+  if (stat.isSymbolicLink() || (directory ? !stat.isDirectory() : !stat.isFile())
+      || path.relative(ordinary, ordinaryPathSpelling(realpathSync.native(ordinary)))) {
     throw new Error('NET 安装位置经过链接或不属于预定目录。');
   }
   return stat;
+}
+
+// Metadata-only snapshot for an individual plan or background job. Check
+// exact spelling via parent listings, and never descend through a link.
+function createProjectionInventory() {
+  const directories = new Map();
+  const scopes = new Map();
+  function directory(location) {
+    if (!directories.has(location)) {
+      const local = path.toNamespacedPath(location);
+      directories.set(location, (async () => {
+        const stat = await lstat(local);
+        if (!stat.isDirectory() || stat.isSymbolicLink()
+            || path.relative(location, ordinaryPathSpelling(await realpath(local)))) return null;
+        const children = await readdir(local, { withFileTypes: true });
+        return new Map(children.map(entry => [entry.name, entry]));
+      })().catch(() => null));
+    }
+    return directories.get(location);
+  }
+  function within(root, location, admissions) {
+    if (!admissions.has(location)) {
+      admissions.set(location, location === root ? directory(root) : (async () => {
+        const siblings = await within(root, path.dirname(location), admissions);
+        const entry = siblings?.get(path.basename(location));
+        return entry?.isDirectory() && !entry.isSymbolicLink() ? directory(location) : null;
+      })());
+    }
+    return admissions.get(location);
+  }
+  async function member(root, file, size) {
+    const relative = path.relative(root, file);
+    if (!relative || path.isAbsolute(relative) || relative.split(path.sep)[0] === '..') return false;
+    if (!scopes.has(root)) scopes.set(root, new Map());
+    const siblings = await within(root, path.dirname(file), scopes.get(root));
+    const entry = siblings?.get(path.basename(file));
+    if (!entry?.isFile() || entry.isSymbolicLink()) return false;
+    if (size === undefined) return true;
+    try {
+      const stat = await lstat(path.toNamespacedPath(file));
+      return stat.isFile() && !stat.isSymbolicLink() && stat.size === size;
+    } catch { return false; }
+  }
+  return { member };
 }
 
 function activeLocation(container, name = activeName) {
@@ -74,8 +123,22 @@ function checkedDownload(row) {
   }
 }
 
-function installationPlan(recipe, platform, asset, device, includeDispersion = true) {
+function profileForDevice(recipe, platform, device, previousCpuWarp = false) {
   const profile = recipe?.profiles?.[platform];
+  const override = profile?.deviceOverrides?.[device];
+  if (!override) return profile;
+  const { warpCpu, ...settings } = override;
+  if (!warpCpu || previousCpuWarp) return { ...profile, ...settings };
+  const cudaArchive = profile.warpCuda?.archive;
+  const families = Object.fromEntries(Object.entries(profile.families).map(([group, names]) =>
+    [group, names.map(name => name === cudaArchive ? warpCpu.archive : name)]));
+  const packages = Object.fromEntries(Object.entries(profile.packages).map(([group, versions]) =>
+    [group, Object.hasOwn(versions, warpCpu.package) ? { ...versions, [warpCpu.package]: warpCpu.version } : versions]));
+  return { ...profile, ...settings, warpCpu, families, packages };
+}
+
+function installationPlan(recipe, platform, asset, device, includeDispersion = true, previousCpuWarp = false) {
+  const profile = profileForDevice(recipe, platform, device, previousCpuWarp);
   if (recipe?.schema !== 'es-net-install/v1' || !/^\d+\.\d+\.\d+$/.test(recipe.python ?? '')
       || !profile || !['cpu', 'gpu'].includes(device)
       || profile.devices && !profile.devices.includes(device) || !Object.hasOwn(profile.families ?? {}, asset.family)) {
@@ -88,7 +151,10 @@ function installationPlan(recipe, platform, asset, device, includeDispersion = t
   const sharedOps = asset.family !== 'solvent' ? profile.sharedOps : null;
   const common = profile.common.filter(name => name !== profile.sharedOps?.archive || sharedOps);
   const selected = groups.flatMap(group => group === 'common' ? common : profile.families[group] ?? []);
-  const modelPackages = Object.fromEntries([...backends].map(family => [family, profile.packages?.[family] ?? {}]));
+  const modelPackages = Object.fromEntries([...backends].map(family => {
+    const packages = profile.packages?.[family] ?? {};
+    return [family, Object.hasOwn(packages, 'torch') ? { ...packages, torch: profile.torch } : packages];
+  }));
   if (sharedOps) modelPackages.common = { [sharedOps.package]: sharedOps.version };
   if (modelPackages[asset.family][asset.package] !== asset.runtimeVersion
       || typeof profile.torch !== 'string' || !profile.torch) {
@@ -126,6 +192,17 @@ function installationPlan(recipe, platform, asset, device, includeDispersion = t
     throw new Error('NET 安装清单缺少共享 Torch。');
   }
   const models = {};
+  const userWeightDownload = asset.distribution === 'user' && Object.hasOwn(profile.imports ?? {}, asset.assetId)
+    ? profile.imports[asset.assetId] : undefined;
+  if (userWeightDownload?.url) {
+    checkedDownload(userWeightDownload);
+    if (userWeightDownload.mirrorUrl) checkedDownload({ ...userWeightDownload, url: userWeightDownload.mirrorUrl });
+    if (userWeightDownload.sha256 !== asset.sha256 || userWeightDownload.bytes !== asset.bytes
+        || userWeightDownload.fileName !== asset.fileName || userWeightDownload.url !== asset.downloadUrl
+        || userWeightDownload.mirrorUrl !== asset.mirrorUrl) {
+      throw new Error('NET 安装清单权重与模型不匹配。');
+    }
+  }
   if (asset.distribution === 'bundled') {
     if (!Object.hasOwn(profile.weights ?? {}, asset.assetId)) return null;
     const weight = profile.weights[asset.assetId];
@@ -153,21 +230,34 @@ function installationPlan(recipe, platform, asset, device, includeDispersion = t
   const config = { python: recipe.python, torch: profile.torch, cuda: profile.cuda ?? null, family: asset.family,
     backend: asset.package, version: asset.runtimeVersion,
     ...(sharedOps ? { sharedOps: { package: sharedOps.package, version: sharedOps.version } } : {}),
-    ...(profile.warpCuda && selected.includes(profile.warpCuda.archive) ? {warp:profile.warpCuda} : {}) };
+    ...(profile.warpCuda && selected.includes(profile.warpCuda.archive) ? { warp: profile.warpCuda } : {}),
+    ...(profile.warpCpu && selected.includes(profile.warpCpu.archive) ? { warpCpu: profile.warpCpu } : {}) };
   const key = digest([runtime, config, artifacts.map(entry => entry.key)]);
   const environmentArtifacts = artifacts.filter(entry => entry.kind === 'archive');
   const environmentRuntime = { ...runtime, models: {} };
   const environmentKey = digest([environmentRuntime, config, environmentArtifacts.map(entry => entry.key)]);
   return { key, assetId: asset.assetId, artifacts, config, runtime, environmentArtifacts, environmentRuntime, environmentKey,
-    requiresImport: asset.distribution === 'user' };
+    requiresImport: asset.distribution === 'user', userWeightDownload: userWeightDownload?.url ? userWeightDownload : undefined };
 }
 
 function installationPaths(root, recipe, platform = process.platform + '-' + process.arch, assets = ASSETS) {
-  // Only the signed, process-local recipe is immutable. Injected recipes retain their own caches.
-  const bundled = recipe === undefined && assets === ASSETS;
-  const compiled = (bundled && bundledPlans.get(platform)) || { plans: new Map(), sharedPlans: new Map() };
-  if (bundled) bundledPlans.set(platform, compiled);
-  const { plans, sharedPlans } = compiled;
+  // Recipe/asset identity is part of the plan cache. Separate roots mount their
+  // own physical directories without rebuilding the same wheel projection.
+  let cache = bundledPlans;
+  if (recipe !== undefined || assets !== ASSETS) {
+    const identity = recipe && typeof recipe === 'object' ? recipe : recipe === undefined ? bundledPlans : absentRecipe;
+    let byAssets = injectedPlans.get(identity);
+    if (!byAssets) injectedPlans.set(identity, byAssets = new WeakMap());
+    cache = byAssets.get(assets);
+    if (!cache) byAssets.set(assets, cache = new Map());
+  }
+  let compiled = cache.get(platform);
+  if (!compiled) {
+    compiled = { plans: new Map(), sharedPlans: new Map(), torchPlans: new Map(), layers: new Map() };
+    cache.set(platform, compiled);
+  }
+  const { plans, sharedPlans, torchPlans } = compiled;
+  const directories = new Map();
   const legacyOrbPlans = new Map();
   const release = () => recipe === undefined ? recipeFromApplication() : recipe;
   function assetFor(assetId) {
@@ -178,23 +268,77 @@ function installationPaths(root, recipe, platform = process.platform + '-' + pro
   }
   function hasDirectory(...parts) {
     if (!root) return false;
-    try { return requireOrdinary(path.join(root, ...parts), true).isDirectory(); }
-    catch { return false; }
+    const location = path.join(root, ...parts);
+    const now = performance.now();
+    if ((directories.get(location) ?? 0) > now) return true;
+    if (directories.size >= 256) directories.clear();
+    try {
+      requireOrdinary(location, true);
+      directories.set(location, now + 200);
+      return true;
+    } catch { directories.delete(location); return false; }
   }
-  function plan(assetId, device = 'gpu') {
-    const key = assetId + ':' + device;
+  function plan(assetId, device = 'gpu', previousCpuWarp = false) {
+    const key = assetId + ':' + device + (previousCpuWarp ? ':legacy-warp' : '');
     if (!plans.has(key)) {
       const asset = assetFor(assetId);
-      plans.set(key, asset && installationPlan(release(), platform, asset, device));
+      plans.set(key, asset && installationPlan(release(), platform, asset, device, true, previousCpuWarp));
     }
     return plans.get(key);
   }
-  function sharedPlan(assetId, device = 'gpu') {
-    const legacy = plan(assetId, device);
+  function layersFor(device, previousCpuWarp = false) {
+    const recipe = release();
+    const key = recipe.profiles[platform].deviceOverrides?.[device]
+      ? device + (previousCpuWarp ? ':legacy-warp' : '') : 'default';
+    if (!compiled.layers.has(key)) {
+      compiled.layers.set(key, compileLayers(profileForDevice(recipe, platform, device, previousCpuWarp), portableMember));
+    }
+    return compiled.layers.get(key);
+  }
+  function torchPlan(device) {
+    if (torchPlans.has(device)) return torchPlans.get(device);
+    const recipe = release();
+    const profile = profileForDevice(recipe, platform, device);
+    if (recipe?.schema !== 'es-net-install/v1' || !/^\d+\.\d+\.\d+$/.test(recipe.python ?? '')
+        || !devices.includes(device) || !profile || profile.devices && !profile.devices.includes(device)
+        || typeof profile.torch !== 'string' || !profile.torch) return null;
+    const layers = layersFor(device);
+    const archive = name => {
+      const entry = profile.archive[name];
+      checkedDownload(entry);
+      return layers.artifact({ ...entry, kind: 'archive', name });
+    };
+    const common = profile.common.map(archive);
+    if (!common.some(artifact => artifact.members.some(member =>
+      member.legacyTargets.includes('common/torch/__init__.py')))) return null;
+    if (common.some(artifact => artifact.members.some(member =>
+      member.legacyTargets.some(target => !target.startsWith('common/'))))) {
+      throw new Error('Torch 公共清单包含模型专用组件。');
+    }
+    // Importing the official Torch wheel requires typing_extensions, already
+    // projected as an identical shared package by the model recipes.
+    const support = (profile.torchProbeDependencies ?? []).map(archive);
+    if (support.some(artifact => artifact.members.some(member => !member.target.startsWith('shared-')))) {
+      throw new Error('Torch 启动依赖必须由多模型共用。');
+    }
+    const artifacts = [...common, ...support];
+    const supportPaths = Object.values(layers.paths(support, Object.keys(profile.families))).flat();
+    const mounts = { common: [...new Set([...layers.paths(common, ['common']).common, ...supportPaths])] };
+    const config = { family: 'common', python: recipe.python, torch: profile.torch, cuda: profile.cuda ?? null };
+    const runtime = { layout: sharedLayout, models: {}, packages: {}, torch: config.torch, cuda: config.cuda };
+    const key = digest([sharedTorchAssetId, device, runtime, artifacts.map(entry => entry.key)]);
+    const plan = { assetId: sharedTorchAssetId, torchOnly: true, key, runtime, config, mounts,
+      artifacts, environmentArtifacts: artifacts, environmentKey: key, environmentRuntime: runtime, requiresImport: false };
+    torchPlans.set(device, plan);
+    return plan;
+  }
+  function sharedPlan(assetId, device = 'gpu', previousCpuWarp = false) {
+    if (assetId === sharedTorchAssetId) return torchPlan(device);
+    const legacy = plan(assetId, device, previousCpuWarp);
     if (!legacy) return null;
     const selection = assetId + ':' + legacy.key;
     if (!sharedPlans.has(selection)) {
-      const layers = compiled.layers ??= compileLayers(release().profiles[platform], portableMember);
+      const layers = layersFor(device, previousCpuWarp);
       const runtime = { ...legacy.runtime, layout: sharedLayout };
       const artifacts = legacy.artifacts.map(entry => entry.kind === 'archive' ? layers.artifact(entry) : {
         ...entry, assetId, legacyTargets: entry.members.map(row => row.target),
@@ -206,7 +350,9 @@ function installationPaths(root, recipe, platform = process.platform + '-' + pro
       const environmentKey = digest([environmentRuntime, environmentArtifacts.map(entry => entry.key), legacy.config]);
       const mounts = layers.paths(environmentArtifacts, ['common', ...Object.keys(legacy.runtime.packages)]);
       sharedPlans.set(selection, { ...legacy, legacy, key, runtime, artifacts, environmentArtifacts, environmentRuntime,
-        environmentKey, mounts });
+        environmentKey, mounts,
+        d3Table: layers.member('aimnet/aimnet/dftd3_data.pt'),
+        checkpoint: layers.member('solvent/anysolv/models/model_compact.pt') });
     }
     return sharedPlans.get(selection);
   }
@@ -230,13 +376,14 @@ function installationPaths(root, recipe, platform = process.platform + '-' + pro
   function verifiedView(selection, pointer, key, runtime) {
     return checkedView(selection, pointer, key, digest(runtime));
   }
-  function deviceProbeFile(device) {
+  function deviceProbeFile(device, torchOnly = false) {
+    if (torchOnly) return '.probe-torch-' + device;
     const profile = release()?.profiles?.[platform];
     const wheel = profile?.warpCuda && profile.archive[profile.warpCuda.archive];
     return device === 'gpu' && wheel ? '.probe-gpu-warp-' + wheel.sha256.slice(0, 12) : '.probe-' + device;
   }
-  function deviceProbed(view, device) {
-    try { return requireOrdinary(path.join(view, deviceProbeFile(device)), false).size === 0; }
+  function deviceProbed(view, device, torchOnly = false) {
+    try { return requireOrdinary(path.join(view, deviceProbeFile(device, torchOnly)), false).size === 0; }
     catch { return false; }
   }
   function installedLayer(artifact) {
@@ -254,25 +401,24 @@ function installationPaths(root, recipe, platform = process.platform + '-' + pro
         requireOrdinary(location, true);
         return location;
       })]));
-    const available = name => {
-      const member = compiled.layers.member(name);
-      if (!member || !roots[name.split('/')[0]]?.some(folder =>
+    const available = (group, member) => {
+      if (!member || !roots[group]?.some(folder =>
         path.relative(folder, path.join(layerRoot, member)).split(path.sep)[0] !== '..')) return null;
       const file = path.join(layerRoot, member);
       try { requireOrdinary(file, false); return file; }
       catch (error) { if (error.code === 'ENOENT') return null; throw error; }
     };
-    const d3Table = selection.mounts.aimnet?.length ? available('aimnet/aimnet/dftd3_data.pt') : null;
-    const checkpoint = selection.config.family === 'solvent' ? available('solvent/anysolv/models/model_compact.pt') : null;
+    const d3Table = available('aimnet', selection.d3Table);
+    const checkpoint = selection.config.family === 'solvent' ? available('solvent', selection.checkpoint) : null;
     const solventRoot = checkpoint && path.dirname(path.dirname(path.dirname(checkpoint)));
     const pythonPaths = [...new Set([...(roots[selection.config.family] ?? []),
       ...(selection.config.family === 'pet' ? roots.aimnet ?? [] : []), ...(roots.common ?? [])])];
     return { roots, pythonPaths, d3Table, solventRoot };
   }
-  function modelViews(assetId, device, shared = false) {
-    if (!assetFor(assetId) || !hasDirectory('models', assetId)) return null;
+  function modelViews(assetId, device, shared = false, selection) {
+    if ((assetId !== sharedTorchAssetId && !assetFor(assetId)) || !hasDirectory('models', assetId)) return null;
     try {
-      const selection = shared ? sharedPlan(assetId, device) : plan(assetId, device);
+      selection ??= shared ? sharedPlan(assetId, device) : plan(assetId, device);
       if (!selection) return null;
       return modelPointers(device).flatMap(pointer => {
         try {
@@ -282,17 +428,57 @@ function installationPaths(root, recipe, platform = process.platform + '-' + pro
       });
     } catch { return null; }
   }
+  function previousCpuPlan(current) {
+    if (!current?.config.warpCpu) return null;
+    return sharedPlan(current.assetId, 'cpu', true);
+  }
+  function sharedModelViews(assetId, device) {
+    if (!hasDirectory('models', assetId)) return [];
+    try {
+      const current = sharedPlan(assetId, device);
+      const currentViews = modelViews(assetId, device, true, current) ?? [];
+      const previous = device === 'cpu' && previousCpuPlan(current);
+      return previous ? [...currentViews, ...(modelViews(assetId, device, true, previous) ?? [])] : currentViews;
+    } catch { return []; }
+  }
+  function compatibleCpuPlan(assetId, current) {
+    const previous = previousCpuPlan(current);
+    if (!previous || modelViews(assetId, 'cpu', true, current)?.length || installedEnvironment(current, 'cpu')) return null;
+    if (!modelViews(assetId, 'cpu', true, previous)?.length && !installedEnvironment(previous, 'cpu')) return null;
+    try { return sharedLocations(previous, { verifyReceipts: true }) ? previous : null; }
+    catch { return null; }
+  }
   function installedRoot(assetId, device) {
-    return modelViews(assetId, device, true)?.[0] ?? modelViews(assetId, device)?.[0] ?? null;
+    return sharedModelViews(assetId, device)[0] ?? modelViews(assetId, device)?.[0] ?? null;
   }
   function readyRoot(assetId, device) {
     if (device === undefined) return devices.map(value => readyRoot(assetId, value)).find(Boolean) ?? null;
-    return modelViews(assetId, device, true)?.find(view => deviceProbed(view, device))
-      ?? modelViews(assetId, device)?.find(view => deviceProbed(view, device)) ?? null;
+    return sharedModelViews(assetId, device).find(view => deviceProbed(view, device, assetId === sharedTorchAssetId))
+      ?? modelViews(assetId, device)?.find(view => deviceProbed(view, device))
+      ?? legacySharedView(assetId, device)?.view ?? null;
   }
-  function legacyView(assetId, device, { gasOnly = false, environment = false } = {}) {
+  function legacySharedView(assetId, device, environment = false, requireProbe = true) {
+    const asset = assetFor(assetId);
+    const spec = release()?.profiles?.[platform]?.legacySharedViews?.[assetId];
+    if (!asset || !spec || !hasDirectory('models', assetId)) return null;
+    const key = environment ? spec.environmentKey : spec.key;
+    const runtimeSha256 = environment ? spec.environmentSha256 : spec.runtimeSha256;
+    if (!sha256.test(spec.key) || !sha256.test(key) || !sha256.test(runtimeSha256)) return null;
+    const pointers = environment ? devices.map(environmentPointer) : modelPointers(device);
+    for (const pointer of pointers) {
+      try {
+        const view = checkedView({ assetId, key: spec.key }, pointer, key, runtimeSha256);
+        if (!view || requireProbe && !deviceProbed(view, device)) continue;
+        const layout = sharedLocations({ ...spec, config: { family: asset.family } });
+        if (layout) return { view, layout, mounts: spec.mounts, warpArchiveSha256: spec.warpArchiveSha256,
+          torch: spec.torch, cuda: spec.cuda };
+      } catch { /* Another independently probed view may be available. */ }
+    }
+    return null;
+  }
+  function legacyView(assetId, device, { gasOnly = false, environment = false, requireProbe = true } = {}) {
     if (!assetFor(assetId) || !hasDirectory('models', assetId)) return null;
-    if (device === undefined) return devices.map(value => legacyView(assetId, value, { gasOnly, environment })).find(Boolean) ?? null;
+    if (device === undefined) return devices.map(value => legacyView(assetId, value, { gasOnly, environment, requireProbe })).find(Boolean) ?? null;
     const records = release()?.profiles?.[platform]?.legacyViews?.[assetId] ?? [];
     for (const spec of records) {
       if (Boolean(spec.gasOnly) !== gasOnly || !sha256.test(spec.key)) continue;
@@ -303,7 +489,7 @@ function installationPaths(root, recipe, platform = process.platform + '-' + pro
       for (const pointer of pointerNames) {
         try {
           const view = checkedView({ assetId, key: spec.key }, pointer, key, runtimeSha256);
-          if (view && deviceProbed(view, device)) return view;
+          if (view && (!requireProbe || deviceProbed(view, device))) return view;
         } catch { /* A bad saved pointer cannot invalidate another verified view. */ }
       }
     }
@@ -359,9 +545,29 @@ function installationPaths(root, recipe, platform = process.platform + '-' + pro
       return null;
     } catch { return null; }
   }
+  function mountedSharedPlan(view, assetId, device) {
+    try {
+      const current = sharedPlan(assetId, device);
+      if (modelViews(assetId, device, true, current)?.includes(view)) return current;
+      const previous = device === 'cpu' && previousCpuPlan(current);
+      return previous && modelViews(assetId, device, true, previous)?.includes(view) ? previous : null;
+    } catch { return null; }
+  }
   function locations(view, assetId, device) {
-    if (!modelViews(assetId, device, true)?.includes(view)) return null;
-    return sharedLocations(sharedPlan(assetId, device));
+    const current = mountedSharedPlan(view, assetId, device);
+    if (current) return sharedLocations(current);
+    const old = legacySharedView(assetId, device);
+    return old && old.view === view ? old.layout : null;
+  }
+  function warpArchiveSha256(view, assetId, device) {
+    const selection = mountedSharedPlan(view, assetId, device)
+      ?? (modelViews(assetId, device)?.includes(view) ? plan(assetId, device) : null);
+    if (selection) {
+      return selection.environmentArtifacts.find(artifact =>
+        artifact.members.some(member => /(?:^|\/)warp\/__init__\.py$/.test(member.target)))?.sha256;
+    }
+    const previous = legacySharedView(assetId, device);
+    return previous?.view === view ? previous.warpArchiveSha256 : undefined;
   }
   function legacyRoots() {
     const found = new Map();
@@ -376,6 +582,8 @@ function installationPaths(root, recipe, platform = process.platform + '-' + pro
     const componentNames = childDirectories('components');
     const modelNames = childDirectories('models');
     const checkedComponents = new Set();
+    const sharedMounts = {};
+    let hasLegacySharedView = false;
     for (const assetId of [...Object.keys(assets), anysolvAssetId]) {
       if (!componentNames.size && !modelNames.has(assetId)) continue;
       for (const device of devices) {
@@ -397,12 +605,27 @@ function installationPaths(root, recipe, platform = process.platform + '-' + pro
           }
         }
         if (!modelNames.has(assetId)) continue;
-        for (const view of [modelViews(assetId, device)?.[0], legacyView(assetId, device),
-          legacyGasRoot(assetId, device), selection && installedEnvironment(selection, device),
-          legacyView(assetId, device, { environment: true })]) {
+        // Migrated device markers are deliberately omitted. Historical views donate
+        // files only; the new recipe verifies their bytes before a fresh local probe.
+        const shared = legacySharedView(assetId, device, false, false) ?? legacySharedView(assetId, device, true, false);
+        if (shared) hasLegacySharedView = true;
+        for (const view of [modelViews(assetId, device)?.[0], legacyView(assetId, device, { requireProbe: false }),
+          legacyView(assetId, device, { gasOnly: true, requireProbe: false }) ?? legacyGasRoot(assetId, device),
+          selection && installedEnvironment(selection, device), legacyView(assetId, device, { environment: true, requireProbe: false })]) {
           if (view) found.set(view, { location: view });
         }
       }
+    }
+    if (hasLegacySharedView) {
+      // One installed provider may have projected members of its wheels into
+      // other provider folders even though its own view does not mount them.
+      for (const { mounts } of Object.values(release()?.profiles?.[platform]?.legacySharedViews ?? {})) {
+        for (const [group, folders] of Object.entries(mounts ?? {})) {
+          const present = folders.filter(folder => hasDirectory('layers', ...portableMember(folder).split('/')));
+          if (present.length) sharedMounts[group] = [...new Set([...(sharedMounts[group] ?? []), ...present])];
+        }
+      }
+      found.set(layerRoot, { location: layerRoot, layerMounts: sharedMounts });
     }
     return [...found.values()];
   }
@@ -418,13 +641,16 @@ function installationPaths(root, recipe, platform = process.platform + '-' + pro
     }
     return undefined;
   }
-  return { assetFor, plan, sharedPlan, setPath, installedRoot, readyRoot, legacyGasRoot, installedEnvironment, readyEnvironment, cachedWeight,
-    installedSharedRoot: (assetId, device) => modelViews(assetId, device, true)?.[0] ?? null,
-    installedLayer, layerRoot, layerReceipt, weightContainer, sharedLocations, locations, legacyRoots,
+  return { assetFor, plan, sharedPlan, compatibleCpuPlan, setPath, installedRoot, readyRoot, legacyGasRoot, installedEnvironment, readyEnvironment, cachedWeight,
+    installedSharedRoot: (assetId, device) => sharedModelViews(assetId, device)[0] ?? null,
+    installedStandaloneRoot: (assetId, device) => modelViews(assetId, device)?.[0] ?? null,
+    installedLayer, layerRoot, layerReceipt, weightContainer, sharedLocations, locations, warpArchiveSha256, legacyRoots,
     legacyCompatibleRoot: (assetId, device) => legacyView(assetId, device),
     legacyEnvironment: (assetId, device) => legacyView(assetId, device, { environment: true }),
+    legacyShared: legacySharedView,
     deviceProbed, deviceProbeFile, environmentPointer, modelPointer, readySolvent: device => readyRoot(anysolvAssetId, device),
     hasProfile, weightFallback };
 }
 
-module.exports = { activeLocation, activeName, installationPaths, portableMember, requireOrdinary, anysolvAssetId };
+module.exports = { activeLocation, activeName, installationPaths, ordinaryPathSpelling, portableMember,
+  requireOrdinary, createProjectionInventory, anysolvAssetId, sharedTorchAssetId };

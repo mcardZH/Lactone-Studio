@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import type { BuilderApplyResult, BuilderAssignments, BuilderAssignment } from '../../core/builder-draft';
 import { builderCommittedCharge, builderMaterialSignature } from '../../core/builder-integration';
 import { builderCoordinateValue } from '../../core/builder-geometry';
@@ -136,7 +137,7 @@ function coordinateRows(coordinates: ModelCoordinate[], settings: OrcaSettings, 
       start: row.start, end: row.end, values: row.values ? [...row.values] : undefined,
       steps: row.action === 'scan' && !row.values ? row.steps : undefined }];
     const old = row.id ? previous.get(row.id) : undefined;
-    if (old && old.type === row.type && old.action === row.action && JSON.stringify(old.atomIds) === JSON.stringify(row.atomIds)) return [{ ...clone(old), atomIds: [...row.atomIds] }];
+    if (old && old.type === row.type && old.action === row.action && deepJsonEqual(old.atomIds, row.atomIds)) return [{ ...clone(old), atomIds: [...row.atomIds] }];
     if (row.action === 'scan') throw new Error('新增ORCA扫描须在ORCA任务页明确起点、终点或数值列表，不能从Gaussian步长猜测。');
     return [{ type: row.type, atomIds: [...row.atomIds], action: row.action,...(row.objectId?{objectId:row.objectId}:{}) }];
   });
@@ -145,7 +146,7 @@ function coordinateRows(coordinates: ModelCoordinate[], settings: OrcaSettings, 
   // invalid, rather than silently treating an Apply as deletion or correction.
   return [...mapped, ...previousRows.filter(row => (!modelReady(row, original) || settings.freezeEnabled === false && row.action === 'freeze')
     && !row.atomIds.some(id => oldIds.has(id) && !ids.has(id))
-    && !mapped.some(current => current.type === row.type && current.action === row.action && JSON.stringify(current.atomIds) === JSON.stringify(row.atomIds))).map(clone)];
+    && !mapped.some(current => current.type === row.type && current.action === row.action && deepJsonEqual(current.atomIds, row.atomIds))).map(clone)];
 }
 
 /** Commit only after checking the immutable baseline and genuine surviving IDs. */

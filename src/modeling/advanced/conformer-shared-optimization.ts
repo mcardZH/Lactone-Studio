@@ -1,3 +1,5 @@
+import { deepJsonEqual } from '../../core/deep-equal';
+import {FOUR_KEYS,OPT_CONVERGENCE_PRESETS} from '../pes/convergence';
 import { matchesNetDispersionDevice, observedNetDispersion, sameNetDispersion, type NetDispersionSettings } from '../pes/dispersion';
 import { appliedNetSolvation, matchesNetSolvationEvidence, netMethodSupportsSolvation, type NetSolvation } from '../pes/net-solvation';
 import type { Structure, Vector3 } from '../../core/types';
@@ -11,6 +13,7 @@ import { netMethodMatchesScope } from '../pes/net-model-settings';
 import { periodicPesOperationAvailable } from '../pes/periodic-capabilities';
 import { supportsXtbOperation } from '../../core/xtb-capabilities';
 import type { AdvancedOptimizationMethod, ConformerOptimizerSettings } from './contracts';
+import {defaultGeometryOptimizer,defaultGeometrySteps,mobileAtomCount} from '../pes/optimizer-routing';
 import netCatalog from '../../../desktop/net-catalog.json';
 
 export type ConformerOptimizationRequest = Omit<XtbRequest, 'method'> & {
@@ -27,9 +30,9 @@ export type ConformerOptimizationRequest = Omit<XtbRequest, 'method'> & {
 
 type BatchOptRequest = PesRequest & { operation: 'opt' };
 const limitKeys = ['energyDifferenceHartree', 'gradientNormHartreePerBohr'] as const;
-const historicalLimitKeys = ['maxForceHartreePerBohr', 'rmsForceHartreePerBohr', 'maxDisplacementBohr', 'rmsDisplacementBohr'] as const;
+const historicalLimitKeys = FOUR_KEYS;
 const limitValues = (values?: PesGeometryLimits) => values as Record<string, number> | undefined;
-const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+const same = (left: unknown, right: unknown) => deepJsonEqual(left, right);
 const equalityTolerance = 1e-7;
 const energyMatches = (left: number, right: number) => Number.isFinite(left) && Number.isFinite(right)
   && Math.abs(left - right) <= 1e-10 + 16 * Number.EPSILON * Math.max(Math.abs(left), Math.abs(right));
@@ -37,9 +40,8 @@ const energyMatches = (left: number, right: number) => Number.isFinite(left) && 
 export const DEFAULT_CONFORMER_CONVERGENCE = 'medium' as const;
 export const LEGACY_CONFORMER_CONVERGENCE = 'loose' as const;
 
-export function defaultConformerOptimizer(method:string,periodic:boolean,convergencePreset?:ConformerOptimizerSettings['convergencePreset']):ConformerOptimizerSettings['algorithm']{
-  if (!periodic && isPesNetMethod(method)) return 'tric';
-  return convergencePreset!=='custom'&&!periodic&&supportsXtbOperation(method,'optimize')?'native-rf':'lbfgs';
+export function defaultConformerOptimizer(_method:string,periodic:boolean,_preset?:ConformerOptimizerSettings['convergencePreset'],structure?:Structure, frozenAtomIds?:readonly string[]):ConformerOptimizerSettings['algorithm'] {
+  return defaultGeometryOptimizer(periodic,structure,mobileAtomCount(structure,frozenAtomIds));
 }
 
 export function usesNativeConformerOptimizer(method:AdvancedOptimizationMethod):boolean{
@@ -47,7 +49,7 @@ export function usesNativeConformerOptimizer(method:AdvancedOptimizationMethod):
 }
 
 export function conformerNativeOptimizationPreset(settings:ConformerOptimizerSettings):NonNullable<XtbRequest['nativeOptimizationPreset']>{
-  if(settings.algorithm!=='native-rf'||!validConformerOptimizer(settings))throw Error('原生 RF 需要受支持的收敛档。');
+  if(settings.algorithm!=='native-rf'||!validConformerOptimizer(settings,true))throw Error('原生 RF 需要受支持的收敛档。');
   if(settings.convergencePreset==='tight'||settings.convergencePreset==='loose')return settings.convergencePreset;
   return 'normal';
 }
@@ -87,34 +89,36 @@ export function matchesCurrentConformerNetModel(method: PesNetMethod, multiplici
 }
 
 export function normalizeConformerOptimizationMethod(method: AdvancedOptimizationMethod,
-  fallback?: ConformerOptimizerSettings, periodic=false): AdvancedOptimizationMethod {
+  fallback?: ConformerOptimizerSettings, periodic=false, structure?:Structure, frozenAtomIds?:readonly string[]): AdvancedOptimizationMethod {
   if (method.backend === 'forcefield') return method;
-  fallback??={algorithm:defaultConformerOptimizer(method.options.method,periodic,method.optimizer?.convergencePreset),convergencePreset:DEFAULT_CONFORMER_CONVERGENCE};
+  fallback??={algorithm:defaultConformerOptimizer(method.options.method,periodic,method.optimizer?.convergencePreset,structure,frozenAtomIds),convergencePreset:DEFAULT_CONFORMER_CONVERGENCE};
   const optimizer = method.optimizer?.convergencePreset !== undefined ? method.optimizer
     : { ...fallback, ...method.optimizer, convergencePreset: fallback.convergencePreset };
   if (method.backend === 'net') return { ...method, optimizer };
   const { optimizationStepPolicy: _legacyPolicy, ...options } = method.options;
   return {
     ...method,
-    options: { ...options, maxSteps: options.maxSteps ?? 500 },
+    options: { ...options, maxSteps: options.maxSteps ?? defaultGeometrySteps(structure?.atoms.length ?? 0) },
     optimizer,
   };
 }
 
-export function validConformerOptimizer(settings: ConformerOptimizerSettings, historical = false): boolean {
+export function validConformerOptimizer(settings: ConformerOptimizerSettings, historical = false, restoring = historical): boolean {
+  if(!restoring && (settings.algorithm==='native-rf'||settings.algorithm==='sella-ric'||settings.algorithm==='sella-xyz'))return false;
   if(settings.algorithm==='native-rf')
     return ['loose','medium','tight'].includes(settings.convergencePreset)&&settings.convergenceLimits===undefined;
   const limits = limitValues(settings.convergenceLimits);
-  return ['lbfgs', 'precon-exp', 'fire2', 'sella-xyz', 'sella-ric', 'tric'].includes(settings.algorithm)
+  return ['lbfgs', 'precon-exp', 'fire2', 'sella-xyz', 'sella-ric', 'tric','tric-rfo','sqnm','bfgs'].includes(settings.algorithm)
     && ['loose', 'medium', 'tight', 'custom'].includes(settings.convergencePreset)
-    && (settings.convergencePreset !== 'custom' || (historical ? historicalLimitKeys : limitKeys).every(key =>
-      Number.isFinite(limits?.[key]) && limits![key] > 0));
+    && (settings.convergencePreset !== 'custom' || (restoring && limitKeys.every(key=>Number.isFinite(limits?.[key]) && limits![key]>0))
+      || (!!limits && !limitKeys.some(key=>key in limits) && FOUR_KEYS.every(key=>limits[key]===undefined || Number.isFinite(limits[key]) && limits[key]>0)));
 }
 
 /** The persisted candidate carries the ordinary source, electronics and constraints;
  * only the trusted desktop host chooses the actual executable and resource grant. */
-export function conformerOptimizerAvailable(method: string, periodic: boolean, algorithm: ConformerOptimizerSettings['algorithm']): boolean {
-  if(algorithm==='native-rf')return !periodic&&supportsXtbOperation(method,'optimize');
+export function conformerOptimizerAvailable(method: string, periodic: boolean, algorithm: ConformerOptimizerSettings['algorithm'], historical=false): boolean {
+  if(algorithm==='sella-ric'||algorithm==='sella-xyz')return historical && (!periodic || algorithm==='sella-xyz' && !['gfn0','gfnff'].includes(method) && periodicPesOperationAvailable(method,'opt'));
+  if(algorithm==='native-rf')return historical&&!periodic&&supportsXtbOperation(method,'optimize');
   if (isPesNetMethod(method) && !netMethodMatchesScope(method, periodic)) return false;
   return periodic ? periodicPesOperationAvailable(method, 'opt', algorithm) : algorithm !== 'precon-exp';
 }
@@ -123,9 +127,11 @@ export function conformerCoordinateImages(structure: Structure, row: Pick<Confor
   return row.images ?? (isPeriodic(structure) ? row.atomIds.map(() => [0, 0, 0]) : undefined);
 }
 
-export function conformerPesRequest(input: ConformerOptimizationRequest, settings: ConformerOptimizerSettings, sessionId: string, historical = false): BatchOptRequest {
+export function conformerPesRequest(input: ConformerOptimizationRequest, settings: ConformerOptimizerSettings, sessionId: string, historical = false, restoring = historical): BatchOptRequest {
   const periodic = isPeriodic(input.structure), net = isPesNetMethod(input.method);
-  if (settings.algorithm==='native-rf' || !validConformerOptimizer(settings, historical) || !conformerOptimizerAvailable(input.method, periodic, settings.algorithm)
+  if(settings.algorithm==='sella-ric' && input.structure.atoms.length>500 && !restoring)throw Error('Sella-RIC 最多支持 500 个原子。');
+  if(settings.algorithm==='bfgs' && 3*(input.structure.atoms.length-new Set(input.frozenAtomIds).size)>1500)throw Error('Full BFGS 最多支持 1500 个可动笛卡尔分量。');
+  if (settings.algorithm==='native-rf' || !validConformerOptimizer(settings, historical, restoring) || !conformerOptimizerAvailable(input.method, periodic, settings.algorithm, restoring)
     || (net ? input.device !== 'cpu' && input.device !== 'gpu' : input.device !== undefined)
     || input.netGpuBatchLimit!==undefined&&(!net||input.device!=='gpu'||!isNetGpuBatchLimit(input.netGpuBatchLimit))
     || input.resourceOverrides!==undefined&&(net||!validXtbResourceOverride(input.resourceOverrides.xtbBatchParallelism))
@@ -164,9 +170,10 @@ export function acceptConformerPesResult(input: ConformerOptimizationRequest, se
   frame: PesFrame, provenance: PesResult['provenance'], converged: boolean, grant: ComputeResourceEvidence, restoring = false) {
   const optimizerLimits = (provenance?.optimizer as Record<string, unknown> | undefined)?.limits as PesGeometryLimits | undefined;
   const limits = limitValues(optimizerLimits);
-  const historical = restoring && !limitKeys.every(key => Number.isFinite(limits?.[key]));
-  const activeKeys = historical ? historicalLimitKeys : limitKeys;
-  const request = conformerPesRequest(input, settings, sessionId, historical);
+  const modern = provenance?.convergenceCriterion === 'four-criteria-tangent-cartesian';
+  const historical = !modern && restoring && !limitKeys.every(key => Number.isFinite(limits?.[key]));
+  const activeKeys = modern || historical ? historicalLimitKeys : limitKeys;
+  const request = conformerPesRequest(input, settings, sessionId, historical, restoring);
   const custom = limitValues(settings.convergenceLimits);
   const optimizer = provenance?.optimizer as Record<string, unknown> | undefined;
   const metrics = provenance?.convergence as (PesGeometryLimits & {constraintsSatisfied?: boolean; constraintResiduals?: Record<string, number>}) | undefined;
@@ -175,6 +182,18 @@ export function acceptConformerPesResult(input: ConformerOptimizationRequest, se
   const missingInitialDifference = !historical && !converged && frame.step === 0
     && optimizer?.terminationReason === 'no-feasible-step' && energyDifference === undefined;
   const metric = (key: string) => key === 'energyDifferenceHartree' ? energyDifference : values?.[key];
+  const modernLimits = settings.convergencePreset==='custom'
+    ? {...OPT_CONVERGENCE_PRESETS.medium,...settings.convergenceLimits} : OPT_CONVERGENCE_PRESETS[settings.convergencePreset];
+  const energyResolution=values?.energyResolutionHartree ?? 0;
+  const expectedChannel=provenance?.convergenceChannel;
+  const meetsFour=FOUR_KEYS.every(key=>(metric(key)??Infinity)<=(limits?.[key]??-Infinity));
+  const halfForce=FOUR_KEYS.slice(0,2).every(key=>(metric(key)??Infinity)<=.5*(limits?.[key]??-Infinity));
+  const lowNoise=halfForce && frame.step>=1 && (values?.energyDifferenceHartree??Infinity)<=Math.max(5e-6,2*energyResolution);
+  const verifiedStart=frame.step>0 || (metrics as Record<string,unknown>)?.stationaryVerificationSameGeometry===true
+    && Number.isFinite(values?.stationaryEnergyVerificationHartree);
+  // Reconstruct the numerical channel independently. Measured frozen drift is retained
+  // below as candidate-local evidence, and prevents acceptance by the batch owner.
+  const verifiedModern=verifiedStart && (meetsFour || lowNoise);
   const residuals = metrics?.constraintResiduals;
   const solvent = provenance?.solvationEvidence as Record<string, unknown> | null | undefined;
   const version = provenance?.version;
@@ -206,8 +225,8 @@ export function acceptConformerPesResult(input: ConformerOptimizationRequest, se
   const mayUseCpuCorrection = input.netSolvation?.model === 'delta-alpb' ||
     Boolean(input.dispersion && input.dispersion.enabled !== false);
   assertConformerBatchGrant(grant, !net || input.device === 'gpu' && !mayUseCpuCorrection, input.memoryBudgetBytes);
-  const coordinateSystem = settings.algorithm === 'tric' ? 'tric' : settings.algorithm === 'sella-ric' ? 'ric' : 'xyz';
-  if (!grant || provenance?.sourceDocumentId !== request.sourceDocumentId || provenance.method !== request.method
+  const coordinateSystem = ['tric','tric-rfo'].includes(settings.algorithm) ? 'tric' : settings.algorithm === 'sella-ric' ? 'ric' : 'xyz';
+  if ((!restoring && !modern) || !grant || provenance?.sourceDocumentId !== request.sourceDocumentId || provenance.method !== request.method
     || provenance.algorithm !== request.algorithm || provenance.charge !== request.charge || provenance.uhf !== request.uhf
     || provenance.coordinateUnit !== 'angstrom' || provenance.energyUnit !== 'hartree' || provenance.threads !== grant.threads
     || provenance.memoryBudgetBytes !== grant.memoryBudgetBytes || !runtime || typeof version !== 'string' || !version
@@ -230,8 +249,12 @@ export function acceptConformerPesResult(input: ConformerOptimizationRequest, se
     || !request.constraints.coordinates.every(row => Number.isFinite(residuals[row.id]) && Math.abs(residuals[row.id]) <= equalityTolerance)
     || !activeKeys.every(key => (Number.isFinite(metric(key)) || key === 'energyDifferenceHartree' && missingInitialDifference)
       && Number.isFinite(limits?.[key]) && limits![key] > 0
-      && (settings.convergencePreset !== 'custom' || limits![key] === custom![key]))
-    || converged !== activeKeys.every(key => (metric(key) ?? Infinity) <= limits![key]))
+      && (settings.convergencePreset !== 'custom' || limits![key] === (custom?.[key] ?? (modern ? OPT_CONVERGENCE_PRESETS.medium[key as keyof typeof OPT_CONVERGENCE_PRESETS.medium] : undefined))))
+    || (modern && !FOUR_KEYS.every(key=>limits?.[key]===modernLimits[key]))
+    || (modern && !converged && expectedChannel!==undefined)
+    || (modern && converged && (expectedChannel!==((metrics as Record<string,unknown>)?.convergenceChannel)
+        || expectedChannel!==(meetsFour?'four-criteria':'mlip-half-force-bypass')))
+    || converged !== (modern ? verifiedModern : activeKeys.every(key => (metric(key) ?? Infinity) <= limits![key])))
     throw Error('构象共用优化终态、算法、冻结残差、收敛或资源回执不符。');
   if (!Array.isArray(frame.positions) || frame.positions.length !== input.structure.atoms.length)
     throw Error('构象优化终态的原子数不符。');
@@ -254,7 +277,7 @@ export function acceptConformerPesResult(input: ConformerOptimizationRequest, se
   if (periodic || maxFrozenDisplacementAngstrom > 0) for (const row of request.constraints.coordinates) {
     const difference = builderCoordinateValue(structure, row.type, row.atomIds, row.images) - row.value;
     const residual = row.type === 'D' ? ((difference + 180) % 360 + 360) % 360 - 180 : difference;
-    if (Math.abs(residual) > equalityTolerance) throw Error('构象优化实际坐标的 B/A/D 冻结残差超出求解精度。');
+    if (modern ? Math.abs(residual) >= equalityTolerance : Math.abs(residual) > equalityTolerance) throw Error('构象优化实际坐标的 B/A/D 冻结残差超出求解精度。');
   }
   const evidence: ConformerSharedOptimizationEvidence = { frameId: frame.id, steps: frame.step, converged, provenance,
     ...(maxFrozenDisplacementAngstrom > 0 ? { maxFrozenDisplacementAngstrom } : {}) };

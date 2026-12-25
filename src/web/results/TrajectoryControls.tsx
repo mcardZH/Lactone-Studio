@@ -1,4 +1,5 @@
 import NumericInput from '../NumericInput';
+import { EsRangeSlider } from '../SliderNumberInput';
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {DismissibleNotice} from '../DismissibleNotice';
 import type {PlaybackCollection} from '../../results/playback-collection';
@@ -86,7 +87,7 @@ export function TrajectorySlider({owner,projection,count,value,disabled,onSeek}:
     setQueued(undefined);
     return()=>{drag.current?.close();drag.current?.scheduler.cancel();drag.current=undefined;};
   },[owner,projection,count,disabled]);
-  return <input className={`trajectory-slider${count<2?' trajectory-slider-single':''}`} aria-label="轨迹帧滑条" type="range" min={1} max={Math.max(1,count)} value={queued??value} disabled={disabled}
+  return <EsRangeSlider className={`trajectory-slider${count<2?' trajectory-slider-single':''}`} aria-label="轨迹帧滑条" min={1} max={Math.max(1,count)} value={queued??value} disabled={disabled}
     onPointerDown={event=>{
       if(!event.isPrimary||event.button!==0)return;
       const view=event.currentTarget.ownerDocument.defaultView;if(!view?.requestAnimationFrame)return;

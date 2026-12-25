@@ -1088,6 +1088,16 @@
       ]
     },
     {
+      "id": "net-model-pet-omol-s",
+      "kind": "software",
+      "title": "PET-OMol-S",
+      "authors": [{ "literal": "Lab-COSMO" }],
+      "version": "1.0.0",
+      "url": "https://huggingface.co/lab-cosmo/upet/blob/main/models/pet-omol-s-v1.0.0.ckpt",
+      "status": "verified",
+      "evidence": [{ "kind": "official", "url": "https://lab-cosmo.github.io/upet/latest/models.html", "checkedAt": "2026-12-11" }]
+    },
+    {
       "id": "net-model-pet-mad-1.6",
       "kind": "preprint",
       "title": "High-quality, high-information datasets for universal atomistic machine learning",
@@ -5930,7 +5940,7 @@
           "kind": "official",
           "url": "https://docs.materialsproject.org/citing",
           "checkedAt": "2026-10-28",
-          "note": "数据库总体引用。PubChem官网后次访问触发reCAPTCHA，未绕过；沿用本轮先前成功读取的推荐与Crossref核验。"
+          "note": "数据库总体引用。引文依据 Materials Project 官方引用指南，文献信息经 Crossref 核对。"
         }
       ],
       "methodSummaryZh": "有明确保留来源的数据库总体引用；具体条目来源另列。"
@@ -6077,7 +6087,7 @@
           "kind": "official",
           "url": "https://joss.theoj.org/papers/10.21105/joss.05388",
           "checkedAt": "2026-10-28",
-          "note": "数据库总体引用。PubChem官网后次访问触发reCAPTCHA，未绕过；沿用本轮先前成功读取的推荐与Crossref核验。"
+          "note": "数据库总体引用。文献信息依据期刊原文和 Crossref 记录。"
         }
       ],
       "methodSummaryZh": "有明确保留来源的数据库总体引用；具体条目来源另列。"
@@ -6160,7 +6170,7 @@
           "kind": "official",
           "url": "https://pubchem.ncbi.nlm.nih.gov/docs/citations",
           "checkedAt": "2026-10-28",
-          "note": "数据库总体引用。PubChem官网后次访问触发reCAPTCHA，未绕过；沿用本轮先前成功读取的推荐与Crossref核验。"
+          "note": "数据库总体引用。引文依据 PubChem 官方推荐，文献信息经 Crossref 核对。"
         }
       ],
       "methodSummaryZh": "有明确保留来源的数据库总体引用；具体条目来源另列。"
@@ -7058,6 +7068,178 @@
       ]
     },
     {
+      "id": "pes-sqnm-schaefer-2015",
+      "kind": "article",
+      "title": "Stabilized quasi-Newton optimization of noisy potential energy surfaces",
+      "authors": [
+        {
+          "family": "Schaefer",
+          "given": "Bastian"
+        },
+        {
+          "family": "Ghasemi",
+          "given": "S. Alireza"
+        },
+        {
+          "family": "Roy",
+          "given": "Shantanu"
+        },
+        {
+          "family": "Goedecker",
+          "given": "Stefan"
+        }
+      ],
+      "year": 2015,
+      "volume": "142",
+      "issue": "3",
+      "pages": "034112",
+      "doi": "10.1063/1.4905665",
+      "journal": "The Journal of Chemical Physics",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "doi",
+          "url": "https://doi.org/10.1063/1.4905665",
+          "checkedAt": "2026-12-06"
+        }
+      ]
+    },
+    {
+      "id": "pes-sqnm-gubler-2023",
+      "kind": "article",
+      "title": "Efficient variable cell shape geometry optimization",
+      "authors": [
+        {
+          "family": "Gubler",
+          "given": "Moritz"
+        },
+        {
+          "family": "Krummenacher",
+          "given": "Marco"
+        },
+        {
+          "family": "Huber",
+          "given": "Hannes"
+        },
+        {
+          "family": "Goedecker",
+          "given": "Stefan"
+        }
+      ],
+      "year": 2023,
+      "volume": "17",
+      "pages": "100131",
+      "doi": "10.1016/j.jcpx.2023.100131",
+      "journal": "Journal of Computational Physics: X",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "doi",
+          "url": "https://doi.org/10.1016/j.jcpx.2023.100131",
+          "checkedAt": "2026-12-06"
+        }
+      ]
+    },
+    {
+      "id": "pes-prfo-1985",
+      "kind": "article",
+      "title": "Search for stationary points on surfaces",
+      "authors": [
+        {"family": "Banerjee", "given": "Ajit"},
+        {"family": "Adams", "given": "Noah"},
+        {"family": "Simons", "given": "Jack"},
+        {"family": "Shepard", "given": "Ron"}
+      ],
+      "year": 1985,
+      "volume": "89",
+      "issue": "1",
+      "pages": "52–57",
+      "doi": "10.1021/j100247a015",
+      "journal": "The Journal of Physical Chemistry",
+      "status": "verified",
+      "evidence": [{"kind": "doi", "url": "https://doi.org/10.1021/j100247a015", "checkedAt": "2026-12-07"}]
+    },
+    {
+      "id": "pes-lanczos-1950",
+      "kind": "article",
+      "title": "An iteration method for the solution of the eigenvalue problem of linear differential and integral operators",
+      "authors": [{"family": "Lanczos", "given": "Cornelius"}],
+      "year": 1950,
+      "volume": "45",
+      "issue": "4",
+      "pages": "255–282",
+      "doi": "10.6028/jres.045.026",
+      "journal": "Journal of Research of the National Bureau of Standards",
+      "status": "verified",
+      "evidence": [{"kind": "doi", "url": "https://doi.org/10.6028/jres.045.026", "checkedAt": "2026-12-07"}]
+    },
+    {
+      "id": "pes-lindh-1995",
+      "kind": "article",
+      "title": "On the use of a Hessian model function in molecular geometry optimizations",
+      "authors": [
+        {
+          "family": "Lindh",
+          "given": "Roland"
+        },
+        {
+          "family": "Bernhardsson",
+          "given": "Anders"
+        },
+        {
+          "family": "Karlström",
+          "given": "Gunnar"
+        },
+        {
+          "family": "Malmqvist",
+          "given": "Per-Åke"
+        }
+      ],
+      "year": 1995,
+      "volume": "241",
+      "issue": "4",
+      "pages": "423-428",
+      "doi": "10.1016/0009-2614(95)00646-L",
+      "journal": "Chemical Physics Letters",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "doi",
+          "url": "https://doi.org/10.1016/0009-2614(95)00646-l",
+          "checkedAt": "2026-12-06"
+        }
+      ]
+    },
+    {
+      "id": "pes-gediis-2006",
+      "kind": "article",
+      "title": "Energy-Represented Direct Inversion in the Iterative Subspace within a Hybrid Geometry Optimization Method",
+      "authors": [
+        {
+          "family": "Li",
+          "given": "Xiaosong"
+        },
+        {
+          "family": "Frisch",
+          "given": "Michael J."
+        }
+      ],
+      "year": 2006,
+      "volume": "2",
+      "issue": "3",
+      "pages": "835-839",
+      "doi": "10.1021/ct050275a",
+      "journal": "Journal of Chemical Theory and Computation",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "doi",
+          "url": "https://doi.org/10.1021/ct050275a",
+          "checkedAt": "2026-12-06"
+        }
+      ]
+    },
+    {
       "id": "pes-tric-2016",
       "kind": "article",
       "title": "Geometry optimization made simple with translation and rotation coordinates",
@@ -7211,7 +7393,183 @@
       ]
     },
     {
+      "id": "pes-fb-enm-2024",
+      "kind": "article",
+      "title": "Flat-Bottom Elastic Network Model for Generating Improved Plausible Reaction Paths",
+      "authors": [
+        {
+          "family": "Koda",
+          "given": "Shin-ichi"
+        },
+        {
+          "family": "Saito",
+          "given": "Shinji"
+        }
+      ],
+      "journal": "Journal of Chemical Theory and Computation",
+      "year": 2024,
+      "volume": "20",
+      "issue": "16",
+      "pages": "7176–7187",
+      "doi": "10.1021/acs.jctc.4c00792",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "doi",
+          "url": "https://doi.org/10.1021/acs.jctc.4c00792",
+          "checkedAt": "2026-12-07"
+        }
+      ]
+    },
+    {
+      "id": "pes-cfb-enm-2025",
+      "kind": "article",
+      "title": "Correlated Flat-Bottom Elastic Network Model for Improved Bond Rearrangement in Reaction Paths",
+      "authors": [
+        {
+          "family": "Koda",
+          "given": "Shin-ichi"
+        },
+        {
+          "family": "Saito",
+          "given": "Shinji"
+        }
+      ],
+      "journal": "Journal of Chemical Theory and Computation",
+      "year": 2025,
+      "volume": "21",
+      "issue": "7",
+      "pages": "3513–3522",
+      "doi": "10.1021/acs.jctc.4c01549",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "doi",
+          "url": "https://doi.org/10.1021/acs.jctc.4c01549",
+          "checkedAt": "2026-12-07"
+        }
+      ]
+    },
+    {
+      "id": "pes-neb-ews-2021",
+      "kind": "article",
+      "title": "Nudged Elastic Band Method for Molecular Reactions Using Energy-Weighted Springs Combined with Eigenvector Following",
+      "authors": [
+        {
+          "family": "Ásgeirsson",
+          "given": "Vilhjálmur"
+        },
+        {
+          "family": "Birgisson",
+          "given": "Benedikt Orri"
+        },
+        {
+          "family": "Bjornsson",
+          "given": "Ragnar"
+        },
+        {
+          "family": "Becker",
+          "given": "Ute"
+        },
+        {
+          "family": "Neese",
+          "given": "Frank"
+        },
+        {
+          "family": "Riplinger",
+          "given": "Christoph"
+        },
+        {
+          "family": "Jónsson",
+          "given": "Hannes"
+        }
+      ],
+      "journal": "Journal of Chemical Theory and Computation",
+      "year": 2021,
+      "volume": "17",
+      "issue": "8",
+      "pages": "4929–4945",
+      "doi": "10.1021/acs.jctc.1c00462",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "doi",
+          "url": "https://doi.org/10.1021/acs.jctc.1c00462",
+          "checkedAt": "2026-12-07"
+        }
+      ]
+    },
+    {
+      "id": "pes-neb-oci-2026",
+      "kind": "article",
+      "title": "Enhanced climbing image nudged elastic band method with Hessian eigenmode alignment",
+      "authors": [
+        {
+          "family": "Goswami",
+          "given": "Rohit"
+        },
+        {
+          "family": "Gunde",
+          "given": "Miha"
+        },
+        {
+          "family": "Jónsson",
+          "given": "Hannes"
+        }
+      ],
+      "journal": "Frontiers in Chemistry",
+      "year": 2026,
+      "volume": "14",
+      "articleNumber": "1807063",
+      "doi": "10.3389/fchem.2026.1807063",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "doi",
+          "url": "https://doi.org/10.3389/fchem.2026.1807063",
+          "checkedAt": "2026-12-07"
+        }
+      ]
+    },
+    {
+      "id": "pes-neb-asneb-2026",
+      "kind": "preprint",
+      "title": "A Recursive Algorithm for Finding Multi-Step Reaction Mechanisms",
+      "authors": [
+        {
+          "family": "Estrada Pabon",
+          "given": "Jan David"
+        },
+        {
+          "family": "Stöhr",
+          "given": "Martin"
+        },
+        {
+          "family": "Hait",
+          "given": "Diptarka"
+        },
+        {
+          "family": "Martínez",
+          "given": "Todd J."
+        }
+      ],
+      "journal": "ChemRxiv",
+      "year": 2026,
+      "publisher": "ChemRxiv",
+      "version": "1",
+      "doi": "10.26434/chemrxiv.15006363/v1",
+      "status": "verified",
+      "evidence": [
+        {
+          "kind": "doi",
+          "url": "https://doi.org/10.26434/chemrxiv.15006363/v1",
+          "checkedAt": "2026-12-07"
+        }
+      ]
+    },
+    {
       "id": "pes-s-idpp-2024",
+
       "kind": "article",
       "title": "Improved Initialization of Optimal Path Calculations Using Sequential Traversal over the Image-Dependent Pair Potential Surface",
       "authors": [
@@ -7515,6 +7873,22 @@
       "citationIds": ["gfn2", "xtb-solvation"],
       "role": "scientific",
       "reasonZh": "原生回执确认使用了 GFN2-xTB 的 ALPB 与气相差值。"
+    },
+    {
+      "id": "pes-net-pet-omol-s",
+      "feature": "method",
+      "method": "pet-omol-s",
+      "citationIds": ["net-model-pet-omol-s"],
+      "role": "scientific",
+      "reasonZh": "原生求值使用 OMol25 的 ωB97M-V 分子权重。"
+    },
+    {
+      "id": "pes-net-pet-mad-1.6-s",
+      "feature": "method",
+      "method": "pet-mad-1.6-s",
+      "citationIds": ["net-model-pet-mad-1.6"],
+      "role": "scientific",
+      "reasonZh": "原生求值实际使用 PET-MAD-1.6 S 权重。"
     },
     {
       "id": "pes-net-pet-mad-1.6-xs",
@@ -9293,6 +9667,66 @@
       "reasonZh": "实际路径力使用改进 NEB 切向量。"
     },
     {
+      "id": "pes-method-fb-enm",
+      "feature": "pes-method",
+      "method": "fb-enm",
+      "citationIds": [
+        "pes-fb-enm-2024"
+      ],
+      "role": "scientific",
+      "reasonZh": "路径实际生成平底弹性网络初猜。"
+    },
+    {
+      "id": "pes-method-cfb-enm",
+      "feature": "pes-method",
+      "method": "cfb-enm",
+      "citationIds": [
+        "pes-cfb-enm-2025"
+      ],
+      "role": "scientific",
+      "reasonZh": "路径实际生成相关平底弹性网络初猜。"
+    },
+    {
+      "id": "pes-method-neb-ews",
+      "feature": "pes-method",
+      "method": "neb-ews",
+      "citationIds": [
+        "pes-neb-ews-2021"
+      ],
+      "role": "scientific",
+      "reasonZh": "实际应用能量加权弹簧。"
+    },
+    {
+      "id": "pes-method-neb-zoom",
+      "feature": "pes-method",
+      "method": "neb-zoom",
+      "citationIds": [
+        "pes-neb-ews-2021"
+      ],
+      "role": "scientific",
+      "reasonZh": "实际缩窗，引用能量加权弹簧与 Zoom-NEB 方法。"
+    },
+    {
+      "id": "pes-method-neb-oci",
+      "feature": "pes-method",
+      "method": "neb-oci",
+      "citationIds": [
+        "pes-neb-oci-2026"
+      ],
+      "role": "scientific",
+      "reasonZh": "实际执行离弦方向校准或过渡态精修。"
+    },
+    {
+      "id": "pes-method-neb-asneb",
+      "feature": "pes-method",
+      "method": "neb-asneb",
+      "citationIds": [
+        "pes-neb-asneb-2026"
+      ],
+      "role": "scientific",
+      "reasonZh": "实际执行隐式中间体扫描。"
+    },
+    {
       "id": "pes-method-s-idpp",
       "feature": "pes-method",
       "method": "s-idpp",
@@ -9371,6 +9805,70 @@
       ],
       "role": "scientific",
       "reasonZh": "实际 AFIR 人工力和物理能量评估，引用 AFIR 方法原文。"
+    },
+    {
+      "id": "pes-method-band-sqnm",
+      "feature": "pes-method",
+      "method": "band-sqnm",
+      "citationIds": ["pes-sqnm-schaefer-2015"],
+      "role": "scientific",
+      "reasonZh": "路径沿耦合带力更新，采用显著位移子空间中的稳定准牛顿曲率。"
+    },
+    {
+      "id": "pes-method-sqnm",
+      "feature": "pes-method",
+      "method": "sqnm",
+      "citationIds": [
+        "pes-sqnm-schaefer-2015",
+        "pes-sqnm-gubler-2023"
+      ],
+      "role": "scientific",
+      "reasonZh": "显著位移子空间的稳定准牛顿更新与步长适配。"
+    },
+    {
+      "id": "pes-method-tric-rfo",
+      "feature": "pes-method",
+      "method": "tric-rfo",
+      "citationIds": [
+        "pes-tric-2016",
+        "pes-lindh-1995"
+      ],
+      "role": "scientific",
+      "reasonZh": "TRIC 切空间与 Lindh 模型初始曲率。"
+    },
+    {
+      "id": "pes-method-tric-prfo",
+      "feature": "pes-method",
+      "method": "tric-prfo",
+      "citationIds": ["pes-tric-2016", "pes-prfo-1985"],
+      "role": "scientific",
+      "reasonZh": "保留的过渡态轨迹使用 TRIC 切空间中的分块有理函数优化。"
+    },
+    {
+      "id": "pes-method-exp-prfo",
+      "feature": "pes-method",
+      "method": "exp-prfo",
+      "citationIds": ["pes-exp-preconditioner-2016", "pes-prfo-1985"],
+      "role": "scientific",
+      "reasonZh": "保留的过渡态轨迹使用指数预条件度量与分块有理函数优化。"
+    },
+    {
+      "id": "pes-method-lanczos-minmode",
+      "feature": "pes-method",
+      "method": "lanczos-minmode",
+      "citationIds": ["pes-lanczos-1950"],
+      "role": "scientific",
+      "reasonZh": "保留的过渡态轨迹使用 Lanczos 最低模。"
+    },
+    {
+      "id": "pes-method-gediis",
+      "feature": "pes-method",
+      "method": "gediis",
+      "citationIds": [
+        "pes-gediis-2006"
+      ],
+      "role": "scientific",
+      "reasonZh": "实际接受了能量表示的 GEDIIS 外推步。"
     },
     {
       "id": "pes-method-tric",

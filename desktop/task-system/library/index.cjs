@@ -1,11 +1,12 @@
 "use strict";
+const { isDeepStrictEqual } = require('node:util');
 const { DatabaseSync } = require("node:sqlite");
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const hash = (value) => crypto.createHash("sha256").update(value).digest("hex");
 const clone = (value) => JSON.parse(JSON.stringify(value));
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const same = (a, b) => isDeepStrictEqual(a, b);
 function failure(code, detail) {
 	const error = new Error(code);
 	error.code = code;
@@ -99,7 +100,7 @@ function openTaskLibrary(options) {
 		throw failure("MIGRATION_CHECKPOINT_COMPOSITION_REQUIRED");
 	const capabilities = options.supportedCapabilities || [];
 	const artifactReferenceGuards = new Map();
-	let artifactRevision = 0;
+	let artifactRevision = 0, recordRevision = 0, operationRevision = 0;
 	const checkpointPolicy = {
 		commits: options.checkpointPolicy?.commits ?? 32,
 		bytes: options.checkpointPolicy?.bytes ?? 8 * 1024 * 1024
@@ -413,6 +414,8 @@ function openTaskLibrary(options) {
 			commitAttempted = true;
 			db.exec("COMMIT");
 			if (artifactsChanged) artifactRevision++;
+			if (pendingChanges.records.length || pendingChanges.appliedEvents.length) recordRevision++;
+			if (pendingChanges.records.some(row => row.kind === "operation")) operationRevision++;
 			pendingChanges = null;
 			return value;
 		} catch (error) {
@@ -1000,6 +1003,8 @@ function openTaskLibrary(options) {
 		read,
 		list,
 		iterate,
+		projectionRevision() { ensureOpen(); return [recordRevision, db.prepare("PRAGMA data_version").get().data_version].join(":"); },
+		operationRevision() { ensureOpen(); return [operationRevision, db.prepare("PRAGMA data_version").get().data_version].join(":"); },
 		artifactRevision() { ensureOpen(); return `${artifactRevision}:${db.prepare("PRAGMA data_version").get().data_version}`; },
 		async withArtifactReferenceGuard(location, action) {
 			ensureOpen();

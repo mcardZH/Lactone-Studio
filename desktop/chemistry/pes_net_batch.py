@@ -133,6 +133,50 @@ class BatchProfile:
         return None
 
 
+class _PetDifferenceProfile(BatchProfile):
+    """Keep +/- Cartesian probes on a repeatable, memory-checked width ramp."""
+
+    def choose(self, available, free_bytes, limit='auto', *, maximum=MAX_BATCH_EG, future_groups=None):
+        # A two-row tail is faster on the already resident scalar graph
+        # than starting a separate eager two-geometry forward/backward.
+        if available <= 2:
+            return 1
+        allowed = self.available_widths(available, free_bytes, limit, maximum=maximum)
+        for width in allowed:
+            if len(self.ranges[width]) < BATCH_TIMING_SAMPLES:
+                return width
+        return allowed[-1]
+
+
+def _pet_difference_profile(rows, resident):
+    """Use only for one session's explicit, paired single-axis displacements."""
+    import numpy as np
+
+    owner = rows[0].scalar_session
+    if owner is None or len(rows) % 2 or any(row.scalar_session is not owner for row in rows):
+        return resident
+    local = getattr(owner, '_pet_difference_profile', None)
+    if len(rows) == 2 and local is None:
+        return resident
+    xyz = np.asarray([row.session.positions for row in rows])
+    plus, minus = xyz[::2], xyz[1::2]
+    if not np.all(np.count_nonzero(plus != minus, axis=(1, 2)) == 1):
+        return resident
+    # No operation label is sent over this protocol. Require a common
+    # midpoint to avoid applying a Hessian policy to a path image batch.
+    midpoint = .5 * (plus + minus)
+    if not np.allclose(midpoint, midpoint[0], rtol=1e-14, atol=1e-14):
+        return resident
+    if local is None:
+        # Throughput history from the previous molecule/session changes
+        # matmul shapes and hence finite-difference columns. Keep all
+        # broker-level OOM/unsupported-width exclusions, not its timings.
+        local = owner._pet_difference_profile = _PetDifferenceProfile()
+        local.oom_at = resident.oom_at
+        local.unavailable_widths = resident.unavailable_widths
+    return local
+
+
 def predictions(calc, torch, sessions, device, family, accelerator=None, *, owner=None):
     """Perform one existing model forward for an ordered set of independent geometries."""
     import numpy as np
@@ -191,21 +235,21 @@ def predictions(calc, torch, sessions, device, family, accelerator=None, *, owne
         forces = result['forces']
     else:
         from orb_models.common.atoms.batch.graph_batch import AtomGraphs
-        from pes_net_accelerator_orb import gpu_neighbor_jit_unavailable
+        from pes_net_accelerator_orb import with_orb_neighbor_fallback
         from pes_net_periodic import orb_precision
 
         precision = orb_precision() if first.packet['model'] == 'orb-v3-omat' else nullcontext()
         with precision:
             # Build each geometry's neighbors with the existing adapter. The
             # native batched graph builder needs Triton, absent on Windows.
-            try:
-                graphs = [calc.adapter.from_ase_atoms(atoms=row.atoms, max_num_neighbors=calc.max_num_neighbors,
-                          edge_method=calc.edge_method, half_supercell=calc.half_supercell,
-                          device=calc.device) for row in sessions]
-            except Exception as error:
-                if device != 'cuda' or not gpu_neighbor_jit_unavailable(error):
-                    raise
-                raise NotImplementedError('The original ORB evaluator owns this GPU graph fallback.') from error
+            def graphs_for_rows():
+                return [calc.adapter.from_ase_atoms(atoms=row.atoms, max_num_neighbors=calc.max_num_neighbors,
+                        edge_method=calc.edge_method, half_supercell=calc.half_supercell,
+                        device=calc.device) for row in sessions]
+
+            graphs = with_orb_neighbor_fallback(calc, graphs_for_rows)
+            if calc.edge_method == 'knn_brute_force':
+                details['netNeighborMode'] = calc.edge_method
             batch = AtomGraphs.batch(graphs)
             result = calc.model.predict(batch.to(calc.device))
             model = getattr(calc.model, 'xc_model', calc.model)
@@ -366,6 +410,9 @@ class GradientBatches:
             return self.scalar_results(rows)
         key = signature(rows[0].session)
         profile = self.profiles.setdefault(key, BatchProfile())
+        if (self.broker.device == 'cuda' and key[0] == PET and key[-1] == 'auto'
+                and explicit_owner is not None and explicit_owner.packet.get('cell') is None):
+            profile = _pet_difference_profile(rows, profile)
         if self.broker.device == 'cuda' and key[0] in AIMNET_GRAPHS:
             self.retain_sessions(key, rows)
         if len(rows) == 1:

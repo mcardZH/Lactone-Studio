@@ -188,7 +188,7 @@ export default function FingertipPanel(p: FingertipPanelProps) {
           {fingerActive && <FingerModePanel key={structure.id + ':' + state.finger.id} structure={structure} finger={state.finger}
             selectedAtomIds={p.selectedAtomIds} onRequestSelection={p.onRequestSelection} run={run} ready={ready}
             enabled={state.fingerEnabled} finishingGesture={finishingGesture} canUndo={state.canUndo} canRedo={state.canRedo}
-            dispatch={dispatch} sharedConstraints={p.sharedConstraints}
+              dispatch={dispatch} sharedConstraints={p.sharedConstraints}
             canvasFocus={p.canvasFocus} objectPreview={p.objectPreview} onSelectObject={p.onSelectObject} onDraftInvalid={p.onFingerDraftInvalid}/>}
           {!fingerActive && state.fingerEnabled && <InputSettingsAction variant="surface" danger className="fingertip-finger-stop"
             onClick={() => dispatch({ type: 'enable-finger', enabled: false })}><Hand size={14}/>结束指尖模式</InputSettingsAction>}

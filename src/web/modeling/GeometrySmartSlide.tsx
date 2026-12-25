@@ -1,4 +1,5 @@
 import {DismissibleNotice} from '../DismissibleNotice';
+import { EsRangeSlider } from '../SliderNumberInput';
 import { useEffect, useId, useRef, useState } from 'react';
 import { builderEditableGeometryFrame, geometrySideFractions, type BalancedGeometryEdit, type GeometrySideMode } from '../../core/builder-geometry';
 import type { Structure, Vector3 } from '../../core/types';
@@ -167,7 +168,7 @@ export default function GeometrySmartSlide(props: GeometrySmartSlideProps) {
           onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commit(); } }} aria-invalid={Boolean(error)} />
         <span>{kind === 'B' ? 'Å' : '°'}</span><output aria-label="当前几何值">当前 {current === null ? '—' : current.toFixed(kind === 'B' ? 3 : 2)}</output>
       </div>
-      <input className="geometry-smart-range" type="range" aria-label="几何连续滑条" min={minimum} max={maximum} step={step} value={sliderValue}
+      <EsRangeSlider className="geometry-smart-range" aria-label="几何连续滑条" min={minimum} max={maximum} step={step} value={sliderValue}
         onPointerDown={event => { try { begin(); event.currentTarget.setPointerCapture(event.pointerId); } catch (cause) { event.preventDefault();failed(cause); } }}
         onChange={event => preview(event.target.value)} onPointerUp={() => commit()} onPointerCancel={() => cancel()}
         onKeyDown={event => { if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(event.key)) try { begin(); } catch (cause) { event.preventDefault();failed(cause); } }}

@@ -7,12 +7,19 @@ must terminate this owned worker on app exit; EOF also releases every session.
 """
 from __future__ import annotations
 
+import sys
+
+# CPython 3.12 platform queries can wait indefinitely on Windows WMI.
+if sys.platform == 'win32':
+    sys.modules.setdefault('_wmi', None)
+
+from collections import OrderedDict
 import hashlib
+import os
 import json
 from pathlib import Path
 import re
 from analysis_result_wire import managed_result, packed_values, ExportRows
-import sys
 import threading
 import time
 from multiwfn_resources import resolve_resources, native_static_image_bytes
@@ -23,9 +30,36 @@ except ModuleNotFoundError:
     from .orbitals import MultiwfnSession, OrbitalError, inspect_wavefunction, plan_grid
 
 
+def inspection_identity(source):
+    with source.open('rb') as stream:
+        stat=os.fstat(stream.fileno())
+        if not stat.st_dev or not stat.st_ino:
+            return None
+        change=stat.st_ctime_ns
+        if os.name=='nt':
+            import ctypes
+            import msvcrt
+
+            # Python st_ctime is creation time on Windows. A same-size write
+            # that restores mtime still changes the native file change time.
+            class BasicInfo(ctypes.Structure):
+                _fields_=[(key,ctypes.c_int64) for key in ('creation','access','write','change')]
+                _fields_.append(('attributes',ctypes.c_uint32))
+
+            basic=BasicInfo()
+            query=ctypes.WinDLL('kernel32',use_last_error=True).GetFileInformationByHandleEx
+            query.argtypes=(ctypes.c_void_p,ctypes.c_int,ctypes.c_void_p,ctypes.c_uint32)
+            query.restype=ctypes.c_int
+            if not query(msvcrt.get_osfhandle(stream.fileno()),0,ctypes.byref(basic),ctypes.sizeof(basic)) or not basic.change:
+                return None
+            change=basic.change
+        return (stat.st_dev,stat.st_ino,stat.st_size,stat.st_mtime_ns,change)
+
+
 class OrbitalWorker:
     def __init__(self, emit):
         self.emit=emit; self.sessions={}; self.lock=threading.RLock(); self.wake=threading.Event()
+        self.inspections=OrderedDict()
         self.closed=False; self.current=None; self.current_item=None; self.sequence=0; self.event_sequence=0
         self.thread=threading.Thread(target=self._schedule,daemon=True); self.thread.start()
 
@@ -55,6 +89,29 @@ class OrbitalWorker:
             raise OrbitalError('stale-generation','Orbital control request does not follow the current generation.')
         return generation
 
+    def _inspect(self, request):
+        source=Path(request['sourcePath']).resolve()
+        revision=request.get('sourceRevision')
+        if revision is None:
+            return inspect_wavefunction(source)
+        identity=inspection_identity(source)
+        key=(source,revision)
+        cached=self.inspections.pop(key,None)
+        if identity is not None and cached is not None and cached[0]==identity:
+            self.inspections[key]=cached
+            return cached[1]
+        metadata=inspect_wavefunction(source)
+        if metadata['sourceSha256']!=revision:
+            raise OrbitalError('source-changed','Source revision differs from the owned wavefunction.')
+        after=inspection_identity(source)
+        if after!=identity:
+            raise OrbitalError('source-changed','Owned wavefunction changed during inspection.')
+        if identity is not None:
+            self.inspections[key]=(identity,metadata)
+            while len(self.inspections)>4:
+                self.inspections.popitem(last=False)
+        return metadata
+
     def handle(self,request):
         try:
             if not isinstance(request,dict): raise OrbitalError('request','Expected an orbital request object.')
@@ -63,7 +120,7 @@ class OrbitalWorker:
                 resources,_=resolve_resources(request.get('executable'),request.get('threads'),request.get('memoryBudgetBytes'))
                 self._reply(request,resources=resources);return
             if operation=='inspect':
-                self._reply(request,metadata=inspect_wavefunction(request['sourcePath'])); return
+                self._reply(request,metadata=self._inspect(request)); return
             if operation=='convert-gxtb-molden':
                 from gxtb_molden import convert
                 source = Path(request['sourcePath'])
@@ -76,7 +133,7 @@ class OrbitalWorker:
                     output.write(derived)
                 self._reply(request, conversion=conversion); return
             if operation=='plan':
-                metadata=inspect_wavefunction(request['sourcePath'])
+                metadata=self._inspect(request)
                 mode=request.get('mode','all')
                 current=self.sessions.get(request.get('sessionId'))
                 cached=len(current['session'].cache) if current and current.get('mode','all')==mode and current['session'].grid==request['grid'] else 0
@@ -92,7 +149,8 @@ class OrbitalWorker:
                 with self.lock:
                     if session_id in self.sessions: raise OrbitalError('session-exists','This analysis already has an orbital session.')
                 mode=request.get('mode','all')
-                session=MultiwfnSession(request['executable'],request['sourcePath'],request['grid'],request.get('threads'),request.get('memoryBudgetBytes'),request['workspacePath'],mode,request.get('settingsRevision'),expected_native_binary=request.get('nativeBinaryIdentity'))
+                session=MultiwfnSession(request['executable'],request['sourcePath'],request['grid'],request.get('threads'),request.get('memoryBudgetBytes'),request['workspacePath'],mode,request.get('settingsRevision'),expected_native_binary=request.get('nativeBinaryIdentity'),
+                                          verified_metadata=self._inspect(request))
                 with self.lock:
                     combined=sum(item['session'].plan['estimatedPeakBytes'] for item in self.sessions.values())+session.plan['estimatedPeakBytes']
                     identity=dict(sessionId=session_id,sourceRevision=request.get('sourceRevision',session.metadata['sourceSha256']),

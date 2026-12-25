@@ -327,7 +327,10 @@ class Integrator:
                 'ASE Bussi dynamics requires a positive target temperature.')
         self.frozen_ids = list(frozen_ids)
         self.geometry = FixedCellGeometry.from_structure(structure)
-        require(not self.geometry or bool(self.geometry.pbc.all()), 'ASE periodic MD requires the full fixed XYZ lattice.')
+        require(not self.geometry or (structure['cell'].get('pbcProvenance') or {}).get('kind') != 'unconfirmed',
+                'ASE periodic MD requires confirmed periodic directions.')
+        require(not self.geometry or context['backend'] == 'net' or bool(self.geometry.pbc.all()),
+                'ASE periodic xTB MD requires the full fixed XYZ lattice.')
         require(not structure.get('periodicSource') or self.geometry is not None, 'ASE periodic MD requires the actual fixed XYZ lattice.')
         require(not self.geometry or not request.get('sphere'), 'A molecular sphere cannot be used in a periodic lattice.')
         require(not self.geometry or not request.get('solvation'), 'Fixed-cell ASE MD does not use molecular implicit solvent.')
@@ -345,7 +348,7 @@ class Integrator:
         reference = np.array([[atom[k] for k in ('x', 'y', 'z')] for atom in atoms])
         require(np.isfinite(reference).all(), 'ASE MD needs finite source coordinates.')
         self.atoms = Atoms([atom['element'] for atom in atoms], positions=reference,
-                          **(dict(cell=self.geometry.vectors, pbc=True) if self.geometry else {}))
+                          **(dict(cell=self.geometry.vectors, pbc=self.geometry.pbc) if self.geometry else {}))
         self.mass = request['hydrogenMassAmu']
         self.shake_enabled = request['shakeHydrogenBonds']
         require(type(self.mass) is int and type(self.shake_enabled) is bool and self.mass == (1 if self.shake_enabled else 4)

@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../deep-equal';
 import type { Structure, Bond } from '../types';
 import type { ModelCommand } from '../../modeling/contracts';
 import type { ModelDocument, AuxiliaryRelation, DeletedBond, AttachmentPort, ModelSelection } from './contracts';
@@ -72,7 +73,7 @@ export function frameBondHistoryState(owner:ModelDocument,projected:ModelDocumen
 export function recordFrameBondOverride(owner:ModelDocument,projected:ModelDocument,identity:FrameBondIdentity,candidate:ModelDocument):FrameBondOverrides {
   const key=frameBondIdentityKey(identity),previous=entryFor(owner,projected,identity),graph=frameBondGraph(candidate);
   const shown=applyFrameBondOverride(owner,projected,identity);
-  if(JSON.stringify(graph)===JSON.stringify(frameBondGraph(shown)))return owner.frameBondOverrides??{};
+  if(deepJsonEqual(graph, frameBondGraph(shown)))return owner.frameBondOverrides??{};
   const entry:FrameBondOverride={identity:structuredClone(identity),scientificFingerprint:frameBondScientificFingerprint(projected.draft.structure),
     atomIds:projected.draft.structure.atoms.map(atom=>atom.id!),graph,past:[...(previous?.past??[]),previous?.graph??null],future:[]};
   return {...owner.frameBondOverrides,[key]:entry};

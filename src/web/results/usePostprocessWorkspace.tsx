@@ -357,7 +357,7 @@ export function usePostprocessWorkspace(ports: Ports, activeDocumentId: string |
       guard();
       for (const file of files) {
         guard(); const bridge = window.sciyueDesktop;
-        const input = resultFile(file, bridge?.registerSelectedOutputSource && bridge.closeLaunchSource ? { register: selected => bridge.registerSelectedOutputSource!(selected), close: token => bridge.closeLaunchSource!(token), describe: token => bridge.describeLaunchSource!(token) } : undefined); let nativeSessionId: string | undefined;
+        const input = resultFile(file, bridge?.registerSelectedOutputSource && bridge.closeLaunchSource ? { register: async selected => { try { return await bridge.registerSelectedOutputSource!(selected); } catch (cause) { if (cause instanceof Error && /selected output File is required/i.test(cause.message)) throw new Error('该文件来自内存或暂未绑定本机路径，请从本地磁盘重新选择文件。'); throw cause; } }, close: token => bridge.closeLaunchSource!(token), describe: token => bridge.describeLaunchSource!(token) } : undefined); let nativeSessionId: string | undefined;
         owner.inputs.set(input,{closed:false});
         try {
           const identity = await identifyPostprocessSource(input,{signal}); guard();
@@ -378,7 +378,7 @@ export function usePostprocessWorkspace(ports: Ports, activeDocumentId: string |
           }
           else if (identity.kind === 'fchk' || identity.kind === 'molden') {
             const bridge = window.sciyueDesktop;
-            if (!bridge?.openOrbitalSession) throw new Error('此运行环境缺少波函数读取后端，请使用本轮完整桌面包。OUT数值仍可独立查看。');
+            if (!bridge?.openOrbitalSession) throw new Error('当前运行环境缺少波函数读取后端，请使用完整桌面版打开。OUT 数值仍可独立查看。');
             nativeSessionId = `orbital-${crypto.randomUUID()}`;
             const sourceToken = await input.readCompanionSourceToken?.(signal); guard();
             if (!sourceToken) throw new Error('所选波函数没有可核对的受管来源，请重新从本机选择文件。');

@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import type { Structure } from '../../core/types';
 import {sha256Utf8} from '../../core/file-identity';
 import { builderCoordinateValue, builderPosition, builderVector } from '../../core/builder-geometry';
@@ -217,7 +218,7 @@ export function* generateConformerGuessSteps(snapshot: ConformerSnapshot, entrie
     if(cursor.acceptedCount+cursor.rejected.severeClash+cursor.rejected.duplicate+cursor.rejected.geometry!==cursor.attempts
       ||(cursor.rejected.coreProtection??0)>cursor.rejected.geometry)throw Error('二面角接续的完整尝试与接纳/拒绝计数不一致。');
     const ids=new Set<string>();for(const guess of resumed.accepted){
-      if(ids.has(guess.id)||guess.attempt>cursor.attempts||JSON.stringify(guess.source)!==JSON.stringify(snapshot.source))throw Error('二面角接续结果身份或来源不符。');
+      if(ids.has(guess.id)||guess.attempt>cursor.attempts||!deepJsonEqual(guess.source, snapshot.source))throw Error('二面角接续结果身份或来源不符。');
       ids.add(guess.id);assertConformerGeometryProtected(snapshot,guess.structure,entries.filter(entry=>entry.torsion.origin==='manual').map(entry=>[entry.torsion.atomIds[1],entry.torsion.atomIds[2]]));
     }
     allocated=allocated.map((entry,index)=>({...entry,pointCount:cursor.pointCounts[index]}));

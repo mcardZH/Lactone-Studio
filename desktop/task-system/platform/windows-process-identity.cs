@@ -73,6 +73,72 @@ public static class ESProcessOwner {
       return new Dictionary<string,object>{{"pid",pid},{"status","alive"},{"creationFileTime",created.ToString()}};
     } finally { CloseHandle(process); }
   }
+  // Some Windows system processes deny OpenProcess, even for query-only
+  // rights. The process table still provides their kernel creation FILETIME.
+  // Use it only on the x64 table shape, and treat invalid replies as unknown.
+  static Dictionary<uint,long> WriterProcessTable() {
+    if(IntPtr.Size!=8) return null;
+    const int systemProcessInformation=5, statusInfoLengthMismatch=unchecked((int)0xC0000004);
+    const int createTimeOffset=32, pidOffset=80, minimumRecord=96, maxLength=32*1024*1024;
+    int capacity=256*1024;
+    for(int attempt=0;attempt<8 && capacity<=maxLength;attempt++) {
+      IntPtr memory=Marshal.AllocHGlobal(capacity);
+      try {
+        int length; int status=NtQuerySystemInformation(systemProcessInformation,memory,capacity,out length);
+        if(status==statusInfoLengthMismatch) { capacity=Math.Max(2*capacity,length); continue; }
+        if(status!=0 || length<minimumRecord || length>capacity) return null;
+        var processes=new Dictionary<uint,long>();
+        for(int offset=0;;) {
+          if(offset>length-minimumRecord) return null;
+          var row=IntPtr.Add(memory,offset);
+          int next=Marshal.ReadInt32(row);
+          long pid=Marshal.ReadInt64(row,pidOffset), created=Marshal.ReadInt64(row,createTimeOffset);
+          if(pid>0 && pid<=uint.MaxValue && created>0) {
+            if(processes.ContainsKey((uint)pid)) return null;
+            processes.Add((uint)pid,created);
+          }
+          if(next==0) return processes;
+          if(next<minimumRecord || next>length-offset-minimumRecord || (next&7)!=0) return null;
+          offset+=next;
+        }
+      } finally { Marshal.FreeHGlobal(memory); }
+    }
+    return null;
+  }
+  public static Dictionary<string,object>[] InspectWriters(uint[] pids) {
+    var result=new Dictionary<string,object>[pids.Length];
+    Dictionary<uint,long> table=null;
+    bool attempted=false;
+    for(int i=0;i<pids.Length;i++) {
+      uint pid=pids[i];
+      var row=InspectWriter(pid);
+      if((string)row["status"]=="unknown") {
+        if(!attempted) {
+          table=WriterProcessTable();
+          attempted=true;
+          using(var current=System.Diagnostics.Process.GetCurrentProcess()) {
+            uint self=(uint)current.Id;
+            var observed=InspectWriter(self);
+            long selfCreated;
+            if(table==null || !table.TryGetValue(self,out selfCreated)
+                || (string)observed["status"]!="alive"
+                || !String.Equals((string)observed["creationFileTime"],selfCreated.ToString(),StringComparison.Ordinal))
+              table=null;
+          }
+        }
+        long created;
+        if(table!=null && table.TryGetValue(pid,out created)) {
+          row["status"]="alive";
+          row["creationFileTime"]=created.ToString();
+        }
+        // Keep unknown for a PID we could not pin and did not see in the table.
+        // It may have exited after the query failed or be a field unavailable
+        // on a particular Windows build.
+      }
+      result[i]=row;
+    }
+    return result;
+  }
   public static Dictionary<string,object> Inspect(uint pid) {
     const uint queryReadSynchronize=0x101010,signaled=0,timeout=258;
     IntPtr process=OpenProcess(queryReadSynchronize,false,pid); if(process==IntPtr.Zero) { int error=Marshal.GetLastWin32Error(); return new Dictionary<string,object>{{"status",error==87 ? "dead":"unknown"},{"pid",pid},{"win32Error",error}}; }

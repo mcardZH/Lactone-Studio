@@ -10,10 +10,12 @@ import {scientificTableText} from '../results/scientific-table';
 import type {TrajectoryEnergyOverlay} from '../../results/trajectory-energy-extension';
 import {PesSelect} from './pes-fields';
 
-const kindLabels={initial:'初始几何','first-energy':'首次物理能量',interval:'已记录',final:'末完整轮'};
+const kindLabels={initial:'初始几何','first-energy':'首次物理能量',interval:'已记录',final:'终态路径'};
 const phaseLabels:Record<string,string>={'initial':'初始几何','s-idpp':'S-IDPP 初始路径','fsm-native-initial':'初始几何','ci-fsm-initialization':'FSM 初始路径','native-dlc-initial':'原生DLC初始路径','neb':'路径优化','ci-neb-ordinary':'NEB','ci-neb-climb':'CI-NEB','de-gsm-growth':'生长','se-gsm-growth':'生长','de-gsm-optimize':'路径优化','de-gsm-optimization':'路径优化','de-gsm-climb':'攀爬','de-gsm-interrupted':'中断前结果','fsm-growth':'冻结弦生长','fsm-growth-interrupted':'冻结弦生长中断','se-gsm-optimize':'路径优化','grow':'生长','growing':'生长','optimize':'路径优化','optimization':'路径优化'};
 const segmentPhaseLabels:Record<string,string>={growth:'生长',optimization:'路径优化',optimize:'路径优化',climb:'攀爬',interrupted:'中断前结果',anchors:'关键构型连接'};
 export function pesPathPhaseLabel(phase:string):string{
+  if(phase==='ci-neb-v2-final')return 'CI-NEB 终态';
+  if(phase==='cfb-enm'||phase==='fb-enm')return '弹性网络初始路径';
   if(phase.endsWith('-incomplete'))return pesPathPhaseLabel(phase.slice(0,-'-incomplete'.length))+'（未完整轮）';
   if(phase==='ci-neb-interrupted')return 'CI-NEB 中断';
   if(phase==='ci-neb-ordinary-interrupted')return 'NEB 中断';
@@ -24,7 +26,7 @@ const incompleteRound=(record:PesPathRecord)=>/-(?:interrupted|incomplete)$/.tes
 const pathId=(record:PesPathRecord)=>record.pathId??record.seriesId;
 const initialGeometry=(record:PesPathRecord)=>record.kind==='initial'||['initial','s-idpp','fsm-native-initial','native-dlc-initial'].includes(record.phase);
 function pathRoundLabel(record:PesPathRecord):string{
-  if(initialGeometry(record))return record.phase==='s-idpp'?'S-IDPP 初始路径':'初始几何';
+  if(initialGeometry(record))return ['s-idpp','cfb-enm','fb-enm'].includes(record.phase)?pesPathPhaseLabel(record.phase):'初始几何';
   if(record.phase==='ci-fsm-initialization'&&record.kind==='final')return 'FSM 初始路径';
   return `${pesPathPhaseLabel(record.phase)} · 第 ${record.step} 轮`;
 }

@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../core/deep-equal';
 import type { ExcitationDensityField, ExcitationDensityFieldPair, ExcitationResult, NtoField } from './excitation-contracts';
 import { sameSurfaceContext, validateSurfaceScalarField } from './surface-field';
 import type { SurfaceScalarField } from './surface-contracts';
@@ -60,7 +61,7 @@ export function validateExcitationResult(result: ExcitationResult): void {
     if (result.hole.excitationRole !== 'hole-density' || result.electron.excitationRole !== 'electron-density'
       || !sameSurfaceContext(stamp, result.hole.context) || !sameSurfaceContext(stamp, result.electron.context)
       || !sameExcitationState(result.state, result.hole.state) || !sameExcitationState(result.state, result.electron.state)
-      || JSON.stringify(result.hole.grid) !== JSON.stringify(result.electron.grid) || JSON.stringify(result.hole.atoms) !== JSON.stringify(result.electron.atoms)) throw new Error('总空穴/电子格点身份、网格或逐序原子不一致。');
+      || !deepJsonEqual(result.hole.grid, result.electron.grid) || !deepJsonEqual(result.hole.atoms, result.electron.atoms)) throw new Error('总空穴/电子格点身份、网格或逐序原子不一致。');
     if (result.metrics.some(metric => metric.value !== null && !Number.isFinite(metric.value))) throw new Error('非有限原生指标须保留缺项及原值，不能填0。');
     if ([result.coulomb.valueHartree, result.coulomb.valueEV].some(value => value !== null && !Number.isFinite(value))) throw new Error('库仑模型能量须为有限值或缺项。');
     if (result.coulomb.definition !== 'hole-electron-coulomb-model' || !result.coulomb.requested && (result.coulomb.valueHartree !== null || result.coulomb.valueEV !== null)) throw new Error('库仑模型只能来自本次明确请求，不能夹带其他网格的能量。');

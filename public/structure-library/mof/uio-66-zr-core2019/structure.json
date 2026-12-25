@@ -4,7 +4,7 @@
   "structure": {
     "id": "uio-66-zr-core2019",
     "name": "UiO-66",
-    "format": "cif",
+    "format": "CIF",
     "atoms": [
       {
         "id": "uio-66-zr-core2019-a0001",

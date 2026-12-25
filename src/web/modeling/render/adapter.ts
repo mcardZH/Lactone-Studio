@@ -53,7 +53,7 @@ import { createOrbitalLayer, type ViewportNtoLayer, type NtoMeshState } from './
 import { createSurfaceLayers, type ViewportSurfaceLayer, type ViewportSurfaceExtrema, type SurfaceMeshState, type SurfaceLayerMeshState } from './surface-layer';
 import { createRenderCompletionObserver, createRendererSubmissionObserver, observeRendererContext, type ViewportRenderIdentity, type ViewportRenderObserver } from './render-completion';
 import { transformGuidePrimitives, type TransformPreviewGuides } from './transform-guides';
-import { periodicDisplayInstancesWork, periodicDisplaySettings, preparePeriodicDisplayConnectionsWork, type PeriodicDisplayInstance, type PeriodicDisplayConnectionContext } from './periodic-display';
+import { periodicDisplayInstancesWork, periodicDisplaySettings, preparePeriodicDisplayConnectionsWork, projectPeriodicDisplay, type PeriodicDisplayInstance, type PeriodicDisplayConnectionContext } from './periodic-display';
 import { fractionalToCartesian } from '../../../core/periodic';
 import { cellPresentationEdges, type CellPresentationOptions } from '../../../core/modeling/cell-presentation';
 
@@ -88,6 +88,10 @@ export interface RenderFeedbackOptions extends CalculationRangeFeedback {
   /** Temporary transform aids. Never topology, picks or model history. */
   previewGuides?: TransformPreviewGuides;
   previewCell?: PeriodicCell;
+  /** Temporary geometry and gestures can opt out without changing preferences. */
+  suppressPeriodicWrap?: boolean;
+  /** Running frames have moving topology membership for display grouping. */
+  dynamicPeriodicBonds?: boolean;
   cellGuides?: CellPresentationOptions;
   /** Defined, even empty, replaces the visible edit selection for this draw.
    * Undefined restores the untouched document selection. */
@@ -116,6 +120,25 @@ export interface RenderFeedbackOptions extends CalculationRangeFeedback {
   atomScalarColor?: boolean;
   atomScalarLabels?: boolean;
   dipoleVector?: ViewportDipoleVector;
+}
+function periodicProjectionOptions(feedback: RenderFeedbackOptions, preview?: readonly Atom[], hasVolumetricOverlay = false) {
+  const isVibrationPreview = Boolean(preview && (feedback.vibrationVectors !== undefined || feedback.sceneOwnerEpoch === 'vibration-display'));
+  return {
+    suppressPeriodicWrap: Boolean(feedback.suppressPeriodicWrap || (preview && !isVibrationPreview) || feedback.previewCell || feedback.previewGuides || hasVolumetricOverlay),
+    dynamicBonds: feedback.dynamicPeriodicBonds ?? Boolean(feedback.fixedCellView || feedback.multiframeDisplay),
+  };
+}
+function applyPeriodicShiftsToAtoms(atoms: readonly Atom[], cell: PeriodicCell | undefined, shifts: readonly Vector3[] | undefined): Atom[] {
+  if (!cell || !shifts || shifts.length !== atoms.length) return atoms as Atom[];
+  let changed = false;
+  const shifted = atoms.map((atom, index) => {
+    const shift = shifts[index];
+    if (!shift || !shift.some(Boolean)) return atom;
+    changed = true;
+    const offset = fractionalToCartesian(cell, shift, false);
+    return { ...atom, x: atom.x + offset[0], y: atom.y + offset[1], z: atom.z + offset[2] };
+  });
+  return changed ? shifted : (atoms as Atom[]);
 }
 function validScalarValues(values: readonly ViewportAtomScalarValue[], atomCount: number): Map<number, number> {
   return new Map(values.filter(row => Number.isInteger(row.atomIndex) && row.atomIndex >= 0 && row.atomIndex < atomCount && Number.isFinite(row.value)).map(row => [row.atomIndex, row.value]));
@@ -248,6 +271,10 @@ export interface RenderAdapter extends CameraZoomControls {
   surfaceExtremumAt(screen: ScreenPoint): string | null;
   project(position: Vector3): ScreenPoint;
   projectMany?(positions:readonly Vector3[]):ScreenPoint[];
+  /** Current wrapped/displayed model-space structure matching rendered WebGL geometry. */
+  displayedStructure?(): Structure | null;
+  /** Current wrapped/displayed model-space atoms matching rendered WebGL geometry. */
+  displayedAtoms?(): readonly Atom[];
   /** Analytic circle only for an actual orthographic camera; null uses the projection fallback. */
   projectSphere?(sphere:SamplingSphereDisplay):{center:ScreenPoint;radius:number}|null;
   /** Retry a temporary CIP failure for the current owned scene. */
@@ -378,7 +405,7 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
   let residentCoordinateFrames=0;
   let background = initialBackground;
   let fadeStrength=0;
-  let currentDocument: ModelDocument | null = null, positions: Atom[] = [], proxies: any[] = [], imageProxies: any[] = [], mirrorInstances: PeriodicDisplayInstance[] = [];
+  let currentDocument: ModelDocument | null = null, displayedStructureSnapshot: Structure | null = null, positions: Atom[] = [], proxies: any[] = [], imageProxies: any[] = [], mirrorInstances: PeriodicDisplayInstance[] = [];
   const basePicking = createPickBroadPhase<any>(), imagePicking = createPickBroadPhase<any>();
   let atomPickProxies = new Map<number,any>();
   let fixedViewCell: PeriodicCell | undefined;
@@ -516,7 +543,7 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
   let paintedCip=emptyCarbonCip.labels;
   let paintAtomLabels:(index:number,cip?:CarbonCipLabel)=>void=()=>{};
   const cipRequests=createCarbonCipRequests();
-  let fragmentPreview:{documentId:string;revision:number;gestureId?:number;sampleGeneration:number;indices:number[];ids:Set<string>;raw:Atom[];tasks:ShapeTask[];staticProxyCount:number;model:any;cpu:any;baseModelSynced:boolean;periodic:Map<unknown,ReturnType<typeof periodicBondGlyphContext>>;instances:PeriodicDisplayInstance[];connections?:PeriodicDisplayConnectionContext;rotation?:FragmentRenderPreviewContext['rotation'];meshReference?:{coordinates:Vector3[];orientation:any;root:any}}|null=null;
+  let fragmentPreview:{documentId:string;revision:number;gestureId?:number;sampleGeneration:number;indices:number[];ids:Set<string>;raw:Atom[];structure:Structure;shifts?:Vector3[];offsets:Map<number,Vector3>;tasks:ShapeTask[];staticProxyCount:number;model:any;cpu:any;baseModelSynced:boolean;periodic:Map<unknown,ReturnType<typeof periodicBondGlyphContext>>;instances:PeriodicDisplayInstance[];connections?:PeriodicDisplayConnectionContext;rotation?:FragmentRenderPreviewContext['rotation'];meshReference?:{coordinates:Vector3[];orientation:any;root:any}}|null=null;
   let atomBounds:RenderBounds|null=null;
   const primitiveLayers = [...Object.values(mainPrimitives), ...Object.values(movingPrimitives)];
   const depthEnvelope=retainViewerDepthEnvelope(viewer,() => unionRenderBounds(atomBounds,sceneShapes.bounds(),hoverShapes.bounds(),orbitals.bounds(),surfaces.bounds(),gridLayer.bounds(),trajectoryLayer.bounds(),samplingSphereShapes.bounds(),fingertipShapes.bounds(),calculationRangeShapes.bounds(),...primitiveLayers.map(layer => layer.bounds())));
@@ -791,8 +818,8 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
     const retainPlacement = !switched && positions.length === 0 && emptyPlacement?.documentId === document.id && currentDocument?.revision === emptyPlacement.baseRevision && document.revision === emptyPlacement.nextRevision;
     const placementView = retainPlacement ? emptyPlacement!.view : null;
     emptyPlacement = null;
-    currentId = document.id; currentDocument = document;
     const sourceCell=document.draft.structure.cell;
+    currentId = document.id; currentDocument = document;
     fixedViewCell=feedback.fixedCellView&&sourceCell?.pbc.some(Boolean)?sourceCell:undefined;
     if(fixedViewCell)transform=identityTransform();
     let activeTransform = identityTransform();
@@ -811,7 +838,11 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
       } catch (error) { trajectoryLayer.clear(); samplingSphereShapes.clear(); throw error; }
     }
     displayTransform = composeTransforms(transform, activeTransform);
-    const rawPositions = preview ?? document.draft.structure.atoms;
+    const hasVolumetricOverlay = Boolean(orbitalLayer || ntoLayer || surfaceLayer || surfaceLayers?.length || gridScene);
+    const wrapOptions = periodicProjectionOptions(feedback, preview, hasVolumetricOverlay);
+    const { structure, shifts } = projectPeriodicDisplay(document.draft.structure, settings, wrapOptions);
+    const rawPositions = preview ? applyPeriodicShiftsToAtoms(preview, structure.cell, shifts) : structure.atoms;
+    displayedStructureSnapshot = { ...structure, atoms: rawPositions };
     positions = transformAtoms(rawPositions, displayTransform);
     atomBounds=null;for(const atom of positions)atomBounds=includeRenderPoint(atomBounds,coordinates(atom),atomRadius(atom.element,settings));
     const highlights = modelHighlights(document, incoming, feedback.displayFrozenAtomIds), regions = colorRegions(settings, highlights), colored = settings.regionHighlights ? regions : [];
@@ -820,7 +851,6 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
     const sceneOwner=feedback.sceneOwnerEpoch??(feedback.vibrationVectors?.length?'vibration-display':null);
     sceneSequence.begin(sceneOwner?JSON.stringify([document.id,sceneOwner]):null,settings,Boolean(atomicDraw)); labels.clear(); proxies = [];imageProxies=[];atomPickProxies=new Map();
     shapeTasks=[];atomLabelHandles=new Map();regionLabelMoves=[];
-    const structure = document.draft.structure;
     const primitiveRows = emptyPrimitiveRows();
     // A compact unit cell can have hundreds of opaque boundary rods. Use the
     // same native batch regardless of atom count, retaining the matching picks.
@@ -831,8 +861,23 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
     const periodicInstances=periodicLayout?yield* periodicDisplayInstancesWork(structure,rawPositions,settings,hiddenAtoms):[];
     const periodicConnections=periodicLayout?yield* preparePeriodicDisplayConnectionsWork(structure,rawPositions,periodicInstances,settings):undefined;
     mirrorInstances = periodicInstances.filter(instance=>!instance.base);
+    // The native model contains only primary atoms and non-image bonds.
+    // Deformation updates the box, mirrors and boundary glyphs separately.
     const layout=molecularLayout(modelMaterial?.layout,document.id,rawPositions,structure);
     const atomIndices=layout.indices, captureActive=feedback.displayCaptureAtomIds!==undefined;
+    const sourceImage = (index: number, image?: Vector3): Vector3 | undefined => {
+      const shift = shifts?.[index];
+      if (!shift?.some(Boolean)) return image;
+      return image ? add(image, shift) : shift;
+    };
+    const projectedImages = (indices: readonly number[], images?: readonly Vector3[]): Vector3[] | undefined => {
+      if (!shifts) return images ? [...images] : undefined;
+      const root = shifts[indices[0]];
+      if (!root || indices.some(index => !shifts[index])) return images ? [...images] : undefined;
+      const base: readonly Vector3[] = images ?? indices.map(() => [0, 0, 0] as Vector3);
+      const adjusted = base.map((image, index) => add(image, subtract(root, shifts[indices[index]])));
+      return images || adjusted.some(value => value.some(Boolean)) ? adjusted : undefined;
+    };
     const selectedIds=feedback.displayCaptureAtomIds??document.selection.atomIds;
     const selectedBonds = new Set(captureActive?[]:document.selection.bonds.map(bondRefKey));
     const userMeasurementRecords=settings.measurementMarks?measurement?.records??[]:[];
@@ -912,7 +957,7 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
         const position=transformPoint(displayTransform,add(coordinates(raw[index]),fractionalToCartesian(structure.cell!,instance.image,false)));
         const style=atomStyles[index].sphere??atomStyles[index].stick;
         const spec = {center:point(position),radius:atomRadius(raw[index].element,settings),color:style.color,opacity:style.opacity??1,clickable:false,hoverable:false};
-         if(!preview&&spec.opacity>0)imageProxies.push(proxy({kind:'atom',atomId:raw[index].id!,image:instance.image},{sphere:[sphere(position,spec.radius)]}));
+         if(!preview&&spec.opacity>0)imageProxies.push(proxy({kind:'atom',atomId:raw[index].id!,image:sourceImage(index, instance.image)},{sphere:[sphere(position,spec.radius)]}));
         const target = preview ? collectingMovingPrimitives : batchPeriodic ? primitiveRows : null;
         if (target && spec.opacity === 1 && activeShapeTask) {
           target.spheres.push({ primitive: spec, task: activeShapeTask });
@@ -941,7 +986,8 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
     };
     for(const [i,atom] of positions.entries()) {
       yield;if(hiddenAtoms.has(atom.id!))continue;
-      const target=proxy({ kind: 'atom', atomId: atom.id! }, { sphere: [sphere(coordinates(atom), atomRadius(atom.element, settings))] });proxies.push(target);atomPickProxies.set(i,target);
+      const image=sourceImage(i);
+      const target=proxy({ kind: 'atom', atomId: atom.id!, ...(image ? { image } : {}) }, { sphere: [sphere(coordinates(atom), atomRadius(atom.element, settings))] });proxies.push(target);atomPickProxies.set(i,target);
       paintAtomLabels(i,cipLabels.get(i));
     }
     // Native scene shapes rotate/project/capture with the molecule. They have
@@ -980,7 +1026,8 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
       // selection. Invisible rods have no independent pick/hover geometry.
       if (settings.representation === 'vdw'||settings.showBonds===false||bond.image?.some(Boolean)&&!periodicDisplaySettings(settings).showCrossBoxBonds) return;
       const a = positions[bond.a], b = positions[bond.b]; if (!a || !b) return;
-      const ref = { kind: 'bond' as const, atomIds: [a.id!, b.id!] as [string, string], ...(bond.image ? { image: bond.image } : {}) };
+      const image = shifts && bond.image ? add(bond.image, subtract(shifts[bond.b], shifts[bond.a])) : bond.image;
+      const ref = { kind: 'bond' as const, atomIds: [a.id!, b.id!] as [string, string], ...(image?.some(Boolean) ? { image } : {}) };
       const materialCell=!structure.cell&&bond.image?.some(Boolean)?gridViewportMaterialCell(structure,a.id):undefined;
       const visuals:BondVisual[] = [];
       const atomColor = (index: number) => baseAtomStyles[index]?.stick?.color ?? elementColor(positions[index].element, settings.elementColors);
@@ -1127,7 +1174,7 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
       if(measuredPaths.has(key)||statePaths.has(key))continue;
       statePaths.add(key);
       renderTask(guide.atoms,rawPositions=>{
-      let paths;try{paths=measurementGeometryGuide({...structure,atoms:rawPositions},guide.type,guide.atoms.map(index=>rawPositions[index]?.id!),guide.images).paths;}catch{return;}
+      let paths;try{paths=measurementGeometryGuide({...structure,atoms:rawPositions},guide.type,guide.atoms.map(index=>rawPositions[index]?.id!),projectedImages(guide.atoms, guide.images)).paths;}catch{return;}
       for(const path of paths)for(let i=1;i<path.length;i++)sceneShape('addLine',{start:point(transformPoint(displayTransform,coordinates(path[i-1]))),end:point(transformPoint(displayTransform,coordinates(path[i]))),color,dashed:true,dashLength:.08,gapLength:.07,linewidth:1.4});
       },rawPositions);
     }
@@ -1135,7 +1182,7 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
       const measuredIndices = measurement.atomIds.map(id => rawPositions.findIndex(a => a.id === id));
       const type = measurement.mode === 'distance' ? 'B' : measurement.mode === 'angle' ? 'A' : measurement.mode === 'dihedral' ? 'D' : measuredIndices.length === 2 ? 'B' : measuredIndices.length === 3 ? 'A' : 'D';
       renderTask(measuredIndices,rawPositions=>{
-      let measured;try{measured=measurementGeometryGuide({...structure,atoms:rawPositions},type,measurement.atomIds,measurement.images);}catch{measured={paths:[]};}
+      let measured;try{measured=measurementGeometryGuide({...structure,atoms:rawPositions},type,measurement.atomIds,projectedImages(measuredIndices, measurement.images));}catch{measured={paths:[]};}
       for (const path of measured.paths) for (let i = 1; i < path.length; i++) sceneShape('addLine', { start: point(transformPoint(displayTransform, coordinates(path[i - 1]))), end: point(transformPoint(displayTransform, coordinates(path[i]))), color: MEASUREMENT_COLOR, dashed: true, dashLength: .08, gapLength: .07, linewidth: 1.6 });
       // The HTML scalar annotation owns text/hit interaction; native drawing
       // owns only the dashed guide, avoiding duplicate boxed full labels.
@@ -1145,7 +1192,7 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
       renderTask(record.atomIds.map(id=>atomIndices.get(id)??-1),rawPositions=>{
       const type=record.mode === 'distance' ? 'B' : record.mode === 'angle' ? 'A' : 'D';
       let guide;
-      try {guide=measurementGeometryGuide({...structure,atoms:rawPositions},type,record.atomIds,record.images);}
+      try {guide=measurementGeometryGuide({...structure,atoms:rawPositions},type,record.atomIds,projectedImages(record.atomIds.map(id=>atomIndices.get(id)??-1), record.images));}
       catch {return; /* HTML annotation reports the unresolved image; never draw a guessed raw path. */}
       for (const path of guide.paths) for (let i = 1; i < path.length; i++) sceneShape('addLine', { start: point(transformPoint(displayTransform, coordinates(path[i - 1]))), end: point(transformPoint(displayTransform, coordinates(path[i]))), color: record.color, dashed: true, dashLength: .08, gapLength: .07, linewidth: record.id === measurement?.activeRecordId ? 2.4 : 1.7 });
       },rawPositions);
@@ -1165,7 +1212,7 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
     if (surfaceLayers !== undefined) surfaces.syncLayers(surfaceLayers, currentDocument, displayTransform);
     else surfaces.sync(surfaceLayer, currentDocument, displayTransform);
     surfaces.syncExtrema(surfaceExtrema, currentDocument, displayTransform);
-    yield* trajectoryLayer.syncWork(feedback.multiframeDisplay, settings, transform,feedback.hiddenAtomIds,cooperative,!!fixedViewCell);
+    yield* trajectoryLayer.syncWork(feedback.multiframeDisplay, settings, transform,feedback.hiddenAtomIds,cooperative,!!fixedViewCell,wrapOptions.suppressPeriodicWrap);
     calculationRangeShapes.clear();
     for (const range of feedback.calculationRanges ?? []) {
       for (const [start, end] of calculationRangeLines(range)) calculationRangeShapes.keep(viewer.addLine({
@@ -1218,7 +1265,7 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
       else {
         // A non-edge stays a disposable display line. It has no pick proxy or
         // chemical bond, and does not borrow the user's measurement guide.
-        try {const frame=builderExplicitGeometryFrame({...structure,atoms:rawPositions},'B',atomIds,record.images);
+        try {const frame=builderExplicitGeometryFrame({...structure,atoms:rawPositions},'B',atomIds,projectedImages(atomIds.map(id=>atomIndices.get(id)??-1), record.images));
           sceneShape('addLine',{start:point(transformPoint(displayTransform,frame.positions[0])),end:point(transformPoint(displayTransform,frame.positions[1])),color:MODEL_HOVER_COLOR,dashed:true,dashLength:.08,gapLength:.07,linewidth:2.6});
         }catch{continue;}
       }
@@ -1287,6 +1334,7 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
       feedback.multiframeDisplay||feedback.samplingSphere||feedback.fingertipScene||feedback.cellPresentation||feedback.calculationRanges?.length||feedback.displaySelectionAtomIds?.length||
       feedback.displayHighlightAtomIds?.length||feedback.displayMeasurementRecords?.length||feedback.linkedAtomsActive||feedback.capturePurpose||
       feedback.vibrationVectors?.length||feedback.atomScalarValues?.length||feedback.dipoleVector||Object.values(incoming).some(value=>value?.length))return undefined;
+    if (projectPeriodicDisplay(structure, settings, periodicProjectionOptions(feedback)).structure !== structure) return undefined;
     return JSON.stringify([document.id,feedback.sceneOwnerEpoch,structure.cell??null,settings,
       feedback.fixedCellView,assignments.frozenAtomIds,document.sharedConstraints,feedback.displayFrozenAtomIds]);
   }
@@ -1459,7 +1507,8 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
       if(context&&(context.documentId!==source.document.id||context.revision!==source.document.revision))throw new Error('片段显示预览的文档版本已过期。');
       if(!atoms.length||new Set(atoms.map(atom=>atom.id)).size!==atoms.length||atoms.some(atom=>!atom.id||![atom.x,atom.y,atom.z].every(Number.isFinite)))throw new Error('片段显示预览的稳定原子或坐标无效。');
       if(!fragmentPreview){
-        const raw=(source.preview??source.document.draft.structure.atoms).map(atom=>({...atom})),indexById=new Map(raw.map((atom,index)=>[atom.id,index]));
+        const { structure, shifts } = projectPeriodicDisplay(source.document.draft.structure, source.settings, periodicProjectionOptions(source.feedback, source.preview));
+        const raw=(source.preview??structure.atoms).map(atom=>({...atom})),indexById=new Map(raw.map((atom,index)=>[atom.id,index]));
         const indices=atoms.map(atom=>{const index=indexById.get(atom.id)??-1;return raw[index]?.element===atom.element?index:-1;});
         if(indices.some(index=>index<0))throw new Error('片段显示预览与当前原子身份不一致。');
         sceneSequence.invalidateMetadata();
@@ -1482,8 +1531,13 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
         const model=createOwnedMolecularModel(source.settings);model.addAtoms(indices.map(index=>({...native[index],bonds:[],bondOrder:[],bondStyles:undefined})));
         applyResolvedAtomStyles(model,indices.map(index=>native[index].style),(index,style)=>model.setStyle({index},style));
         proxies=proxies.filter(item=>item.ref.kind==='atom'?!ids.has(item.ref.atomId):item.ref.kind==='bond'?!item.ref.atomIds.some((id:string)=>ids.has(id)):item.ref.kind==='auxiliary'?!source.document.auxiliaryRelations.some(relation=>relation.id===item.ref.relationId&&(ids.has(relation.a)||ids.has(relation.b))):item.ref.kind==='port'?!source.document.attachmentPorts?.some(port=>port.id===item.ref.portId&&ids.has(port.hostAtomId)):true);
-        const periodic=new Map<unknown,ReturnType<typeof periodicBondGlyphContext>>(),topology=periodicBondGlyphTopology(source.document.draft.structure);for(const bond of source.document.draft.structure.bonds??[])if((moving.has(bond.a)||moving.has(bond.b))&&periodicGlyphRequired(source.document.draft.structure,bond))periodic.set(bond,periodicBondGlyphContext(source.document.draft.structure,bond,raw,topology));
-        fragmentPreview={documentId:source.document.id,revision:source.document.revision,gestureId:context?.gestureId,sampleGeneration:-1,indices,ids,raw,tasks,staticProxyCount:proxies.length,model,cpu,baseModelSynced:false,periodic,instances:[]};
+        const periodic=new Map<unknown,ReturnType<typeof periodicBondGlyphContext>>(),topology=periodicBondGlyphTopology(structure);
+        for(const bond of structure.bonds??[])if((moving.has(bond.a)||moving.has(bond.b))&&periodicGlyphRequired(structure,bond))
+          periodic.set(bond,periodicBondGlyphContext(structure,bond,raw,topology));
+        const offsets = new Map<number, Vector3>();
+        if (structure.cell && shifts) for (const index of indices) if (shifts[index].some(Boolean))
+          offsets.set(index, fractionalToCartesian(structure.cell, shifts[index], false));
+        fragmentPreview={documentId:source.document.id,revision:source.document.revision,gestureId:context?.gestureId,sampleGeneration:-1,indices,ids,raw,tasks,staticProxyCount:proxies.length,model,cpu,baseModelSynced:false,periodic,instances:[],structure,shifts,offsets};
         if (publishStaticPrimitives) {
           publishStaticPrimitives();
           publishedPrimitives = staticPrimitives;
@@ -1497,15 +1551,25 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
       if(state.documentId!==currentDocument.id||state.revision!==currentDocument.revision||atoms.length!==state.ids.size||atoms.some(atom=>!state.ids.has(atom.id!)))throw new Error('片段显示预览已过期或受影响原子集发生变化。');
       const current=new Map(atoms.map(atom=>[atom.id!,atom]));
       state.rotation=context?.rotation;
-      for(const index of state.indices){const atom=current.get(state.raw[index].id!)!;if(atom.element!==state.raw[index].element)throw new Error('片段显示预览不能改变元素。');state.raw[index]={...state.raw[index],x:atom.x,y:atom.y,z:atom.z};const displayed=transformPoint(displayTransform,[atom.x,atom.y,atom.z]);positions[index]={...state.raw[index],x:displayed[0],y:displayed[1],z:displayed[2]};atomBounds=includeRenderPoint(atomBounds,displayed,atomRadius(atom.element,source.settings));for(const label of atomLabelHandles.get(index)??[])labels.move(label,point(displayed));}
+      for(const index of state.indices){
+        const atom=current.get(state.raw[index].id!)!;
+        if(atom.element!==state.raw[index].element)throw new Error('片段显示预览不能改变元素。');
+        // A drag keeps the image selected at its start, even across the cell face.
+        const offset=state.offsets.get(index), [x,y,z]=offset ? add(coordinates(atom),offset) : coordinates(atom);
+        state.raw[index]={...state.raw[index],x,y,z};
+        const displayed=transformPoint(displayTransform,[x,y,z]);
+        positions[index]={...state.raw[index],x:displayed[0],y:displayed[1],z:displayed[2]};
+        atomBounds=includeRenderPoint(atomBounds,displayed,atomRadius(atom.element,source.settings));
+        for(const label of atomLabelHandles.get(index)??[])labels.move(label,point(displayed));
+      }
       state.sampleGeneration=context?.sampleGeneration??state.sampleGeneration+1;
       if(source.settings.stereochemistry)syncCip(source,()=>{
         const structure=source.document.draft.structure,atoms=[...structure.atoms];
-        for(const index of state.indices)atoms[index]=state.raw[index];
+        for(const index of state.indices)atoms[index]={...atoms[index],...current.get(atoms[index].id!)};
         return {...structure,atoms};
       });
       fragmentSamples++;
-      const structure=source.document.draft.structure;
+      const structure=state.structure;
       if(structure.cell?.pbc.some(Boolean)&&(periodicDisplaySettings(source.settings).images||state.periodic.size||structure.bonds?.some(bond=>bond.image?.some(Boolean)))){
         state.instances=finishRenderWork(periodicDisplayInstancesWork(structure,state.raw,source.settings,hiddenAtoms));
         state.connections=finishRenderWork(preparePeriodicDisplayConnectionsWork(structure,state.raw,state.instances,source.settings));
@@ -1515,7 +1579,11 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
       if(state.cpu){const native=state.cpu.selectedAtoms({});for(const index of state.indices){native[index].x=positions[index].x;native[index].y=positions[index].y;native[index].z=positions[index].z;}}
       proxies.length=state.staticProxyCount;
       basePicking.invalidate(); imagePicking.invalidate(); centroidSource=undefined;
-      for(const index of state.indices){const target=proxy({kind:'atom',atomId:positions[index].id!},{sphere:[sphere(coordinates(positions[index]),atomRadius(positions[index].element,source.settings))]});proxies.push(target);atomPickProxies.set(index,target);}
+      for(const index of state.indices){
+        const image=state.shifts?.[index];
+        const target=proxy({kind:'atom',atomId:positions[index].id!,...(image?.some(Boolean)?{image}:{})},{sphere:[sphere(coordinates(positions[index]),atomRadius(positions[index].element,source.settings))]});
+        proxies.push(target);atomPickProxies.set(index,target);
+      }
       // Remove the complete affected tail before appending replacements. One
       // owner collect/flush per sample, never once per bond. Native removeShape
       // already reclaims the affected tail in the usual gesture path.
@@ -1534,7 +1602,7 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
         collectingMovingPrimitives = null;
       }
       if (dynamicPrimitives) finishRenderWork(preparePrimitiveRows(dynamicPrimitives, source.settings, movingPrimitives))();
-      for(const marker of regionLabelMoves){const center=[...marker.center] as Vector3;for(const index of state.indices)if(marker.indices.includes(index)){const before=transformPoint(displayTransform,coordinates((source.preview??source.document.draft.structure.atoms)[index]));for(let axis=0;axis<3;axis++)center[axis]+=(coordinates(positions[index])[axis]-before[axis])/marker.indices.length;}labels.move(marker.label,point(center));}
+      for(const marker of regionLabelMoves){const center=[...marker.center] as Vector3;for(const index of state.indices)if(marker.indices.includes(index)){const before=transformPoint(displayTransform,coordinates((source.preview??state.structure.atoms)[index]));for(let axis=0;axis<3;axis++)center[axis]+=(coordinates(positions[index])[axis]-before[axis])/marker.indices.length;}labels.move(marker.label,point(center));}
       const changed=new Set<any>();for(const task of state.tasks)for(const handle of task.handles)changed.add(handle);
       const availableBatches = [...(repartitioned ? Object.values(mainPrimitives) : []), ...(dynamicPrimitives ? Object.values(movingPrimitives) : [])];
       for (const batch of availableBatches) {
@@ -1613,7 +1681,10 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
     },
     cooperativeDisplay:()=>lastDrawCooperative,presentationReady:()=>!disposed&&renderContext.available()&&!atomicDraw,
     presentationContextAvailable:()=>!disposed&&renderContext.available(),
-    cameraInputReady:documentId=>!disposed&&renderContext.available()&&(!atomicDraw||atomicDraw.cameraOwner===documentId), project, projectMany, atomRadius, plane, hitTest, worldPoint, projectionReady,previewFragment,
+    cameraInputReady:documentId=>!disposed&&renderContext.available()&&(!atomicDraw||atomicDraw.cameraOwner===documentId), project, projectMany,
+    displayedStructure:()=>displayedStructureSnapshot,
+    displayedAtoms:()=>displayedStructureSnapshot?.atoms??[],
+    atomRadius, plane, hitTest, worldPoint, projectionReady,previewFragment,
     projectSphere(sphere){
       const orthographic=typeof viewer.camera?.ortho==='boolean'?viewer.camera.ortho:(options.orthographic??true);
       if(!orthographic)return null;
@@ -1825,7 +1896,7 @@ export function buildRenderAdapter(container: HTMLDivElement, mol: any, options:
           preserveOffscreenFront.replaceChildren(canvas);
         } else canvas?.remove();
       });
-      proxies = []; imageProxies=[]; positions = []; currentDocument = null; renderedModel = null; modelMaterial = undefined; cachedViews.clear(); framedDocuments.clear();
+      proxies = []; imageProxies=[]; positions = []; currentDocument = null; displayedStructureSnapshot = null; renderedModel = null; modelMaterial = undefined; cachedViews.clear(); framedDocuments.clear();
       if (failure) throw failure;
     },
   };

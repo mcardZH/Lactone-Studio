@@ -1,7 +1,17 @@
 """Switch a verified Windows portable installation after its host exits."""
 
-import os
 import sys
+
+# CPython 3.12 platform queries can wait indefinitely on Windows WMI.
+if sys.platform == 'win32':
+    sys.modules.setdefault('_wmi', None)
+
+# Existing signed launchers start recovery without -X utf8.
+for stream in (sys.stdin, sys.stdout, sys.stderr):
+    if stream is not None and hasattr(stream, 'reconfigure'):
+        stream.reconfigure(encoding='utf-8')
+
+import os
 from pathlib import Path, PureWindowsPath
 
 # The portable CPython keeps libffi in Library/bin. Locate only its copied DLLs.
@@ -53,7 +63,7 @@ class UpdateProgress:
 
         module_path = member(txn, PROGRESS_MODULE)
         existing(module_path)
-        spec = importlib.util.spec_from_file_location('update_progress_window', module_path)
+        spec = importlib.util.spec_from_file_location('update_progress_window', native_file(module_path))
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         self.window = module.ProgressWindow(plan['previousVersion'], plan['targetVersion'], plan.get('startedAt'))
@@ -84,8 +94,26 @@ class UpdateProgress:
                 print(f'Update progress close failed: {error}', file=sys.stderr)
 
 
+def plain_file(path):
+    # This portable switch script is copied to a standalone transaction runner.
+    value = str(path).replace('/', '\\')
+    if value[:8].lower() == '\\\\?\\unc\\':
+        value = '\\\\' + value[8:]
+    elif value.startswith('\\\\?\\'):
+        value = value[4:]
+    plain = Path(value)
+    if value.startswith('\\\\.\\') or not plain.is_absolute() or '..' in plain.parts:
+        raise ValueError(f'Invalid update path: {path}')
+    return Path(os.path.abspath(plain))
+
+
+def native_file(path):
+    plain = str(plain_file(path))
+    return Path('\\\\?\\UNC\\' + plain[2:] if plain.startswith('\\\\') else '\\\\?\\' + plain)
+
+
 def existing(target, directory=False):
-    info = target.lstat()
+    info = native_file(target).lstat()
     absent_type = not (stat.S_ISDIR if directory else stat.S_ISREG)(info.st_mode)
     if absent_type or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
         raise ValueError(f'Invalid update path: {target}')
@@ -96,9 +124,10 @@ def existing(target, directory=False):
 
 def checked(root):
     existing(root, directory=True)
-    if not root.is_absolute() or os.path.normcase(str(root.resolve(strict=True))) != os.path.normcase(str(root)):
+    ordinary = plain_file(root)
+    if plain_file(native_file(root).resolve(strict=True)) != ordinary:
         raise ValueError(f'Update directory moved or traverses a junction: {root}')
-    return root
+    return ordinary
 
 
 def parts(name, managed=False):
@@ -120,7 +149,7 @@ def member(root, name, create=False):
     for component in relative[:-1]:
         parent = parent / component
         if create:
-            parent.mkdir(exist_ok=True)
+            native_file(parent).mkdir(exist_ok=True)
         existing(parent, directory=True)
     return parent / relative[-1]
 
@@ -135,7 +164,7 @@ def regular_or_missing(target):
 def read(target):
     try:
         existing(target)
-        return target.read_text(encoding='utf-8')
+        return native_file(target).read_text(encoding='utf-8')
     except FileNotFoundError:
         return None
 
@@ -144,14 +173,14 @@ def publish(target, text):
     checked(target.parent)
     regular_or_missing(target)
     draft = target.with_name(f'{target.name}.{uuid.uuid4().hex}.tmp')
-    with draft.open('x', encoding='utf-8', newline='') as stream:
+    with native_file(draft).open('x', encoding='utf-8', newline='') as stream:
         stream.write(text)
         stream.flush()
         os.fsync(stream.fileno())
     try:
-        os.replace(draft, target)
+        os.replace(native_file(draft), native_file(target))
     finally:
-        draft.unlink(missing_ok=True)
+        native_file(draft).unlink(missing_ok=True)
 
 
 def replace_launcher(source, target):
@@ -160,7 +189,7 @@ def replace_launcher(source, target):
     deadline = time.monotonic() + 3
     while True:
         try:
-            os.replace(source, target)
+            os.replace(native_file(source), native_file(target))
             return
         except OSError as error:
             if error.winerror not in (5, 32, 33) or time.monotonic() >= deadline:
@@ -172,7 +201,7 @@ def verify(target, row):
     info = existing(target)
     if info.st_size != row['bytes']:
         raise ValueError(f'Unexpected size for {row["path"]}')
-    with target.open('rb') as handle:
+    with native_file(target).open('rb') as handle:
         digest = hashlib.file_digest(handle, 'sha256').hexdigest()
     after = existing(target)
     if digest != row['sha256'] or (info.st_ino, info.st_mtime_ns) != (after.st_ino, after.st_mtime_ns):
@@ -186,7 +215,7 @@ def exclusive(file, retry=False):
     # leases the directory switch against launcher lifetimes.
     while True:
         regular_or_missing(file)
-        handle = kernel.CreateFileW(str(file), 0x80000000, 0, None, 4, 0x200000, None)
+        handle = kernel.CreateFileW(str(native_file(file)), 0x80000000, 0, None, 4, 0x200000, None)
         if handle != INVALID_HANDLE:
             break
         error = ctypes.get_last_error()
@@ -209,7 +238,7 @@ def process_handle(pid, expected):
         image = ctypes.create_unicode_buffer(32768)
         size = wintypes.DWORD(len(image))
         if (not kernel.QueryFullProcessImageNameW(handle, 0, image, ctypes.byref(size))
-                or os.path.normcase(image.value) != os.path.normcase(str(expected))):
+                or plain_file(image.value) != plain_file(expected)):
             raise ValueError('The process waiting for exit is not the recorded executable.')
         yield handle
     finally:
@@ -235,7 +264,7 @@ def process_has_exited(pid, expected, *, wait=False):
             if kernel.WaitForSingleObject(handle, 0) == 0:
                 return True
             raise ctypes.WinError(error)
-        if os.path.normcase(image.value) != os.path.normcase(str(expected)):
+        if plain_file(image.value) != plain_file(expected):
             # The PID was reused. The transaction lock still guards cleanup.
             return True
         if not wait:
@@ -283,7 +312,7 @@ def install(root, txn, plan, progress=None):
     progress = progress or UpdateProgress()
     preflight(root, txn, plan, progress)
     backup = txn / 'old'
-    backup.mkdir()
+    native_file(backup).mkdir()
     publish(txn / 'phase', 'applying')
     total = len(plan['oldFiles']) + len(plan['newFiles'])
     progress.update('replace', 0, total)
@@ -292,13 +321,13 @@ def install(root, txn, plan, progress=None):
         verify(source, row)
         destination = member(backup, row['path'], create=True)
         if row['path'].lower() == LAUNCHER.lower():
-            with source.open('rb') as original, destination.open('xb') as saved:
+            with native_file(source).open('rb') as original, native_file(destination).open('xb') as saved:
                 shutil.copyfileobj(original, saved)
                 saved.flush()
                 os.fsync(saved.fileno())
             verify(destination, row)
         else:
-            source.rename(destination)
+            native_file(source).rename(native_file(destination))
         progress.update('replace', done, total)
     ordered = sorted(plan['newFiles'], key=lambda file: file['path'].lower() == LAUNCHER.lower())
     for done, row in enumerate(ordered, len(plan['oldFiles']) + 1):
@@ -308,7 +337,7 @@ def install(root, txn, plan, progress=None):
         if row['path'].lower() == LAUNCHER.lower():
             replace_launcher(source, target)
         else:
-            source.rename(target)
+            native_file(source).rename(native_file(target))
         progress.update('replace', done, total)
     publish(txn / 'phase', 'trial')
 
@@ -342,13 +371,13 @@ def rollback(root, txn, plan):
             continue
         live = member(root, name)
         verify(live, row)
-        live.rename(member(txn / 'new', name, create=True))
+        native_file(live).rename(native_file(member(txn / 'new', name, create=True)))
     for row in reversed(plan['oldFiles']):
         name = row['path']
         saved = probe_member(txn / 'old', name)
         if saved and name.lower() != LAUNCHER.lower():
             verify(saved, row)
-            saved.rename(member(root, name, create=True))
+            native_file(saved).rename(native_file(member(root, name, create=True)))
         verify(member(root, name), row)
 
 
@@ -357,7 +386,7 @@ def remove_empty(parents, root):
     for directory in sorted(parents, key=lambda value: len(value.parts), reverse=True):
         if directory != root:
             try:
-                checked(directory).rmdir()
+                native_file(checked(directory)).rmdir()
             except OSError:
                 pass
 
@@ -373,7 +402,7 @@ def remove_members(root, names, expected=None):
         if target:
             if expected and name in expected:
                 verify(target, expected[name])
-            target.unlink()
+            native_file(target).unlink()
     remove_empty(parents, root)
 
 
@@ -412,11 +441,11 @@ def validate_plan(txn, plan):
             or not re.fullmatch(r'[0-9a-f]{64}', plan['releaseIdentity'])):
         raise ValueError('Update identity is invalid.')
     root = checked(Path(plan['root']))
-    if txn.parent != root.parent or txn.stat().st_dev != root.stat().st_dev:
+    if plain_file(txn).parent != root.parent or native_file(txn).stat().st_dev != native_file(root).stat().st_dev:
         raise ValueError('Update transaction is on a different volume or was moved.')
     original_host = str(root / 'runtime' / 'Ester-Studio-host.exe')
     if (type(plan.get('hostPid')) is not int or not 0 < plan['hostPid'] <= 0xffffffff
-            or os.path.normcase(plan.get('hostExecutable', '')) != os.path.normcase(original_host)):
+            or plain_file(plan.get('hostExecutable', '')) != plain_file(original_host)):
         raise ValueError('Invalid original update process identity.')
     for members in (plan['oldFiles'], plan['newFiles']):
         names = set()
@@ -455,7 +484,7 @@ def finish(root, txn, plan, status, error=None):
     publish(state / RESULT, json.dumps(record, ensure_ascii=False))
     marker = state / MARKER
     if read(marker) == plan['id']:
-        marker.unlink()
+        native_file(marker).unlink()
 
 
 def perform(txn, plan, root, recovery, progress):
@@ -546,17 +575,17 @@ def cleanup(txn, plan, root):
         all_members = [name + '/' + row['path'] for row in plan['newFiles' if name == 'new' else 'oldFiles']]
         remove_members(txn, all_members, expected)
         try:
-            checked(txn / name).rmdir()
+            native_file(checked(txn / name)).rmdir()
         except OSError:
             pass
     remove_members(txn, plan['runnerFiles'] + [
         'phase', 'go', 'cancel', 'verdict', 'ready', 'ready-error', 'cleanup-started', 'worker.lock', 'worker.log'])
     records = ('plan.json', 'terminal.json')
-    if any(entry.name not in records for entry in txn.iterdir()):
+    if any(entry.name not in records for entry in native_file(txn).iterdir()):
         raise ValueError('更新暂存目录含有无法归属的文件，已保留原文件。')
     try:
         remove_members(txn, records)
-        txn.rmdir()
+        native_file(txn).rmdir()
     except OSError:
         if not read(txn / 'plan.json'):
             publish(txn / 'plan.json', json.dumps(plan, ensure_ascii=False))
@@ -633,7 +662,7 @@ def main():
     if action in ('cleanup', 'cleanup-retry'):
         txn = checked(Path(sys.argv[2]))
     else:
-        txn = checked(Path(__file__).resolve().parent.parent)
+        txn = checked(native_file(Path(__file__)).resolve(strict=True).parent.parent)
     plan = json.loads(read(txn / 'plan.json'))
     root = validate_plan(txn, plan)
     if action in ('cleanup', 'cleanup-retry'):

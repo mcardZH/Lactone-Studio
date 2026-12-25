@@ -1,4 +1,5 @@
 "use strict";
+const { isDeepStrictEqual } = require('node:util');
 const path = require("node:path");
 const { inspectInput, validateDependencies } = require("./input.cjs");
 const {
@@ -55,7 +56,7 @@ function resolveCommandMode(engineId, platform, config) {
 			fail("COMMAND_MODE_CONFLICT");
 		if (
 			config.argumentTemplate &&
-			JSON.stringify(config.argumentTemplate) !== JSON.stringify(["{input}"])
+			!isDeepStrictEqual(config.argumentTemplate, ["{input}"])
 		)
 			fail("ORCA_COMMAND_TEMPLATE_UNSUPPORTED");
 		return {
@@ -68,15 +69,14 @@ function resolveCommandMode(engineId, platform, config) {
 		};
 	}
 	if (selected === "gaussian-windows-cli-v1") {
-		if (platform !== "win32" || !explicitProof || path.win32.basename(config.executable || "").toLowerCase() !== "g16.exe" || JSON.stringify(config.argumentTemplate) !== JSON.stringify(["{input}", "{output}"])) fail("GAUSSIAN_WINDOWS_CLI_CONTRACT_UNVERIFIED");
+		if (platform !== "win32" || !explicitProof || path.win32.basename(config.executable || "").toLowerCase() !== "g16.exe" || !isDeepStrictEqual(config.argumentTemplate, ["{input}", "{output}"])) fail("GAUSSIAN_WINDOWS_CLI_CONTRACT_UNVERIFIED");
 		return { id: selected, inputMode: "argument", supported: true, evidenceRefs: evidence.evidenceRefs };
 	}
 	if (selected === "gaussian-windows-options-v1") {
 		if (platform !== "win32" || !explicitProof) fail("GAUSSIAN_WINDOWS_COMMAND_MODE_UNVERIFIED");
 		if (
 			path.win32.basename(config.executable || "").toLowerCase() !== "g16w.exe" ||
-			JSON.stringify(config.argumentTemplate) !==
-				JSON.stringify(["-run", "-inp={input}", "-out={output}"])
+			!isDeepStrictEqual(config.argumentTemplate, ["-run", "-inp={input}", "-out={output}"])
 		)
 			fail("GAUSSIAN_WINDOWS_OPTION_CONTRACT_CONFLICT");
 		return {

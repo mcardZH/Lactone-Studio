@@ -1,5 +1,9 @@
-import type { Structure } from '../core/types';
 import { asciiJson, automaticStem } from '../core/naming';
+import { deepJsonEqual } from '../core/deep-equal';
+import { perceivePeriodicConnections } from '../core/periodic';
+import { exportXyzChunks } from '../core/structure-export';
+import type { Structure } from '../core/types';
+import { wrapPeriodicStructure, type PeriodicWrapMode } from '../core/modeling/periodic-wrap';
 import { assertResultNotAborted, trajectoryIndices, type ResultFrameSummary, type TrajectoryRange, type TrajectoryResult } from './contracts';
 import type { EnergySeries } from './energy';
 import {getPreparedTrajectoryFrame} from './prepared-trajectory';
@@ -15,6 +19,8 @@ export interface TrajectoryExportOrigin {
 }
 export interface ResultExportOptions {
   signal?: AbortSignal; sink?: ResultByteSink; comment?: string;
+  periodicWrapMode?: PeriodicWrapMode;
+  withCell?: boolean;
   /** Scientific owner metadata, indexed by the result passed to the writer. */
   origins?: readonly TrajectoryExportOrigin[];
   onProgress?(completed: number, total: number): void;
@@ -24,24 +30,30 @@ function numeric(value: number): string {
   if (!Number.isFinite(value)) throw new Error('导出包含非有限数值。');
   return String(value);
 }
-function provenance(structure: Structure) {
-  return structure.atoms.map((atom, index) => ({ id: atom.id ?? `${structure.id}:atom:${index + 1}`, sourceIndex: atom.sourceIndex ?? index + 1 }));
-}
-function geometry(structure: Structure, extended: boolean): string {
-  if (!structure.atoms.length) throw new Error('不能导出空结构帧。');
-  const identities = provenance(structure);
-  return structure.atoms.map((atom, index) => {
-    if (!/^[A-Z][a-z]?$/.test(atom.element)) throw new Error('导出包含无效元素。');
-    if (!Number.isSafeInteger(identities[index].sourceIndex)) throw new Error('导出包含无效原子来源序号。');
-    return `${atom.element} ${numeric(atom.x)} ${numeric(atom.y)} ${numeric(atom.z)}`
-      + (extended ? ` ${encodeURIComponent(identities[index].id)} ${identities[index].sourceIndex}` : '');
-  }).join('\n');
+
+/** A drawing graph can add connections for the exact source frame, but
+ * display transforms and atom-order changes cannot redefine the raw geometry. */
+function moleculeExportSource(raw: Structure, prepared: Structure | undefined, inheritedGraph: boolean): Structure {
+  if (!raw.cell?.pbc.some(Boolean) || raw.cell.pbcProvenance?.kind === 'unconfirmed' || raw.periodicSource
+    || raw.bonds !== undefined && !inheritedGraph) return raw;
+  const matching = prepared?.bonds !== undefined && deepJsonEqual(prepared.cell, raw.cell)
+    && prepared.atoms.length === raw.atoms.length && prepared.atoms.every((atom, i) => {
+      const original = raw.atoms[i];
+      return atom.id === original.id && atom.element === original.element
+        && atom.x === original.x && atom.y === original.y && atom.z === original.z;
+    });
+  if (matching) return { ...raw, bonds: prepared.bonds };
+  const atoms = raw.atoms.every(atom => atom.id) ? raw.atoms
+    : raw.atoms.map((atom, i) => ({ ...atom, id: `export-frame-${i}` }));
+  const { bonds } = perceivePeriodicConnections({ ...raw, atoms }, { preserveExisting: false });
+  return { ...raw, bonds };
 }
 
 /** Coordinates in the result contract are Cartesian angstrom; missing metadata stays missing. */
 export async function exportTrajectoryXYZ(result: TrajectoryResult, range: TrajectoryRange,
   options: ResultExportOptions & { format?: 'xyz' | 'extxyz' } = {}): Promise<Blob> {
   const indices = trajectoryIndices(range, result.frames.length), chunks: BlobPart[] = []; let completed=0;
+  const mode = options.periodicWrapMode ?? 'off', withCell = options.withCell ?? true;
   const sourceName = result.source.name;
   const source = /^[A-Za-z0-9_.-]+$/.test(sourceName) ? sourceName : automaticStem(sourceName, { fallback: 'trajectory' });
   // Whitespace and quotes inside source names must not be interpreted as new
@@ -49,18 +61,15 @@ export async function exportTrajectoryXYZ(result: TrajectoryResult, range: Traje
   const sourceFields = [`source=${quote(source)}`, ...(source === sourceName ? [] : [`source_name_uri=${encodeURIComponent(sourceName)}`])];
   for (const index of indices) {
     assertResultNotAborted(options.signal);
-    const structure = getPreparedTrajectoryFrame(result,index)?.raw ?? await result.getFrame(index, options.signal);
+    const prepared = getPreparedTrajectoryFrame(result,index);
+    const raw = prepared?.raw ?? await result.getFrame(index, options.signal);
     assertResultNotAborted(options.signal);
     const frame = result.frames[index];
+    const structure = withCell && mode === 'molecule'
+      ? moleculeExportSource(raw, prepared?.structure, frame.sourceBondGraph === 'inherited') : raw;
     const fields = [...sourceFields, `frame=${index + 1}`, `job=${result.jobIndex}`, 'coordinate_unit="angstrom"'];
-    if (structure.charge !== null) {
-      if (!Number.isSafeInteger(structure.charge)) throw new Error('导出电荷必须为整数。');
-      fields.push(`charge=${structure.charge}`);
-    }
-    if (structure.multiplicity !== null) {
-      if (!Number.isSafeInteger(structure.multiplicity) || structure.multiplicity < 1) throw new Error('导出自旋多重度无效。');
-      fields.push(`multiplicity=${structure.multiplicity}`);
-    }
+    if (structure.charge !== null && !Number.isSafeInteger(structure.charge)) throw new Error('导出电荷必须为整数。');
+    if (structure.multiplicity !== null && (!Number.isSafeInteger(structure.multiplicity) || structure.multiplicity < 1)) throw new Error('导出自旋多重度无效。');
     if (frame.sourceStep !== null) fields.push(`step=${frame.sourceStep}`);
     if (frame.time) fields.push(`time=${numeric(frame.time.value)}`, `time_unit=${quote(frame.time.unit)}`);
     if (frame.energy) fields.push(`energy=${numeric(frame.energy.value)}`, `energy_unit=${quote(frame.energy.unit)}`);
@@ -68,19 +77,10 @@ export async function exportTrajectoryXYZ(result: TrajectoryResult, range: Traje
     if (origin) {
       fields.push(`result_frame_index=${origin.resultFrameIndex}`, `source_frame_index=${origin.sourceFrameIndex}`);
       if (origin.stageId) fields.push(`stage_id_uri=${encodeURIComponent(origin.stageId)}`);
-      if (origin.geometrySource) fields.push(`geometry_source_uri=${encodeURIComponent(JSON.stringify(origin.geometrySource))}`);
-      if (origin.pesOrigin) fields.push(`pes_origin_uri=${encodeURIComponent(JSON.stringify(origin.pesOrigin))}`);
-      if (origin.outputJob) fields.push(`output_job_uri=${encodeURIComponent(JSON.stringify(origin.outputJob))}`);
     }
-    if (options.format === 'extxyz') {
-      fields.push('Properties=species:S:1:pos:R:3:id:S:1:source_index:I:1');
-      if (structure.cell) {
-        fields.push(`Lattice="${structure.cell.vectors.flat().map(numeric).join(' ')}"`,
-          `pbc="${structure.cell.pbc.map(value => value ? 'T' : 'F').join(' ')}"`);
-        if (structure.cell.origin) fields.push(`Origin="${structure.cell.origin.map(numeric).join(' ')}"`);
-      }
-    } else fields.push(`builder_atoms=${encodeURIComponent(JSON.stringify(provenance(structure)))}`);
-    const chunk=`${structure.atoms.length}\n${fields.join(' ')}${options.comment?` ${options.comment}`:''}\n${geometry(structure, options.format === 'extxyz')}\n`;
+    const comment = ` ${fields.join(' ')}${options.comment ? ` ${options.comment.replace(/[\r\n]/g, ' ')}` : ''}`;
+    const exported = withCell && mode !== 'off' ? wrapPeriodicStructure(structure, mode, { dynamicBonds: true }).structure : structure;
+    const chunk = [...exportXyzChunks(exported, options.format ?? 'xyz', withCell, comment)].join('');
     if(options.sink)await options.sink.write(new Blob([chunk]));else chunks.push(chunk);
     options.onProgress?.(++completed, indices.length);
   }

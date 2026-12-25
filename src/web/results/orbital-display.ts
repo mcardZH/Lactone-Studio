@@ -3,7 +3,8 @@ import { DEFAULT_MESH_FINISH } from '../../results/mesh-appearance';
 
 import type { SurfaceAppearancePresetId } from '../../results/surface-appearance-presets';
 import { applySurfaceAppearancePreset } from '../../results/surface-appearance-presets';
-export type OrbitalLayerSettings = Pick<ViewportOrbitalLayer,'visible'|'phase'|'isovalue'|'positiveColor'|'negativeColor'|'opacity'|'finish'> & { appearancePreset?: SurfaceAppearancePresetId | 'custom' };
+export type OrbitalPhaseMode = 'real' | 'complex';
+export type OrbitalLayerSettings = Pick<ViewportOrbitalLayer,'visible'|'phase'|'isovalue'|'positiveColor'|'negativeColor'|'opacity'|'finish'> & { appearancePreset?: SurfaceAppearancePresetId | 'custom'; phaseMode?: OrbitalPhaseMode };
 export const ORBITAL_COLOR_PRESETS = Object.freeze([
   { id:'red-blue', label:'红 / 蓝', positiveColor:'#d04b4b', negativeColor:'#3976d2' },
   { id:'teal-purple', label:'青 / 紫', positiveColor:'#16a6a0', negativeColor:'#8b63c7' },

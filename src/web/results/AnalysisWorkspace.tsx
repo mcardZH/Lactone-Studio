@@ -10,7 +10,7 @@ import {ProjectUiScope,useProjectUiScope,useProjectState,useProjectUiSnapshot} f
 import {ModelDocumentDeck} from '../modeling/ModelDocumentDeck';
 import type {AnalysisWindowLease,AnalysisWindowBounds} from '../../modeling/contracts';
 import {bootstrapWindowVisuals} from '../window-visual-bootstrap';
-import WorkspaceTab from '../modeling/WorkspaceTab';
+import WorkspaceTab, { WorkspaceTabDetachButton } from '../modeling/WorkspaceTab';
 import {resolveWorkspaceTabDropIntent,workspaceTabDragMoved,workspaceTabTargetContains} from '../modeling/workspace-tab-drag';
 import {ResultsMcpInlinePlotDisplay,ResultsMcpPortRegistration,type ResultStageIdentity} from './results-mcp-context';
 import './analysis-workspace.css';
@@ -18,7 +18,7 @@ const MIME='application/x-sciyue-analysis';
 type Popup={window:Window;lease:AnalysisWindowLease|null;header:HTMLElement;released:boolean;restoring:boolean;disposeVisuals():void};
 type AnalysisTabDrag={id?:string;kind?:AnalysisPage;source:string;handled:boolean;cancelled:boolean;x:number;y:number;release():void};
 function Slot({container,parking}:{container:HTMLElement;parking:HTMLElement|null}){const ref=useRef<HTMLDivElement>(null);useLayoutEffect(()=>{ref.current?.appendChild(container);return()=>{if(container.parentNode===ref.current)parking?.appendChild(container);};},[container,parking]);return <div className="analysis-pane-slot" ref={ref}/>;}
-function AnalysisWorkspaceInner(p:{sourceId:string;mcpKey?:string;mcpRunId?:string|((page:AnalysisPage|undefined)=>string|undefined);stageFor?(page:AnalysisPage):ResultStageIdentity|undefined;active:boolean;initialPage?:AnalysisPage;requestedPage?:{id:string;kind:AnalysisPage};startEmpty?:boolean;allowedPages?:readonly AnalysisPage[];unavailableReason?(page:AnalysisPage):string|undefined;onActive(id:string|null,page?:AnalysisPage):void;onActivate():void;onRequest?(kind:AnalysisPage):void;onError(message:string):void;render(instance:AnalysisInstance,active:boolean):ReactNode}){
+function AnalysisWorkspaceInner(p:{sourceId:string;mcpKey?:string;mcpRunId?:string|((page:AnalysisPage|undefined)=>string|undefined);stageFor?(page:AnalysisPage):ResultStageIdentity|undefined;active:boolean;initialPage?:AnalysisPage;requestedPage?:{id:string;kind:AnalysisPage};startEmpty?:boolean;allowedPages?:readonly AnalysisPage[];fixedPesPages?:boolean;/** Explicit control over legacy Multiwfn path bar (defaults to `!allowedPages` for backward compatibility; native/external DFT workspaces pass `false`). */ showMultiwfnPathControl?:boolean;unavailableReason?(page:AnalysisPage):string|undefined;onActive(id:string|null,page?:AnalysisPage):void;onActivate():void;onRequest?(kind:AnalysisPage):void;onError(message:string):void;render(instance:AnalysisInstance,active:boolean):ReactNode}){
  const [savedState,setState]=useProjectState<AnalysisWorkspaceState>('state',()=>{
   const page=p.initialPage&&(!p.allowedPages||p.allowedPages.includes(p.initialPage))?p.initialPage:p.allowedPages?.[0];
   return initialAnalysisWorkspace(`analysis-${crypto.randomUUID()}`,p.startEmpty?null:page);
@@ -52,9 +52,9 @@ function AnalysisWorkspaceInner(p:{sourceId:string;mcpKey?:string;mcpRunId?:stri
    if(!restoring||!item.detached)dispatch({type:'place',id,group:item.group,detached:true});setPopupsVersion(value=>value+1);if(!restoring){activate(id);child.focus();}
   }catch(error){const failed=popups.current.get(id);if(failed){failed.released=true;popups.current.delete(id);const container=containers.current.get(id);if(container)parking.current?.appendChild(container);}disposeVisuals?.();if(child&&!child.closed)child.close();if(lease)void window.sciyueDesktop?.releaseAnalysisWindow?.({leaseId:lease.leaseId}).catch(()=>{});if(restoring&&alive.current&&stateRef.current.instances.some(item=>item.id===id))dispatch({type:'place',id,group:item.group,detached:false});callbacks.current.onError(`${restoring?'独立分析窗口恢复失败，已保留为停靠面板：':''}${error instanceof Error?error.message:String(error)}`);}finally{pending.current.delete(id);}
  },[activate]);
- const focus=useCallback((id:string)=>{const item=stateRef.current.instances.find(row=>row.id===id);if(item)callbacks.current.onRequest?.(item.kind);activate(id);popups.current.get(id)?.window.focus();},[activate]);
+ const focus=useCallback((id:string)=>{const item=stateRef.current.instances.find(row=>row.id===id);if(item&&callbacks.current.unavailableReason?.(item.kind))return;if(item)callbacks.current.onRequest?.(item.kind);activate(id);popups.current.get(id)?.window.focus();},[activate]);
  const add=useCallback((kind:AnalysisPage,external=false)=>{
-  if(p.allowedPages&&!p.allowedPages.includes(kind))return '';
+  if(p.allowedPages&&!p.allowedPages.includes(kind)||callbacks.current.unavailableReason?.(kind))return '';
   const current=stateRef.current,existing=current.instances.find(row=>row.kind===kind);
   if(existing){focus(existing.id);if(external)void detach(existing.id);return existing.id;}
   const instance:AnalysisInstance={id:`analysis-${crypto.randomUUID()}`,kind,group:'main',detached:false};
@@ -116,21 +116,37 @@ function AnalysisWorkspaceInner(p:{sourceId:string;mcpKey?:string;mcpRunId?:stri
  },[p.active,detach,dispatch]);
  useLayoutEffect(()=>{const element=deck.current;if(!element)return;const update=()=>{const bounds=element.getBoundingClientRect();setSize({width:bounds.width,height:bounds.height});};update();const observer=new ResizeObserver(update);observer.observe(element);return()=>observer.disconnect();},[]);
  const requestedPage=useRef<string|null>(null);
+ const requestedUnavailable=p.requestedPage&&Boolean(p.unavailableReason?.(p.requestedPage.kind));
+ const activePage=state.instances.find(item=>item.id===state.activeId)?.kind;
+ const restoreTrajectory=p.fixedPesPages&&activePage==='vibrations'&&Boolean(p.unavailableReason?.('vibrations'));
+ useLayoutEffect(()=>{
+  if(!p.active||!restoreTrajectory)return;
+  const prior=stateRef.current.instances.find(item=>item.kind==='trajectory');
+  if(prior)dispatch({type:'activate',id:prior.id});
+  else add('trajectory');
+ },[p.active,restoreTrajectory,add,dispatch]);
+
  useEffect(()=>{
   const request=p.requestedPage;
-  if(!p.active||!request||requestedPage.current===request.id||p.allowedPages&&!p.allowedPages.includes(request.kind))return;
+  if(!p.active||!request||requestedUnavailable||requestedPage.current===request.id||p.allowedPages&&!p.allowedPages.includes(request.kind))return;
   requestedPage.current=request.id;
   const existing=stateRef.current.instances.find(item=>item.kind===request.kind);
   // Automatic workflow landing never focuses an already detached system window.
   if(existing){callbacks.current.onRequest?.(request.kind);dispatch({type:'activate',id:existing.id});}
   else add(request.kind);
- },[p.active,p.requestedPage?.id,p.requestedPage?.kind,p.allowedPages,add,dispatch]);
+ },[p.active,p.requestedPage?.id,p.requestedPage?.kind,requestedUnavailable,p.allowedPages,add,dispatch]);
  const compact=size.width<640,docked=state.instances.filter(row=>!row.detached),active=activeDockedAnalysis(state);
- const tab=(item:AnalysisInstance,group:string)=><WorkspaceTab key={item.id} className="analysis-tab" label={ANALYSIS_TITLES[item.kind]} active={active?.id===item.id} onActivate={()=>focus(item.id)} containerProps={{draggable:true,onDragStart:event=>startDrag(event,item.id),onDragEnd:dragEnd,onDragOver:event=>{if(event.dataTransfer.types.includes(MIME))event.preventDefault();},onDrop:event=>receive(event,group,item.id)}} actions={<button aria-label={`关闭${ANALYSIS_TITLES[item.kind]}窗口`} onClick={()=>close(item.id)}>×</button>}/>;
+ useEffect(()=>{
+  if(!active?.id||state.mode!=='tabs')return;
+  const activeTab=root.current?.querySelector<HTMLElement>('.analysis-tabs .workspace-tab.analysis-tab.is-active');
+  activeTab?.scrollIntoView?.({inline:'nearest',block:'nearest'});
+ },[active?.id,state.mode]);
+ const tab=(item:AnalysisInstance,group:string)=><WorkspaceTab key={item.id} className="analysis-tab" label={ANALYSIS_TITLES[item.kind]} active={active?.id===item.id} onActivate={()=>focus(item.id)} containerProps={{draggable:true,onDragStart:event=>startDrag(event,item.id),onDragEnd:dragEnd,onDragOver:event=>{if(event.dataTransfer.types.includes(MIME))event.preventDefault();},onDrop:event=>receive(event,group,item.id)}} actions={<><WorkspaceTabDetachButton ariaLabel={`弹出${ANALYSIS_TITLES[item.kind]}窗口`} onClick={()=>void detach(item.id)}/><button type="button" aria-label={`关闭${ANALYSIS_TITLES[item.kind]}窗口`} onClick={()=>close(item.id)}>×</button></>}/>;
+ const showMultiwfnBar = p.showMultiwfnPathControl ?? !p.allowedPages;
  return <section ref={root} className="analysis-workspace" data-testid="analysis-workspace" data-active-instance={state.activeId??''} data-docked-active-instance={active?.id??''} data-compact={compact} data-layout={state.mode} onDragEnd={dragEnd}>
-  {mcpPort}<AnalysisCardDeck allowedPages={p.allowedPages} activeId={active?.kind} unavailableReason={p.unavailableReason} onSelect={select} onAdd={kind=>add(kind)} onCardDrag={(kind,event)=>startDrag(event,undefined,kind)}/>{!p.allowedPages&&<MultiwfnPathControl/>}
+  {mcpPort}<AnalysisCardDeck allowedPages={p.allowedPages} fixedPesPages={p.fixedPesPages} activeId={active?.kind} unavailableReason={p.unavailableReason} onSelect={select} onAdd={p.fixedPesPages?undefined:kind=>add(kind)} onCardDrag={p.fixedPesPages?undefined:(kind,event)=>startDrag(event,undefined,kind)}/>{showMultiwfnBar&&<MultiwfnPathControl/>}
   <div className="analysis-workspace-bar">
-   {state.mode==='tabs'&&docked.length>0&&<nav className="analysis-tabs" role="tablist">{docked.map(item=>tab(item,'main'))}</nav>}
+   {!p.fixedPesPages&&state.mode==='tabs'&&docked.length>0&&<nav className="analysis-tabs" role="tablist">{docked.map(item=>tab(item,'main'))}</nav>}
    <div className="analysis-workspace-toolbar"><output className="analysis-workspace-status">当前显示：{active?ANALYSIS_TITLES[active.kind]:'分子结构'}</output><button type="button" className="analysis-tile-toggle" aria-label="平铺分析面板" aria-pressed={state.mode!=='tabs'} onClick={()=>dispatch({type:'layout',mode:state.mode==='tabs'?'tiled':'tabs'})}>平铺</button>{state.mode!=='tabs'&&<><select aria-label="分析排列方式" value={state.mode} onChange={event=>dispatch({type:'layout',mode:event.target.value as 'tiled'|'free'})}><option value="tiled">规整平铺</option><option value="free">自由排布</option></select><button type="button" className="analysis-tile-toggle" onClick={()=>setArrangeRequest(value=>value+1)}>重新排列</button></>}</div>
   </div>
   <div ref={deck} className="analysis-groups" onDragOver={event=>{if(event.dataTransfer.types.includes(MIME))event.preventDefault();}} onDrop={event=>receive(event,'main')}>

@@ -85,12 +85,49 @@ async function hydrateManagedResult(value, invoke, { signal } = {}) {
 return { hydrateManagedResult };
 })();
 // END GENERATED MANAGED RESULT HYDRATOR
-const invoke=async(channel,...args)=>hydrateManagedResult(await ipcRenderer.invoke(channel,...args),request=>ipcRenderer.invoke('sciyue:managed-result-transfer',request));
+async function invokeNative(channel, ...args) {
+  try {
+    return await ipcRenderer.invoke(channel, ...args);
+  } catch (error) {
+    const original = typeof error?.message === 'string' ? error.message : '';
+    const message = original.replace(/^Error invoking remote method ['"][^'"]+['"]:\s*(?:Error:\s*)?/u, '');
+    const explanations = {
+      APPLICATION_CLOSING: 'Ester Studio 正在关闭。请等待当前操作结束。',
+      PES_NET_STORAGE_BUSY: '正在回收共享存储空间，请稍后重试。',
+    };
+    const code = /^([A-Z][A-Z0-9_]+)(?::|$)/u.exec(message)?.[1];
+    const explanation = Object.hasOwn(explanations, code) ? explanations[code] : message;
+    if (!explanation || explanation === original) throw error;
+    const translated = new Error(explanation, { cause: error });
+    if (code || error?.code) translated.code = code || error.code;
+    throw translated;
+  }
+}
+const invoke = async (channel, ...args) => hydrateManagedResult(
+  await invokeNative(channel, ...args),
+  request => invokeNative('sciyue:managed-result-transfer', request),
+);
 function onMcpEvent(channel, listener) {
   if (typeof listener !== 'function') throw new TypeError('MCP listener must be a function');
   const receive = (_event, payload) => listener(payload);
   ipcRenderer.on(channel, receive);
   return () => ipcRenderer.removeListener(channel, receive);
+}
+let newestV221Migration;
+function rememberV221Migration(value) {
+  if (!value) return null;
+  if (!newestV221Migration || value.sequence >= newestV221Migration.sequence) newestV221Migration = value;
+  return newestV221Migration;
+}
+async function readV221MigrationProgress() {
+  return rememberV221Migration(await invoke('sciyue:v221-migration', 'progress'));
+}
+function subscribeV221MigrationProgress(listener) {
+  if (typeof listener !== 'function') throw new TypeError('Migration listener must be a function');
+  return onMcpEvent('sciyue:v221-migration-progress', value => {
+    if (newestV221Migration && value.sequence < newestV221Migration.sequence) return;
+    listener(rememberV221Migration(value));
+  });
 }
 // No generic IPC channel, filesystem, shell, process object, or event object crosses the bridge.
 // about:blank inherits opener preferences in Chromium. It is a UI-only portal
@@ -109,34 +146,34 @@ if (typeof document !== 'undefined' && location.href !== 'about:blank') ipcRende
 });
 if (typeof location === 'undefined' || location.href !== 'about:blank') contextBridge.exposeInMainWorld('sciyueDesktop', Object.freeze({
   mcp: Object.freeze({
-    publish: catalog => ipcRenderer.invoke('sciyue:mcp-publish', catalog),
-    reply: reply => ipcRenderer.invoke('sciyue:mcp-reply', reply),
-    state: () => ipcRenderer.invoke('sciyue:mcp-state'),
-    disconnect: sessionId => ipcRenderer.invoke('sciyue:mcp-disconnect', sessionId),
-    forget: clientId => ipcRenderer.invoke('sciyue:mcp-forget', clientId),
-    show: request => ipcRenderer.invoke('sciyue:mcp-show', request),
-    connectionConfig: () => ipcRenderer.invoke('sciyue:mcp-connection-config'),
-    savePublicSkill: () => ipcRenderer.invoke('sciyue:mcp-save-public-skill'),
+    publish: catalog => invokeNative('sciyue:mcp-publish', catalog),
+    reply: reply => invokeNative('sciyue:mcp-reply', reply),
+    state: () => invokeNative('sciyue:mcp-state'),
+    disconnect: sessionId => invokeNative('sciyue:mcp-disconnect', sessionId),
+    forget: clientId => invokeNative('sciyue:mcp-forget', clientId),
+    show: request => invokeNative('sciyue:mcp-show', request),
+    connectionConfig: () => invokeNative('sciyue:mcp-connection-config'),
+    savePublicSkill: () => invokeNative('sciyue:mcp-save-public-skill'),
     file: spec => invoke('sciyue:mcp-file', spec),
     onRequest: listener => onMcpEvent('sciyue:mcp-request', listener),
     onCancel: listener => onMcpEvent('sciyue:mcp-cancel', listener),
     onState: listener => onMcpEvent('sciyue:mcp-state', listener),
   }),
   mcpAgent: Object.freeze({
-    terminalStart: request => ipcRenderer.invoke('sciyue:mcp-agent:terminal-start', request),
-    terminalWrite: (id, data) => ipcRenderer.invoke('sciyue:mcp-agent:terminal-write', id, data),
-    terminalResize: (id, cols, rows) => ipcRenderer.invoke('sciyue:mcp-agent:terminal-resize', id, cols, rows),
-    terminalStop: id => ipcRenderer.invoke('sciyue:mcp-agent:terminal-stop', id),
-    assistantSettings: () => ipcRenderer.invoke('sciyue:mcp-agent:assistant-settings'),
-    assistantModels: request => ipcRenderer.invoke('sciyue:mcp-agent:assistant-models', request),
-    assistantConfigure: request => ipcRenderer.invoke('sciyue:mcp-agent:assistant-configure', request),
-    assistantSend: request => ipcRenderer.invoke('sciyue:mcp-agent:assistant-send', request),
-    assistantContinue: () => ipcRenderer.invoke('sciyue:mcp-agent:assistant-continue'),
-    assistantGuide: (message, waitingForImages) => ipcRenderer.invoke('sciyue:mcp-agent:assistant-guide', message, waitingForImages),
-    assistantGuideImages: (id, attachments) => ipcRenderer.invoke('sciyue:mcp-agent:assistant-guide-images', id, attachments),
-    assistantSaveInstructions: text => ipcRenderer.invoke('sciyue:mcp-agent:assistant-save-instructions', text),
-    assistantCancel: () => ipcRenderer.invoke('sciyue:mcp-agent:assistant-cancel'),
-    assistantReset: () => ipcRenderer.invoke('sciyue:mcp-agent:assistant-reset'),
+    terminalStart: request => invokeNative('sciyue:mcp-agent:terminal-start', request),
+    terminalWrite: (id, data) => invokeNative('sciyue:mcp-agent:terminal-write', id, data),
+    terminalResize: (id, cols, rows) => invokeNative('sciyue:mcp-agent:terminal-resize', id, cols, rows),
+    terminalStop: id => invokeNative('sciyue:mcp-agent:terminal-stop', id),
+    assistantSettings: () => invokeNative('sciyue:mcp-agent:assistant-settings'),
+    assistantModels: request => invokeNative('sciyue:mcp-agent:assistant-models', request),
+    assistantConfigure: request => invokeNative('sciyue:mcp-agent:assistant-configure', request),
+    assistantSend: request => invokeNative('sciyue:mcp-agent:assistant-send', request),
+    assistantContinue: () => invokeNative('sciyue:mcp-agent:assistant-continue'),
+    assistantGuide: (message, waitingForImages) => invokeNative('sciyue:mcp-agent:assistant-guide', message, waitingForImages),
+    assistantGuideImages: (id, attachments) => invokeNative('sciyue:mcp-agent:assistant-guide-images', id, attachments),
+    assistantSaveInstructions: text => invokeNative('sciyue:mcp-agent:assistant-save-instructions', text),
+    assistantCancel: () => invokeNative('sciyue:mcp-agent:assistant-cancel'),
+    assistantReset: () => invokeNative('sciyue:mcp-agent:assistant-reset'),
     onTerminalEvent: listener => onMcpEvent('sciyue:mcp-agent:terminal-event', listener),
     onAssistantEvent: listener => onMcpEvent('sciyue:mcp-agent:assistant-event', listener),
   }),
@@ -152,7 +189,7 @@ if (typeof location === 'undefined' || location.href !== 'about:blank') contextB
   beginBinaryAsset: bytes => invoke('sciyue:begin-binary-asset', bytes),
   appendBinaryAsset: (id, bytes) => invoke('sciyue:append-binary-asset', id, bytes),
   sealBinaryAsset: id => invoke('sciyue:seal-binary-asset', id),
-  readBinaryAsset: (id, offset, length) => ipcRenderer.invoke('sciyue:read-binary-asset', id, offset, length),
+  readBinaryAsset: (id, offset, length) => invokeNative('sciyue:read-binary-asset', id, offset, length),
   releaseBinaryAsset: id => invoke('sciyue:release-binary-asset', id),
   readPesTerminalFrames: request => invoke('sciyue:read-pes-terminal-frames', request),
   releasePesTerminalFrames: identity => invoke('sciyue:release-pes-terminal-frames', identity),
@@ -183,6 +220,7 @@ if (typeof location === 'undefined' || location.href !== 'about:blank') contextB
   abortProjectCompanionBundle: id=>invoke('sciyue:abort-project-companion-bundle',id),
   closeProjectCompanionBundle: id=>invoke('sciyue:close-project-companion-bundle',id),
   info: () => invoke('sciyue:info'),
+  nativeChemistryAvailable: () => invoke('sciyue:native-chemistry-available'),
   ocrCapabilities: () => invoke('sciyue:ocr-capabilities'),
   ocrChooseComponent: () => invoke('sciyue:ocr-choose-component'),
   ocrRecognize: request => invoke('sciyue:ocr-recognize',request),
@@ -251,6 +289,7 @@ if (typeof location === 'undefined' || location.href !== 'about:blank') contextB
   readSurfaceDisplayPreferences: () => invoke('sciyue:read-surface-display-preferences'),
   readComputeResources: () => invoke('sciyue:read-compute-resources'),
   readFirstRunLicense: () => invoke('sciyue:read-first-run-license'),
+  confirmWorkbenchReady: () => invoke('sciyue:confirm-workbench-ready'),
   acknowledgeFirstRunLicense: request => invoke('sciyue:acknowledge-first-run-license', request),
   writeComputeResources: request => invoke('sciyue:write-compute-resources', request),
   onComputeResourcesChanged: callback => {
@@ -281,6 +320,7 @@ if (typeof location === 'undefined' || location.href !== 'about:blank') contextB
     return () => ipcRenderer.removeListener('sciyue:application-close-preparation', listener);
   },
   completeApplicationClosePreparation: response => invoke('sciyue:complete-application-close-preparation', response),
+  onApplicationClosePreparationCancelled: listener => onMcpEvent('sciyue:application-close-preparation-cancelled', listener),
   readClipboard: () => invoke('sciyue:read-clipboard'),
   writeClipboard: payload => invoke('sciyue:write-clipboard', payload),
   writeClipboardText: text => invoke('sciyue:write-clipboard-text', text),
@@ -353,7 +393,7 @@ if (typeof location === 'undefined' || location.href !== 'about:blank') contextB
   readRegisteredSurfaceCube: token => invoke('sciyue:read-registered-surface-cube', token),
   registerSurfaceCubeAsset: request => invoke('sciyue:register-surface-cube-asset', request),
   describeRegisteredSurfaceCube: token => invoke('sciyue:describe-registered-surface-cube', token),
-  readRegisteredSurfaceCubePage: (token,offset,length) => ipcRenderer.invoke('sciyue:read-registered-surface-cube-page', token,offset,length),
+  readRegisteredSurfaceCubePage: (token,offset,length) => invokeNative('sciyue:read-registered-surface-cube-page', token,offset,length),
   saveOwnedSurfaceCube: request => invoke('sciyue:save-owned-surface-cube', request),
   releaseSurfaceCube: token => invoke('sciyue:release-surface-cube', token),
   exportSurfaceCube: (sessionId, request) => invoke('sciyue:export-surface-cube', sessionId, request),
@@ -371,6 +411,35 @@ if (typeof location === 'undefined' || location.href !== 'about:blank') contextB
   openGxtbDownload: () => invoke('sciyue:open-gxtb-download'),
   readNetModels: options => invoke('sciyue:read-net-models', options),
   prewarmNet: request => invoke('sciyue:prewarm-net', request),
+  v221Migration: {
+    cancelMigration: () => invoke('sciyue:cancel-v221-migration'),
+    readOnboardingState: () => invoke('sciyue:v221-migration', 'state'),
+    chooseV221Directory: () => invoke('sciyue:v221-migration', 'choose'),
+    inspectV221Directory: sourceDir => invoke('sciyue:v221-migration', 'inspect', sourceDir),
+    executeV221Migration: request => invoke('sciyue:v221-migration', 'execute', request),
+    readV221MigrationProgress,
+    subscribeV221MigrationProgress,
+    dismissOnboarding: () => invoke('sciyue:v221-migration', 'dismiss'),
+  },
+  storageMaintenance: {
+    inspectStorage: () => invoke('sciyue:storage-maintenance', 'inspect'),
+    reclaimStorage: itemIds => invoke('sciyue:storage-maintenance', 'reclaim', itemIds),
+    readStorageProgress: () => invoke('sciyue:storage-maintenance', 'progress'),
+    subscribeStorageProgress: listener => onMcpEvent('sciyue:storage-maintenance-progress', listener),
+    cancelStorageMaintenance: () => invoke('sciyue:storage-maintenance', 'cancel'),
+  },
+  applicationClose: {
+    readApplicationCloseProgress: () => invoke('sciyue:application-close-progress'),
+    subscribeApplicationCloseProgress: listener => onMcpEvent('sciyue:application-close-progress', listener),
+    respondApplicationClose: decision => invoke('sciyue:application-close-respond', decision),
+  },
+  ocrInstall: {
+    cancelOcrInstall: () => invoke('sciyue:cancel-ocr-install'),
+    readOcrInstall: () => invoke('sciyue:ocr-install-read'),
+    installOcr: options => invoke('sciyue:ocr-install', options),
+    removeOcr: () => invoke('sciyue:ocr-install-remove'),
+    subscribeOcrInstall: listener => onMcpEvent('sciyue:ocr-install-change', listener),
+  },
   netInstall: request => invoke('sciyue:net-install', request),
   subscribeNetInstall: listener => onMcpEvent('sciyue:net-install-status', listener),
   resetOrbitalBackend: () => invoke('sciyue:reset-orbital-backend'),

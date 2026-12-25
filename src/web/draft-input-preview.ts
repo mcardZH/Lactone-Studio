@@ -63,7 +63,7 @@ export function gaussianDraftInputPreview(request: JobRequest): string {
   }
   // Null is the current automatic mode. Other invalid values, including an
   // omitted legacy field, match the generation validator and remain placeholders.
-  if (s.task === 'irc' && o.irc.maxPoints !== null && (!Number.isSafeInteger(o.irc.maxPoints) || o.irc.maxPoints < 1 || o.irc.maxPoints > 10000)) route = route.replace(/maxpoints=[^,)\s]+/, 'maxpoints=' + missing('填点数'));
+  if (s.task === 'irc' && o.irc.maxPoints !== null && (!Number.isSafeInteger(o.irc.maxPoints) || o.irc.maxPoints < 1)) route = route.replace(/maxpoints=[^,)\s]+/, 'maxpoints=' + missing('填点数'));
   route = route.replace(/(?:NaN|Infinity|-Infinity)/g, missing('补数值'));
   const validMemory = Number.isSafeInteger(request.memoryGB) && request.memoryGB > 0;
   const validCores = Number.isSafeInteger(request.cores) && request.cores > 0;

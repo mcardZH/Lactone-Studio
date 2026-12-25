@@ -21,9 +21,10 @@ BOHR_ANGSTROM = 0.529177210903
 HARTREE_EV = 27.211386245988
 # Request identifiers validated against the desktop NET catalog.
 PET_METHOD = 'pet-mad-1.6-xs'
+PET_MAD_METHODS = frozenset((PET_METHOD, 'pet-mad-1.6-s'))
 MOLECULAR_NET_METHODS = frozenset(('aimnet2-auto', 'aimnet2-wb97m-d3', 'aimnet2-nse', 'aimnet2-rxn',
-                                   'orbmol-v2', PET_METHOD))
-PERIODIC_NET_METHODS = frozenset(('orb-v3-omat', 'mace-polar-1-m', 'mace-mh1-omat-pbe', 'mace-mh1-oc20', PET_METHOD))
+                                   'orbmol-v2', 'pet-omol-s')) | PET_MAD_METHODS
+PERIODIC_NET_METHODS = frozenset(('orb-v3-omat', 'mace-polar-1-m', 'mace-mh1-omat-pbe', 'mace-mh1-oc20')) | PET_MAD_METHODS
 NET_METHODS = MOLECULAR_NET_METHODS | PERIODIC_NET_METHODS
 
 
@@ -54,6 +55,10 @@ def atom_numbers(request):
     return np.array([atomic_numbers[atom['element']] for atom in request['structure']['atoms']], dtype=int)
 
 
+def default_path_beads(request):
+    return 24 if request.get('algorithm') == 'ci-neb' and request.get('parameters', {}).get('nebV2') is True else 12
+
+
 def uses_resident_eg(request):
     operation = request.get('operation')
     method = request.get('method')
@@ -72,12 +77,24 @@ def uses_v212_policy(request):
 
 
 def electronic_accuracy(request, *, hessian=False):
+    parameters = request.get('parameters', {})
+    if request.get('operation') == 'irc':
+        retained = parameters.get('initialHessian')
+        source = retained.get('source') if isinstance(retained, dict) else None
+        curvature = source.get('xtbCurvature') if isinstance(source, dict) and source.get('ociRefined') is True else None
+        if isinstance(curvature, dict):
+            accuracy = curvature.get('accuracy')
+            if type(accuracy) in (float, int) and math.isfinite(accuracy) and accuracy > 0. and accuracy == parameters.get('accuracy'):
+                return accuracy
     if uses_v212_policy(request):
         return .1 if hessian or request.get('operation') in ('ts', 'irc', 'hessian') else 1.
-    return request.get('parameters', {}).get('accuracy', .1)
+    return parameters.get('accuracy', .1)
 
 
 def frame(request, positions, energy, step, phase, series_id, status, *, path_snapshot=False, **details):
+    channel = (details.get('convergence') or {}).get('convergenceChannel')
+    if channel is not None:
+        details['convergenceChannel'] = channel
     coordinates = np.asarray(positions, dtype=float)
     return dict(
         id=f'{request["runIdentity"]["runId"]}:{series_id}:{step}',
@@ -241,7 +258,8 @@ class PathRecords:
 class PesContext:
     """Own one accepted input, cancellation and one exact-geometry E/G cache."""
 
-    def __init__(self, request, evaluator, *, cancelled=None, emit=None):
+    def __init__(self, request, evaluator, *, cancelled=None, emit=None, hessian_provider=None):
+        self.hessian_provider = hessian_provider
         self.request = request
         self._evaluator = evaluator
         self._cancelled = cancelled or (lambda: False)
@@ -309,10 +327,33 @@ class PesContext:
             if fork is None or not getattr(self._evaluator, 'can_fork_displacement_seed', True):
                 return False
             xyz = self._geometry(reference)
-            require(all(('node', name) not in self._node_cache for name in (plus_id, minus_id)),
-                    'Hessian probe nodes are still in use')
             self.evaluate(xyz, node_id=seed_id)
-            return fork(seed_id, plus_id, minus_id)
+            forked = fork(seed_id, plus_id, minus_id)
+            if forked:
+                for name in (plus_id, minus_id):
+                    self._node_cache.pop(('node', name), None)
+            return forked
+
+    def seed_optimization_trial(self, accepted_id, trial_id):
+        with self._evaluation_lock:
+            self.check_cancelled()
+            require(('node', accepted_id) in self._node_cache and accepted_id != trial_id,
+                    'An OPT trial requires an accepted electronic seed')
+            self._node_cache.pop(('node', trial_id), None)
+            seed = getattr(self._evaluator, 'seed_optimization_trial', None)
+            return seed(accepted_id, trial_id) if seed is not None else False
+
+    def promote_optimization_trial(self, accepted_id, trial_id):
+        with self._evaluation_lock:
+            self.check_cancelled()
+            trial_key, accepted_key = ('node', trial_id), ('node', accepted_id)
+            require(trial_key != accepted_key and trial_key in self._node_cache,
+                    'OPT trial has no finite electronic result to promote')
+            promote = getattr(self._evaluator, 'promote_optimization_trial', None)
+            if promote is not None:
+                promote(accepted_id, trial_id)
+            value = self._node_cache.pop(trial_key)
+            self._node_cache[accepted_key] = value
 
     def close(self):
         with self._evaluation_lock:
@@ -450,6 +491,16 @@ class PesContext:
         if hasattr(self._evaluator, 'evidence'):
             evidence.update(self._evaluator.evidence())
         return evidence
+
+    def evaluate_cell(self, positions, cell):
+        self.check_cancelled()
+        provider = getattr(self._evaluator, 'evaluate_cell', None)
+        require(callable(provider), '所选引擎未提供变晶应力。')
+        self.evaluation_attempts += 1
+        value = provider(positions, cell)
+        self.evaluations += 1
+        self.check_cancelled()
+        return value
 
     def physical_hessian(self, positions, step):
         with self._evaluation_lock:
@@ -667,6 +718,8 @@ class NativeGfnEvaluator:
                 env['DYLD_FALLBACK_LIBRARY_PATH'] = os.pathsep.join(lib_paths)
             else:
                 env['LD_LIBRARY_PATH'] = os.pathsep.join(lib_paths)
+        if getattr(self, '_ordered_omp', False):
+            env.update(OMP_NUM_THREADS='1', OMP_THREAD_LIMIT='1')
         return env
 
     def _arguments(self, operation):
@@ -741,6 +794,16 @@ class NativeGfnEvaluator:
         except (ValueError, OSError) as error:
             self.last['retainedNativeEvidence'] = {'directory': str(directory), 'reason': str(error)}
         return result
+
+    def evaluate_cell(self, positions, cell):
+        self.check_cancelled()
+        provider = getattr(self._evaluator, 'evaluate_cell', None)
+        require(callable(provider), '所选引擎未提供变晶应力。')
+        self.evaluation_attempts += 1
+        value = provider(positions, cell)
+        self.evaluations += 1
+        self.check_cancelled()
+        return value
 
     def physical_hessian(self, positions, step):
         # GFN2 uses the validated native unprojected writer. Other GFN levels
@@ -848,6 +911,7 @@ class ResidentTblitePes:
                              maxSccIterations=options.get('maxSccIterations', 250),
                              electronicTemperatureK=300.)
         self.provider = TbliteEvaluator({**request, 'parameters': self.settings}, descriptor)
+        self.fixed_cell = not (request.get('cellOpt') or {}).get('enabled', False)
         self.native_invocations = 0
 
     def bind(self, context):
@@ -859,10 +923,14 @@ class ResidentTblitePes:
             self.ctx.emit('evaluation-started', dict(physicalEvaluationStartedAtMs=time.time_ns() / 1e6,
                           backend='tblite', clockSource='native-boundary'))
 
-    def evaluate_node(self, positions, *, node_id=None, need_bond_orders=False):
+    def evaluate_cell(self, positions, cell):
+        return self.evaluate_node(positions, cell=cell)
+
+    def evaluate_node(self, positions, *, node_id=None, need_bond_orders=False, cell=None):
         require(not need_bond_orders, 'Periodic bond orders require image identities', 'PES_BOND_ORDERS_INVALID')
         try:
-            return self.provider.evaluate_node(positions, node_id=node_id, on_start=self.evaluation_started)
+            return self.provider.evaluate_node(positions, node_id=node_id, on_start=self.evaluation_started,
+                                               **({'cell': cell} if cell is not None else {}))
         except RuntimeError as error:
             message = str(error)
             failure = (native_electronic_failure(message, has_scc=True)
@@ -879,11 +947,17 @@ class ResidentTblitePes:
     def fork_displacement_seed(self, seed_id, plus_id, minus_id):
         return self.provider.fork_displacement_seed(seed_id, plus_id, minus_id)
 
+    def seed_optimization_trial(self, accepted_id, trial_id):
+        return self.provider.seed_optimization_trial(accepted_id, trial_id)
+
+    def promote_optimization_trial(self, accepted_id, trial_id):
+        self.provider.promote_optimization_trial(accepted_id, trial_id)
+
     def evidence(self):
         provider_identity = self.provider.evidence()
         engine_identity = dict(engine='tblite', providerInterface='c-api', version=provider_identity['version'],
                                librarySha256=provider_identity['librarySha256'])
-        return dict(engine='tblite', provider='tblite', providerInterface='c-api', fixedCell=True,
+        return dict(engine='tblite', provider='tblite', providerInterface='c-api', fixedCell=self.fixed_cell,
                     sourceCell=self.ctx.request['structure']['cell'], providerSettings=self.settings,
                     nativeInvocations=self.native_invocations, engineIdentity=engine_identity, **provider_identity)
 

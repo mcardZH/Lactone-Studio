@@ -152,7 +152,7 @@ export function bindInterfaceParadigmDocument(target: Document): () => void {
 
 export function useInterfaceParadigm(target?: Document): [InterfaceParadigm, (value: InterfaceParadigm) => void] {
   const subscribe = useCallback((listener: () => void) => subscribeInterfaceParadigm(listener, target), [target]);
-  return [useSyncExternalStore(subscribe, readInterfaceParadigm, () => DEFAULT_INTERFACE_PARADIGM), setInterfaceParadigm];
+  return [useSyncExternalStore(subscribe, readInterfaceParadigm, readInterfaceParadigm), setInterfaceParadigm];
 }
 
 export function useViewportBackdrop(target?: Document): [ViewportBackdrop, (value: ViewportBackdrop) => void] {

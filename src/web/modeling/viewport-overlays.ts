@@ -138,10 +138,13 @@ export function projectStateMarkers(atoms: Atom[], markers: readonly ViewportSta
   });
 }
 
-/** Screen-space labels follow the same model-space guide as the native lines. */
-export function projectMeasurementLabels(atoms: Atom[], records: readonly MeasurementRecord[], project: (position: Vector3) => ScreenPoint, offset: ScreenPoint, structure?: Structure, indices?: ReadonlyMap<string|undefined, number>): MeasurementLabel[] {
+/** Screen-space labels follow the same model-space guide as the native lines.
+ * Optional valueStructure locks displayed B/A/D values to equilibrium coordinates
+ * while screen anchors follow animated spheres during vibration playback (2A). */
+export function projectMeasurementLabels(atoms: Atom[], records: readonly MeasurementRecord[], project: (position: Vector3) => ScreenPoint, offset: ScreenPoint, structure?: Structure, indices?: ReadonlyMap<string|undefined, number>, valueStructure?: Structure): MeasurementLabel[] {
   if (!records.length) return [];
   const atomIndices=indices??new Map(atoms.map((atom,index)=>[atom.id,index]));
+  const valueIndices=valueStructure?new Map(valueStructure.atoms.map((atom,index)=>[atom.id,index])):undefined;
   return records.flatMap(record => {
     const path = record.atomIds.map(id => atomIndices.get(id) ?? -1);
     if (path.some(index => index < 0) || path.length !== (record.mode === 'distance' ? 2 : record.mode === 'angle' ? 3 : 4)) return [];
@@ -149,15 +152,23 @@ export function projectMeasurementLabels(atoms: Atom[], records: readonly Measur
     let guide:GeometryGuide;
     try {if(!structure&&record.images?.some(image=>image.some(Boolean)))throw new Error('周期测量缺少晶胞来源。');guide=structure?measurementGeometryGuide({...structure,atoms},type,record.atomIds,record.images):geometryGuide(atoms,{type,atoms:path});}
     catch(cause){const error=cause instanceof Error?cause.message:String(cause);guide={paths:[],value:null,label:error,error};}
+    let valueGuide:GeometryGuide=guide;
+    if(valueStructure&&valueIndices){
+      const vPath=record.atomIds.map(id=>valueIndices.get(id)??-1);
+      if(vPath.every(index=>index>=0)){
+        try{valueGuide=measurementGeometryGuide(valueStructure,type,record.atomIds,record.images);}
+        catch(cause){const error=cause instanceof Error?cause.message:String(cause);valueGuide={paths:[],value:null,label:error,error};}
+      }
+    }
     const labelPath = record.mode === 'distance' ? guide.paths[0] : guide.paths.at(-1);
     const anchor = labelPath?.length ? centroid(labelPath) : centroid(path.map(index => atoms[index]));
     const screen = project(anchor);
     if (![screen.x, screen.y].every(Number.isFinite)) return [];
-    const valueLabel = guide.value === null || guide.error ? '—' : `${guide.value.toFixed(type === 'B' ? 3 : 2)}${type === 'B' ? ' Å' : '°'}`;
+    const valueLabel = valueGuide.value === null || valueGuide.error ? '—' : `${valueGuide.value.toFixed(type === 'B' ? 3 : 2)}${type === 'B' ? ' Å' : '°'}`;
     const names = path.map((index,endpoint) => modelAtomLabel(atoms[index], index, { atomNumbers: true, elementNames: true })+(record.images?.some(image=>image.some(Boolean))?'['+(record.images[endpoint]?.join(',')??'?')+']':''));
     const displayName=record.displayNames?.join(' / ');
-    const detail = (displayName?`${displayName} · `:'')+(guide.error ?? `${type} ${names.join(' → ')} = ${valueLabel}`);
-    return [{ record, label: guide.error ?? guide.label, valueLabel, displayLabel:displayName?`${displayName}  ${valueLabel}`:valueLabel, detail, error: guide.error, x: screen.x - offset.x, y: screen.y - offset.y }];
+    const detail = (displayName?`${displayName} · `:'')+(valueGuide.error ?? `${type} ${names.join(' → ')} = ${valueLabel}`);
+    return [{ record, label: valueGuide.error ?? valueGuide.label, valueLabel, displayLabel:displayName?`${displayName}  ${valueLabel}`:valueLabel, detail, error: valueGuide.error, x: screen.x - offset.x, y: screen.y - offset.y }];
   });
 }
 

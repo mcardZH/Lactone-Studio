@@ -5,6 +5,8 @@ import { cartesianToFractional, cellInverse, fractionalToCartesian, canonicalPer
 import { reindexStructureAtoms } from './graph-reindex';
 import { subsetStructure } from './graph';
 import { unwrapFinitePeriodicFragments } from './periodic-modeling';
+import { clearBondEvidence } from '../bond-semantics';
+import { DEFAULT_PERIODIC_WRAP_MODE, wrapPeriodicStructure, type PeriodicWrapMode } from './periodic-wrap';
 import weights from '../../data/atomic-weights.json';
 
 type Scope = { atomIds?: string[] };
@@ -21,7 +23,7 @@ export type StructureTransformEdit =
   | ({ type: 'scale'; factors: number | Vector3; pivot?: Vector3 } & Scope)
   | { type: 'crop'; min: Vector3; max: Vector3; space?: 'cartesian' | 'fractional' }
   | { type: 'reorder'; atomIds: string[] }
-  | { type: 'wrap' }
+  | { type: 'wrap'; mode?: Exclude<PeriodicWrapMode, 'off'> }
   | { type: 'finite-cluster'; keepCell?: boolean }
   | { type: 'cell'; cell: PeriodicCell; keep: 'cartesian' | 'fractional' }
   | { type: 'axes'; order: [0 | 1 | 2, 0 | 1 | 2, 0 | 1 | 2]; signs?: Vector3 }
@@ -110,20 +112,20 @@ export function prepareStructureTransform(document: ModelDocument, edit: Structu
     if (!ids.length) throw new Error('裁剪后没有原子；未生成空模型。');
     const retained = new Set(ids);
     structure = subsetStructure(structure, ids); mapping = mapping.filter(entry => retained.has(entry.atomId));
-    if (ids.length !== original.atoms.length) { structure.charge = null; structure.multiplicity = null; }
   } else if (edit.type === 'wrap') {
     if (!structure.cell) throw new Error('回卷需要完整晶胞。');
-    const cell = structure.cell;
-    const byId = new Map<string | undefined, Atom>();
-    for (const atom of structure.atoms) if (!byId.has(atom.id)) byId.set(atom.id, atom);
-    mapping = mapping.map(entry => { const atom = byId.get(entry.atomId)!, f = cartesianToFractional(cell, builderPosition(atom)); return { ...entry, image: f.map((value, axis) => cell.pbc[axis] ? -Math.floor(value) || 0 : 0) as Vector3 }; });
-    const shifts = new Map(mapping.map(entry => [entry.atomId, entry.image]));
-    structure.atoms = structure.atoms.map(atom => { const p = add(builderPosition(atom), fractionalToCartesian(cell, shifts.get(atom.id!)!, false)); return { ...atom, x: p[0], y: p[1], z: p[2] }; });
-    structure.bonds = structure.bonds?.map(bond => ({ ...bond, image: (bond.image ?? [0, 0, 0]).map((value, axis) => value + shifts.get(structure.atoms[bond.a].id!)![axis] - shifts.get(structure.atoms[bond.b].id!)![axis]) as Vector3 }));
+    const wrapped = wrapPeriodicStructure(structure, edit.mode ?? DEFAULT_PERIODIC_WRAP_MODE);
+    structure = wrapped.structure;
+    mapping = mapping.map((entry, index) => ({ ...entry, image: wrapped.shifts[index] }));
   } else if (edit.type === 'finite-cluster') {
     const unwrapped = unwrapFinitePeriodicFragments(structure); structure = unwrapped.structure;
     mapping = mapping.map(entry => ({ ...entry, image: unwrapped.images[entry.atomId] }));
-    if (!edit.keepCell) delete structure.cell;
+    if (!edit.keepCell) {
+      delete structure.cell;
+      for (const bond of structure.bonds ?? []) {
+        if (bond.perception === 'periodic-distance') bond.perception = 'empirical-distance';
+      }
+    }
   } else if (edit.type === 'vacuum') {
     if (!structure.cell || ![0, 1, 2].includes(edit.axis) || !Number.isFinite(edit.vacuum) || edit.vacuum < 0 || typeof edit.center !== 'boolean') throw new Error('真空需要完整晶胞、轴与非负有限厚度。');
     const cell = structure.cell, other = [0, 1, 2].filter(axis => axis !== edit.axis), normal0 = builderUnit(cross(cell.vectors[other[0]], cell.vectors[other[1]]));
@@ -183,8 +185,6 @@ export function prepareStructureTransform(document: ModelDocument, edit: Structu
     structure.atoms = atoms; structure.bonds = bonds;
     structure.cell = expandedCell;
     latticeImageBasis = IDENTITY.map((vector, axis) => scale(vector, 1 / edit.repeat[axis])) as Matrix3;
-    // Electron counts of a copied unrestricted cell are not inferred.
-    if (count > 1) { structure.charge = null; structure.multiplicity = null; }
   } else {
     const scope = selected(structure, 'atomIds' in edit ? edit.atomIds : undefined), atoms = structure.atoms.filter(atom => scope.has(atom.id!));
     const pivot = 'pivot' in edit && edit.pivot !== undefined ? checkVector(edit.pivot) : centroid(atoms);
@@ -210,5 +210,6 @@ export function prepareStructureTransform(document: ModelDocument, edit: Structu
     transformAtoms(structure, scope, fn);
   }
   delete structure.molfile; delete structure.preparation;
+  if (edit.type !== 'reorder') clearBondEvidence(structure);
   return { documentId: document.id, expectedRevision: document.revision, operation: edit.type, structure, atomMapping: mapping, latticeImageBasis, directionTransforms };
 }

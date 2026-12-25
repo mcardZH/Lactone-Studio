@@ -88,8 +88,8 @@
   padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1.25; white-space: nowrap;
 }
 .net-speed-badge[data-speed="fast"] {
-  background: color-mix(in srgb, #16a34a 14%, var(--ui-surface-bg));
-  color: #15803d; border: 1px solid color-mix(in srgb, #16a34a 32%, transparent);
+  background: color-mix(in srgb, var(--opus-accent) 14%, var(--ui-surface-bg));
+  color: var(--opus-accent-deep, var(--opus-accent)); border: 1px solid color-mix(in srgb, var(--opus-accent) 32%, transparent);
 }
 .net-speed-badge[data-speed="quick"] {
   background: color-mix(in srgb, var(--opus-accent) 13%, var(--ui-surface-bg));
@@ -111,6 +111,11 @@
   background: color-mix(in srgb, #7c3aed 11%, var(--ui-surface-bg));
   color: #6d28d9; border: 1px solid color-mix(in srgb, #7c3aed 26%, transparent);
 }
+:root[data-interface-paradigm="dark-studio"] .net-speed-badge[data-speed="fast"],
+:root[data-interface-paradigm="dark-studio"] .net-speed-badge[data-speed="quick"] { color: var(--ui-control-selected-ink); }
+:root[data-interface-paradigm="dark-studio"] .net-speed-badge[data-speed="mid"] { color: #fbbf24; }
+:root[data-interface-paradigm="dark-studio"] .net-speed-badge[data-speed="heavy"] { color: #fca5a5; }
+:root[data-interface-paradigm="dark-studio"] .net-dist-badge[data-dist="user"] { color: #c4b5fd; }
 .net-lead-callout {
   display: flex; flex-direction: column; gap: 6px;
   padding: 8px 10px 8px 11px; border-radius: 8px;
@@ -161,8 +166,11 @@
 .net-source-link-btn {
   display: inline-flex; align-items: center; gap: 3px;
   padding: 0; border: 0; background: transparent; cursor: pointer;
-  color: var(--opus-accent); font-size: 11px; font-family: var(--opus-mono); text-align: left;
+  color: color-mix(in srgb, var(--opus-accent) 78%, #09352b); font-size: 11px; font-weight: 550; font-family: var(--opus-mono); text-align: left;
   max-width: 100%; min-width: 0;
+}
+:root[data-interface-paradigm="dark-studio"] .net-source-link-btn {
+  color: color-mix(in srgb, var(--opus-accent) 70%, #ffffff);
 }
 .net-source-link-text {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

@@ -2,12 +2,15 @@
 
 const { createHash, createPublicKey, verify } = require('node:crypto');
 const { spawn } = require('node:child_process');
-const fs = require('node:fs/promises');
+// The signed inventory names files on disk, including physical .asar
+// archives. Electron's patched fs treats them as virtual directories.
+const disk = process.versions.electron ? require('original-fs') : require('node:fs');
+const fs = disk.promises;
 const path = require('node:path');
 const { TextDecoder } = require('node:util');
 const { directoryIdentity, checkDirectory, readChecked } = require('./portable-storage.cjs');
 const { resolvePortableLayout } = require('./portable-layout.cjs');
-const { pythonEnvironment } = require('./pes-runtime.cjs');
+const { pythonEnvironment } = require('./python-environment.cjs');
 
 const SCHEMA = 'es-portable-update/v1';
 const MANIFEST = 'runtime/provenance/update-manifest.json';
@@ -92,22 +95,44 @@ function validateManifest(manifest) {
   return manifest;
 }
 
-function publicKey(trust) {
+function updatePublicKeys(trust) {
   try {
-    if (!['official', 'internal'].includes(trust?.channel) || typeof trust.publicKeyPem !== 'string') throw invalid();
-    const key = createPublicKey(trust.publicKeyPem);
-    if (key.asymmetricKeyType !== 'ed25519') throw invalid();
-    return key;
+    const { publicKeyPem, publicKeys } = trust ?? {};
+    if ((publicKeyPem !== undefined && typeof publicKeyPem !== 'string')
+      || (publicKeys !== undefined && (!Array.isArray(publicKeys) || !publicKeys.length))) throw invalid();
+    const values = [...(publicKeyPem === undefined ? [] : [publicKeyPem]), ...(publicKeys ?? [])];
+    if (!values.length) throw invalid();
+    const keys = new Map();
+    for (const pem of values) {
+      if (typeof pem !== 'string') throw invalid();
+      const key = createPublicKey(pem);
+      if (key.asymmetricKeyType !== 'ed25519') throw invalid();
+      keys.set(key.export({ type: 'spki', format: 'der' }).toString('hex'), key);
+    }
+    return keys;
   } catch {
     throw problem('UPDATE_TRUST_NOT_CONFIGURED', '此安装缺少更新签名公钥。');
   }
 }
 
+function pinUpdateTrust(trust) {
+  const { channel, publicKeyPem, publicKeys } = trust ?? {};
+  return Object.freeze({ channel, publicKeyPem, publicKeys: Array.isArray(publicKeys) ? Object.freeze([...publicKeys]) : publicKeys });
+}
+
+function legacyKeys(trust) {
+  if (!['official', 'internal'].includes(trust?.channel)) {
+    throw problem('UPDATE_TRUST_NOT_CONFIGURED', '此安装缺少更新签名公钥。');
+  }
+  return updatePublicKeys(trust);
+}
+
 function checkedMetadata(manifestBytes, signatureBytes, trust) {
-  const key = publicKey(trust);
+  const keys = legacyKeys(trust);
   const signature = signatureBytes.toString('latin1');
+  const signed = Buffer.from(signature, 'base64');
   if (manifestBytes.length > MANIFEST_LIMIT || !/^[A-Za-z0-9+/]{86}==$/.test(signature)
-      || signatureBytes.length !== 88 || !verify(null, manifestBytes, key, Buffer.from(signature, 'base64'))) {
+      || signatureBytes.length !== 88 || ![...keys.values()].some(key => verify(null, manifestBytes, key, signed))) {
     throw problem('UPDATE_SIGNATURE_INVALID', '更新包签名验证失败。');
   }
   let parsed;
@@ -140,7 +165,7 @@ async function readInstalledManifest({ installRoot, trust }) {
 function runArchive(python, args, signal, input) {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const child = spawn(python, ['-I', '-X', 'utf8', path.join(__dirname, 'update-package-archive.py'), ...args],
+    const child = spawn(python, ['-IB', '-X', 'utf8', path.join(__dirname, 'update-package-archive.py'), ...args],
       { shell: false, windowsHide: true, signal, env: pythonEnvironment(python),
         cwd: path.dirname(python), stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
     let error;
@@ -177,8 +202,8 @@ async function discardFiles(base, token, relatives) {
     const file = path.join(base, relative);
     for (let dir = path.dirname(file); dir !== base; dir = path.dirname(dir)) directories.add(dir);
     try {
-      await directoryIdentity(path.dirname(file));
-      await checkDirectory(base, token);
+      await directoryIdentity(path.dirname(file), fs);
+      await checkDirectory(base, token, fs);
       const stat = await fs.lstat(file);
       if (stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1) await fs.unlink(file);
     } catch (error) {
@@ -187,8 +212,8 @@ async function discardFiles(base, token, relatives) {
   }
   for (const dir of [...directories, base].sort((a, b) => b.length - a.length)) {
     try {
-      await directoryIdentity(dir);
-      await checkDirectory(base, token);
+      await directoryIdentity(dir, fs);
+      await checkDirectory(base, token, fs);
       await fs.rmdir(dir);
     } catch (error) {
       if (!['ENOENT', 'ENOTEMPTY'].includes(error.code)) throw error;
@@ -252,13 +277,13 @@ async function downloadAsset(fetchImpl, release, target, { signal, onProgress })
 function createUpdatePackages({ version, trust, python, scratchRoot,
   fetchImpl = require('./component-download.cjs').componentFetch, fetchRelease = fetchImpl }) {
   if (typeof version !== 'string' || !VERSION.test(version) || !path.isAbsolute(python) || !path.isAbsolute(scratchRoot)) throw invalid();
-  const pinnedTrust = Object.freeze({ channel: trust?.channel, publicKeyPem: trust?.publicKeyPem });
+  const pinnedTrust = pinUpdateTrust(trust);
   const scratch = path.resolve(scratchRoot);
   const offers = new WeakSet();
   const prepared = new WeakMap();
 
   async function check({ signal } = {}) {
-    publicKey(pinnedTrust);
+    legacyKeys(pinnedTrust);
     // Limit only the metadata request so an unreachable API releases the ZIP chooser.
     const deadline = AbortSignal.timeout(12000);
     let release;
@@ -301,7 +326,7 @@ function createUpdatePackages({ version, trust, python, scratchRoot,
   }
 
   async function prepare(source, request = {}) {
-    publicKey(pinnedTrust);
+    legacyKeys(pinnedTrust);
     const { signal, onProgress } = request;
     signal?.throwIfAborted();
     const rootToken = await directoryIdentity(scratch);
@@ -357,4 +382,6 @@ function createUpdatePackages({ version, trust, python, scratchRoot,
   });
 }
 
-module.exports = { createUpdatePackages, readInstalledManifest, validateManifest, compareVersions, SCHEMA, MANIFEST, SIGNATURE, RELEASE_API };
+module.exports = { createUpdatePackages, readInstalledManifest, checkedMetadata, validateManifest, compareVersions, windowsMember,
+  updateDisk: disk, updateFileSystem: fs, updatePublicKeys, pinUpdateTrust, runArchive, discardFiles, assetResponse,
+  MANIFEST_LIMIT, SCHEMA, MANIFEST, SIGNATURE, RELEASE_API };

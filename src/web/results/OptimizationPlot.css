@@ -1,6 +1,6 @@
 .optimization-plot { border:1px solid var(--ui-surface-border);border-radius:var(--ui-subcard-radius);background:#fff;color:var(--ui-field-ink,#3c5763);overflow:hidden; }
 .optimization-plot-header { display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 12px;font-size:var(--ui-control-font); }
-.optimization-plot-header button { border:0;background:transparent;color:var(--ui-section-ink,#13766e);cursor:pointer;font:inherit;padding:3px; }
+.optimization-plot-header button { border:0;background:transparent;color:var(--ui-section-ink,#1e40af);cursor:pointer;font:inherit;padding:3px; }
 .optimization-plot-options { display:flex;flex-wrap:wrap;gap:12px;padding:0 12px 5px;font:400 var(--ui-control-font)/var(--ui-control-line) var(--ui-font-family); }
 .optimization-plot-options label { display:flex;align-items:center;gap:5px;color:var(--ui-label-ink,#506b75); }
 .optimization-plot-options select { max-width:125px;font:inherit;min-height:var(--ui-control-height);border:1px solid var(--ui-control-border);border-radius:var(--ui-control-radius);background:white;color:var(--ui-field-ink,#3c5763);padding:var(--ui-control-padding); }
@@ -40,14 +40,16 @@
 .scientific-plot-export-options { position:absolute;top:calc(100% + 4px);right:0;z-index:30;display:grid;min-width:140px;padding:5px;gap:3px;border:1px solid var(--ui-control-border);border-radius:var(--ui-control-radius);background:white;box-shadow:0 4px 14px #18352820; }
 .scientific-plot-export-options button { text-align:left; white-space:nowrap; }
 .scientific-plot-svg { touch-action: none; user-select: none; }
+.scientific-plot-svg:focus { outline: none; }
+.scientific-plot-svg:focus-visible:not([data-pointer-focus="true"]) { outline: 2px solid var(--opus-accent, var(--ui-control-accent, #2563eb)); outline-offset: 2px; border-radius: 4px; }
 .scientific-plot-viewport { overflow:auto;padding:5px;min-width:0; }
 .scientific-plot-stage { position:relative;box-sizing:content-box;max-width:none;min-width:220px; }
 .scientific-plot-stage > svg.scientific-plot-svg { display:block;width:100%;height:100%;min-height:0;max-height:none; }
 .scientific-plot-resize { position:absolute;z-index:2;touch-action:none;border-radius:3px;box-sizing:border-box; }
-.scientific-plot-resize::after { content:'';position:absolute;background:#8aa399;border:1px solid #fff;border-radius:3px;box-sizing:border-box; }
+.scientific-plot-resize::after { content:'';position:absolute;background:var(--ui-control-muted,#64748b);border:1px solid #fff;border-radius:3px;box-sizing:border-box; }
 .scientific-plot-resize::after { opacity:.55; transition:opacity .12s; }
 .scientific-plot-stage:hover .scientific-plot-resize::after,.scientific-plot-stage:focus-within .scientific-plot-resize::after,.scientific-plot-resize:active::after { opacity:1; }
-.scientific-plot-resize:hover::after { background:var(--ui-action-primary-bg, #0f8772); }
+.scientific-plot-resize:hover::after { background:var(--ui-action-primary-bg, #2563eb); }
 .scientific-plot-resize[data-plot-resize=n]::after,.scientific-plot-resize[data-plot-resize=s]::after { width:28px;height:5px;left:calc(50% - 14px);top:1px; }
 .scientific-plot-resize[data-plot-resize=e]::after,.scientific-plot-resize[data-plot-resize=w]::after { height:28px;width:5px;top:calc(50% - 14px);left:1px; }
 .scientific-plot-resize[data-plot-resize=ne]::after,.scientific-plot-resize[data-plot-resize=nw]::after,.scientific-plot-resize[data-plot-resize=se]::after,.scientific-plot-resize[data-plot-resize=sw]::after { width:8px;height:8px;top:2px;left:2px; }
@@ -62,7 +64,7 @@
 .scientific-plot-resize[data-plot-resize=se],.scientific-plot-resize[data-plot-resize=sw] { bottom:-3px; }
 .optimization-plot-note, .optimization-plot-empty { margin:5px 12px 10px;font-size:var(--ui-control-small-font);color:var(--ui-note-ink,#5a707a); }
 .optimization-convergence { border-top:1px solid var(--ui-surface-border);padding:8px 12px;font-size:var(--ui-control-small-font); }
-.optimization-convergence summary { cursor:pointer;color:var(--ui-section-ink,#13766e); }
+.optimization-convergence summary { cursor:pointer;color:var(--ui-section-ink,#1e40af); }
 .optimization-convergence table { width: 100%; margin-top: 8px; border-collapse: collapse; }
 .optimization-convergence th, .optimization-convergence td { padding: 5px 7px; border-bottom: 1px solid #edf2f7; text-align: left; font-variant-numeric: tabular-nums; }
 .optimization-convergence table { font-size:calc(13px * var(--ui-font-scale,1)); }

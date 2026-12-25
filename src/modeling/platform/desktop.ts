@@ -5,9 +5,10 @@ import {traceTrajectoryOperation} from '../../results/trajectory-operations';
 export class DesktopChemistryPort implements ChemistryPort {
   constructor(private readonly bridge: DesktopBridge) {}
   async capabilities() {
-    const info = await this.bridge.info();
-    return { engine: 'native-desktop', native: info.nativeChemistry,
-      operations: info.nativeChemistry ? ['generate3d', 'perceive-bonds', 'convert'] as const : [] } as Awaited<ReturnType<ChemistryPort['capabilities']>>;
+    const native = this.bridge.nativeChemistryAvailable
+      ? await this.bridge.nativeChemistryAvailable() : (await this.bridge.info()).nativeChemistry;
+    return { engine: 'native-desktop', native,
+      operations: native ? ['generate3d', 'perceive-bonds', 'convert'] as const : [] } as Awaited<ReturnType<ChemistryPort['capabilities']>>;
   }
   startEmpiricalFrame(request: ChemistryRequest): EmpiricalFrameBondJob {
     if (!this.bridge.runEmpiricalFrameBonds) return this.start(request);

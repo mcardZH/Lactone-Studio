@@ -1,5 +1,6 @@
 'use strict';
 
+const { isDeepStrictEqual } = require('node:util');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
@@ -13,9 +14,11 @@ const { validateComputeResources } = require('./compute-resources.cjs');
 const { providers, normalizeProfile } = require('./mcp-model-providers.cjs');
 const { validatePersonalFragmentLibrary, serializePersonalFragmentLibrary } = require('./personal-fragments-schema.mjs');
 const { isSecret } = require('./mcp/wire.cjs');
+const { ASSETS, importedWeightPath, weightIdentityFromSelection } = require('./net-model-registry.cjs');
 
 const grantsFile = 'mcp-clients-v1.json';
 const assistantFile = 'mcp-assistant-settings.json';
+const instructionsFile = 'mcp-assistant-instructions.txt';
 const migrationFile = 'update-profile-migration-v1.json';
 const decode = new TextDecoder('utf-8', { fatal: true });
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -29,7 +32,7 @@ function check(condition, message) {
 }
 
 function profileTag(version, revision = '') {
-  check(typeof version === 'string' && /^\d+\.\d+\.\d+(?:-dev\.[1-9]\d*)?$/.test(version)
+  check(typeof version === 'string' && /^\d+\.\d+\.\d+(?:-dev(?:\.[1-9]\d*|[1-9]\d{0,7}))?$/.test(version)
     && typeof revision === 'string' && (!revision || /^r(?:[2-9]|[1-9]\d+)$/.test(revision)), 'Invalid migration profile identity');
   return 'v' + version + (revision ? '-' + revision : '');
 }
@@ -120,9 +123,8 @@ function copyMember(from, to, fromParent, toParent, expectedSha256) {
     verify(temporary) {
       check(identity(ordinaryFile(from)) === identity(before)
         && checkedDirectory(fs, path.dirname(from)) === fromParent, 'Migration source changed during copy');
-      if (expectedSha256 !== undefined) {
-        check(fileSha256(temporary) === expectedSha256, 'Imported NET weight digest does not match');
-      }
+      check(fileSha256(temporary) === (expectedSha256 ?? fileSha256(from)), 'Migration digest does not match');
+      check(identity(ordinaryFile(from)) === identity(before), 'Migration source changed during verification');
     },
   });
 }
@@ -207,12 +209,13 @@ const fields = [
     [assistantFile, assistantSettings],
 ];
 
-function migratePreferences(from, target, targetIdentity, report, copied, journal, prepareCredentials) {
+function migratePreferences(from, target, targetIdentity, report, copied, journal, prepareCredentials, include = () => true, onMember) {
   for (const [name, transform, olderNames = []] of fields) {
+    if (!include(name)) continue;
     const destination = path.join(target, name);
     if ([name, ...olderNames].some(candidate => ordinaryFile(path.join(target, candidate)))) continue;
     for (const candidate of [name, ...olderNames]) {
-      let output;
+      let output, inputBytes;
       try {
         const source = readJson(path.join(from, candidate));
         if (!source) continue;
@@ -221,9 +224,11 @@ function migratePreferences(from, target, targetIdentity, report, copied, journa
           prepareCredentials();
         }
         output = Buffer.isBuffer(converted) ? converted : json(converted);
+        inputBytes = source.selected.size;
       } catch { report(name, 'unreadable-preference'); continue; }
       writeBuffer(destination, targetIdentity, output, undefined, journal?.file(name, output));
       copied.push(name);
+      onMember?.(externalPreferences.has(name) ? 'external-tools' : 'preferences', inputBytes);
       break;
     }
   }
@@ -236,7 +241,7 @@ function clients(record) {
     : [];
 }
 
-function migrateGrants(from, target, targetIdentity, report, journal) {
+function migrateGrants(from, target, targetIdentity, report, journal, onMember) {
   let previous, existing;
   try { previous = readJson(path.join(from, grantsFile)); }
   catch { report(grantsFile, 'unreadable-preference'); }
@@ -253,10 +258,11 @@ function migrateGrants(from, target, targetIdentity, report, journal) {
   const ids = new Set(clients(existing).map(({ id }) => id));
   const next = existing ? authorized.filter(({ id }) => ids.has(id)) : authorized;
   const value = { version: 1, clients: next };
-  if (existing && JSON.stringify(existing.value) === JSON.stringify(value)) return;
+  if (existing && isDeepStrictEqual(existing.value, value)) return;
   const output = json(value);
   writeBuffer(destination, targetIdentity, output, existing?.selected,
     journal?.file(grantsFile, output, existing?.selected));
+  if (previous) onMember?.('mcp-grants', previous.selected.size);
 }
 
 function migrateWeights(from, target, report) {
@@ -286,6 +292,23 @@ function migrateWeights(from, target, report) {
       report('net-models', 'weight-not-copied');
     }
   }
+  const asset = ASSETS['mace-mh-1'];
+  const selection = `${asset.assetId}.active.json`;
+  if (importedNames.includes(selection)) {
+    try {
+      const fromSelection = path.join(source, selection);
+      const toSelection = path.join(destination, selection);
+      if (!ordinaryFile(toSelection) && ordinaryFile(fromSelection)?.size <= 256) {
+        const selected = weightIdentityFromSelection(asset, JSON.parse(fs.readFileSync(fromSelection, 'utf8')));
+        if (selected) {
+          const file = importedWeightPath(destination, asset, selected);
+          if (ordinaryFile(file)?.size === selected.bytes && fileSha256(file) === selected.sha256) {
+            writeBuffer(toSelection, destinationIdentity, json({ schema: 1, sha256: selected.sha256 }));
+          }
+        }
+      }
+    } catch { report('net-models', 'weight-selection-not-copied'); }
+  }
   return count;
 }
 
@@ -293,18 +316,35 @@ function localStoragePath(cache) {
   return path.join(cache, 'Local Storage', 'leveldb');
 }
 
-function migrateEncryptionKey(fromCache, targetCache) {
+function migrateEncryptionKey(fromCache, targetCache, onMember) {
   if (!ordinaryDirectory(fromCache)) return;
-  const previous = readJson(path.join(fromCache, 'Local State'))?.value?.os_crypt;
+  const source = readJson(path.join(fromCache, 'Local State'));
+  const previous = source?.value?.os_crypt;
   if (typeof previous?.encrypted_key !== 'string' || !previous.encrypted_key) return;
   const destination = path.join(targetCache, 'Local State');
   if (ordinaryFile(destination)) return;
   const osCrypt = { encrypted_key: previous.encrypted_key };
   if (typeof previous.audit_enabled === 'boolean') osCrypt.audit_enabled = previous.audit_enabled;
   writeBuffer(destination, checkedDirectory(fs, targetCache), json({ os_crypt: osCrypt }));
+  onMember?.('credentials-key', source.selected.size);
 }
 
-function migrateLocalStorage(fromCache, targetCache, journal) {
+function migrateInstructions(from, target, report, journal, onMember) {
+  try {
+    const source = path.join(from, instructionsFile), destination = path.join(target, instructionsFile);
+    if (ordinaryFile(source) && !ordinaryFile(destination)) {
+      const parent = checkedDirectory(fs, from), expected = ordinaryFile(source);
+      const bytes = fs.readFileSync(source);
+      check(identity(ordinaryFile(source)) === identity(expected) && checkedDirectory(fs, from) === parent, 'Instructions changed during migration');
+      writeBuffer(destination, checkedDirectory(fs, target), bytes, undefined, journal?.file(instructionsFile, bytes));
+      onMember?.('assistant-instructions', bytes.length);
+      return true;
+    }
+  } catch { report(instructionsFile, 'instructions-unavailable'); }
+  return false;
+}
+
+function migrateLocalStorage(fromCache, targetCache, journal, onMember) {
   const source = path.join(fromCache, 'Local Storage', 'leveldb');
   const sourceIdentity = ordinaryDirectory(source);
   if (!sourceIdentity) return false;
@@ -323,18 +363,23 @@ function migrateLocalStorage(fromCache, targetCache, journal) {
   const staging = fs.mkdtempSync(path.join(targetDirectory, '.update-leveldb-'));
   const stagingIdentity = checkedDirectory(fs, staging);
   const copied = [];
+  const members = () => fs.readdirSync(source).filter(name => name === 'CURRENT' || /^MANIFEST-\d+$/.test(name) || /^\d+\.(?:ldb|sst|log)$/.test(name)).sort();
   try {
-    for (const name of fs.readdirSync(source)) {
-      if (!(name === 'CURRENT' || /^MANIFEST-\d+$/.test(name) || /^\d+\.(?:ldb|sst|log)$/.test(name))) continue;
+    const baseline = members().map(name => [name, identity(ordinaryFile(path.join(source, name)))]);
+    for (const [name] of baseline) {
       copyMember(path.join(source, name), path.join(staging, name), sourceIdentity, stagingIdentity);
-      copied.push([name, identity(ordinaryFile(path.join(staging, name)))]);
+      const staged = ordinaryFile(path.join(staging, name));
+      copied.push([name, identity(staged), staged.size]);
     }
+    if (!isDeepStrictEqual(baseline, members().map(name => [name, identity(ordinaryFile(path.join(source, name)))])))
+      throw Object.assign(Error('Local Storage changed during migration'), { code: 'V221_LOCAL_STORAGE_CHANGED' });
     check(checkedDirectory(fs, staging) === stagingIdentity && checkedDirectory(fs, targetDirectory) === identityBefore
       && !statMaybe(destination), 'Local Storage destination changed');
     journal?.storage(fs.lstatSync(staging));
     check(checkedDirectory(fs, staging) === stagingIdentity && checkedDirectory(fs, targetDirectory) === identityBefore
       && !statMaybe(destination), 'Local Storage destination changed before publication');
     fs.renameSync(staging, destination);
+    if (onMember) for (const [, , size] of copied) onMember('preferences', size);
     return true;
   } finally {
     if (ordinaryDirectory(staging) === stagingIdentity) {
@@ -360,7 +405,7 @@ function readJournal(target) {
 function releaseAbandonedMigration(previous, target, cache) {
   const { files, storage } = previous.value;
   const parent = checkedDirectory(fs, target);
-  for (const name of [...fields.map(row => row[0]), grantsFile]) {
+  for (const name of [...fields.map(row => row[0]), grantsFile, instructionsFile]) {
     if (!Object.hasOwn(files, name)) continue;
     const file = path.join(target, name);
     const stat = ordinaryFile(file);
@@ -444,12 +489,12 @@ function migrateUpdateProfile({ profile, fromVersion, fromRevision = '', transac
   const journal = transactionId === undefined ? undefined : beginJournal(profile, transactionId);
   let weights = 0;
   const fromCache = path.join(profile.root, 'cache', fromTag);
+  try { migrateEncryptionKey(fromCache, cache); }
+  catch { report('Local State', 'credential-key-unavailable'); }
   if (ordinaryDirectory(from)) {
-    migratePreferences(from, target, targetIdentity, report, copied, journal, () => {
-      try { migrateEncryptionKey(fromCache, cache); }
-      catch { report(assistantFile, 'credential-key-unavailable'); }
-    });
+    migratePreferences(from, target, targetIdentity, report, copied, journal, () => {});
     migrateGrants(from, target, targetIdentity, report, journal);
+    if (migrateInstructions(from, target, report, journal)) copied.push(instructionsFile);
     weights = migrateWeights(from, target, report);
   }
   let localStorage = false;
@@ -477,4 +522,54 @@ function verifyMigratedAssistantCredentials(profile, safeStorage) {
   return issues;
 }
 
-module.exports = { migrateUpdateProfile, finishUpdateProfileMigration, verifyMigratedAssistantCredentials };
+const externalPreferences = new Set(['orbital-backend.json', 'gxtb-backend.json']);
+const profilePreferenceNames = new Set(fields.filter(([name]) => !externalPreferences.has(name)).flatMap(([name, , aliases = []]) => [name, ...aliases]));
+
+/** Read and transform the existing preference formats into a private, unopened import staging profile. */
+function stageV221Preferences({ from, fromCache, target, targetCache, selected, report, onMember }) {
+  const copied = [];
+  if (ordinaryDirectory(fromCache)) {
+    try { migrateEncryptionKey(fromCache, targetCache, onMember); }
+    catch { report('credentials-key', 'credential-key-unavailable'); }
+    if (selected.has('preferences')) {
+      try {
+        try { migrateLocalStorage(fromCache, targetCache, undefined, onMember); }
+        catch (error) {
+          if (!['EPERM', 'EBUSY', 'EACCES', 'V221_LOCAL_STORAGE_CHANGED'].includes(error.code)) throw error;
+          migrateLocalStorage(fromCache, targetCache, undefined, onMember);
+        }
+      }
+      catch { report('preferences', 'unreadable-local-storage'); }
+    }
+  }
+  if (ordinaryDirectory(from)) {
+    migratePreferences(from, target, checkedDirectory(fs, target), report, copied, undefined, () => {},
+      name => selected.has(externalPreferences.has(name) ? 'external-tools' : 'preferences'), onMember);
+    if (selected.has('mcp-grants')) migrateGrants(from, target, checkedDirectory(fs, target), report, undefined, onMember);
+    if (selected.has('assistant-instructions')) migrateInstructions(from, target, report, undefined, onMember);
+  }
+}
+
+function keyIn(file) {
+  const osCrypt = readJson(file)?.value?.os_crypt;
+  return typeof osCrypt?.encrypted_key === 'string' && osCrypt.encrypted_key ? osCrypt : null;
+}
+
+/** Called before app.ready and while the channel has the Electron single-instance lock. */
+function adoptV221Key(fromCache, targetCache) {
+  const source = path.join(fromCache, 'Local State');
+  const destination = path.join(targetCache, 'Local State');
+  const sourceKey = keyIn(source);
+  const targetRecord = readJson(destination);
+  const targetKey = targetRecord?.value?.os_crypt?.encrypted_key;
+  if (!sourceKey) return !targetKey;
+  if (targetKey === sourceKey.encrypted_key) return true;
+  if (targetKey) return false;
+  const parent = checkedDirectory(fs, targetCache);
+  writeBuffer(destination, parent, json({ ...targetRecord?.value, os_crypt: sourceKey }), targetRecord?.selected);
+  return true;
+}
+
+module.exports = { migrateUpdateProfile, finishUpdateProfileMigration, verifyMigratedAssistantCredentials,
+  stageV221Preferences, adoptV221Key, migrateLocalStorage, profilePreferenceNames, externalPreferences, assistantFile,
+  instructionsFile, grantsFile, copyMember };

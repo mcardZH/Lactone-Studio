@@ -2,9 +2,12 @@ import { assertResultNotAborted } from '../../results/contracts';
 import { canvasPng } from './export-image';
 import { injectPngDpi } from './png-dpi';
 import { plotFontCss } from './ScientificPlotSettings';
+import { normalizeExportedPlotTheme } from './scientific-plot-theme';
 
 export interface PlotSvgExportOptions {
   transparent?: boolean;
+  /** When true, keep dark-studio screen canvas styling; default false exports pure-white publication paper. */
+  keepDarkBackground?: boolean;
 }
 export interface PlotPngExportOptions {
   /** Print DPI (e.g. 150 | 300 | 600); overrides default 2x raster scale and embeds PNG pHYs metadata. */
@@ -12,6 +15,8 @@ export interface PlotPngExportOptions {
   /** Explicit pixel scale multiplier when dpi is omitted (defaults to 2 for backward compatibility). */
   scale?: number;
   transparent?: boolean;
+  /** When true, keep dark-studio screen canvas styling; default false exports pure-white publication paper. */
+  keepDarkBackground?: boolean;
 }
 
 /** Export the actual visible vector figure, including its title/axes/reference metadata. */
@@ -26,18 +31,10 @@ export function serializeOptimizationSvg(svg: SVGSVGElement, options?: PlotSvgEx
   copy.setAttribute('width', String(pxFromMm('data-plot-page-mm') || viewBox?.[2] || Number(svg.getAttribute('width')) || 900));
   copy.setAttribute('height', String(pxFromMm('data-plot-page-height-mm') || viewBox?.[3] || Number(svg.getAttribute('height')) || 330));
   copy.removeAttribute('class'); copy.removeAttribute('data-testid');
-  if (options?.transparent) {
-    // Strip only the full-canvas opaque white background rectangle; keep plot frame & series fills intact.
-    for (const child of Array.from(copy.children)) {
-      if ((child.tagName ?? '').toLowerCase() !== 'rect') continue;
-      if (child.getAttribute('data-plot-frame')) continue;
-      const fill = (child.getAttribute('fill') ?? '').trim().toLowerCase();
-      const x = child.getAttribute('x'), y = child.getAttribute('y');
-      if ((!x || x === '0') && (!y || y === '0') && (fill === 'white' || fill === '#fff' || fill === '#ffffff')) {
-        child.setAttribute('fill', 'none');
-      }
-    }
-  }
+  normalizeExportedPlotTheme(copy, {
+    transparent: options?.transparent,
+    keepDarkBackground: options?.keepDarkBackground,
+  });
   if (!svg.getAttribute('font-family')) copy.setAttribute('font-family', 'Arial, Microsoft YaHei, sans-serif');
   const fontNodes = Array.from(copy.querySelectorAll('[font-family]'));
   const font = /(?:SciYue|Ester Studio) DejaVu Sans/;
@@ -71,16 +68,10 @@ export async function optimizationSvgPng(svgText: string, ownerDocument: Documen
   const parsed = new realm.DOMParser().parseFromString(svgText, 'image/svg+xml'), root = parsed.documentElement;
   const dpi = options?.dpi && Number.isFinite(options.dpi) && options.dpi >= 72 ? Math.round(options.dpi) : undefined;
   const scaleHint = dpi ? dpi / 96 : (options?.scale && Number.isFinite(options.scale) && options.scale > 0 ? options.scale : 2);
-  if (options?.transparent) {
-    for (const child of Array.from(root.children)) {
-      if ((child.tagName ?? '').toLowerCase() !== 'rect' || child.getAttribute('data-plot-frame')) continue;
-      const fill = (child.getAttribute('fill') ?? '').trim().toLowerCase();
-      const x = child.getAttribute('x'), y = child.getAttribute('y');
-      if ((!x || x === '0') && (!y || y === '0') && (fill === 'white' || fill === '#fff' || fill === '#ffffff')) {
-        child.setAttribute('fill', 'none');
-      }
-    }
-  }
+  const { paperBackground } = normalizeExportedPlotTheme(root, {
+    transparent: options?.transparent,
+    keepDarkBackground: options?.keepDarkBackground,
+  });
   root.querySelectorAll('[vector-effect="non-scaling-stroke"]').forEach(node => {
     const width = Number(node.getAttribute('stroke-width')); if (Number.isFinite(width) && width > 0) node.setAttribute('stroke-width', String(width * scaleHint));
   });
@@ -96,7 +87,7 @@ export async function optimizationSvgPng(svgText: string, ownerDocument: Documen
     if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) throw new Error('当前浏览器无法创建完整 PNG 画布。');
     const context = canvas.getContext('2d');
     if (!context) throw new Error('PNG 画布不可用。');
-    if (!options?.transparent) { context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height); }
+    if (paperBackground) { context.fillStyle = paperBackground; context.fillRect(0, 0, canvas.width, canvas.height); }
     return context;
   }
   try {
@@ -124,5 +115,11 @@ export async function optimizationSvgPng(svgText: string, ownerDocument: Documen
 /** Reuse the figure's vector snapshot and PNG size for either destination. */
 export function captureScientificSvgPng(svg: SVGSVGElement | null, ownerDocument: Document, signal?: AbortSignal, underlay?: HTMLCanvasElement, options?: PlotPngExportOptions): Promise<Blob> {
   if (!svg?.isConnected || svg.ownerDocument !== ownerDocument) throw new Error('当前图不可用或已切换窗口。');
-  return optimizationSvgPng(serializeOptimizationSvg(svg, { transparent: options?.transparent }), ownerDocument, signal, underlay, options);
+  return optimizationSvgPng(
+    serializeOptimizationSvg(svg, { transparent: options?.transparent, keepDarkBackground: options?.keepDarkBackground }),
+    ownerDocument,
+    signal,
+    underlay,
+    options,
+  );
 }

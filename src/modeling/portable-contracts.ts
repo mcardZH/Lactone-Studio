@@ -13,7 +13,7 @@ export interface PortableBackendInfo {
 }
 export interface PortableUsage { files: number; bytes: number; complete: boolean; error?: string }
 export interface PortableRuntimeInfo {
-  version: string; mode: 'portable'; backend: PortableBackendInfo;
+  version: string; mode: 'portable' | 'installed'; backend: PortableBackendInfo;
   paths: { root: string; data: string; profile: string; cache: string; temp: string; logs: string; crashDumps: string };
   writable: boolean; writableLocations: Record<PortableLocation, boolean>;
   storageErrors?: Partial<Record<PortableLocation, string>>;
@@ -21,7 +21,7 @@ export interface PortableRuntimeInfo {
   usage: Record<'data' | 'cache' | 'temp' | 'logs', PortableUsage>;
 }
 export interface PortableDiagnostic {
-  schema: string; generatedAt: string; version: string; mode: 'portable'; backend: PortableBackendInfo;
+  schema: string; generatedAt: string; version: string; mode: 'portable' | 'installed'; backend: PortableBackendInfo;
   writable: boolean; filesystem: PortableRuntimeInfo['filesystem']; directoryIdentityVerified: boolean;
   nativeSmokePerformed: false; customerContentIncluded: false; limitations: string[];
   /** Prior explicit user check only; report/export itself never starts an engine. */

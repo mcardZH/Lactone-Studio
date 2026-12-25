@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../core/deep-equal';
 import {withWorkspaceDataGetter} from '../core/modeling/workspace-lazy-data';
 import type { Structure } from '../core/types';
 import { assertResultNotAborted, type TrajectoryResult } from './contracts';
@@ -99,7 +100,7 @@ function freeze<T>(value: T, seen = new Set<object>()): T {
 function sameGeometry(a: Structure, b: Structure): boolean {
   return a.charge === b.charge && a.multiplicity === b.multiplicity && a.atoms.length === b.atoms.length
     && (a.atoms === b.atoms || a.atoms.every((atom, index) => { const other = b.atoms[index]; return Object.keys(atom).length === Object.keys(other).length && Object.entries(atom).every(([key, value]) => value === other[key as keyof typeof other]); }))
-    && (a.cell === b.cell || JSON.stringify(a.cell ?? null) === JSON.stringify(b.cell ?? null));
+    && (a.cell === b.cell || deepJsonEqual(a.cell ?? null, b.cell ?? null));
 }
 const abortError = () => new DOMException('轨迹预备已取消。', 'AbortError');
 
@@ -399,7 +400,7 @@ export class PreparedTrajectorySource {
   inheritPrefix(previous:PreparedTrajectorySource,previousIndices:readonly number[],indices:readonly number[]):number{
    if(this.closed||previous.closed||this===previous||this.budget!==previous.budget||!this.preparer.reuseContract||this.preparer.reuseContract!==previous.preparer.reuseContract||preparationContext(this.source)!==preparationContext(previous.source))return 0;
    const from=frameIdentities.get(previous.source),next=frameIdentities.get(this.source);if(!from||!next)return 0;
-   if(!next.header&&JSON.stringify(preparedFrameMetadata(this.source.initialStructure))!==JSON.stringify(preparedFrameMetadata(previous.source.initialStructure)))return 0;
+   if(!next.header&&!deepJsonEqual(preparedFrameMetadata(this.source.initialStructure), preparedFrameMetadata(previous.source.initialStructure)))return 0;
    let inherited=0;for(let local=0;local<Math.min(previousIndices.length,indices.length);local++){
     const sourceIndex=previousIndices[local],index=indices[local];if(sourceIndex!==index||from.identities[sourceIndex]!==next.identities[index])break;
     if(this.ready(index)||this.pending.has(index)||!previous.canReuse(sourceIndex)

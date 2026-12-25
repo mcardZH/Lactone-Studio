@@ -16,6 +16,7 @@ import {
   setOpusFontPreset,
   useOpusFontPreset,
 } from './opus-font-presets';
+import { useTransientLayer } from './TransientLayer';
 
 /** Minimal topbar appearance quick controls (day/night + 8-skin + 4 offline fonts)
  *  synced live with Settings -> 界面 and detached popouts. */
@@ -59,28 +60,16 @@ export default function WorkspaceDayNightToggle() {
     return () => win?.removeEventListener('resize', place);
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const owner = triggerRef.current?.ownerDocument ?? document;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (popoverRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
+  useTransientLayer({
+    open,
+    triggerRef,
+    contentRef: popoverRef,
+    peerGroup: 'header-popover',
+    onDismiss: (reason) => {
       setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    owner.addEventListener('pointerdown', onPointerDown, true);
-    owner.addEventListener('keydown', onKeyDown, true);
-    return () => {
-      owner.removeEventListener('pointerdown', onPointerDown, true);
-      owner.removeEventListener('keydown', onKeyDown, true);
-    };
-  }, [open]);
+      if (reason === 'escape') triggerRef.current?.focus();
+    },
+  });
 
   const ownerDoc = triggerRef.current?.ownerDocument;
 

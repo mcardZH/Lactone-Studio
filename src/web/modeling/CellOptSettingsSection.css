@@ -1,0 +1,30 @@
+.xtb-optimization-panel .cell-opt-settings { min-width:0; color:var(--ui-label-ink) }
+.cell-opt-settings .cell-opt-row { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:6px; align-items:center }
+.cell-opt-settings .cell-opt-controls { display:grid; gap:4px; margin:4px 0 0 30px; min-width:0 }
+.cell-opt-toggle {
+  display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:2px; padding:1px;
+  border:1px solid var(--ui-surface-border); border-radius:8px; background:var(--ui-control-bg);
+}
+:root .workbench-tool-grid .xtb-optimization-panel .cell-opt-toggle button,
+.xtb-optimization-panel .cell-opt-toggle button {
+  padding:2px 3px; min-height:26px; border-radius:5px; color:var(--ui-label-ink);
+  background:transparent!important; border-color:transparent!important;
+  box-shadow:none!important; transform:none!important; filter:none!important;
+  animation:none!important; transition:none!important; font-weight:500;
+}
+.cell-opt-toggle button::before,.cell-opt-toggle button::after {content:none!important}
+:root .workbench-tool-grid .xtb-optimization-panel .cell-opt-toggle button:is([aria-checked=true],[aria-pressed=true]),
+.xtb-optimization-panel .cell-opt-toggle button:is([aria-checked=true],[aria-pressed=true]) {
+  background:color-mix(in srgb,var(--opus-accent,var(--ui-accent)) 13%,var(--ui-control-bg))!important;
+  color:var(--opus-accent,var(--ui-accent))!important; font-weight:600;
+}
+.cell-opt-toggle button:focus:not(:focus-visible) {outline:none!important}
+.cell-opt-toggle button:focus-visible {outline:1px dashed var(--opus-accent,var(--ui-accent))!important;outline-offset:-3px}
+.xtb-optimization-panel .cell-opt-custom { grid-column:1/-1; order:1; display:flex; gap:6px 12px; flex-wrap:wrap }
+.xtb-optimization-panel .cell-opt-custom .cell-opt-toggle { width:100% }
+.cell-opt-settings .cell-opt-row .shared-input-checkbox {display:inline-flex;gap:5px;align-items:center}
+@container (max-width:345px) { .cell-opt-settings .cell-opt-controls {margin-left:0} }
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-opus-motion=off]) .cell-opt-controls {animation:cell-opt-reveal 220ms cubic-bezier(.22,1,.36,1)}
+}
+@keyframes cell-opt-reveal {from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}

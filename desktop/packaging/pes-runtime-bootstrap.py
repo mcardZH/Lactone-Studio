@@ -1,9 +1,14 @@
 """Start the PES worker using the portable, product-owned Python closure."""
 
+import sys
+
+# CPython 3.12 platform queries can wait indefinitely on Windows WMI.
+if sys.platform == 'win32':
+    sys.modules.setdefault('_wmi', None)
+
 import os
 from pathlib import Path
 import runpy
-import sys
 
 
 _DLL_HANDLES = []

@@ -24,7 +24,11 @@
 	padding: 12px;
 }
 .advanced-modeling-accordion { display:flex; flex-direction:column; gap:12px; min-width:0; }
-.advanced-modeling-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; padding:0 2px; }
+.advanced-modeling-actions { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(0,1fr); gap:8px; padding:0 2px; }
+.advanced-modeling-wrap-group { display:flex; align-items:stretch; gap:4px; min-width:0; }
+.advanced-modeling-wrap-select { flex:0 0 auto; min-height:var(--ui-control-height,32px); padding:0 6px; border:1px solid var(--ui-control-border); border-radius:var(--ui-control-radius); background:var(--ui-control-bg); color:var(--ui-field-ink); font:inherit; font-size:var(--ui-small-size,13px); }
+.advanced-modeling-wrap-select:disabled { opacity:.6; color:var(--ui-action-disabled-ink); }
+.advanced-modeling-wrap-group > button.shared-input-action { flex:1 1 auto; min-width:0; min-height:var(--ui-control-height,32px); justify-content:center; padding:6px 8px; }
 .advanced-modeling-actions > button.shared-input-action { width:100%; min-height:40px; justify-content:center; padding:8px 12px; }
 .advanced-modeling-function-card { border:1px solid var(--ui-surface-border); border-radius:8px; background:var(--ui-surface-bg); min-width:0; }
 .advanced-modeling-card-heading { display:flex; align-items:center; gap:4px; }

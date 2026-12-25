@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { EsRangeSlider } from "../SliderNumberInput";
 import type { Structure, Vector3 } from "../../core/types";
 import type { StructureTransformEdit } from "../../core/modeling/structure-transform";
 import { fractionalToCartesian } from "../../core/periodic";
@@ -697,9 +698,8 @@ export default function GeometryTransformPanel(props: GeometryTransformPanelProp
 									<div className="structure-transform-row">
 										<label>
 											角度 / °
-											<input
+											<EsRangeSlider
 												aria-label="旋转角度滑杆"
-												type="range"
 												min="-180"
 												max="180"
 												step="1"

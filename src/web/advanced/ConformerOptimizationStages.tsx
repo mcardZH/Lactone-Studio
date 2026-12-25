@@ -1,3 +1,5 @@
+import { NetPeriodicityNote } from '../modeling/NetPeriodicityNote';
+import {mobileAtomCount} from '../../modeling/pes/optimizer-routing';
 import { NetDispersionFields } from '../modeling/NetDispersionFields';
 import { NetSolvationFields } from '../modeling/NetSolvationFields';
 import type { NetDispersionSettings } from '../../modeling/pes/dispersion';
@@ -58,7 +60,7 @@ export default function ConformerOptimizationStages(p:{
   onStart(index:number):void;onRunAll():void;canStart(index:number):boolean;busy?:boolean;
   progressForStage?(id:string,index:number):ReactNode;
   actionForStage?(id:string,index:number):ConformerOptimizationAction;
-  allowSharedOptimizer?:boolean;periodic?:boolean;
+  allowSharedOptimizer?:boolean;periodic?:boolean;frozenAtomIds?:readonly string[]; structure?:import('../../core/types').Structure;
   upstreamForStage?(index:number):{count:number;selectedCount?:number;ready:boolean;message?:string};
   samplingInputCount?:number;hasCoordinates?:boolean;
   onContinue?(index:number):void;onRestart?(index:number):void;onPause?(index:number):void;
@@ -81,7 +83,8 @@ export default function ConformerOptimizationStages(p:{
       Number.isFinite(stage.energyThresholdKcalMol)&&stage.energyThresholdKcalMol>=0&&Number.isFinite(stage.rmsdThresholdAngstrom)&&stage.rmsdThresholdAngstrom>0;
   });
   const constraintsConfirmed=(stage:ConformerOptimizationDraft)=>!p.hasCoordinates||stage.method.internalConstraintsConfirmed;
-  const optimizerFor=(method:ConformerStageMethodDraft)=>method.optimizer??defaultConformerOptimizer(method.method,periodic,method.convergencePreset);
+  const stepDefault=Math.max(500,2*(p.structure?.atoms.length??0));
+  const optimizerFor=(method:ConformerStageMethodDraft)=>method.optimizer??defaultConformerOptimizer(method.method,periodic,method.convergencePreset,p.structure,p.frozenAtomIds);
   const stageReady=(stage:ConformerOptimizationDraft)=>constraintsConfirmed(stage)&&(p.allowSharedOptimizer===false
     ||conformerOptimizerAvailable(stage.method.method,periodic,optimizerFor(stage.method))&&
       (optimizerFor(stage.method)!=='native-rf'||stage.method.convergencePreset!=='custom')&&validConvergence({
@@ -92,14 +95,15 @@ export default function ConformerOptimizationStages(p:{
     if(!previous)return;
     const {inputStride:_inputStride,...next}=previous;
     const method=resetConformerConvergence(previous.method);
-    const native=defaultConformerOptimizer(method.method,periodic)==='native-rf';
+    const native=previous.method.optimizer==='native-rf';
     p.onChange([...p.stages,{...next,id:crypto.randomUUID(),method:{...method,
-      ...(p.allowSharedOptimizer!==false?{optimizer:native?undefined:previous.method.optimizer,...(native?{maxSteps:500}:{}),
+      ...(p.allowSharedOptimizer!==false?{optimizer:previous.method.optimizer,maxSteps:previous.method.optimizer?method.maxSteps:undefined,
         internalConstraintsConfirmed:(optimizerFor(previous.method)==='native-rf')===native&&method.internalConstraintsConfirmed}:{})},rmsdMatching:'fixed',eliminateEquivalent:false}]);
   };
   const anyStageRunning=p.stages.some((stage,index)=>Boolean(p.actionForStage?.(stage.id,index)?.running));
   return <InputSettingsCard className={'conformer-optimization-stages'+(anyStageRunning?' is-parent-compute-running':'')} testId="conformer-optimization-stages" title="优化与归簇" stack
     actions={<InputSettingsAction variant="surface" disabled={p.busy||p.stages.length>=8} onClick={addStage}>+ 添加优化级</InputSettingsAction>}>
+    {p.stages.some(stage=>isPesNetMethod(stage.method.method))&&<NetPeriodicityNote structure={p.structure}/>}
     {p.stages.map((stage,index)=>{const action=p.actionForStage?.(stage.id,index),net=isPesNetMethod(stage.method.method),optimizer=optimizerFor(stage.method),native=optimizer==='native-rf';
       const stageState=action?.running?'running':action?.status==='queued'||(anyStageRunning&&action?.status!=='completed'&&action?.finalClusterCount===undefined&&action?.status!=='failed'&&action?.status!=='stopped')?'queued':action?.status==='failed'?'failed':action?.status==='stopped'?'stopped':(action?.status==='completed'||action?.finalClusterCount!==undefined)?'completed':undefined;
       const {convergencePreset,convergenceLimits}=stage.method;
@@ -126,10 +130,12 @@ export default function ConformerOptimizationStages(p:{
           periodic={periodic} ownerKey={JSON.stringify([stage.id,stage.method])} device={device}
           retainedLabel={stage.method.retiredMethod?`${stage.method.retiredMethod}（已停用，重新选择）`:undefined} onChange={id=>{
             const method=id as ConformerStageMethodDraft['method'];
-            updateOptimizer(method,stage.method.optimizer&&conformerOptimizerAvailable(method,periodic,optimizer)?optimizer:defaultConformerOptimizer(method,periodic,convergencePreset));
+            updateOptimizer(method,stage.method.optimizer&&conformerOptimizerAvailable(method,periodic,optimizer)?optimizer:defaultConformerOptimizer(method,periodic,convergencePreset,p.structure,p.frozenAtomIds));
           }}/>
         {net?<ConformerDeviceField device={device} onChange={device=>update(index,{method:{...stage.method,device}})} ariaLabel={`第${index+1}级设备`} disabled={p.busy}/>:
           !periodic&&conformerAlpbPresets(stage.method.method).length>0&&<ConformerSolventField method={stage.method.method} value={stage.method} onChange={value=>update(index,{method:{...stage.method,...value}})} ariaLabel={`第${index+1}级溶剂`} disabled={p.busy}/>}
+        {net&&p.allowSharedOptimizer!==false&&<NetDispersionFields variant="toggle" method={stage.method.method} value={stage.method.dispersion} disabled={p.busy}
+          onChange={dispersion=>update(index,{method:{...stage.method,dispersion}})}/>}
       </InputSettingsRow>
       {index===0&&<InputSettingsRow className="conformer-stage-fields">
         <InputSettingsField label="抽帧间隔" controlWidth="short"><InputSettingsNumericControl ariaLabel="第1级抽帧间隔" disabled={p.busy} min={1} step={1} integer value={stage.inputStride??1} onValue={inputStride=>update(index,{inputStride})}/></InputSettingsField>
@@ -145,7 +151,7 @@ export default function ConformerOptimizationStages(p:{
         <summary>运行设置 · {optimizerLabels[optimizer]}</summary>
         <InputSettingsRow>
           <InputSettingsField label="优化算法" controlWidth="select"><select aria-label={`第${index+1}级优化算法`} disabled={p.busy} value={optimizer} onChange={event=>updateOptimizer(stage.method.method,event.currentTarget.value as ConformerOptimizerAlgorithm)}>
-            {Object.entries(optimizerLabels).filter(([id])=>id===optimizer||conformerOptimizerAvailable(stage.method.method,periodic,id as ConformerOptimizerAlgorithm)).map(([id,label])=><option key={id} value={id} disabled={!conformerOptimizerAvailable(stage.method.method,periodic,id as ConformerOptimizerAlgorithm)}>{label}</option>)}
+            {Object.entries(optimizerLabels).filter(([id])=>id===optimizer||((id!=='bfgs'||mobileAtomCount(p.structure,p.frozenAtomIds)<=500)&&conformerOptimizerAvailable(stage.method.method,periodic,id as ConformerOptimizerAlgorithm))).map(([id,label])=><option key={id} value={id} disabled={!conformerOptimizerAvailable(stage.method.method,periodic,id as ConformerOptimizerAlgorithm)}>{label}</option>)}
           </select></InputSettingsField>
           {native?<InputSettingsField label="收敛限度" controlWidth="select"><select aria-label="收敛限度" value={convergence.convergencePreset}
             disabled={p.busy} onChange={event=>update(index,{method:{...stage.method,convergencePreset:event.currentTarget.value as keyof typeof nativePresets,convergenceLimits:undefined}})}>
@@ -153,7 +159,7 @@ export default function ConformerOptimizationStages(p:{
           </select></InputSettingsField>:<ConvergenceField settings={convergence} disabled={p.busy} onChange={({convergencePreset,convergenceLimits})=>update(index,{method:{...stage.method,convergencePreset,convergenceLimits}})}/>}
           <InputSettingsAction reset disabled={p.busy} ariaLabel={`恢复第${index+1}级默认收敛限度`}
             onClick={()=>update(index,{method:resetConformerConvergence(stage.method)})}>恢复默认</InputSettingsAction>
-          <InputSettingsField label="最大优化步数" controlWidth="short"><InputSettingsNumericControl ariaLabel={`第${index+1}级最大优化步数`} disabled={p.busy} min={1} integer value={stage.method.maxSteps??500} onValue={maxSteps=>update(index,{method:{...stage.method,maxSteps}})}/></InputSettingsField>
+          <InputSettingsField label="最大优化步数" controlWidth="short"><InputSettingsNumericControl ariaLabel={`第${index+1}级最大优化步数`} disabled={p.busy} min={1} integer value={stage.method.maxSteps??stepDefault} onValue={maxSteps=>update(index,{method:{...stage.method,maxSteps}})}/></InputSettingsField>
           {net&&device==='gpu'&&<NetGpuBatchLimitField ariaLabel={`第${index+1}级 GPU 每批最大构象数`}
             disabled={p.busy} value={stage.method.netGpuBatchLimit} onChange={netGpuBatchLimit=>update(index,{method:{...stage.method,netGpuBatchLimit}})}/>}
           {!net&&<XtbResourceOverrideField label="xTB 批量并行数" ariaLabel={`第${index+1}级 xTB 批量并行数`}
@@ -162,7 +168,7 @@ export default function ConformerOptimizationStages(p:{
           {!net&&['gfn1','gfn2','gxtb'].includes(stage.method.method)&&<InputSettingsField label="SCC 迭代上限" controlWidth="short"><InputSettingsNumericControl ariaLabel={`第${index+1}级 SCC 迭代上限`} disabled={p.busy} min={1} integer value={stage.method.sccIterationLimit} onValue={sccIterationLimit=>update(index,{method:{...stage.method,sccIterationLimit,sccIterationLimitExplicit:true}})}/></InputSettingsField>}
         </InputSettingsRow>
         {net&&<>
-          <NetDispersionFields method={stage.method.method} value={stage.method.dispersion} disabled={p.busy}
+          <NetDispersionFields variant="settings" method={stage.method.method} value={stage.method.dispersion} disabled={p.busy}
             onChange={dispersion=>update(index,{method:{...stage.method,dispersion}})}/>
           <NetSolvationFields method={stage.method.method} periodic={periodic} value={netSolvation} disabled={p.busy}
             onChange={netSolvation=>update(index,{method:{...stage.method,netSolvation}})}/>

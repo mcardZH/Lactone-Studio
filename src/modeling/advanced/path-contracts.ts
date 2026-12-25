@@ -108,6 +108,9 @@ export interface AdvancedPathNebSettings {
   bpp?: { npoint?: number; anopt?: number; kpush?: number; kpull?: number; ppull?: number; alp?: number };
   springConstantEVPerAngstrom2?: number;
   preoptimizeEndpoints?: boolean;
+  endpointConvergencePreset?:import('../pes/contracts').PesConvergencePreset;
+  endpointConvergenceLimits?:Partial<import('../pes/contracts').PesFourLimits>;
+  endpointOptimizer?: 'auto' | import('../fingertip/contracts').FingertipOptimizer;
   warmupForceToleranceEVPerAngstrom?: number;
   /** IDPP is geometric optimization; this mode creates no physical calculator. */
   previewOnly?: boolean;

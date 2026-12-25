@@ -498,8 +498,7 @@ function createManagement({
 						run.runId !== target.runId ||
 						run.inputSnapshotId !== target.inputSnapshotId ||
 						run.executionIdentity.submissionIntentId !== target.submissionIntentId ||
-						JSON.stringify(run.executionIdentity.workLocation) !==
-							JSON.stringify(target.workLocation)
+						!isDeepStrictEqual(run.executionIdentity.workLocation, target.workLocation)
 					)
 						continue;
 					if (

@@ -1,4 +1,5 @@
 import type {Structure} from '../core/types';
+import {isSelectiveDynamics} from '../core/periodic';
 import {assertResultNotAborted,type TrajectoryResult} from '../results/contracts';
 import {hasCanonicalPackedTrajectorySource,materializePackedTrajectoryFrame,packedTrajectoryAtomId,readPackedTrajectoryFrame,registerPackedTrajectorySource,type PackedTrajectoryAtom,type PackedTrajectoryFrame} from '../results/packed-trajectory-source';
 import {decodeTrajectoryRecordMetadata,encodeTrajectoryRecordMetadata} from '../results/prepared-frame-record';
@@ -90,8 +91,12 @@ export function createPackedTrajectorySnapshotReader(snapshot:PackedTrajectorySn
   });
   const topologies=snapshot.topologies.map(value=>{
     const atoms=decodeTrajectoryRecordMetadata<PackedTrajectoryAtom[]>(value);
-    if(!Array.isArray(atoms)||!atoms.length||atoms.some(atom=>!atom||typeof atom.element!=='string'||Object.values(atom).some(value=>value!==null&&typeof value==='object')))throw Error('项目轨迹拓扑索引无效。');
-    return Object.freeze(atoms.map(atom=>Object.freeze(atom)));
+    if(!Array.isArray(atoms)||!atoms.length||atoms.some(atom=>!atom||typeof atom.element!=='string'||
+      Object.entries(atom).some(([key,value])=>key==='selectiveDynamics'? !isSelectiveDynamics(value):value!==null&&typeof value==='object')))throw Error('项目轨迹拓扑索引无效。');
+    return Object.freeze(atoms.map(atom=>{
+      if(atom.selectiveDynamics)Object.freeze(atom.selectiveDynamics);
+      return Object.freeze(atom);
+    }));
   });
   let indexedBytes=0;
   for(const frame of snapshot.frames){

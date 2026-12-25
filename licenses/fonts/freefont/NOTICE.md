@@ -1,0 +1,9 @@
+# GNU FreeFont FreeSans (RDKit dependency)
+
+Ester Studio ships `runtime/resources/chemistry/_internal/rdkit/Chem/Draw/FreeSans.ttf` unchanged. It is 459,764 bytes, SHA-256 `0ad4b073950e0e1b1303fb1c7eac88644cd43628e7d1b8866fd097ed1287c1c9`, and identifies itself as FreeSans, revision 1.79, with a FontForge identifier dated 18 May 2007.
+
+The file is byte-identical to `usr/share/fonts/truetype/freefont/FreeSans.ttf` in the historical Debian Fonts Task Force binary package `ttf-freefont_20060501cvs-12_all.deb` from the [Ubuntu historical archive](https://old-releases.ubuntu.com/ubuntu/pool/main/t/ttf-freefont/). The font is covered by GNU GPL version 2 or later. The original FreeFont COPYING, upstream README and Debian package copyright are provided alongside this notice. The upstream README includes the original document-embedding exception, which applies to qualifying documents and leaves distribution of the font file subject to its applicable terms. The RDKit license covers its own code.
+
+The complete local archive `Ester-Studio-v2.2.7-source-code.zip` contains the exact original FontForge SFD sources, the distribution patches (including changes to FreeSans), the font conversion/build scripts and the `.dsc` descriptor under `third-party/corresponding-sources/fonts/freefont-20060501cvs-12/`. Use `dpkg-source -x ttf-freefont_20060501cvs-12.dsc` with all three files present. The extracted Debian package's build rules and FontForge dependencies are specified by its original sources.
+
+Public application sources and scripts: Ester-Studio-v2.2.7-app-source.zip. For the corresponding third-party archives see THIRD-PARTY-SOURCES.md in that ZIP. Download the unchanged sources from https://github.com/Ahey1/Ester-Studio/releases/download/v2.2.3/Ester-Studio-v2.2.3-source-code.zip (SHA-256 ead99292c6088af6784839fbd5b784583273b477c16ee64ea7cb34bb87ce48fc).

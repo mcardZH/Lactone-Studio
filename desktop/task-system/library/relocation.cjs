@@ -1,4 +1,5 @@
 "use strict";
+const { isDeepStrictEqual } = require('node:util');
 const fs = require("node:fs"),
 	path = require("node:path");
 const { hashLocal } = require("../assets/io.cjs");
@@ -99,7 +100,7 @@ async function reconcileLibraryRoot({ store, manager, directory, operations }) {
 						directory
 					);
 			}
-			if (JSON.stringify(value) !== JSON.stringify(record)) {
+			if (!isDeepStrictEqual(value, record)) {
 				value.revision = record.revision + 1;
 				mutations.push({
 					kind,

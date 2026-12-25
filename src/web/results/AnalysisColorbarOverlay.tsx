@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { analysisColorbarGradient, analysisColorbarValues, type AnalysisColorbar } from './analysis-display';
 import { FALLBACK_COLORBAR_VIEWPORT, moveAnalysisColorbarLayout, normalizeAnalysisColorbarLayout, registerAnalysisColorbarViewport, resizeAnalysisColorbarLayout, resolveAnalysisColorbarRect,
   type AnalysisColorbarLayout } from './analysis-colorbar-layout';
+import { useInterfaceParadigm } from '../interface-paradigm-preferences';
 import './analysis-colorbar.css';
 
 export interface AnalysisColorbarOverlayProps {
@@ -13,6 +14,8 @@ type DragKind = 'move' | 'start' | 'end';
 
 export default function AnalysisColorbarOverlay({ colorbar, onLayoutChange, contextKey = '' }: AnalysisColorbarOverlayProps) {
   const root = useRef<HTMLElement>(null);
+  const [paradigm] = useInterfaceParadigm();
+  const darkStudio = paradigm === 'dark-studio';
   const [size, setSize] = useState(FALLBACK_COLORBAR_VIEWPORT), [draft, setDraft] = useState<AnalysisColorbarLayout | null>(null);
   const identity = JSON.stringify([contextKey, colorbar.sourceKey, colorbar.label, colorbar.min, colorbar.max, colorbar.decimals,
     colorbar.palette, colorbar.reverse, colorbar.colors, colorbar.zeroCentered, normalizeAnalysisColorbarLayout(colorbar.layout)]);
@@ -99,13 +102,15 @@ export default function AnalysisColorbarOverlay({ colorbar, onLayoutChange, cont
     onKeyDown: (event: KeyboardEvent<HTMLElement>) => key(event, kind),
     onPointerMove: move, onPointerUp: end, onPointerCancel: stop, onLostPointerCapture: stop,
   });
+  const defaultBlackInk = /^#(?:000|000000|111|111111)$/i.test(rect.ink.trim());
+  const displayInk = darkStudio && defaultBlackInk ? '#e6edf6' : rect.ink;
   return <section ref={root} className="result-analysis-colorbar" data-testid="result-analysis-colorbar"
-    data-orientation={rect.orientation} data-editing={Boolean(currentDraft)} aria-label={colorbar.label + '色标'}
+    data-orientation={rect.orientation} data-editing={Boolean(currentDraft)} data-colorbar-dark-adapted={darkStudio && defaultBlackInk ? 'true' : undefined} aria-label={colorbar.label + '色标'}
     style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height, pointerEvents: onLayoutChange ? 'auto' : 'none' }}
     onPointerDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()} onKeyUp={event => event.stopPropagation()}>
     <span className="analysis-colorbar-gradient" style={{ left: gradient.x, top: gradient.y, width: gradient.width, height: gradient.height,
       background: analysisColorbarGradient({ ...colorbar, layout }) }}/>
-    <svg className="analysis-colorbar-text" width={rect.width} height={rect.height} fill={rect.ink} fontFamily={rect.fontFamily} fontSize={rect.fontSize}>
+    <svg className="analysis-colorbar-text" width={rect.width} height={rect.height} fill={displayInk} fontFamily={rect.fontFamily} fontSize={rect.fontSize}>
       {rect.text.map(({ text, x, baseline, anchor }, index) => <text key={index} x={x} y={baseline} textAnchor={anchor}>{text}</text>)}
     </svg>
     {onLayoutChange && <>

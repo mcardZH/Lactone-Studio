@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { EsRangeSlider } from '../SliderNumberInput';
 import type { Structure } from '../../core/types';
 import { atomSelectionGraphKey, expandAtomSelectionByBonds, parseAtomSelectionText, selectedAtomNumbers } from '../../modeling/application/atom-selection-tools';
 import './atom-selection-controls.css';
@@ -103,7 +104,7 @@ const sliderKey = (event: KeyboardEvent<HTMLInputElement>) => ['ArrowLeft', 'Arr
 export function BondSelectionControls({ controls, showButton=true, showRange=true }: { controls: AtomSelectionControlState; showButton?:boolean; showRange?:boolean }) {
   return <div className="bond-selection-controls" data-testid={showButton?'bond-selection-controls':'bond-selection-range'} data-no-reorder onKeyDown={event => event.stopPropagation()} onKeyUp={event => event.stopPropagation()}>
     {showButton&&<button type="button" aria-label="键选" aria-pressed={controls.bondEnabled} disabled={controls.disabled} onClick={controls.toggleBond}>键选</button>}
-    {showRange&&controls.bondEnabled && <label>键数<input type="range" aria-label="键选深度" min="0" max="4" step="1" value={controls.depth} disabled={controls.disabled || !controls.hasSeeds}
+    {showRange&&controls.bondEnabled && <label>键数<EsRangeSlider aria-label="键选深度" min="0" max="4" step="1" value={controls.depth} disabled={controls.disabled || !controls.hasSeeds}
       onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); controls.beginGesture(); }} onPointerUp={controls.endGesture} onPointerCancel={controls.endGesture} onLostPointerCapture={controls.endGesture}
       onKeyDown={event => { event.stopPropagation(); if (sliderKey(event)) controls.beginGesture(); }} onKeyUp={event => { event.stopPropagation(); if (sliderKey(event)) controls.endGesture(); }} onBlur={controls.endGesture}
       onChange={event => controls.changeDepth(Number(event.target.value))} /><output aria-label="当前键选深度">{controls.depth}</output></label>}

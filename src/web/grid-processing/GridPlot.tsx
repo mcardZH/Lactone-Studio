@@ -72,7 +72,7 @@ function gridMapExtent(data: GridMapSampleResult) {
 function tableExports(data: GridSampleResult, name: string) {
   return {
     txt:{fileName:name+'.txt',text:()=>exportGridSamples(data,'tsv')},
-    csv:{fileName:name+'.csv',text:()=>exportGridSamples(data,'csv')},
+    csv:{fileName:name+'.csv',text:()=>{const content=exportGridSamples(data,'csv');return content.startsWith('\uFEFF')?content:'\uFEFF'+content;}},
     tsv:{fileName:name+'.tsv',text:()=>exportGridSamples(data,'tsv')},
   } satisfies Record<string,PlotTextExport>;
 }

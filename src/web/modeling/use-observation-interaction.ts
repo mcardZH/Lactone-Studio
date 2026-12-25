@@ -17,7 +17,8 @@ import { useProjectState } from "../../projects/ui-state";
 import { createModelInteraction } from "./interaction";
 import { useModelShortcuts } from "./use-model-shortcuts";
 import { bindModelWorkspaceKeys } from "./model-workspace-keyboard";
-import { editableTarget } from "./workspace-actions";
+import { blockingModelDialog, editableTarget } from "./workspace-actions";
+import { hasNonEmptyTextSelection } from "./shortcut-guard";
 import { emptyMeasurement } from "./measurement-state";
 
 /** The shared key interpreter, with only observation actions admitted. No Store,
@@ -74,6 +75,7 @@ export function useObservationInteraction(p: {
 			const inScope = inside.current || root.contains(root.ownerDocument.activeElement);
 			if (
 				!value.active ||
+				blockingModelDialog(root) ||
 				editableTarget(target) ||
 				editableTarget(root.ownerDocument.activeElement) ||
 				event.isComposing ||
@@ -85,11 +87,19 @@ export function useObservationInteraction(p: {
 			}
 			if (!release && event.defaultPrevented) return;
 			const key = event.key.toLowerCase();
-			if (
-				![bindings.current.select, "escape", "2", "3", "4", "alt"].includes(key) &&
-				!((event.ctrlKey || event.metaKey) && key === "a")
-			)
-				return;
+			const selectAllChord =
+				(event.ctrlKey || event.metaKey) &&
+				!event.altKey &&
+				!event.shiftKey &&
+				key === "a" &&
+				!hasNonEmptyTextSelection(root.ownerDocument);
+			const plainObservationKey =
+				!event.ctrlKey &&
+				!event.metaKey &&
+				!event.altKey &&
+				[bindings.current.select, "escape", "2", "3", "4"].includes(key);
+			const altOnlyKey = key === "alt" && !event.ctrlKey && !event.metaKey;
+			if (!plainObservationKey && !altOnlyKey && !selectAllChord) return;
 			const input = {
 				key: event.key,
 				ctrlKey: event.ctrlKey,

@@ -58,6 +58,15 @@
   display: none;
 }
 
+.pes-sticky-submit-row {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  padding: 8px 0 4px;
+  background: var(--ui-surface-bg);
+  border-top: 1px solid color-mix(in srgb, var(--ui-surface-border) 75%, transparent);
+}
+
 [data-testid="pes-result-workspace"] {
   display: flex;
   flex: 1;
@@ -99,4 +108,15 @@
   max-block-size: min(24rem, 35dvh);
   overflow: auto;
   scrollbar-gutter: stable;
+}
+.pes-path-stationary {
+  list-style: none;
+  padding: 0;
+}
+.pes-path-stationary li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .45rem .75rem;
+  padding-block: .35rem;
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ResultFrameSummary } from '../../results/contracts';
+import type { PesFrame } from '../../modeling/pes/contracts';
 import { buildEnergySeries, convertEnergy, defaultFrameEnergyDisplay, type EnergyReference, type EnergySeries,type EnergyUnit } from '../../results/energy';
 import type {OptimizationEnergyDisplay} from '../../results/scientific-plot-editing';
 import { pathNodeFrames, type CoordinateTrace } from '../../results/scientific-analysis';
@@ -7,6 +8,8 @@ import { plotSourceFrameIndex as sourceFrame, trajectoryDisplayAxis, trajectoryE
 import { confirmedStageCiFrame, confirmedStageTsFrame } from '../../results/trajectory-stages';
 import { useProjectState } from '../../projects/ui-state';
 import ScientificPlot, { type ScientificPlotProps } from './ScientificPlot';
+import {ScientificDataTable} from './ScientificDataTable';
+import {InputSettingsAccordionItem} from '../InputSettingsLayout';
 import type { ScientificPlotPoint, ScientificPlotSeries, ScientificPlotViewport } from '../../results/scientific-plot';
 
 export const DENSE_OPTIMIZATION_PLOT_THRESHOLD = 600;
@@ -208,6 +211,50 @@ export interface OptimizationPlotProps {
   extension?: OptimizationPlotExtension;
 }
 export type {OptimizationEnergyDisplay} from '../../results/scientific-plot-editing';
+
+const cellTraces = {
+  energyHartree: ['能量','Eh'],
+  enthalpyEv: ['焓','eV'],
+  fmaxEvAng: ['最大受力','eV/Å'],
+  smaxGpa: ['最大活动应力','GPa'],
+  volumeAng3: ['晶胞体积','Å³'],
+} as const;
+type CellTrace = keyof typeof cellTraces;
+type CellSample = Pick<PesFrame,'step'|'energyHartree'|'latticeParams'|'volumeAng3'|'pressureGpa'|'smaxGpa'|'enthalpyEv'|'fmaxEvAng'>;
+
+export function CellOptimizationPlot({sourceId,frames,selected,onSelect}:{
+  sourceId:string;frames:readonly CellSample[];selected?:number;onSelect?(index:number):void;
+}) {
+  const [trace,setTrace]=useState<CellTrace>('energyHartree');
+  const [label,unit]=cellTraces[trace];
+  const series=useMemo<readonly ScientificPlotSeries[]>(()=>[{
+    id:trace,label,kind:'line',points:frames.map((row,index)=>({x:row.step,y:row[trace]??null,index})),
+  }],[frames,trace,label]);
+  const first=frames[0],last=frames.at(-1);
+  if(!first||!last)return null;
+  const display=(value:number|undefined)=>value===undefined?'—':Number(value.toPrecision(7)).toString();
+  const measurements = ([
+    ['a','Å'],['b','Å'],['c','Å'],['alpha','°'],['beta','°'],['gamma','°'],
+  ] as const).map(([key,unit],index)=>({key,label:['a','b','c','α','β','γ'][index],unit,
+    from:first.latticeParams?.[key],to:last.latticeParams?.[key]}));
+  return <AnalysisTaskLayout variant="card" title="变晶收敛" ariaLabel="变晶收敛曲线" className="cell-opt-result" retainCollapsedResults>
+    <label><span>曲线指标</span><select aria-label="变晶曲线指标" value={trace}
+      onChange={event=>setTrace(event.target.value as CellTrace)}>
+      {Object.entries(cellTraces).map(([key,[label]])=><option key={key} value={key}>{label}</option>)}
+    </select></label>
+    <ScientificPlot appearanceKey={`cell-opt:${sourceId}:${trace}`} title={label} xLabel="优化步"
+      yLabel={`${label} / ${unit}`} series={series} selectedIndex={selected} onSelectIndex={onSelect}
+      exportFileName={`Ester-Studio-cell-opt-${trace}`}
+      exportText={{fileName:`Ester-Studio-cell-opt-${trace}.txt`,text:
+        [`step\t${trace}\t${unit}`,...frames.map(row=>`${row.step}\t${row[trace]??''}`)].join('\n')}}
+      testId="cell-opt-scientific-plot" height={240}/>
+    <dl className="cell-opt-result-values" aria-label="初始与当前晶格参数">
+      {[...measurements,{key:'volume',label:'体积',unit:'Å³',from:first.volumeAng3,to:last.volumeAng3},
+        {key:'pressure',label:'压强',unit:'GPa',from:first.pressureGpa,to:last.pressureGpa}].map(row=>
+        <div key={row.key}><dt>{row.label}</dt><dd>{display(row.from)} → {display(row.to)} {row.unit}</dd></div>)}
+    </dl>
+  </AnalysisTaskLayout>;
+}
 export interface OptimizationPlotExtension {
   overlays?:readonly TrajectoryEnergyOverlay[];
   gaps?:readonly TrajectoryEnergyGap[];
@@ -217,7 +264,8 @@ export interface OptimizationPlotExtension {
   onDisplayChange?(value:OptimizationEnergyDisplay):void;
   onSelectOverlay?(seriesId:string,frameId:string):void;
   frameIds?:readonly string[];
-  markers?: readonly { sourceIndex:number; label:'CI'|'TS' }[];
+  markers?: readonly { sourceIndex:number; label:string }[];
+  xRegions?: ScientificPlotProps['xRegions'];
   scanPointNumbers?: boolean;
   pathMethod?: string;
   irc?: { downhill: boolean; exploration: boolean; originIsTs?: boolean };
@@ -232,6 +280,9 @@ function optimizationTitle(kind: ReturnType<typeof trajectoryPlotKind>, pathMeth
 
 export function OptimizationPlot(props:OptimizationPlotProps) {
   const {extension,responsive,result}=props;
+  const cellFrames=useMemo(()=>result.frames.some(frame=>frame.cellOptimization)?result.frames.map(frame=>({
+    step:frame.sourceStep??frame.index,energyHartree:convertEnergy(frame.energy,'hartree'),...frame.cellOptimization,
+  })):undefined,[result.frames]);
   const scope = plotIdentity(result);
   const [savedDisplay] = useProjectState<OptimizationEnergyDisplay>('energy.display', defaultFrameEnergyDisplay, scope);
   const record = usePlotFigure(scope);
@@ -248,9 +299,12 @@ export function OptimizationPlot(props:OptimizationPlotProps) {
   const ircNotice = extension?.irc?.downhill ? '实线为实际计算的下坡轨迹，虚线是同一条轨迹的镜像。' :
     extension?.irc?.exploration ? '多个虚模，本次为路径探索。' : undefined;
   const kind = extension?.pathMethod ? 'neb' : trajectoryPlotKind(result);
+  if(cellFrames)return <CellOptimizationPlot key={result.id} sourceId={result.id} frames={cellFrames}
+    selected={result.frames.findIndex(frame=>frame.index===props.currentIndex)}
+    onSelect={index=>{const frame=result.frames[index];if(frame)props.onSelectFrame(frame.index);}}/>;
   const cardTitle = { optimization: '优化能量', scan: 'SCAN 能量曲线', irc: 'IRC 能量路径', neb: '路径能量曲线', trajectory: '能量曲线' }[kind];
   return <AnalysisTaskLayout variant="card" title={cardTitle} className={`trajectory-energy-task${responsive ? ' optimization-plot-responsive' : ''}`} ariaLabel="计算能量曲线" retainCollapsedResults
-    headerActions={ircNotice && <details className="pes-local-failures"><summary aria-label="查看 IRC 路径说明" title={ircNotice}>!</summary><div role="note"><p>{ircNotice}</p></div></details>}>
+    headerActions={ircNotice && <InputSettingsAccordionItem itemKey="irc-notice" title="IRC 路径说明" className="pes-local-failures"><div role="note"><p>{ircNotice}</p></div></InputSettingsAccordionItem>}>
     <OptimizationPlotBody key={scope} {...props} display={display} updateDisplay={updateDisplay} record={record}/>
   </AnalysisTaskLayout>;
 }
@@ -448,9 +502,10 @@ function OptimizationPlotBody({result,currentIndex,currentConvergence,onSelectFr
   const unitLabel = plotEnergyUnit(unit);
   return <>
     {currentIndex !== undefined && <div className="trajectory-energy-readout"><p className="trajectory-current-energy">帧 {currentIndex + 1} / {result.frames.length} · {currentValue === null ? '能量缺失' : `${relative ? 'ΔE' : 'E'} ${energySummaryValue(currentValue,unit)} ${unit}`}{!selected && nodeLayer ? ' · 点内迭代帧（未入节点曲线）' : ''}</p>
-    {currentValue !== null && <details className="trajectory-energy-full-value"><summary>完整值</summary><span className="trajectory-energy-copy-value" aria-label="当前能量完整值" title="选择并复制完整数值" onCopy={event=>{event.clipboardData.setData('text/plain',precision(currentValue));event.preventDefault();}}>{precision(currentValue)}</span><span> {unit}</span></details>}</div>}
+    {currentValue !== null && <InputSettingsAccordionItem itemKey="full-energy" title="完整值" className="trajectory-energy-full-value"><span className="trajectory-energy-copy-value" aria-label="当前能量完整值" title="选择并复制完整数值" onCopy={event=>{event.clipboardData.setData('text/plain',precision(currentValue));event.preventDefault();}}>{precision(currentValue)}</span><span> {unit}</span></InputSettingsAccordionItem>}</div>}
     {hasChart ? <ScientificPlot appearanceKey={plotIdentity(result)} figureRecord={record} toolbar={toolbar} title={title} xLabel={chart.axis.label} yLabel={`${relative ? 'Relative Energy' : 'Energy'} / ${unitLabel}`} series={plotSeries} selectedIndex={currentIndex} selectedPoint={denseChart ? (selectedPlotPoint ?? null) : undefined} trajectorySource={denseSource?.trajectorySource} resolvePointAtX={denseSource?.resolvePointAtX} onSelectIndex={selectPoint}
       mcpConfigurations={scanAxisSettings?{'scan-axis':scanAxisSettings}:undefined}
+      xRegions={extension?.xRegions}
       mcpConfiguration={{schema:objectSchema({unit:settingEnum(energyPlotUnits),zero:settingEnum(['original',...choices.filter(choice=>!choice.disabled).map(choice=>choice.value),'point']),
         seriesId:settingText,pointIndex:{type:'integer',minimum:0}}),
         read:()=>({kind:'trajectory-energy',unit,zero:relative?reference:'original',zeroPoint,referenceIndex:series.referenceIndex,referenceValue:series.referenceValue}),
@@ -467,7 +522,7 @@ function OptimizationPlotBody({result,currentIndex,currentConvergence,onSelectFr
         }}}
       pointReadout={{ kind: 'Frame', xUnit: chart.axis.unit, yUnit: unitLabel }} selectingZero={selectingZero} onSetZeroPoint={setZeroFromPoint}
       axisContext={axisContext} axisTransforms={{ y: { scale: convertEnergy({ value: 1, unit: 'hartree' }, unit)!, offset: relative ? -(series.referenceValue ?? 0) : 0 } }}
-      responsive={responsive} xDomain={chart.axis.range} resetKey={`${result.id}:${nodeLayer}`} testId="optimization-energy-svg" ariaLabel={`作业 ${(result.jobIndex??0)+1} · ${relative ? '相对' : '原始'}能量，单位${unit}；点击曲线横向位置选择结构帧`}
+      responsive={responsive} xDomain={chart.axis.range} integerXAxis={!chart.axis.physical} resetKey={`${result.id}:${nodeLayer}`} testId="optimization-energy-svg" ariaLabel={`作业 ${(result.jobIndex??0)+1} · ${relative ? '相对' : '原始'}能量，单位${unit}；点击曲线横向位置选择结构帧`}
       exportLabel="能量图"
       exportFileName={`Ester-Studio-opt-energy-job-${(result.jobIndex ?? 0) + 1}`} exportText={{ fileName: `Ester-Studio-energy-job-${(result.jobIndex ?? 0) + 1}.txt`, text }}
       metadata={plotMetadata}/>
@@ -476,9 +531,13 @@ function OptimizationPlotBody({result,currentIndex,currentConvergence,onSelectFr
       {(hasMissingEnergy||!!extension?.gaps?.length) && <p className="optimization-plot-note">缺失或未知单位的能量保持空缺，曲线不跨缺项连线。</p>}
       {nodeLayer && <p className="optimization-plot-note">各节点最后已打印帧，不代表该点收敛。</p>}
     {chart.axis.status && <p className="optimization-plot-note" role="status">{chart.axis.status}</p>}
-    {currentIndex !== undefined && <details className="analysis-task-section optimization-convergence"><summary>当前帧收敛指标 · {frame?.label ?? `步 ${frame?.sourceStep ?? '未知'}`}</summary>
-      {convergence.length>0&&<table aria-label="当前帧收敛指标" aria-description="仅显示当前帧实际输出的判据，不借用相邻步骤的收敛结论。"><thead><tr><th>指标</th><th>值</th><th>阈值</th><th>满足</th><th>单位</th></tr></thead><tbody>{convergence.map(item => <tr key={item.label}><td>{item.label}</td><td>{item.value === null ? '未知' : item.value}</td><td>{item.threshold === null ? '未知' : item.threshold}</td><td>{item.converged === null ? '未知' : item.converged ? 'YES' : 'NO'}</td><td>{item.unit ?? '未知'}</td></tr>)}</tbody></table>}
+    {currentIndex !== undefined && <InputSettingsAccordionItem itemKey="frame-convergence" title={`当前帧收敛指标 · ${frame?.label ?? `步 ${frame?.sourceStep ?? '未知'}`}`} className="analysis-task-section optimization-convergence">
+      {convergence.length>0&&<ScientificDataTable title="当前帧收敛指标" hideTitle fillWidth projection={{
+        columns:['指标','值','阈值','满足','单位'].map((label,index)=>({key:String(index),label})),
+        rows:convergence.map(item=>({key:item.label,cells:[item.label,String(item.value??'未知'),
+          String(item.threshold??'未知'),item.converged===null?'未知':item.converged?'YES':'NO',item.unit??'未知']})),
+      }}/>}
       {!convergence.length && <p className="optimization-plot-note">当前帧未输出收敛判据。</p>}
-    </details>}
+    </InputSettingsAccordionItem>}
   </>;
 }

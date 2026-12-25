@@ -17,7 +17,7 @@ function skeletalCoordinates(template: BuilderTemplate) {
   });
   const xs = raw.map(point => point.x), ys = raw.map(point => point.y);
   const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys);
-  const scale = Math.min(26, (WIDTH - 28) / Math.max(right - left, 1), (HEIGHT - 20) / Math.max(bottom - top, 1));
+  const scale = Math.min(22, (WIDTH - 38) / Math.max(right - left, 1), (HEIGHT - 24) / Math.max(bottom - top, 1));
   return new Map(visible.map(({ index }, i) => [index, {
     x: WIDTH / 2 + (raw[i].x - (left + right) / 2) * scale,
     y: HEIGHT / 2 + (raw[i].y - (top + bottom) / 2) * scale,
@@ -63,6 +63,7 @@ export const FragmentSkeletalThumbnail = memo(function FragmentSkeletalThumbnail
     return { x1: a.x - dy * offset + dx * trim, y1: a.y + dx * offset + dy * trim,
       x2: b.x - dy * offset - dx * trim, y2: b.y + dx * offset - dy * trim };
   };
+  // @es-bloodline-allow raw-data-svg: 化学片段二维键线式缩略图，非 2D 数据图
   return <svg className="fragment-skeletal-thumbnail" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`${template.label}键线式`}>
     <g stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" fill="none">
       {template.bonds.map((bond, index) => {
@@ -89,6 +90,6 @@ export const FragmentSkeletalThumbnail = memo(function FragmentSkeletalThumbnail
       })}
     </g>
     {[...labels].map(([index, label]) => label && <text key={index} x={points.get(index)!.x} y={points.get(index)!.y}
-      dominantBaseline="central" textAnchor="middle">{label}</text>)}
+      fontSize={points.size <= 2 ? 12 : 10.5} dominantBaseline="central" textAnchor="middle">{label}</text>)}
   </svg>;
 });

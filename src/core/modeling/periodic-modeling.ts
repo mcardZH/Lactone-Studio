@@ -45,18 +45,39 @@ function checkedAdjacency(structure: Structure): Adjacency {
   return adjacency;
 }
 
-function resolveFragment(structure: Structure, adjacency: Adjacency, root: number): FinitePeriodicFragment {
+function walkComponent(adjacency: Adjacency, root: number, finiteOnly = false) {
   const offsets = new Map<number, Vector3>([[root, zero()]]), queue = [root];
+  let infinite = false;
   for (let cursor = 0; cursor < queue.length; cursor++) {
     const current = queue[cursor], offset = offsets.get(current)!;
     for (const edge of adjacency[current]) {
       const image = offset.map((value, axis) => value + edge.image[axis]) as Vector3;
       if (!image.every(Number.isSafeInteger)) throw new Error('片段镜像超出整数范围。');
       const previous = offsets.get(edge.index);
-      if (previous && previous.some((value, axis) => value !== image[axis])) throw new InfinitePeriodicNetworkError();
+      if (previous && previous.some((value, axis) => value !== image[axis])) {
+        if (finiteOnly) throw new InfinitePeriodicNetworkError();
+        infinite = true;
+      }
       if (!previous) { offsets.set(edge.index, image); queue.push(edge.index); }
     }
   }
+  return { offsets, infinite };
+}
+
+/** Lattice winding classification shared by finite-fragment tools and display. */
+export function* periodicConnectedComponents(structure: Structure) {
+  const adjacency = checkedAdjacency(structure);
+  const seen = new Set<number>();
+  for (let i = 0; i < structure.atoms.length; i++) {
+    if (seen.has(i)) continue;
+    const component = walkComponent(adjacency, i);
+    for (const index of component.offsets.keys()) seen.add(index);
+    yield component;
+  }
+}
+
+function resolveFragment(structure: Structure, adjacency: Adjacency, root: number): FinitePeriodicFragment {
+  const { offsets } = walkComponent(adjacency, root, true);
   const result: FinitePeriodicFragment = { atomIds: [], images: {}, positions: {} };
   // Keep source atom order without rescanning unrelated components.
   for (const index of [...offsets.keys()].sort((a, b) => a - b)) {

@@ -1,4 +1,5 @@
 "use strict";
+const { isDeepStrictEqual } = require('node:util');
 const { verifiedOwnerEndReceipt } = require("../execution/scheduler-end.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -172,7 +173,7 @@ function createSourceTasks({
 								old.sha256 === file.sha256 &&
 								old.name === file.name &&
 								old.byteSize === file.byteSize &&
-								JSON.stringify(old.roles) === JSON.stringify(file.roles)
+								isDeepStrictEqual(old.roles, file.roles)
 						)
 				))
 		)

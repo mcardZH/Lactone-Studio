@@ -1,5 +1,6 @@
 import type { WorkspaceDocumentEntry } from '../../modeling/workspace-registry';
 import { editableNodeDisplayRun, structureForPesFrame, workbenchPartialTsFrame, type PesController } from '../../modeling/pes/controller';
+import { successfulWorkbenchFrame } from '../../modeling/pes/input-state';
 import type { PesFrameSelection, PesGeometry, PesGroup, PesNode } from '../../modeling/pes/contracts';
 import { pesId } from '../../modeling/pes/defaults';
 import { pesSourceFfModel } from '../../modeling/pes/ff-model';
@@ -115,7 +116,7 @@ function initialResultFrame(group: PesGroup, node: PesNode): PesFrameSelection |
   if (!run || run.nodeId !== node.id) return;
   const record = pesPathRecords(run)[0];
   const recorded = record?.frames[0];
-  const frame = recorded ?? workbenchPartialTsFrame(run) ?? (run.result?.frames ?? run.acceptedFrames)?.[0];
+  const frame = recorded ?? successfulWorkbenchFrame(run) ?? workbenchPartialTsFrame(run) ?? (run.result?.frames ?? run.acceptedFrames)?.[0];
   if (frame) return { runId: run.request.id, seriesId: frame.seriesId, frameId: frame.id,
     ...(recorded ? { recordId: record.id } : {}) };
 }

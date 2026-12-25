@@ -104,7 +104,7 @@ export function createReactivityDesktopBridge(options: ReactivityDesktopBridgeOp
           assert(!result.capabilities.condensed || result.atoms.length === options.structure.atoms.length, '反应性原子表不完整。');
           for (const [index, atom] of result.atoms.entries()) assert(atom.sourceIndex === index + 1 && atom.element === value.metadata.structure.atoms[index]?.element && atom.element === options.structure.atoms[index]?.element, '反应性原子对应/顺序不符。');
           notifyAnalysisProjectStateChanged(); return { ...result, atoms: result.atoms.map((atom, index) => ({ ...atom, atomId: options.structure.atoms[index].id })) };
-        } catch (error) { if (!op.abort.signal.aborted) { const tracker = trackers.get(op.requestId), settlement = op.submitted ? tracker?.getSnapshot().settlement : 'not-started'; if (settlement) tracker?.failed(settlement, error instanceof Error ? error.message : String(error)); } throw error; }
+        } catch (error) { if (!op.abort.signal.aborted) { const tracker = trackers.get(op.requestId), settlement = op.submitted ? tracker?.getSnapshot().settlement : 'not-started'; if (settlement) tracker?.failed(settlement, error instanceof Error ? error.message : String(error)); } current(op); throw error; }
         finally { await op.cancelling?.catch(()=>{}); signal.removeEventListener('abort', abort); if (operation === op) operation = null; tasks.delete(task); }
       })(); op.settlement=task; tasks.add(task); return task;
     },

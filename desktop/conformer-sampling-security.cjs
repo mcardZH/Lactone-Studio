@@ -82,7 +82,7 @@ function validateStart(raw,cpu=cpuResourceSnapshot()){
   assert(ids.size>0&&(raw.structure.dimension??3)===3&&raw.structure.periodicSource?.completeness!=='partial','Sampling requires complete 3D source geometry');
   assert(raw.integrator===undefined||raw.integrator===(bussi?'ase':'xtb'),'Sampling integrator differs from the available route');
   if(periodic){
-    assert(bussi&&raw.structure.cell.pbc.every(Boolean)&&raw.structure.cell.pbcProvenance?.kind!=='unconfirmed','Periodic MD uses ASE with a confirmed fixed XYZ cell');
+    assert(bussi&&(net||raw.structure.cell.pbc.every(Boolean))&&raw.structure.cell.pbcProvenance?.kind!=='unconfirmed','Periodic MD uses ASE with a confirmed fixed cell and supported axes');
     assert(raw.sphere===undefined&&raw.solvation===undefined&&raw.nativeProtection===undefined&&raw.coreProtection===undefined,'Periodic MD only uses fixed-cell geometry and its exact freezes');
   }else assert(!raw.structure.bonds?.some(b=>b.image?.some(Boolean)),'Nonperiodic sampling cannot use image connections');
   if(net){
@@ -100,7 +100,7 @@ function validateStart(raw,cpu=cpuResourceSnapshot()){
       &&(electrons-(multiplicity-1))%2===0),'Sampling source multiplicity/electron parity mismatch');
   }else{
     assert(integer(raw.uhf,0,Number.MAX_SAFE_INTEGER-1),'Invalid sampling UHF');
-    const trained=NET_ENTRIES.get(raw.method)?.electronicState==='trained'&&(raw.method!=='pet-mad-1.6-xs'||periodic);
+    const trained=NET_ENTRIES.get(raw.method)?.electronicState==='trained'&&(!['pet-mad-1.6-xs','pet-mad-1.6-s'].includes(raw.method)||periodic);
     assert(trained||electrons>0&&raw.uhf<=electrons&&(electrons-raw.uhf)%2===0,
       'Sampling UHF/electron parity mismatch');
     assert(multiplicity===undefined||multiplicity===raw.uhf+1,'Source multiplicity differs from sampling request');
@@ -191,6 +191,41 @@ function validateCoordinates(values,request){
   }
   return frozen;
 }
+// ase_md.hydrogen_rows fixes the source image once. Never re-wrap the
+// returned frame or use the XYZ evaluation mask in place of the source mask.
+function sourceBondShift(cell,a,b,image) {
+  if (!cell?.pbc.some(Boolean)) return [0,0,0];
+  const shift = n => [0,1,2].map(k => n.reduce((sum,x,i) => sum+x*cell.vectors[i][k],0));
+  if (image) return shift(image);
+  const [u,v,w]=cell.vectors;
+  const cross=(x,y)=>[x[1]*y[2]-x[2]*y[1],x[2]*y[0]-x[0]*y[2],x[0]*y[1]-x[1]*y[0]];
+  const dot=(x,y)=>x[0]*y[0]+x[1]*y[1]+x[2]*y[2];
+  const volume=dot(u,cross(v,w)),dual=[cross(v,w),cross(w,u),cross(u,v)].map(row=>row.map(x=>x/volume));
+  const delta=[b.x-a.x,b.y-a.y,b.z-a.z],f=dual.map(row=>dot(row,delta));
+  const n=f.map((x,i)=>cell.pbc[i]?-Math.round(x):0);
+  const offset=shift(n),radius=Math.hypot(...delta.map((x,i)=>x+offset[i]));
+  // A competing image within this radius must lie in all reciprocal
+  // intervals. If not unique (skew/tie), don't guess the worker's choice.
+  return dual.every((row,i)=>!cell.pbc[i] || Math.abs(f[i]+n[i])+radius*Math.hypot(...row)<1-1e-10)
+    ? offset : null;
+}
+function validateAseHydrogenLengths(value,request,shake) {
+  const {atoms,bonds,cell}=request.structure, observed=shake.observedBondLengthsAngstrom;
+  const length=(a,b,shift)=>Math.hypot(b.x-a.x+shift[0],b.y-a.y+shift[1],b.z-a.z+shift[2]);
+  let count=0,max=0,complete=true;
+  if (observed!==undefined) assert(Array.isArray(observed) && observed.length===shake.hydrogenBondCount
+    && observed.every(x=>finite(x)&&x>0),'Invalid ASE X-H bond lengths');
+  if (shake.enabled) for (const {a,b,image} of bonds??[]) {
+    if (atoms[a].element!=='H'&&atoms[b].element!=='H') continue;
+    const ordinal=count++,offset=sourceBondShift(cell,atoms[a],atoms[b],image);
+    if (!offset) { complete=false; continue; }
+    const target=length(atoms[a],atoms[b],offset),actual=length(value.coordinates[a],value.coordinates[b],offset);
+    assert(target>0 && (observed===undefined || Math.abs(actual-observed[ordinal])<=1e-9),'ASE X-H bond differs from frame coordinates');
+    max=Math.max(max,Math.abs(actual-target));
+  }
+  assert(count===shake.hydrogenBondCount && max<=1e-5 && max<=shake.maxBondResidualAngstrom+1e-9
+    && (!complete || Math.abs(max-shake.maxBondResidualAngstrom)<=1e-9),'ASE X-H residual differs from source and frame coordinates');
+}
 function validateAseFrame(value,request,context){
   const evidence=value.aseMD,calculator=value.calculatorEvidence;
   const backend=!context&&request.device&&calculator?.engine==='net'?'net':samplingBackend(request);
@@ -220,6 +255,8 @@ function validateAseFrame(value,request,context){
   assert(plain(shake)&&shake.algorithm==='ASE-RATTLE'&&shake.enabled===request.shakeHydrogenBonds
     &&integer(shake.hydrogenBondCount,0,Number.MAX_SAFE_INTEGER)
     &&finite(shake.maxBondResidualAngstrom,0,1e-5),'Missing or invalid ASE X–H constraint evidence');
+  assert(evidence.shake===undefined || same(evidence.shake,shake),'ASE X-H diagnostic and calculator evidence differ');
+  validateAseHydrogenLengths(value,request,shake);
 }
 function validateNativeProtectionEvidence(evidence,request){
   const wanted=request.nativeProtection,coordinates=request.constraints??[];if(!wanted&&!coordinates.length&&evidence===undefined)return;

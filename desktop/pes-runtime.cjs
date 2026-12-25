@@ -3,6 +3,9 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
+const { pythonEnvironment: portableEnvironment } = require('./python-environment.cjs');
+const { isolatedPythonArgs } = require('./python-spawn.cjs');
 const { requiresResidentLibrary, usesFixedCellTblite } = require('./pes-security.cjs');
 const { resolveMdTblite } = require('./current-runtime.cjs');
 const defaultLockPath = path.join(__dirname, 'packaging', 'pes-runtime.lock.json');
@@ -48,14 +51,15 @@ function digest(file) {
 function pythonEnvironment(executable, platform = process.platform) {
   const python = path.dirname(executable);
   if (platform === 'win32') {
-    const windows = process.env.SystemRoot || 'C:\\Windows';
-    // Windows compares PATH keys case-insensitively. Use the bundled DLLs first.
-    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH'));
-    env.PATH = [path.join(python, 'Library', 'bin'), python, path.join(windows, 'System32'), windows].join(path.delimiter);
-    return env;
+    const environment = portableEnvironment(executable);
+    const inheritedPython = /^(?:python|conda_|_conda_|_ce_conda$|_ce_m$|virtual_env$|electron_run_as_node$)/i;
+    for (const name of Object.keys(environment)) {
+      if (inheritedPython.test(name)) delete environment[name];
+    }
+    return environment;
   }
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    !/^(?:PATH$|CONDA_|_CONDA_|VIRTUAL_ENV$|PYTHON|_PYTHON_|_CE_CONDA$|_CE_M$|DYLD_|LD_|RDBASE$)/i.test(key)));
+    !/^(?:PATH$|CONDA_|_CONDA_|VIRTUAL_ENV$|PYTHON|_PYTHON_|_CE_CONDA$|_CE_M$|DYLD_|LD_|RDBASE$|ELECTRON_RUN_AS_NODE$)/i.test(key)));
   env.PATH = [python, '/usr/bin', '/bin'].join(path.delimiter);
   const libPaths = [path.resolve(python, '..', 'lib'), python, ...(platform === 'darwin' ? ['/usr/lib'] : [])].join(path.delimiter);
   if (platform === 'darwin') env.DYLD_FALLBACK_LIBRARY_PATH = libPaths;
@@ -167,8 +171,9 @@ function resolvePesRuntime({ request, fingertip = false, ...location }) {
         throw new Error(`PES runtime ${name} identity changed`);
       }
     }
-    const resolved = { executable, args: ['-I', '-B', bootstrap, fingertip ? '--fingertip-worker' : '--pes-worker'], cwd: root,
+    const resolved = { executable, args: isolatedPythonArgs(bootstrap, fingertip ? '--fingertip-worker' : '--pes-worker'), bootstrap, cwd: root,
       workerIdentity: entrypointIdentities.map(([, , expected]) => expected).join(':') };
+    if (request?.parameters?.solverOnly === true) return resolved;
     if (request?.solvation?.model === 'delta-alpb') resolved.deltaAlpbWorker = { executable, bootstrap };
     if (requiresResidentLibrary(request)) {
       try { Object.assign(resolved, resolveResidentLibrary(root, lock.residentLibrary, platformId)); }
@@ -184,4 +189,95 @@ function resolvePesRuntime({ request, fingertip = false, ...location }) {
   }
 }
 
-module.exports = { pythonEnvironment, pesWorkerEnvironment, resolvePesRuntime, resolveResidentLibrary, resolveMdResidentLibrary };
+let background, nextResolution = 0;
+const resolutions = new Map();
+
+function failResolutions(worker, error) {
+  if (background !== worker) return;
+  background = undefined;
+  for (const { reject } of resolutions.values()) reject(error);
+  resolutions.clear();
+}
+
+function runtimeResolver() {
+  if (background) return background;
+  const worker = new Worker(__filename, { workerData: { esPesRuntimeResolver: true } });
+  background = worker;
+  worker.on('message', ({ id, value, error }) => {
+    if (background !== worker) return;
+    const pending = resolutions.get(id);
+    if (!pending) return;
+    resolutions.delete(id);
+    if (error === undefined) pending.resolve(value);
+    else {
+      const failure = new Error(error.message);
+      if (error.code !== undefined) failure.code = error.code;
+      pending.reject(failure);
+    }
+    if (!resolutions.size) worker.unref();
+  });
+  worker.on('error', error => failResolutions(worker, error));
+  worker.on('exit', () => failResolutions(worker, new Error('PES runtime resolver exited before verification completed')));
+  return worker;
+}
+
+function resolveInWorker(operation, payload) {
+  return new Promise((resolve, reject) => {
+    const worker = runtimeResolver(), id = ++nextResolution;
+    resolutions.set(id, { resolve, reject });
+    worker.ref();
+    try { worker.postMessage({ id, operation, payload }); }
+    catch (error) {
+      resolutions.delete(id);
+      if (!resolutions.size) worker.unref();
+      reject(error);
+    }
+  });
+}
+
+function resolvePesRuntimeAsync({ request, fingertip = false, packaged, resourcesPath, appPath }) {
+  // The resolver only inspects backend/method flags. Do not copy a trajectory,
+  // the current geometry or untrusted user buffers into this worker.
+  const { method, operation, parameters, solvation, structure } = request;
+  const payload = { fingertip, packaged, resourcesPath, appPath, request: {
+    method, operation,
+    parameters: { solverOnly: parameters?.solverOnly, policyVersion: parameters?.policyVersion,
+      executionProfile: parameters?.executionProfile },
+    solvation: { model: solvation?.model },
+    structure: { cell: { pbc: structure?.cell?.pbc } },
+  } };
+  return resolveInWorker('pes', payload);
+}
+
+async function resolvePesXtbRuntimeAsync({ packaged, resourcesPath, appPath, method, operation, periodic, signal }) {
+  if (!packaged || method === 'gxtb') throw new Error('Background PES xTB resolution requires a bundled method');
+  signal?.throwIfAborted();
+  const runtime = await resolveInWorker('pes-xtb', { packaged, resourcesPath, appPath, method, operation, periodic });
+  signal?.throwIfAborted();
+  return runtime;
+}
+
+function closePesRuntimeResolver() {
+  const worker = background;
+  if (!worker) return;
+  failResolutions(worker, new Error('PES runtime resolver is closing'));
+  return worker.terminate();
+}
+
+if (!isMainThread && workerData?.esPesRuntimeResolver === true) {
+  parentPort.on('message', async ({ id, operation, payload }) => {
+    try {
+      let value;
+      if (operation === 'pes') value = resolvePesRuntime(payload);
+      else if (operation === 'pes-xtb') {
+        // Keep signature verification, native inventory, variant and engine
+        // identity checks in the same route as normal bundled xTB.
+        value = await require('./xtb-runtime.cjs').xtbRuntime(payload);
+      } else throw new Error('Unknown background PES runtime operation');
+      parentPort.postMessage({ id, value });
+    } catch (error) { parentPort.postMessage({ id, error: { message: error.message, code: error.code } }); }
+  });
+}
+
+module.exports = { pythonEnvironment, pesWorkerEnvironment, resolvePesRuntime, resolvePesRuntimeAsync, resolvePesXtbRuntimeAsync,
+  resolveResidentLibrary, resolveMdResidentLibrary, closePesRuntimeResolver };

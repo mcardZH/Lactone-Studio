@@ -203,7 +203,7 @@ export function applyGaussianTail(meta:GaussianSourceMeta,tail:string,atomCount:
     for(const block of orbital){const rows=block.trim().split('\n').map(line=>line.trim()).filter(Boolean);const selected=centers(rows[0]??'','轨道基组');selected.forEach(n=>covered.add(n));if(rows.length<2)issue(meta,'basis-block-empty','来源基组中心后缺少基组名称/壳层数据。','basis','missing');
       if(rows.length===2){const basis=canonicalBasis(rows[1]);if(!BASES.some(entry=>entry.value===basis&&basis!=='ma-def2TZVP')){simpleBuiltin=false;issue(meta,'basis-name-unverified',`来源Gen名称 ${rows[1]} 不在当前已核实内置列表，保留原文但不能宣称完整恢复。`,'basis','unsupported');}else builtinBlocks.push({basis,atoms:selected});}else simpleBuiltin=false;
       if(rows.length===2&&/^def2/i.test(rows[1])&&elements)selected.filter(n=>atomicNumber(elements[n-1])>=37).forEach(n=>requiredEcp.add(n));
-      else if(rows.length>2)issue(meta,'basis-shell-review','来源含显式壳层数值；已保留原文，但本轮未核验每个收缩/指数数据，请明确核对。','basis','unsupported');
+      else if(rows.length>2)issue(meta,'basis-shell-review','来源含显式壳层数值，已保留原文。请核对各项收缩系数和指数。','basis','unsupported');
     }
     if(covered.size!==atomCount)issue(meta,'basis-coverage',`来源Gen轨道基组只覆盖${covered.size}/${atomCount}个原子，不能宣称完整继承。`,'basis','missing');
     const ecpCovered=new Set<number>();

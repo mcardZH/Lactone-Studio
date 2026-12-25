@@ -8,12 +8,12 @@
 .analysis-workspace-status,.analysis-instance-status{display:block;font-size:var(--ui-control-small-font);color:var(--ui-control-muted);padding:5px 8px}
 .analysis-workspace-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 0 6px}
 .analysis-workspace-toolbar .analysis-workspace-status{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.analysis-tile-toggle{flex:none;border:1px solid var(--ui-control-border);border-radius:5px;background:white;color:inherit;padding:4px 10px;font:inherit;cursor:pointer}
+.analysis-tile-toggle{flex:none;border:1px solid var(--ui-control-border);border-radius:5px;background:var(--ui-control-bg);color:inherit;padding:4px 10px;font:inherit;cursor:pointer}
 .analysis-tile-toggle[aria-pressed=true]{background:var(--ui-control-selected-bg);border-color:var(--ui-control-accent)}
 .analysis-groups{position:relative;min-width:0;min-height:0;flex:1;overflow:hidden}
 .analysis-groups>.model-document-deck{height:100%}
 .analysis-groups>.analysis-workspace-empty{position:absolute;inset:0;pointer-events:none}
-.analysis-workspace-toolbar select{width:auto;min-width:0;flex:none;padding:4px;border:1px solid var(--ui-control-border);border-radius:5px;background:white;color:inherit;font:inherit}
+.analysis-workspace-toolbar select{width:auto;min-width:0;flex:none;padding:4px;border:1px solid var(--ui-control-border);border-radius:5px;background:var(--ui-control-bg);color:inherit;font:inherit}
 .analysis-group{min-width:0;min-height:0;height:100%;flex:1;border:1px solid var(--ui-surface-border);border-radius:var(--ui-surface-radius);display:flex;flex-direction:column;overflow:hidden}
 .analysis-tabs{display:flex;overflow:auto;flex:none;border-bottom:1px solid var(--ui-surface-border);background:var(--ui-surface-bg);min-height:33px}
 .analysis-tab{display:grid;grid-template-columns:minmax(0,1fr) 28px 28px;align-items:center;box-sizing:border-box;flex:0 0 calc(10em + 64px);width:calc(10em + 64px);padding:2px;border-right:1px solid var(--ui-surface-border);gap:2px}

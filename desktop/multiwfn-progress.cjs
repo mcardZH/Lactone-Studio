@@ -1,5 +1,6 @@
 'use strict';
 const { randomUUID } = require('node:crypto');
+const { StringDecoder } = require('node:string_decoder');
 const { assert, plain, string } = require('./security.cjs');
 const keys = ['ownerId', 'analysisId', 'sessionId', 'runId', 'sourceId', 'sourceRevision', 'jobIndex', 'sourceFrameIndex', 'generation', 'operation'];
 function progressIdentity(raw, source) {
@@ -44,9 +45,10 @@ function createMultiwfnProgress(identity, send = () => {}, { now = () => perform
 }
 /** Numerical workers retain their one-result stdout protocol; observations use stderr. */
 function createNativeProgressReader(report) {
+  const decoder = new StringDecoder('utf8');
   let tail = '';
   return chunk => {
-    tail += chunk.toString('utf8');
+    tail += typeof chunk === 'string' ? chunk : decoder.write(chunk);
     const lines = tail.split(/[\r\n]/); tail = lines.pop().slice(-16384);
     for (const line of lines) {
       if (!line.startsWith('SCIYUE_MULTIWFN_PROGRESS\t') || line.length > 16384) continue;

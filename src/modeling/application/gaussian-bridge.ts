@@ -268,7 +268,7 @@ function mergeOniomAssignments(assignments: BuilderAssignments, previous: Gaussi
   if (!previous.oniom) return false;
   const settings = integrated.settings.oniom!;
   const known = new Set(integrated.structure.atoms.map(atom => atom.id!));
-  const before = JSON.stringify([previous.oniom.qmAtomIds.slice().sort(), previous.oniom.freezeLowLayer, previous.oniom.boundaries]);
+  const before = [previous.oniom.qmAtomIds.slice().sort(), previous.oniom.freezeLowLayer, previous.oniom.boundaries];
   const low = assignments.layers.find(layer => !isInputLayerDraft(layer) && layer.id === GAUSSIAN_ONIOM_LOW_REGION);
   if (previous.oniom.enabled && low?.frozen !== undefined) settings.freezeLowLayer = low.frozen;
   settings.qmAtomIds = [...new Set((previous.oniom.enabled
@@ -279,7 +279,7 @@ function mergeOniomAssignments(assignments: BuilderAssignments, previous: Gaussi
   settings.partialCharges = Object.fromEntries(Object.entries(settings.partialCharges).filter(([id]) => known.has(id)));
   settings.boundaries = settings.boundaries.filter(boundary => known.has(boundary.qmAtomId) && known.has(boundary.lowAtomId)
     && qm.has(boundary.qmAtomId) && !qm.has(boundary.lowAtomId));
-  const changed = before !== JSON.stringify([settings.qmAtomIds.slice().sort(), settings.freezeLowLayer, settings.boundaries]);
+  const changed = !deepJsonEqual(before, [settings.qmAtomIds.slice().sort(), settings.freezeLowLayer, settings.boundaries]);
   if (integrated.materialChanged || changed) {
     settings.statesConfirmed = false;
     settings.topologyConfirmed = false;
@@ -344,3 +344,4 @@ function mergeDesktopAssignments(assignments: BuilderAssignments, previous: Gaus
 function captureFrozenIds(structure: Structure | null, settings: GaussianSettings): string[] {
   return (settings.taskOptions?.frozenAtoms ?? []).flatMap(number => structure?.atoms[number - 1]?.id ? [structure.atoms[number - 1].id!] : []);
 }
+import { deepJsonEqual } from '../../core/deep-equal';

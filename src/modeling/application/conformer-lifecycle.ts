@@ -38,11 +38,10 @@ export function planWorkspaceDiscard(registry:WorkspaceRegistry,rootDocumentId:s
     }
   }
   // Explicit dependency edges come from the existing analysis/source owners.
-  // Derived model ancestry is resolved by the registry using its actual epochs.
+  // A derived model owns its structure independently of its parent.
   let expanded=true;
   const byId=new Map(entries.map(entry=>[entry.id,entry]));
   while(expanded){expanded=false;
-    for(const id of registry.planDiscardDocuments([...ids]).documentIds)if(!ids.has(id)){ids.add(id);expanded=true;}
     for(const edge of options.dependencies??[]){if(!ids.has(edge.parentDocumentId))continue;const parent=byId.get(edge.parentDocumentId);if(!parent||edge.parentDocumentEpoch&&parent.epoch!==edge.parentDocumentEpoch)continue;if(byId.has(edge.childDocumentId)&&!ids.has(edge.childDocumentId)){ids.add(edge.childDocumentId);expanded=true;}}
   }
   const registryPlan=registry.planDiscardDocuments([...ids]),dataOwners=Object.freeze((options.dataOwners??[]).filter(owner=>ids.has(owner.documentId)).map(owner=>Object.freeze({...owner})));

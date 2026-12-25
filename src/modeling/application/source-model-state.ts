@@ -41,6 +41,9 @@ export function sourceAtomIds(structure: Structure, numbers: readonly number[]):
  * freezes become model locks; a source D scan becomes an ordinary observation. */
 export function sourceModelState(structure: Structure): SourceModelState {
   const sharedConstraints: SharedModelConstraints = { canonical:true,frozenAtomIds: [], coordinates: [] }, coordinateObjects: ModelCoordinateObject[] = [];
+  for (const atom of structure.atoms) {
+    if (atom.id && atom.selectiveDynamics?.every(movable => !movable)) sharedConstraints.frozenAtomIds.push(atom.id);
+  }
   const known = new Set(structure.atoms.map(atom => atom.id));
   const sources = [
     ...(structure.gaussianSource ? [{ engine: 'gaussian', source: structure.gaussianSource }] : []),

@@ -391,7 +391,7 @@ const emptyState: OrbitalSessionState = { attempted: false, planning: false, bac
 /** A fresh computeIntent belongs to one explicit user action. Visibility and
  * restored selection only read existing native cache; inactive intents expire. */
 export function useOrbitalField(options: { bridge: OrbitalBridge | null; metadata: WavefunctionMetadata | null; sessionId: string | null; selectedKey: string | null; active: boolean; cancelOnInactive?: boolean; computeIntent?: object | null; sampling?: OrbitalSampling; onError(message: string): void }) {
-  const { bridge, metadata, sessionId, selectedKey, active, cancelOnInactive = true, computeIntent = null, onError, sampling = DEFAULT_ORBITAL_SAMPLING } = options;
+  const { bridge, metadata, sessionId, selectedKey, active, cancelOnInactive = false, computeIntent = null, onError, sampling = DEFAULT_ORBITAL_SAMPLING } = options;
   const errorCallback = useRef(onError); errorCallback.current = onError;
   const controller = useMemo(() => bridge && metadata && sessionId ? orbitalSessionController(bridge, metadata, sessionId) : null, [bridge, metadata?.sourceId, metadata?.sourceRevision, sessionId]);
   useEffect(() => controller && metadata ? registerOrbitalProjectController(metadata, controller, sampling) : undefined, [controller, metadata?.sourceId, metadata?.sourceRevision]);

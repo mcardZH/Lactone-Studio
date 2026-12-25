@@ -1,4 +1,5 @@
 'use strict';
+const { readUtf8Chunks } = require('./utf8-stream.cjs');
 
 const { validateNetDispersion } = require('./net-dispersion.cjs');
 
@@ -9,6 +10,8 @@ const { checkDirectory, directoryIdentity } = require('./portable-storage.cjs');
 const { cleanTaskDirectory } = require('./task-cache.cjs');
 const { createPesJsonLineReader } = require('./pes-host.cjs');
 const { pesWorkerEnvironment } = require('./pes-runtime.cjs');
+const { cpuResourceSnapshot, defaultNetDevice } = require('./cpu-resources.cjs');
+const { isWindowsJobChild } = require('./native-process.cjs');
 const { SCHEMA: PES_SCHEMA, NET_METHODS, validateData, validateStart, requiresResidentLibrary, usesFixedCellTblite } = require('./pes-security.cjs');
 
 const SCHEMA = 'es-fingertip/v1';
@@ -136,18 +139,20 @@ function validateRestart(restart, operation, atomCount, label) {
 
 function validateFingerOptimization(settings) {
   const { optimizer, convergencePreset, fmaxHartreePerBohr, maxOptimizerStep, relax, finalRelax, interactiveBudgetMs } = settings;
-  assert((optimizer === undefined || ['lbfgs', 'fire2'].includes(optimizer)) &&
+  assert((optimizer === undefined || ['lbfgs','fire2','tric-rfo','tric','sqnm','bfgs','precon-exp'].includes(optimizer)) &&
     (convergencePreset === undefined || ['loose', 'medium', 'tight', 'custom'].includes(convergencePreset)) &&
     (convergencePreset !== 'custom' || Number.isFinite(fmaxHartreePerBohr) && fmaxHartreePerBohr > 0) &&
     (maxOptimizerStep === undefined || Number.isFinite(maxOptimizerStep) && maxOptimizerStep > 0),
   'FINGERTIP_INPUT: 优化器、收敛阈值或最大步长无效。');
   assert((relax === undefined || index(relax)) && (finalRelax === undefined || index(finalRelax) && finalRelax > 0),
     'FINGERTIP_INPUT: 交互或松手优化步数无效。');
-  assert(interactiveBudgetMs === undefined || relax === 5 && interactiveBudgetMs === 40,
+  assert(settings.releaseOptimizer===undefined||['tric-rfo','tric','sqnm','lbfgs','fire2','bfgs','precon-exp'].includes(settings.releaseOptimizer),'Invalid release optimizer');
+  assert(settings.adaptiveBudget === undefined || typeof settings.adaptiveBudget === 'boolean','Invalid adaptive interaction budget');
+  assert(interactiveBudgetMs === undefined || Number.isFinite(interactiveBudgetMs) && interactiveBudgetMs > 0,
     'FINGERTIP_INPUT: 轻量交互预算与默认步数不匹配。');
 }
 
-function validatedStart(raw) {
+function validatedStart(raw, defaultDevice) {
   const identity = readIdentity(raw);
   assert(raw.schemaVersion === 1 && string(raw.modelId) && index(raw.sourceRevision) &&
     typeof raw.sourceKey === 'string' && raw.sourceKey.length > 0 && string(raw.taskId, 100) &&
@@ -156,6 +161,7 @@ function validatedStart(raw) {
     plain(raw.operation === 'finger' ? raw.finger : raw.card), 'FINGERTIP_INPUT: 起始快照或任务配方不完整。');
   const request = copyRequest(raw);
   if (request.operation === 'finger') validateFingerOptimization(request.finger);
+  if (request.operation === 'optimize') validateFingerOptimization(request.card);
   const { level, structure, charge, multiplicity } = request;
   const net = NET_METHODS.includes(level.method);
   const dispersion = validateNetDispersion(level.method, level.dispersion);
@@ -164,7 +170,7 @@ function validatedStart(raw) {
   assert(gasOnly || ['alpb', 'none'].includes(level.solvationModel), 'FINGERTIP_INPUT: 当前求力级别支持气相或可用的 ALPB 溶剂。');
   const solvation = net ? level.netSolvation :
     !gasOnly && level.solvationModel === 'alpb' ? { model: 'alpb', solvent: level.solvent } : undefined;
-  const parameters = { executionProfile: 'pes-v222', policyVersion: 'v212', ...(net ? { device: level.device ?? 'gpu' } : {}) };
+  const parameters = { executionProfile: 'pes-v222', policyVersion: 'v212', ...(net ? { device: level.device ?? defaultDevice } : {}) };
   let ffModel;
   if (level.method === 'gfnff' && Array.isArray(structure?.atoms)) {
     const atoms = structure.atoms.map(({ id, element, x, y, z }) => ({ id, element, x, y, z }));
@@ -456,9 +462,9 @@ function createFingertipHost({
       if (entry.session?.failure || entry.closing) return;
       try { reader.write(chunk); } catch (error) { fail(error); }
     });
-    child.stderr.on('data', chunk => {
+    readUtf8Chunks(child.stderr, text => {
       const target = entry.session ?? entry;
-      target.stderr = (target.stderr + chunk.toString()).slice(-8192);
+      target.stderr = (target.stderr + text).slice(-8192);
     });
     child.stdout.on('error', fail);
     child.stderr.on('error', error => {
@@ -490,8 +496,8 @@ function createFingertipHost({
 
   async function prepare(owner, raw, assertCurrent) {
     assert(plain(raw) && string(raw.documentId) && string(raw.token, 100), 'FINGERTIP_PREPARE: 无效的准备身份。');
-    const current = preparation;
     if (raw.cancel === true) {
+      const current = preparation;
       if (current?.owner === owner && current.documentId === raw.documentId && current.token === raw.token) {
         if (current) await discardPreparation(current);
       }
@@ -501,12 +507,15 @@ function createFingertipHost({
     assert(['gfn0', 'gfn1', 'gfn2', 'gfnff', 'gxtb', ...NET_METHODS].includes(raw.method) &&
       typeof raw.periodic === 'boolean' && index(raw.multiplicity) && raw.multiplicity > 0 &&
       (raw.device === undefined || ['gpu', 'cpu'].includes(raw.device)) &&
+      (raw.allowGpuWake === undefined || typeof raw.allowGpuWake === 'boolean') &&
       (raw.purpose === undefined || raw.purpose === 'finger'), 'FINGERTIP_PREPARE: 无效的准备设置。');
     assertCurrent();
     if (!spawnPrepared || sessions.size) return { state: 'deferred' };
+    const device = raw.device ?? (cpuResourceSnapshot().emulatedX64OnArm64 ? 'cpu' : undefined);
+    const current = preparation;
     if (current && !current.closing && (current.owner !== owner || current.documentId !== raw.documentId ||
         current.token === raw.token)) return { state: 'deferred' };
-    const calculation = { operation: 'opt', method: raw.method, parameters: { device: raw.device }, uhf: raw.multiplicity - 1,
+    const calculation = { operation: 'opt', method: raw.method, parameters: { device }, uhf: raw.multiplicity - 1,
       structure: raw.periodic ? { cell: { pbc: [true, true, true] } } : {} };
     const held = lanes.get(documentKey(owner, raw.documentId));
     if (held?.preparationKey === preparationKey(owner, raw.documentId, calculation)) return { state: 'ready' };
@@ -550,10 +559,11 @@ function createFingertipHost({
       // accept either scientific operation for this document and provider.
       child.stdin.write(JSON.stringify({ schema: SCHEMA, command: 'prepare', profile,
         ...(raw.purpose ? { purpose: raw.purpose } : {}), ...(library ? { library } : {}) }) + '\n');
-      // The common NET broker owns weight residency and can warm alongside
-      // this single-use worker. No model, geometry or grant enters either prepare packet.
+      // Selecting a NET panel can prepare the local solver. Weight loading on
+      // a GPU requires an explicit opt-in or an actual calculation.
+      const canPrepareNet = profile === 'net' && (device === 'cpu' || raw.allowGpuWake === true);
       const [local, net] = await Promise.allSettled([entry.waitReady,
-        profile === 'net' ? prepareNetRuntime?.(calculation, signal) : true]);
+        canPrepareNet ? prepareNetRuntime?.(calculation, signal) : true]);
       if (local.status === 'rejected') throw local.reason;
       if (net.status === 'rejected' && !signal.aborted) report('FINGERTIP_PREPARATION_NET_FAILED', net.reason.message);
       return { state: entry.closing || entry.finished || net.status === 'rejected' || !net.value ? 'deferred' : 'ready' };
@@ -706,8 +716,10 @@ function createFingertipHost({
     session.child = entry.child;
     session.reader = entry.reader;
     entry.session = session;
+    // On installed Windows the native job launcher is the worker's parent.
+    const parentPid = isWindowsJobChild(entry.child) ? entry.child.pid : process.pid;
     write(session, 'init', { request: session.request, calculation: session.calculation, runtime, workspace: directory,
-      resident: { workspace: entry.workspace.directory, parentPid: process.pid } });
+      resident: { workspace: entry.workspace.directory, parentPid } });
   }
 
   function write(session, command, payload) {
@@ -741,7 +753,7 @@ function createFingertipHost({
       identityFields.every(key => packet[key] === session.identity[key]), packet?.frame?.relaxationStage === 'release'
       ? 'FINGERTIP_OUTPUT: 松手优化帧与本次运行不匹配。'
       : 'FINGERTIP_OUTPUT: 工作进程回执与本次运行不匹配。');
-    const { event, backend, message, provenance, restart } = packet;
+    const { event, backend, message, provenance, restart, errorCode } = packet;
     assert((backend === undefined || typeof backend === 'string') &&
       (message === undefined || typeof message === 'string'), 'FINGERTIP_OUTPUT: 工作进程状态无效。');
     if (restart !== undefined) {
@@ -765,12 +777,15 @@ function createFingertipHost({
       send(session, 'ready', { ...evidence, resourceGrant: session.release.resources });
     } else {
       assert(terminalEvents.has(event), 'FINGERTIP_OUTPUT: 未知的工作进程事件。');
+      assert(errorCode === undefined || event === 'failed' && typeof errorCode === 'string'
+        && errorCode.length > 0 && errorCode.length <= 128, 'FINGERTIP_OUTPUT: 工作进程错误代码无效。');
       assert(event !== 'completed' || (session.ready && session.nextFrame > 0 && session.inFlight === undefined),
         'FINGERTIP_OUTPUT: 工作进程未提供已确认的完整运行结果。');
       assert(event !== 'stopped' || session.stopMode !== 'drain' || (!session.pendingStep && session.inFlight === undefined),
         'FINGERTIP_OUTPUT: 松手前的最后位移目标未被工作进程确认。');
       flushFrames(session);
-      session.terminal = { type: event, ...(message ? { message } : {}), ...evidence, ...(restart ? { restart } : {}) };
+      session.terminal = { type: event, ...(message ? { message } : {}), ...(errorCode ? { errorCode } : {}),
+        ...evidence, ...(restart ? { restart } : {}) };
       if (packet.residentIdle === true) {
         assert(session.lane && event !== 'failed', 'FINGERTIP_OUTPUT: 无效的常驻进程空闲回执。');
         void finalize(session, 0, undefined, true);
@@ -833,7 +848,10 @@ function createFingertipHost({
 
   async function start(owner, raw, assertCurrent) {
     assert(!disposed && index(owner) && !closedOwners.has(owner), 'FINGERTIP_RUNTIME: 运行窗口不可用。');
-    const accepted = validatedStart(raw), key = keyFor(owner, accepted.identity);
+    const defaultDevice = raw?.level?.device == null && NET_METHODS.includes(raw?.level?.method)
+      ? await defaultNetDevice() : undefined;
+    assert(!disposed && !closedOwners.has(owner), 'FINGERTIP_RUNTIME: 运行窗口不可用。');
+    const accepted = validatedStart(raw, defaultDevice), key = keyFor(owner, accepted.identity);
     assert(!sessions.has(key), 'FINGERTIP_RUNTIME: 此运行仍由工作进程持有。');
     const resident = accepted.request.operation === 'finger' && accepted.identity.gestureId !== undefined;
     if (resident) assert(![...sessions.values()].some(entry => entry.resident && entry.owner === owner &&

@@ -2,7 +2,16 @@ import type { AdvancedFrameSource } from '../../modeling/advanced/frame-source';
 import { prepareAdvancedFrameInputs, prepareAdvancedFrameTrajectory, prepareAdvancedFrameTrajectoryStream,
   type AdvancedFrameOutputPlan, type AdvancedFrameStreamPlan, type AdvancedInputTemplate } from '../../modeling/application/advanced-frame-output';
 import type { AdvancedOutputBinaryBridge, AdvancedOutputBridge, AdvancedOutputManifest, AdvancedOutputPartial } from '../../modeling/advanced/output-contracts';
-import {pairEditedElectronicState,type ElectronicStateEditField} from '../../core/base-electronic-state';
+import type { Structure } from '../../core/types';
+import {baseElectronicStateParameterError,pairEditedElectronicState,type ElectronicStateEditField} from '../../core/base-electronic-state';
+import {canInheritConfirmedElectronicState} from './electronic-state-sync';
+
+export interface InheritedElectronicProvenance {
+  confirmed: boolean;
+  structure: Structure;
+  taskId?: string;
+  documentId?: string;
+}
 
 export interface AdvancedFrameOutputCandidate { id: string; source: AdvancedFrameSource }
 /** Candidate collection position, independent from checked output order. */
@@ -14,13 +23,34 @@ export interface AdvancedFrameOutputDraft {
 }
 export const initialAdvancedFrameOutputDraft = (): AdvancedFrameOutputDraft => ({ selectedIds: [], rows: {}, mode: 'trajectory', format: 'xyz', stem: 'frames', directoryName: 'advanced-frames' });
 export const advancedOutputSourceKey = (source: AdvancedFrameSource) => JSON.stringify([source.ref, source.stamp, source.coordinateUnit]);
-export function reconcileAdvancedFrameOutput(candidates: readonly AdvancedFrameOutputCandidate[], draft: AdvancedFrameOutputDraft): AdvancedFrameOutputDraft {
+export function reconcileAdvancedFrameOutput(
+  candidates: readonly AdvancedFrameOutputCandidate[],
+  draft: AdvancedFrameOutputDraft,
+  inherited?: InheritedElectronicProvenance,
+): AdvancedFrameOutputDraft {
   const rows: Record<string, AdvancedFrameOutputRow> = {}, valid = new Set<string>(); let changed = Object.keys(draft.rows).length !== candidates.length;
   candidates.forEach((candidate, index) => {
     const key = advancedOutputSourceKey(candidate.source), old = draft.rows[candidate.id];
     if (old?.sourceKey === key) { rows[candidate.id] = old; valid.add(candidate.id); }
-    else { changed = true; rows[candidate.id] = { sourceKey: key, stem: `frame_${String(index + 1).padStart(4, '0')}`,
-      charge: String(candidate.source.structure.charge ?? ''), multiplicity: String(candidate.source.structure.multiplicity ?? ''), confirmed: false }; }
+    else {
+      changed = true;
+      const q = candidate.source.structure.charge, m = candidate.source.structure.multiplicity;
+      const selfTrusted = (candidate.source as { electronicStateConfirmed?: boolean }).electronicStateConfirmed === true
+        && Number.isSafeInteger(q) && Number.isSafeInteger(m) && (m ?? 0) >= 1
+        && baseElectronicStateParameterError(candidate.source.structure, { charge: q!, multiplicity: m! }) === null;
+      const lineageMatches = Boolean(
+        inherited?.confirmed
+        && (
+          (inherited.taskId !== undefined && candidate.source.ref.taskId === inherited.taskId)
+          || (!candidate.source.ref.taskId && !candidate.source.ref.sourceId && inherited.documentId !== undefined && candidate.source.ref.documentId === inherited.documentId)
+        ),
+      );
+      const autoConfirmed = Boolean(
+        selfTrusted || (lineageMatches && canInheritConfirmedElectronicState(inherited, candidate.source.structure)),
+      );
+      rows[candidate.id] = { sourceKey: key, stem: `frame_${String(index + 1).padStart(4, '0')}`,
+        charge: String(q ?? ''), multiplicity: String(m ?? ''), confirmed: autoConfirmed };
+    }
   });
   const selectedIds = draft.selectedIds.filter(id => valid.has(id));
   return changed || selectedIds.length !== draft.selectedIds.length ? { ...draft, rows, selectedIds } : draft;

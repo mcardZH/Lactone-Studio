@@ -23,6 +23,10 @@ import WorkspaceDisplay from './WorkspaceDisplay';
 import {workspaceDefaultBackgroundColor,observeCanvasBackground} from './render/viewport-background';
 import WindowsAssociationCard from './WindowsAssociationCard';
 import NetModelSettings from './NetModelSettings';
+import OcrComponentCard from './OcrComponentCard';
+import StorageMaintenanceCard from './StorageMaintenanceCard';
+import V221MigrationDialog from './V221MigrationDialog';
+import { createWaveAPreviewBridges, isWaveAPreviewEnabled, readWaveADesktop, type NetMirrorPolicy } from './wave-a-contracts';
 import type {NetModelStatus} from '../../modeling/pes/net-model-settings';
 import {PlotSettingsPage} from '../results/PlotSettingsPage';
 import {plotSettingsHosts,type PlotSettingsConnection} from '../results/plot-settings-host';
@@ -92,7 +96,19 @@ function fit(rect:Rect,view:Window):Rect{
 }
 export default function SettingsPanel(p:SettingsPanelProps){
   const owner=p.ownerDocument??document,view=owner.defaultView??window;
+  const waveAPreviewRef=useRef<ReturnType<typeof createWaveAPreviewBridges>|null>(null);
+  const waveAPreview=isWaveAPreviewEnabled(view);
+  if(waveAPreview&&!waveAPreviewRef.current)waveAPreviewRef.current=createWaveAPreviewBridges();
+  const waveADesktop=readWaveADesktop(view);
+  const migrationBridge=waveADesktop?.v221Migration??waveAPreviewRef.current?.migration;
+  const storageBridge=waveADesktop?.storageMaintenance??waveAPreviewRef.current?.storage;
+  const ocrBridge=waveADesktop?.ocrInstall??waveAPreviewRef.current?.ocr;
+  const [migrationOpen,setMigrationOpen]=useState(false);
+  const [mirrorPolicy,setMirrorPolicy]=useState<NetMirrorPolicy>('auto-cn');
+  const availablePages=pages;
   const [page,setPage]=useState<SettingsPage>(p.navigation?.target.page??p.initialPage??memory.get(owner)?.page??'display'),[font,setFont]=useInterfaceFontSize();
+  const [visitedPages,setVisitedPages]=useState<ReadonlySet<SettingsPage>>(()=>new Set([page]));
+  useEffect(()=>{setVisitedPages(prev=>prev.has(page)?prev:new Set([...prev,page]));},[page]);
   const [connection,setConnection]=useState<PlotSettingsConnection>();
   const [session,setSession]=useState(0);
   const current=useRef<PlotSettingsConnection|undefined>(undefined);
@@ -175,11 +191,13 @@ export default function SettingsPanel(p:SettingsPanelProps){
     </header>
     <div className="sy-settings-body"><nav aria-label="设置分类">{pages.map(([id,label,Icon])=><button type="button" key={id} aria-selected={id===page} onClick={()=>{navigation?.complete({status:'superseded'});setPage(id);p.onPageChange?.(id);}}><Icon className="sy-settings-nav-icon" size={15} strokeWidth={1.85} aria-hidden="true"/><span>{label}</span></button>)}</nav>
     <div className="sy-settings-content" ref={content}><InputSettingsLayout>
-      {pages.map(([id,label])=><section key={id} hidden={id!==page} aria-label={label}><InputSettingsStack kind="cards"><h2>{label}</h2>
-        {(id==='display'||id==='labels')&&(!displayAvailable?<p>当前没有可用显示目标。</p>:<WorkspaceDisplay display={p.display!} onChange={p.onDisplayChange!} atoms={p.atoms??[]} page={id} active={id===page} showAxes={p.showAxes} onShowAxesChange={p.onShowAxesChange} defaultBackgroundColor={canvasBackground} managePresets={id==='display'}/>)}
-        {id==='plots'&&<PlotSettingsPage connectionKey={session} ownerDocument={owner} model={model} active={id===page}
-          category={linked?.category} editing={!!linked} slot={<div ref={slot}>{p.plotEditor?.content}</div>}/>}
-        {id==='interface'&&<div className="settings-interface-stack">
+      {availablePages.map(([id,label])=>{
+        const mounted=id===page||visitedPages.has(id)||(id==='plots'&&Boolean(linked));
+        return <section key={id} hidden={id!==page} aria-label={label}><InputSettingsStack kind="cards"><h2>{label}</h2>
+        {mounted&&(id==='display'||id==='labels')&&(!displayAvailable?<p>当前没有可用显示目标。</p>:<WorkspaceDisplay display={p.display!} onChange={p.onDisplayChange!} atoms={p.atoms??[]} page={id} active={id===page} showAxes={p.showAxes} onShowAxesChange={p.onShowAxesChange} defaultBackgroundColor={canvasBackground} managePresets={id==='display'}/>)}
+        {(mounted||id==='plots')&&id==='plots'&&(mounted?<PlotSettingsPage connectionKey={session} ownerDocument={owner} model={model} active={id===page}
+          category={linked?.category} editing={!!linked} slot={<div ref={slot}>{p.plotEditor?.content}</div>}/>:<div hidden ref={slot}>{p.plotEditor?.content}</div>)}
+        {mounted&&id==='interface'&&<div className="settings-interface-stack">
           <section className="sy-settings-card settings-interface settings-interface-card" aria-label="外观与配色">
             <div className="settings-interface-paradigm"><h3>昼夜外观</h3><InterfaceParadigmControl value={paradigm} onChange={setParadigm} backdrop={viewportBackdrop} onBackdropChange={setViewportBackdrop}/></div>
             <div className="settings-interface-theme"><h3>界面配色</h3><InterfaceThemeControl value={theme} onChange={setTheme}/></div>
@@ -190,19 +208,22 @@ export default function SettingsPanel(p:SettingsPanelProps){
             <FontSizeControl value={font} onChange={setFont}/>
           </section>
         </div>}
-        {id==='resources'&&<ComputeResourceSettings/>}
-        {id==='tools'&&<><section className="sy-settings-card" aria-label="外部程序">
-          <h3>外部程序</h3>
-          <div className="settings-tool-list"><MultiwfnPathControl showPath/><GxtbPathControl/></div>
+        {mounted&&id==='resources'&&<ComputeResourceSettings/>}
+        {mounted&&id==='tools'&&<><section className="sy-settings-card" aria-label="外部程序">
+          <h3>外部程序与按需组件</h3>
+          <div className="settings-tool-list"><MultiwfnPathControl showPath/><GxtbPathControl/>{ocrBridge&&<OcrComponentCard bridge={ocrBridge} active={page==='tools'} mirrorPolicy={mirrorPolicy}/>}</div>
         </section>
-          <NetModelSettings ownerWindow={view} active={page==='tools'}
+          <NetModelSettings ownerWindow={view} active={page==='tools'} mirrorPolicy={mirrorPolicy} onMirrorPolicyChange={setMirrorPolicy}
+            hideTempDownloads={Boolean(storageBridge)}
             navigation={!linked&&page==='tools'&&navigation?.target.section==='net'?navigation:undefined}/>
+          {storageBridge&&<StorageMaintenanceCard bridge={storageBridge} active={page==='tools'} isPreview={waveAPreview&&!waveADesktop?.storageMaintenance} onOpenMigration={migrationBridge?()=>setMigrationOpen(true):undefined}/>}
           {view.sciyueDesktop?.syProject&&<WindowsAssociationCard invoke={view.sciyueDesktop.syProject} active={page==='tools'}/>}</>}
-        {id==='mcp'&&<McpConnectionCard desktop={view.sciyueDesktop} active={page==='mcp'}/>}
-        {id==='about'&&<SettingsAboutCard/>}
-      </InputSettingsStack></section>)}
+        {mounted&&id==='mcp'&&<McpConnectionCard desktop={view.sciyueDesktop} active={page==='mcp'}/>}
+        {mounted&&id==='about'&&<SettingsAboutCard/>}
+      </InputSettingsStack></section>;})}
       {p.extra&&page==='tools'&&p.extra}
     </InputSettingsLayout></div></div><footer className="sy-settings-footer"><button type="button" onClick={close}>关闭</button></footer>
+    {migrationBridge&&<V221MigrationDialog open={migrationOpen} bridge={migrationBridge} isPreview={waveAPreview&&!waveADesktop?.v221Migration} ownerDocument={owner} onClose={()=>setMigrationOpen(false)}/>}
     {handles.map(edge=><div key={edge} className="sy-settings-resize" data-settings-resize={edge} aria-hidden="true"
       onPointerDown={event=>start(event,edge)} onPointerMove={move} onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop}/>)}
   </section>,owner.body);

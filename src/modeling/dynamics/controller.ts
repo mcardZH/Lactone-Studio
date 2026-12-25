@@ -1,3 +1,5 @@
+import { deepJsonEqual } from '../../core/deep-equal';
+import type { PeriodicWrapMode } from '../../core/modeling/periodic-wrap';
 import type { Structure } from '../../core/types';
 import { isPeriodic } from '../../core/periodic';
 import { effectiveModelCoordinates } from '../constraints';
@@ -38,6 +40,7 @@ export interface DynamicsDependencies {
   beginRun(): void;
   acceptFrame(frame: DynamicsFrame): void;
   commitRun(): void;
+  prepareAdoption?(): void;
   finishRun(adopt?: boolean, onAccepted?: () => void): DynamicsControllerState['resultAdoption'] | void;
   hasRuntimeLock?(): boolean;
   allowsWorkingEdits?(): boolean;
@@ -49,11 +52,11 @@ function presentationSize(event: DynamicsEvent, fallback = event): number {
   const bytes = event.displayByteLength;
   return typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes > 0 ? bytes : serializedFrameBytes(fallback);
 }
-const sameStamp = (a: DocumentStamp, b: DocumentStamp) => a.documentId === b.documentId && a.revision === b.revision && a.graphFingerprint === b.graphFingerprint && a.coordinatesFingerprint === b.coordinatesFingerprint && a.constraintsFingerprint === b.constraintsFingerprint && JSON.stringify(a.nativeMDPolicy) === JSON.stringify(b.nativeMDPolicy);
+const sameStamp = (a: DocumentStamp, b: DocumentStamp) => a.documentId === b.documentId && a.revision === b.revision && a.graphFingerprint === b.graphFingerprint && a.coordinatesFingerprint === b.coordinatesFingerprint && a.constraintsFingerprint === b.constraintsFingerprint && deepJsonEqual(a.nativeMDPolicy, b.nativeMDPolicy);
 function validateMDMetadata(event:DynamicsEvent,request:DynamicsRequest):void {
   const stopped = event.event === 'stopped';
   if (!request.method || !event.structure && !stopped) return;
-  const matches = (a:unknown, b:unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const matches = (a:unknown, b:unknown) => deepJsonEqual(a, b);
   if (request.integrator === 'ase') {
     const evidence = event.aseMD;
     const movable = new Set(request.movableAtomIds);
@@ -123,7 +126,17 @@ export class DynamicsController {
   private update(patch: Partial<DynamicsControllerState>) { if (this.disposed) return; this.state = { ...this.state, ...patch }; this.listeners.forEach(listener => listener()); }
   private begin() { if (!this.transaction) { this.deps.beginRun(); this.transaction = true; } }
   private commit() { if (this.transaction) { this.transaction = false; this.deps.commitRun(); } }
-  private finish(adopt=false, onAccepted?:()=>void) { this.clearDisplayQueue();this.commit(); return this.deps.finishRun(adopt,onAccepted); }
+  private finish(adopt=false, onAccepted?:()=>void) {
+    this.clearDisplayQueue();
+    try {
+      try { if (adopt && this.request?.operation === 'md' && this.coordinatesAccepted) this.deps.prepareAdoption?.(); }
+      finally { this.commit(); }
+    } catch (error) {
+      this.deps.finishRun(false);
+      throw error;
+    }
+    return this.deps.finishRun(adopt,onAccepted);
+  }
   private clearDisplayQueue():void {this.cancelDisplay?.();this.cancelDisplay=undefined;this.displayQueue.clear();}
   private scheduleDisplay():void {
     if(this.cancelDisplay || this.state.mode!=='md' || !active(this.state.status))return;
@@ -479,7 +492,7 @@ export class DynamicsController {
   dispose(): void { if (this.disposed) return; this.disconnect(); this.disposed = true; this.listeners.clear(); this.settleWaiters(new Error('动态控制器已关闭。')); }
 }
 
-export function createStoreDynamicsDependencies(store: ModelStore, options?: { isolated: true; captureSource?(): ModelDocument }): DynamicsDependencies {
+export function createStoreDynamicsDependencies(store: ModelStore, options?: { isolated?: true; captureSource?(): ModelDocument; getPeriodicWrapMode?(): PeriodicWrapMode }): DynamicsDependencies {
   if (!options?.isolated) return { getSnapshot: store.getSnapshot, getStamp: (ids,policy) => policy?store.stampNativeMD(policy):store.stamp(ids), hasRuntimeLock: () => store.isRuntimeSessionActive?.() ?? false, beginRun: () => { store.beginRuntimeSession(); store.beginTransaction('dynamics'); }, acceptFrame: frame => { store.acceptRuntimeFrame(frame); }, commitRun: () => store.endTransaction(), finishRun: () => store.finishRuntimeSession() };
   let runStore: ModelStore | undefined, source: ModelDocument | undefined, lastFrame: DynamicsFrame | undefined, operation:ScientificModelOperation|undefined,begun=false;
   return {
@@ -513,7 +526,10 @@ export function createStoreDynamicsDependencies(store: ModelStore, options?: { i
         const current = store.getSnapshot();
         if (lastFrame && source && runtimePreviewSourceCurrent(source,current)) {
           store.beginTransaction('dynamics');
-          try { store.acceptRuntimeFrame(lastFrame,source); store.endTransaction(); }
+          try {
+            store.acceptRuntimeFrame(lastFrame,source);
+            store.endTransaction();
+          }
           catch (error) { store.cancelTransaction(); throw error; }
         }
       } finally { store.finishRuntimeSession(); runStore = undefined; source = undefined; lastFrame = undefined; operation=undefined;begun=false; }

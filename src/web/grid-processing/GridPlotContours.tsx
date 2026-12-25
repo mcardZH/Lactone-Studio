@@ -100,7 +100,9 @@ export function GridContourControls({options,patch,paths,atoms,data,name,pending
   const levels=parseGridContourLevels(text),isInvalid=!!text.trim()&&!levels;
   const applyLevels=()=>{if(levels){patch({levels});setDraft(undefined);}};
   const save=(format:'csv'|'tsv',doc:Document)=>{
-    const blob=new Blob([exportGridContours(paths,data,format)],{type:format==='csv'?'text/csv;charset=utf-8':'text/tab-separated-values;charset=utf-8'});
+    const content=exportGridContours(paths,data,format);
+    const payload=format==='csv'&&content&&!content.startsWith('\uFEFF')?'\uFEFF'+content:content;
+    const blob=new Blob([payload],{type:format==='csv'?'text/csv;charset=utf-8':'text/tab-separated-values;charset=utf-8'});
     exportBlob(blob,name+'-contours.'+format,doc);
   };
   return <div ref={rootRef} className="grid-contour-settings">

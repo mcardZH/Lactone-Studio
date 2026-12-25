@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import type {PesController} from './controller';
 import type {PesFrame,PesGeometry,PesRunIdentity} from './contracts';
 import type {XtbRunObserver} from '../xtb/controller';
@@ -34,7 +35,7 @@ export function createPesXtbOptimizationObserver(controller:PesController,groupI
       if(result){
         const last=frames.at(-1),positions=result.coordinates.map(atom=>[atom.x,atom.y,atom.z] as [number,number,number]);
         const terminal={status:result.metadata.converged?'converged':'step-limit',energyHartree:result.metadata.energyHartree,converged:result.metadata.converged};
-        if(!last||JSON.stringify(last.positions)!==JSON.stringify(positions))frames.push({id:`${value.sessionId}:final`,seriesId:'opt',phase:'opt',step:(last?.step??-1)+1,...terminal,positions});
+        if(!last||!deepJsonEqual(last.positions, positions))frames.push({id:`${value.sessionId}:final`,seriesId:'opt',phase:'opt',step:(last?.step??-1)+1,...terminal,positions});
         else frames[frames.length-1]={...last,...terminal};
       }
       controller.recordOptimization(identity,{event:'terminal',workerSettled:true,status:value.status,result:{frames,status:result?(result.metadata.converged?'converged':'unconverged'):value.status,

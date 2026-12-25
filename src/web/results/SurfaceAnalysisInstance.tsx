@@ -24,7 +24,7 @@ import {ResultsMcpAnalysisFamily} from './results-mcp-context';
 
 export interface SurfaceAnalysisInstanceProps {
   analysisId: string; context: SurfaceContext; document: PostprocessDocument; structure: Structure; modelDocument: ModelDocument;
-  wavefunctionAvailable: boolean; active: boolean; available?: boolean; capturePort?: AnalysisSelectionPort;
+  wavefunctionAvailable: boolean; active: boolean; computeActive?: boolean; available?: boolean; capturePort?: AnalysisSelectionPort;
   /** Structure-only families do not inherit a generated source's electronic-field permissions. */
   electronicSurfaceAllowed?: boolean;
   /** Each electronic function has independent file prerequisites. */
@@ -157,18 +157,19 @@ function ElectronicSurfaceAnalysisInstance(p: SurfaceAnalysisInstanceProps) {
     const pool=createSurfaceContextPool();setPoolState({key:lifetimeKey,pool});
     return()=>{void pool.dispose().catch(error=>latest.current.props.onError(String(error instanceof Error?error.message:error)));};
   },[desktop,lifetimeKey,p.document.wavefunction?.readSourceText]);
+  const bridgeActive = (p.computeActive ?? p.active) && p.available !== false;
   useEffect(()=>{
     if(!desktop||!poolState||poolState.key!==lifetimeKey)return;
     let alive=true;const props=latest.current.props;
     void poolState.pool.activate({desktop,analysisId:props.analysisId,context:props.context,document:props.document,structure:props.structure,
-      coordinateRoundingAngstrom:rounding,active:props.active&&props.available!==false,onCleanupError:message=>latest.current.props.onError(message)})
+      coordinateRoundingAngstrom:rounding,active:bridgeActive,onCleanupError:message=>latest.current.props.onError(message)})
       .then(own=>{if(!alive||!own)return;setOwned({key,controller:own});capabilityRequest.current='';
         const query=currentCapabilityQuery.current,requestKey=query?surfaceCapabilityKey(query):'',version=++capabilityVersion.current;
         return own.capabilities(query??undefined).then(values=>{if(alive&&latest.current.key===key&&version===capabilityVersion.current)setCapabilities({key,requestKey,values});},
           error=>{if(alive&&latest.current.key===key&&version===capabilityVersion.current)latest.current.props.onError(String(error instanceof Error?error.message:error));});},
         error=>{if(alive)latest.current.props.onError(String(error instanceof Error?error.message:error));});
     return()=>{alive=false;};
-  },[desktop,poolState,lifetimeKey,key,p.active,p.available,rounding]);
+  },[desktop,poolState,lifetimeKey,key,bridgeActive,rounding]);
   useEffect(()=>{
     if(!controller||typeof window==='undefined')return;let alive=true;
     const refresh=()=>{const query=currentCapabilityQuery.current,requestKey=query?surfaceCapabilityKey(query):'',version=++capabilityVersion.current;
@@ -240,8 +241,8 @@ export default function SurfaceAnalysisInstance(p: SurfaceAnalysisInstanceProps)
     if(!p.active||p.available===false)throw new Error('当前分子表面面板尚未激活。');
     chooseFamily(value==='hirshfeld'?'hirshfeld':'electronic');
   }}}><InputSettingsLayout><InputSettingsRow><InputSettingsField label="分析任务"><select aria-label="分子表面类型" value={family} onChange={event=>chooseFamily(event.currentTarget.value==='hirshfeld'?'hirshfeld':'electronic')}><option value="electronic" disabled={!electronicAllowed}>定量分析分子表面</option><option value="hirshfeld">Hirshfeld表面分析</option></select></InputSettingsField></InputSettingsRow></InputSettingsLayout>
-    <div hidden={family !== 'electronic'}><ElectronicSurfaceAnalysisInstance {...p} active={p.active && electronicAllowed && family === 'electronic'} onProjection={electronicProjection}/></div>
+    <div hidden={family !== 'electronic'}><ElectronicSurfaceAnalysisInstance {...p} active={p.active && electronicAllowed && family === 'electronic'} computeActive={electronicAllowed && (p.computeActive ?? p.active)} onProjection={electronicProjection}/></div>
     {(hirshfeldCreated || family === 'hirshfeld') && <div hidden={family !== 'hirshfeld'}><HirshfeldAnalysisInstance analysisId={p.analysisId + ':hirshfeld'} mcpOwnerId={p.analysisId} context={p.context} structure={p.structure}
-      active={p.active && family === 'hirshfeld'} available={p.available} capturePort={p.capturePort} onProjection={hsProjection} desktop={p.desktop as HirshfeldDesktopApi | null | undefined}
+      active={p.active && family === 'hirshfeld'} computeActive={p.computeActive ?? p.active} available={p.available} capturePort={p.capturePort} onProjection={hsProjection} desktop={p.desktop as HirshfeldDesktopApi | null | undefined}
       onExportImage={p.onExportImage} onOpenFingerprint={p.onOpenHirshfeldFingerprint} onColorbarLayoutReady={p.onHirshfeldColorbarLayoutReady} onMeshObserverReady={p.onHirshfeldMeshObserverReady} onError={p.onError}/></div>}</ResultsMcpAnalysisFamily>;
 }

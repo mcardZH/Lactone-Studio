@@ -1,6 +1,7 @@
 'use strict';
 
 const { validateNetDispersion } = require('./net-dispersion.cjs');
+const { validateCellOpt, validateCellOptFrame } = require('./pes-cell-opt-contract.cjs');
 
 const { isDeepStrictEqual } = require('node:util');
 const { assert, plain, string, validateStructure } = require('./security.cjs');
@@ -8,14 +9,16 @@ const { sessionIdentity, SOLVATION_SOLVENTS } = require('./xtb-security.cjs');
 const anySolvData = require('./anysolv-solvents.json');
 
 const SCHEMA = 'es-pes/v1';
+const isScientificErrorCode = code => typeof code === 'string' && code.length <= 124
+  && /^PES_[A-Z0-9_]+(?![\s\S])/.test(code);
 const PERIODIC_CAPABILITIES = require('./pes-periodic-capabilities.json');
 const ALGORITHMS = new Map([
   ['singlepoint', new Set(['energy'])],
-  ['scan', new Set(['slsqp', 'sella-scan', 'lbfgs-scan', 'fire2-scan', 'tric-scan'])],
-  ['ts', new Set(['prfo', 'rfo', 'qn', 'dimer', 'climb'])],
+  ['scan', new Set(['slsqp', 'lbfgs-scan', 'fire2-scan', 'tric-scan', 'tric-rfo-scan','sqnm-scan','bfgs-scan','precon-exp-scan'])],
+  ['ts', new Set(['prfo', 'rfo', 'qn', 'dimer', 'climb', 'tric-prfo', 'exp-prfo', 'lanczos-minmode', 'auto-ts'])],
   ['hessian', new Set(['numeric'])],
   ['irc', new Set(['sella-irc'])],
-  ['opt', new Set(['lbfgs', 'precon-exp', 'tric', 'fire2', 'sella-xyz', 'sella-ric'])],
+  ['opt', new Set(['lbfgs', 'precon-exp', 'tric', 'fire2', 'tric-rfo', 'bfgs', 'sqnm'])],
   ['path', new Set(['ci-neb', 'de-gsm', 'fsm'])],
 ]);
 const ELEMENTS = 'H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No'.split(' ');
@@ -25,7 +28,7 @@ const RESULT_STATUSES = new Set(['completed', 'partial', 'not-converged', 'stopp
 const { METHODS: NET_ENTRIES, PERIODIC_METHODS } = require('./net-model-registry.cjs');
 const NET_METHODS = [...NET_ENTRIES.keys()];
 const PERIODIC_ONLY = new Set([...PERIODIC_METHODS].filter(([, method]) => method.scope === 'periodic').map(([id]) => id));
-const PET = 'pet-mad-1.6-xs';
+const PET_MAD = new Set(['pet-mad-1.6-xs', 'pet-mad-1.6-s']);
 const ANYSOLV_NAMES = new Map(Object.keys(anySolvData.templates).map(name => [name.toLowerCase(), name]));
 const ANYSOLV_ALIASES = new Map(Object.entries(anySolvData.aliases));
 
@@ -158,9 +161,9 @@ function validateNetSolvation(method, value, structure) {
   return value;
 }
 
-function validateStart(raw) {
+function validateStart(raw, { allowSolverOnly = false } = {}) {
   keys(raw, ['schema', 'id', 'runIdentity', 'sourceDocumentId', 'operation', 'algorithm', 'method', 'structure', 'charge', 'uhf',
-    'solvation', 'constraints', 'coordinates', 'parameters', 'threads', 'memoryBudgetBytes', 'ffModel', 'resourceOverrides', 'dispersion', 'expectedNetModel'], 'Invalid PES request fields');
+    'solvation', 'constraints', 'coordinates', 'parameters', 'threads', 'memoryBudgetBytes', 'ffModel', 'resourceOverrides', 'dispersion', 'expectedNetModel', 'cellOpt'], 'Invalid PES request fields');
   assert(raw.schema === SCHEMA && ALGORITHMS.get(raw.operation)?.has(raw.algorithm), 'PES method is unavailable in this version');
   validateNetDispersion(raw.method, raw.dispersion);
   sessionIdentity(raw.id);
@@ -176,13 +179,14 @@ function validateStart(raw) {
   assert(net || ['gfn0', 'gfn1', 'gfn2', 'gfnff'].includes(raw.method) || raw.operation === 'opt' && raw.method === 'gxtb', 'Invalid PES electronic method');
   assert(raw.operation !== 'irc' || raw.method !== 'gfnff', 'This fixed-topology method is unavailable for IRC');
   if (raw.operation === 'singlepoint') assert(net, 'PES energy operation requires NET');
-  const maxAtomicNumber = raw.method === PET ? 102 : 86;
+  const maxAtomicNumber = PET_MAD.has(raw.method) ? 102 : raw.method === 'pet-omol-s' ? 83 : 86;
   const ids = validateStructureScope(raw.structure, true, maxAtomicNumber);
   const cell = raw.structure.cell;
   const periodic = cell?.pbc.some(Boolean) === true;
   if (periodic) {
     assert(cell.pbcProvenance?.kind !== 'unconfirmed', 'PES requires confirmed periodic directions');
-    if (net) assert(cell.pbc.every(Boolean), '固定晶胞 NET 需要完整 XYZ 周期。请确认三个周期方向和实际晶胞。');
+    // Keep the confirmed source axes for geometry and constraints. Only the
+    // private NET evaluator enables XYZ. Slab optimization locks the normal.
     assert(raw.operation === 'singlepoint' ? PERIODIC_METHODS.has(raw.method) : PERIODIC_CAPABILITIES[raw.method]?.[raw.operation]?.includes(raw.algorithm),
       'PES operation is unavailable for this fixed-cell method');
   } else {
@@ -190,7 +194,7 @@ function validateStart(raw) {
   }
   const electrons = raw.structure.atoms.reduce((sum, atom) => sum + ELEMENTS.indexOf(atom.element) + 1, 0) - raw.charge;
   const electronicState = NET_ENTRIES.get(raw.method)?.electronicState;
-  const molecularPet = !periodic && raw.method === PET;
+  const molecularPet = !periodic && PET_MAD.has(raw.method);
   const trainedState = electronicState === 'trained' && !molecularPet;
   if (molecularPet) assert(raw.charge === 0 && raw.uhf === 0, 'PET 孤立分子使用中性闭壳层训练态。');
   assert(Number.isSafeInteger(raw.charge) && integer(electrons) && integer(raw.uhf)
@@ -217,6 +221,8 @@ function validateStart(raw) {
   }
   keys(raw.constraints, ['frozenAtomIds', 'coordinates', 'centroids'], 'Invalid PES constraints');
   atomList(raw.constraints.frozenAtomIds, ids);
+  if (raw.algorithm === 'bfgs' || raw.algorithm === 'bfgs-scan')
+    assert(3 * (ids.size - raw.constraints.frozenAtomIds.length) <= 1500, 'Full BFGS supports at most 1500 movable Cartesian components');
   assert(Array.isArray(raw.constraints.coordinates) && Array.isArray(raw.coordinates), 'Invalid PES coordinate collections');
   for (const row of raw.constraints.coordinates) coordinate(row, ids, 'value', cell);
   for (const row of raw.coordinates) coordinate(row, ids, 'name', cell);
@@ -234,21 +240,34 @@ function validateStart(raw) {
   assert(centroids.every(row => [0, 1, 2].every(axis => !coordinateIds.has(`${row.id}:${axis}`))),
     'Duplicate PES constraint identity');
   distinctIds(raw.coordinates, 'Duplicate PES coordinate identity');
+  validateCellOpt(raw);
   assert(plain(raw.parameters), 'Invalid PES parameters');
+  const relay = raw.parameters.adaptiveRelay;
+  assert(relay === undefined || relay === false || relay === true
+    && (raw.operation === 'ts' && raw.algorithm === 'auto-ts'
+      || raw.operation === 'opt' && ['tric-rfo', 'bfgs'].includes(raw.algorithm)
+      && raw.parameters.batchFinalOnly !== true), 'Invalid PES relay route');
+  assert(raw.parameters.solverOnly === undefined || allowSolverOnly && typeof raw.parameters.solverOnly === 'boolean',
+    'PES solver-only mode is reserved for preparation');
   if (net) assert(['gpu', 'cpu'].includes(raw.parameters.device), 'Invalid NET device');
   if(raw.parameters.netGpuBatchLimit!==undefined)
     assert(net&&raw.parameters.device==='gpu'&&['auto',1,2,4,8].includes(raw.parameters.netGpuBatchLimit),'Invalid NET GPU batch limit');
   assert(raw.parameters.executionProfile === undefined || raw.parameters.executionProfile === 'pes-v222', 'Unsupported PES execution profile');
-  assert(raw.algorithm !== 'sella-scan' || raw.parameters.executionProfile === 'pes-v222', 'Sella scan requires its PES execution profile');
   // Optional fields are omitted from the JSON request. All user values in
   // parameters are finite JSON and remain independent of runtime paths.
   validateData(raw.parameters, 'Invalid PES parameter data', { request: true });
+  if (net && raw.operation === 'irc') {
+    const axes = raw.parameters.initialHessian?.source?.periodicBoundaryFlags;
+    if (axes !== undefined) assert(Array.isArray(axes) && axes.length === 3 && axes.every(flag => typeof flag === 'boolean'),
+      'Invalid NET Hessian evaluation axes');
+  }
   if (raw.operation === 'path') {
     assert(raw.parameters.keyframes === undefined || Array.isArray(raw.parameters.keyframes), 'Invalid PES path keyframes');
     const endpoints = [raw.parameters.reactant ?? raw.structure, ...(raw.parameters.keyframes ?? []).map(row => row?.structure), raw.parameters.product];
     for (const snapshot of endpoints) {
       const target = validateStructureScope(snapshot, periodic, maxAtomicNumber);
-      if (periodic) assert(isDeepStrictEqual(snapshot.cell?.pbc, cell.pbc) && snapshot.cell?.vectors.every((row, i) =>
+      if (periodic) assert((!net || snapshot.cell?.pbcProvenance?.kind !== 'unconfirmed')
+        && isDeepStrictEqual(snapshot.cell?.pbc, cell.pbc) && snapshot.cell?.vectors.every((row, i) =>
         row.every((value, j) => Math.abs(value - cell.vectors[i][j]) <= 1e-8)), 'PES path cell or periodic directions changed');
       assert(target.size === ids.size && snapshot.atoms.every((atom, index) => atom.id === raw.structure.atoms[index].id &&
         atom.element === raw.structure.atoms[index].element), 'PES path atom order changed');
@@ -298,7 +317,7 @@ function validateFrame(frame, request, conformerTerminal = false) {
   assert(frame.energyHartree === undefined || frame.energyHartree === null || Number.isFinite(frame.energyHartree), 'Invalid PES frame energy');
   assert(frame.converged === undefined || typeof frame.converged === 'boolean', 'Invalid PES convergence status');
   assert(frame.cv === undefined || Array.isArray(frame.cv) && frame.cv.every(Number.isFinite), 'Invalid PES frame coordinates');
-  if (conformerTerminal) return frame;
+  if (validateCellOptFrame(frame, request) || conformerTerminal) return frame;
   const frozen = new Set(request.constraints.frozenAtomIds);
   for (const [index, atom] of atoms.entries()) {
     if (frozen.has(atom.id)) assert(['x', 'y', 'z'].every((axis, i) => atom[axis] === frame.positions[index][i]), 'PES frame moved a frozen atom');
@@ -423,6 +442,28 @@ function validateResult(result, request, alreadyAcceptedFrames, files) {
   if (files || (request.operation === 'hessian' && result.status === 'completed') || result.hessian !== undefined || result.frequencies !== undefined) {
     validateHessian(result, request, frames, files);
   }
+  if (result.ociVibrations !== undefined) {
+    const final = result.pathRecords?.find(record => record.id === result.lastPathRecordId);
+    const entries = result.ociVibrations;
+    assert(request.operation === 'path' && request.algorithm === 'ci-neb' && final?.phase === 'ci-neb-v2-final'
+      && Array.isArray(entries) && entries.length > 0 && entries.length <= 3, 'Invalid OCI vibration collection');
+    const seen = new Set();
+    for (const [index, entry] of entries.entries()) {
+      const item = frames.get(entry?.frameId);
+      assert(plain(entry) && item?.offPathRefined === true && integer(entry.bead, 1)
+        && final.frames.some(frame => frame.id === item.id && frame.bead === entry.bead && frame.offPathRefined === true)
+        && !seen.has(item.id) && typeof entry.algorithm === 'string' && plain(entry.provenance),
+        'Invalid OCI vibration source');
+      seen.add(item.id);
+      if (index === 0) {
+        assert(result.hessian?.frameId === item.id && entry.hessian === undefined && entry.frequencies === undefined,
+          'Invalid primary OCI vibration reference');
+      } else {
+        assert(entry.hessian?.frameId === item.id, 'Invalid OCI Hessian reference');
+        validateHessian(entry, request, frames);
+      }
+    }
+  }
   return result;
 }
 
@@ -464,6 +505,10 @@ function validateEvent(value, request, nextSeq, alreadyAcceptedFrames) {
     keys(value, [...base, 'timing'], 'Invalid PES optimization timing fields');
     assert(request.operation === 'opt' && request.parameters?.batchFinalOnly !== true, 'Unexpected PES optimization timing');
     validateOptimizationTiming(value.timing);
+  } else if (value.event === 'relay-reset') {
+    keys(value, [...base, 'keepThroughFrameId'], 'Invalid PES relay reset fields');
+    assert(request.parameters?.adaptiveRelay === true
+      && (value.keepThroughFrameId === null || frameId(value.keepThroughFrameId)), 'Unexpected PES relay reset');
   } else if (value.event === 'frame' || value.event === 'terminal-frame') {
     keys(value, [...base, 'frame'], 'Invalid PES frame envelope');
     validateFrame(value.frame, request);
@@ -509,8 +554,9 @@ function validateEvent(value, request, nextSeq, alreadyAcceptedFrames) {
     if (value.error !== undefined) {
       keys(value.error, ['message', 'detail', 'code'], 'Invalid PES worker error');
       assert(value.status === 'failed' && string(value.error.message, 8192)
-        && (value.error.detail === undefined || typeof value.error.detail === 'string')
-        && (value.error.code === undefined || typeof value.error.code === 'string' && /^PES_NET_[A-Z_]+$/.test(value.error.code)),
+        && (value.error.detail === undefined || typeof value.error.detail === 'string'
+          && value.error.detail.length <= 65536 && !value.error.detail.includes('\0'))
+        && (value.error.code === undefined || isScientificErrorCode(value.error.code)),
         'Invalid PES worker failure');
     }
     assert((value.status !== 'completed' && value.resultNumericFiles === undefined) || value.result !== undefined, 'Missing completed PES result');
@@ -554,4 +600,4 @@ function validateOptimizationTiming(timing) {
   }
 }
 
-module.exports = { SCHEMA, NET_METHODS, PERIODIC_ONLY, validateStart, validateNetSolvation, validateIdentity, validateEvent, validateFrame, validatePathRecord, validateData, requiresResidentLibrary, usesFixedCellTblite };
+module.exports = { SCHEMA, NET_METHODS, PERIODIC_ONLY, validateStart, validateNetSolvation, validateIdentity, validateEvent, validateFrame, validatePathRecord, validateData, requiresResidentLibrary, usesFixedCellTblite, isScientificErrorCode };

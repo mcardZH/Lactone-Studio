@@ -124,7 +124,7 @@ function ReactivityAnalysisControlsInner(p: ReactivityAnalysisControlsProps) {
       if (!sameSurfaceStamp(result.stamp, { ...context, analysisId: p.analysisId, requestId: id })) throw Error('反应性结果与当前分析、来源或帧不一致。');
       card.result = result; latest.current.onResultAccepted?.(id);
     } catch (error) {
-      if (!abort.signal.aborted && mounted.current && card.request?.id === id) { card.error = message(error); }
+      if (!abort.signal.aborted && mounted.current && card.request?.id === id && !((error instanceof Error || error instanceof DOMException) && error.name === 'AbortError')) { card.error = message(error); }
     } finally { if (card.request?.id === id) { card.busy = false; card.stopping = false; card.request = null; refresh(); } }
   }
   function stop() { const request = card.request; if (request) { update({ stopping: true }); cancel(request); } }

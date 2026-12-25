@@ -5,6 +5,7 @@ import type { FingertipRun } from '../../../modeling/fingertip/contracts';
 import { fingertipCrystalDirection } from '../../../modeling/fingertip/geometry';
 import { formatGeometryDisplay } from '../../geometry-number-format';
 import { DismissibleNotice } from '../../DismissibleNotice';
+import { formatPesScientificError } from '../../advanced/pes-fields';
 import { useOpusComputeBusy } from '../../opus-review-edition';
 import { InputSettingsCard, InputSettingsField, InputSettingsNumericControl } from '../../InputSettingsFields';
 import InteractiveSelectionField, { SelectionGroupHeader } from '../../InteractiveSelectionField';
@@ -34,8 +35,16 @@ export function RunStatus({ run, activity }: { run?: FingertipRun; activity?: st
   if (!run) return null;
   const text = activity ?? { starting: '正在准备计算', ready: '等待拖动', running: '正在计算', stopping: '正在停止',
     stopped: '已停止', completed: '已完成', failed: '计算失败' }[run.status];
-  if (run.message && !activity) return <DismissibleNotice role={run.status === 'failed' ? 'alert' : 'status'}
-    identity={run.id + ':' + run.message}>{run.message}</DismissibleNotice>;
+  if (run.message && !activity) {
+    const formatted = run.status === 'failed' ? formatPesScientificError({ message: run.message }) : null;
+    return <DismissibleNotice role={run.status === 'failed' ? 'alert' : 'status'} identity={run.id + ':' + run.message}>
+      {formatted ? <>
+        <strong>{formatted.title}</strong>
+        {formatted.hint && <p className="settings-tool-desc">{formatted.hint}</p>}
+        {formatted.detail && <details><summary>详情</summary><pre>{formatted.detail}</pre></details>}
+      </> : run.message}
+    </DismissibleNotice>;
+  }
   if (!['starting', 'running', 'stopping'].includes(run.status)) return <small role="status" className="muted-note">{text}</small>;
   return <div className="fingertip-run-status" role="status"><span>{text}</span>
     <progress aria-label={text}/>

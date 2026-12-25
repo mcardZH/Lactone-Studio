@@ -7,6 +7,15 @@ export interface ScientificPlotPoint {
 export interface ScientificPlotSeries { id: string; points: readonly ScientificPlotPoint[]; label?: string; color?: string; kind?: 'line' | 'stick' | 'histogram'; pointLabels?: boolean; showPoints?: boolean; dashed?: boolean }
 export interface ScientificPlotViewport { x: [number, number]; y: [number, number] }
 
+export const MAX_PLOT_TICKS = 200;
+
+export function paddedPlotRange(low: number, high: number, fraction: number, nearConstant: number, minimum: number): [number, number] {
+  const scale = Math.max(Math.abs(low), Math.abs(high));
+  const span = high - low;
+  const pad = span <= scale * 1e-11 ? Math.max(scale * nearConstant, minimum) : span * fraction;
+  return [Math.max(-Number.MAX_VALUE, low - (pad || 0)), Math.min(Number.MAX_VALUE, high + (pad || 0))];
+}
+
 export function plotDataBounds(series: readonly ScientificPlotSeries[]): ScientificPlotViewport | null {
   let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
   for (const line of series) for (const point of line.points) {
@@ -18,9 +27,7 @@ export function plotDataBounds(series: readonly ScientificPlotSeries[]): Scienti
     if (line.kind === 'stick' || line.kind === 'histogram') { yMin = Math.min(0, yMin); yMax = Math.max(0, yMax); }
   }
   if (![xMin, xMax, yMin, yMax].every(Number.isFinite)) return null;
-  const xPadding = xMax === xMin ? Math.max(Math.abs(xMin) * .01, .5) : 0;
-  const yPadding = (yMax - yMin) * .12 || Math.max(Math.abs(yMin) * 1e-7, 1e-6);
-  return { x: [xMin - xPadding, xMax + xPadding], y: [yMin - yPadding, yMax + yPadding] };
+  return { x: paddedPlotRange(xMin, xMax, 0, .01, .5), y: paddedPlotRange(yMin, yMax, .12, 1e-7, 1e-6) };
 }
 
 export function validPlotViewport(value: ScientificPlotViewport | null | undefined): value is ScientificPlotViewport {
@@ -30,12 +37,17 @@ export function validPlotViewport(value: ScientificPlotViewport | null | undefin
 export function plotTicks(range: readonly [number, number], pixels: number, minimumSpacing = 76): { major: number[]; minor: number[]; step: number } {
   const [low, high] = range, span = high - low;
   if (!(span > 0) || !Number.isFinite(span)) return { major: [], minor: [], step: 0 };
-  const target = span / Math.max(1, Math.floor(pixels / minimumSpacing));
+  const intervals = Math.min(Math.floor((MAX_PLOT_TICKS - 1) / 5), Math.max(1, Math.floor(pixels / minimumSpacing)));
+  const target = span / intervals;
   const power = 10 ** Math.floor(Math.log10(target));
-  const step = [1, 2, 2.5, 5, 10].find(value => value * power >= target)! * power;
+  const step = ([1, 2, 2.5, 5, 10].find(value => value * power >= target) ?? 10) * power;
+  if (!(step > 0) || !Number.isFinite(step)) return { major: [low, high], minor: [], step: span };
   const major: number[] = [], minor: number[] = [];
   const substep = step / 5, start = Math.ceil((low - substep * 1e-7) / substep);
-  for (let ordinal = start; ordinal <= Math.floor((high + substep * 1e-7) / substep) && ordinal < start + 200; ordinal++) {
+  const end = Math.floor((high + substep * 1e-7) / substep);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return { major: [low, high], minor: [], step };
+  for (let i = 0; i < MAX_PLOT_TICKS && i <= end - start; i++) {
+    const ordinal = start + i;
     const value = Number((ordinal * substep).toPrecision(14));
     (ordinal % 5 === 0 ? major : minor).push(Object.is(value, -0) ? 0 : value);
   }

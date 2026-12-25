@@ -52,16 +52,14 @@ function createDragPresentation() {
     },
   };
 }
-const space = (event: KeyboardEvent) => event.code === 'Space' || event.key === ' ';
-const control = (target: EventTarget | null) => Boolean((target as Element | null)?.closest?.(
-  'input,textarea,select,button,a[href],summary,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="button"],[role="combobox"],[role="slider"],[role="spinbutton"]',
+const textEditable = (target: EventTarget | null) => Boolean((target as Element | null)?.closest?.(
+  'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"],[role="spinbutton"]',
 ));
 
 export function useCanvasDrag(surface: RefObject<HTMLDivElement | null>, context: CanvasDragContext) {
   const latest = useRef(context);
   latest.current = context;
   const pointer = useRef<CanvasDragPointer | null>(null);
-  const spaceHeld = useRef(false);
   const [presentation] = useState(createDragPresentation);
   const [moves] = useState(() => createLatestMoveScheduler<ScreenPoint>(
     callback => (surface.current?.ownerDocument.defaultView ?? window).requestAnimationFrame(callback),
@@ -94,7 +92,6 @@ export function useCanvasDrag(surface: RefObject<HTMLDivElement | null>, context
 
   useLayoutEffect(() => {
     if (pointer.current && (!context.enabled || pointer.current.owner !== context.owner)) finish();
-    spaceHeld.current = false;
   }, [context.enabled, context.owner]);
   useLayoutEffect(() => {
     const owned = pointer.current;
@@ -103,27 +100,17 @@ export function useCanvasDrag(surface: RefObject<HTMLDivElement | null>, context
   useEffect(() => {
     const node = surface.current, win = node?.ownerDocument.defaultView;
     if (!node || !win || !context.enabled) return;
-    let hovered = node.matches(':hover');
-    const enter = () => { hovered = true; };
-    const leave = () => { hovered = false; if (!pointer.current) spaceHeld.current = false; };
     const down = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { cancel(); return; }
-      if (!latest.current.enabled || !space(event) || !event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing) return;
-      const focused = (event.target as Node | null)?.nodeType && node.contains(event.target as Node);
-      if ((!hovered && !focused) || control(event.target) || control(node.ownerDocument.activeElement)) return;
-      spaceHeld.current = true;
-      event.preventDefault();
+      if (event.key === 'Escape' && !event.isComposing) cancel();
     };
     const up = (event: KeyboardEvent) => {
-      if (space(event) || event.key === 'Control') { spaceHeld.current = false; finish(undefined, 'release'); }
+      if (event.key === 'Control') finish(undefined, 'release');
     };
-    const cancel = () => { spaceHeld.current = false; finish(); };
+    const cancel = () => { finish(); };
     const releasePointer = (event: PointerEvent) => {
       if (pointer.current?.pointerId === event.pointerId && !(event.buttons & 4)) finish(event.pointerId, 'release');
     };
-    const focus = (event: FocusEvent) => { if (control(event.target)) cancel(); };
-    node.addEventListener('pointerenter', enter);
-    node.addEventListener('pointerleave', leave);
+    const focus = (event: FocusEvent) => { if (textEditable(event.target)) cancel(); };
     win.addEventListener('keydown', down, true);
     win.addEventListener('keyup', up, true);
     win.addEventListener('pointerup', releasePointer, true);
@@ -131,8 +118,6 @@ export function useCanvasDrag(surface: RefObject<HTMLDivElement | null>, context
     win.addEventListener('pagehide', cancel);
     node.ownerDocument.addEventListener('focusin', focus);
     return () => {
-      node.removeEventListener('pointerenter', enter);
-      node.removeEventListener('pointerleave', leave);
       win.removeEventListener('keydown', down, true);
       win.removeEventListener('keyup', up, true);
       win.removeEventListener('pointerup', releasePointer, true);
@@ -148,12 +133,22 @@ export function useCanvasDrag(surface: RefObject<HTMLDivElement | null>, context
     const current = latest.current;
     const callbacks = shownOptions?.ownerKey === current.options?.ownerKey && shownOptions?.canRegrabDisplayed?.()
       ? shownOptions : current.options;
-    if (!current.enabled || !callbacks?.onDragBegin || !spaceHeld.current || event.button !== 1 || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return false;
+    if (!current.enabled || !callbacks?.onDragBegin || event.button !== 1 || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return false;
     event.preventDefault();
+    const activeEl = surface.current?.ownerDocument?.activeElement as HTMLElement | null | undefined;
+    if (activeEl && activeEl.tagName === 'BUTTON') activeEl.blur?.();
     if (callbacks.observedAtoms && callbacks.observedAtoms !== structure.atoms) return true;
     const chosen = canvasDragMembers(callbacks, current.selection, hit, current.frozenIds);
     const resolved = canvasResolveMembers(structure, chosen);
-    if (!resolved) return true;
+    if (!resolved) {
+      const blocked = new Set([...current.frozenIds, ...(callbacks.frozenAtomIds ?? [])]);
+      if (hit.kind === 'atom' && blocked.has(hit.atomId)) {
+        current.onError(new Error('该原子已冻结，请对准未冻结原子拖动，或先解除冻结。'));
+      } else {
+        current.onError(new Error('请将鼠标对准目标原子再按 Ctrl + 鼠标中键拖动，或先用 R 选区指定抓手。'));
+      }
+      return true;
+    }
     const { atomIds, images, centroid } = resolved;
     const plane = resolvePlane(centroid);
     const token = callbacks.onDragBegin({ atomIds, images, centroid, target: centroid });

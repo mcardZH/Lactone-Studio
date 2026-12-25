@@ -1,6 +1,6 @@
 'use strict';
 const { createHash } = require('node:crypto');
-const { assert, plain, string } = require('./security.cjs');
+const { assert, plain, string, isEqualAfterJsonTransfer } = require('./security.cjs');
 // Representation ceilings only; transport uses owned files and bounded reads.
 const MAX_SOURCE_BYTES = Number.MAX_SAFE_INTEGER;
 const MAX_POINTS = Number.MAX_SAFE_INTEGER;
@@ -75,7 +75,7 @@ function commandRequest(value, keys) {
 function decodeField(value, session, orbitalKey) {
   assert(value.orbitalId === orbitalKey && ['float64-le-base64','float64-le'].includes(value.encoding) && value.valueUnit === 'bohr^-3/2', 'Invalid orbital field identity/units');
   const expectedGrid = { originBohr: session.plan.grid.origin, axesBohr: session.plan.grid.axes, dimensions: session.plan.grid.dimensions };
-  assert(plain(value.grid) && ['originBohr','axesBohr','dimensions'].every(key => JSON.stringify(value.grid[key]) === JSON.stringify(expectedGrid[key])), 'Orbital field grid changed');
+  assert(plain(value.grid) && ['originBohr','axesBohr','dimensions'].every(key => isEqualAfterJsonTransfer(value.grid[key], expectedGrid[key])), 'Orbital field grid changed');
   const byteLength = expectedGrid.dimensions.reduce((a,b) => a*b,1)*8;
   const base={sessionId:session.sessionId,sourceRevision:session.sourceRevision,gridKey:session.plan.gridKey,orbitalKey,grid:session.plan.grid,valueUnit:'bohr^-3/2'};
   const data=value.encoding==='float64-le'?value.valuesBinary:value.dataBase64;

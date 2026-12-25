@@ -40,6 +40,7 @@ export function generatedXtbAnalysisReason(source:GeneratedXtbProvenance|undefin
 }
 export interface AnalysisCardDeckProps {
   allowedPages?: readonly AnalysisPage[];
+  fixedPesPages?: boolean;
   activeId?: string; disabled?: boolean;
   onSelect(page: AnalysisPage): void;
   onAdd?(page: AnalysisPage): void;
@@ -101,12 +102,12 @@ export function AnalysisCardDeck(p: AnalysisCardDeckProps) {
     const pending = 'pending' in item && item.pending,reason=!pending?p.unavailableReason?.(item.id as AnalysisPage):undefined, enabled = !pending && !p.disabled&&!reason;
     const entryState = pending ? 'pending' : enabled ? 'ready' : 'locked';
     const needRole: 'output' | 'wavefunction' | null =
-      entryState !== 'locked'
+      entryState !== 'locked' || p.fixedPesPages
         ? null
         : reason?.includes('波函数') || ['charges', 'bonds', 'orbitals', 'reactivity'].includes(item.id)
           ? 'wavefunction'
           : 'output';
-    const codeLabel = pending ? '待开发' : entryState === 'locked' ? (needRole === 'wavefunction' ? '需波函数' : '需结果') : '';
+    const codeLabel = pending ? '待开发' : needRole ? (needRole === 'wavefunction' ? '需波函数' : '需结果') : '';
     return <div key={item.id} className="analysis-entry-card" data-entry-id={item.id} data-entry-state={entryState} data-entry-need={needRole ?? undefined}
       onMouseEnter={needRole ? () => setPostprocessSlotCue(needRole) : undefined}
       onMouseLeave={needRole ? () => setPostprocessSlotCue(null) : undefined}
@@ -147,11 +148,11 @@ export default function PostprocessDisplayPanel(p: PostprocessDisplayPanelProps)
     {(!p.hideEntries || active==='charges') && <div hidden={active !== 'charges'} data-analysis-page="charges"><AnalysisControls kind="charges" ownerId={p.analysisOwnerId} observationStamp={observationStamp} active={p.active!==false&&active==='charges'} cancelOnInactive={p.cancelOnInactive} context={p.analysis} sessionStatus={active==='charges'?p.analysisSessionStatus:undefined} sourceContext={source} onColorbarLayoutReady={active==='charges'?p.onColorbarLayoutReady:undefined} onProfessionalCharges={p.onProfessionalCharges} onSourceAtomHighlight={p.onPrintedAtomHighlight} onChargeAnalysis={p.onChargeAnalysis} onAtomHighlight={p.onAtomHighlight}/></div>}
     {(!p.hideEntries || active==='orbitals') && <div hidden={active !== 'orbitals'} data-analysis-page="orbitals">{p.orbitalControls??<OrbitalControls metadata={null} nativeSessionId={null} sourceResult={p.result} sourceFrameIndex={p.currentIndex} wavefunctionAvailable={false} active={p.active!==false&&active==='orbitals'} onField={()=>{}} onError={()=>{}} onLayerSettings={()=>{}}/>}</div>}
     {(!p.hideEntries || active==='bonds') && <div hidden={active !== 'bonds'} data-analysis-page="bonds"><div hidden={p.wavefunctionAvailable===false}><AnalysisControls kind="bond-orders" ownerId={p.analysisOwnerId} observationStamp={observationStamp} active={p.active!==false&&active==='bonds'&&p.wavefunctionAvailable!==false} cancelOnInactive={p.cancelOnInactive} context={p.analysis} sessionStatus={active==='bonds'?p.analysisSessionStatus:undefined} onColorbarLayoutReady={active==='bonds'?p.onColorbarLayoutReady:undefined} onBondAnalysis={p.onBondAnalysis} onBondHighlight={p.onBondHighlight} onBondsHighlight={p.onBondsHighlight} getBondLength={p.getBondLength}/></div>{p.wavefunctionAvailable===false&&<MissingWavefunction kind="bonds"/>}</div>}
-    {active==='trajectory'&&<div data-analysis-page="trajectory">{p.trajectoryControls??<p className="postprocess-note">当前来源没有优化轨迹。</p>}</div>}
-    {active==='excited'&&<div data-analysis-page="excited">{p.excitationControls??(p.result?<TDDFTControls result={p.result} currentIndex={p.currentIndex} decimals={pageDecimals.excited??2} onDecimalsChange={value=>setPagePrecision('excited',value)}/>:empty('当前来源没有激发态数据。'))}</div>}
-    {active==='reactivity'&&<div data-analysis-page="reactivity">{p.reactivityControls??empty('当前来源没有可用的反应性分析数据。')}</div>}
+    {(!p.hideEntries || active==='trajectory') && <div hidden={active !== 'trajectory'} data-analysis-page="trajectory">{p.trajectoryControls??<p className="postprocess-note">当前来源没有优化轨迹。</p>}</div>}
+    {(!p.hideEntries || active==='excited') && <div hidden={active !== 'excited'} data-analysis-page="excited">{p.excitationControls??(p.result?<TDDFTControls result={p.result} currentIndex={p.currentIndex} decimals={pageDecimals.excited??2} onDecimalsChange={value=>setPagePrecision('excited',value)}/>:empty('当前来源没有激发态数据。'))}</div>}
+    {(!p.hideEntries || active==='reactivity') && <div hidden={active !== 'reactivity'} data-analysis-page="reactivity">{p.reactivityControls??empty('当前来源没有可用的反应性分析数据。')}</div>}
     {active==='vibrations'&&<div data-analysis-page="vibrations">{p.result&&p.structure?<VibrationControls result={p.result} structure={p.structure} currentIndex={p.currentIndex} decimals={pageDecimals.vibrations??2} onDecimalsChange={setVibrationPrecision} active={p.active!==false} {...p.vibrationControls}/>:empty('当前来源没有振动模式。')}</div>}
-    {active==='surface'&&<div data-analysis-page="surface">{p.surfaceControls??empty('当前来源没有可用的分子表面数据。')}</div>}
-    {active==='interaction'&&<div data-analysis-page="interaction">{p.interactionControls??empty('当前来源没有可用的相互作用分析数据。')}</div>}
+    {(!p.hideEntries || active==='surface') && <div hidden={active !== 'surface'} data-analysis-page="surface">{p.surfaceControls??empty('当前来源没有可用的分子表面数据。')}</div>}
+    {(!p.hideEntries || active==='interaction') && <div hidden={active !== 'interaction'} data-analysis-page="interaction">{p.interactionControls??empty('当前来源没有可用的相互作用分析数据。')}</div>}
   </aside>;
 }

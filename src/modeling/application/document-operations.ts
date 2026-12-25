@@ -1,6 +1,7 @@
 import type { JobRequest } from '../../core/types';
 import type { OrcaJobRequest } from '../../core/orca/types';
 import { automaticFilename, automaticStem } from '../../core/naming';
+import { isCurrentElectronicStateSuggestion } from '../../core/base-electronic-state';
 import type { FormatDescriptor, ModelDocument, ModelFormat, ModelStore, SaveContext, SaveSelection } from '../contracts';
 import type { WorkspaceActivationStamp } from '../workspace-contracts';
 import { requiresElectronicStateConfirmation } from './electronic-state-context';
@@ -19,7 +20,7 @@ export interface DocumentOperationContext extends WorkspaceAsyncIdentity {
   /** Stable result/collection identity, excluding playback frame and phase. */
   scientificSourceIdentity?:string;
 }
-export interface DocumentSaveOptions { withCell: boolean; staleAssignments: boolean; purpose?: SaveContext['purpose'] }
+export interface DocumentSaveOptions { withCell: boolean; staleAssignments: boolean; purpose?: SaveContext['purpose']; periodicWrapMode?: SaveContext['periodicWrapMode'] }
 export interface DocumentElectronicState { charge: number; multiplicity: number }
 export interface DocumentExportOptions extends DocumentSaveOptions {
   format: ModelFormat; token?: string; state?: DocumentElectronicState; inheritedGuard?: () => void;
@@ -73,7 +74,7 @@ export function createDocumentOperations(ports: DocumentOperationPorts) {
     return createInputExportGuard(()=>{
       const value=ports.read(),document=value.store.getSnapshot();
       return {alive:value.alive,active:value.active!==false,generation:value.generation,documentId:document.id,revision:document.revision,structure:document.draft.structure,
-        runtimeOwner:value.runtimeOwner,runtimeSessionId:value.runtimeSessionId,conditions:JSON.stringify([value.runtimeConditions,purpose==='structure'?null:format==='inp'?value.orcaJobRequest:format?value.jobRequest:[value.jobRequest,value.orcaJobRequest]]),
+        runtimeOwner:value.runtimeOwner,runtimeSessionId:value.runtimeSessionId,conditions:[value.runtimeConditions,purpose==='structure'?null:format==='inp'?value.orcaJobRequest:format?value.jobRequest:[value.jobRequest,value.orcaJobRequest]],
         activationStamp:value.activationStamp,assertIdentityCurrent:value.assertActivationIdentity};
     });
   }
@@ -94,14 +95,16 @@ export function createDocumentOperations(ports: DocumentOperationPorts) {
     const provenance=captured?.detached?{snapshotSource:structuredClone({sessionId:captured.sessionId,seq:captured.seq,workingSource:captured.workingSource})}:{};
     const request = purpose === 'structure' ? undefined : format === 'inp' ? current.orcaJobRequest : current.jobRequest;
     const structure = snapshot.draft.structure;
-    const requestSignature = JSON.stringify(request);
+    const capturedRequest = structuredClone(request);
     const assertExportCurrent = () => {
       assertCurrent(); const latest = ports.read();
       if(captured?.detached&&purpose!=='structure')frameGuard.assertCurrent();
       if (currentStore !== latest.store || snapshot.id !== currentStore.getSnapshot().id || purpose!=='structure'&&snapshot.revision !== currentStore.getSnapshot().revision) throw new Error('模型已变化，请重新保存。');
-      if (purpose !== 'structure' && JSON.stringify(format === 'inp' ? latest.orcaJobRequest : latest.jobRequest) !== requestSignature) throw new Error('任务设置已变化，请重新保存。');
+      if (purpose !== 'structure' && !deepJsonEqual(format === 'inp' ? latest.orcaJobRequest : latest.jobRequest, capturedRequest)) throw new Error('任务设置已变化，请重新保存。');
     };
-    if (purpose === 'structure' && (format === 'gjf' || format === 'com') && !state && (structure.charge === null || structure.multiplicity === null)) {
+    if (purpose === 'structure' && (format === 'gjf' || format === 'com') && !state
+      && (structure.charge == null || structure.multiplicity == null
+        || snapshot.electronicStateConfirmed !== true && isCurrentElectronicStateSuggestion(structure))) {
       return { status: 'state-required', purpose, format, token, snapshot, assertCurrent: assertExportCurrent, assertPublishCurrent: assertExportCurrent, ...provenance };
     }
     if (['gjf', 'com', 'inp'].includes(format) && request && !state && requiresElectronicStateConfirmation(snapshot.draft.structure, request)) {
@@ -111,7 +114,8 @@ export function createDocumentOperations(ports: DocumentOperationPorts) {
       ...(format === 'inp' ? { structure: { ...snapshot.draft.structure, charge: state.charge, multiplicity: state.multiplicity } } : {}) } : request;
     const exportSnapshot = state && (format === 'inp' || purpose === 'structure') ? { ...snapshot, draft: { ...snapshot.draft, structure: { ...snapshot.draft.structure, charge: state.charge, multiplicity: state.multiplicity } } } : snapshot;
     const result = await ports.exportModel(exportSnapshot, format, { jobRequest: format === 'inp' ? undefined : saveRequest as JobRequest | undefined,
-      orcaJobRequest: format === 'inp' ? saveRequest as OrcaJobRequest | undefined : undefined, withCell, ...(purpose ? { purpose } : {}) });
+      orcaJobRequest: format === 'inp' ? saveRequest as OrcaJobRequest | undefined : undefined, withCell,
+      ...(options.periodicWrapMode ? { periodicWrapMode: options.periodicWrapMode } : {}), ...(purpose ? { purpose } : {}) });
     assertExportCurrent();
     if (result.losses.length && !ports.confirmLosses(result.losses)) return { status: 'cancelled', reason: 'losses' };
     assertExportCurrent();
@@ -173,7 +177,8 @@ export function createCapturedStructureOperations(document:ModelDocument,ports:C
     captureScientificSource:()=>snapshot,pauseAndSnapshot:async()=>{},
   });
   return{
-    save:(options:{withCell?:boolean}={})=>operations.save({withCell:options.withCell??Boolean(snapshot.draft.structure.cell),staleAssignments:false,purpose:'structure'}),
+    save:(options:{withCell?:boolean; periodicWrapMode?:SaveContext['periodicWrapMode']}={})=>operations.save({...options,withCell:options.withCell??Boolean(snapshot.draft.structure.cell),staleAssignments:false,purpose:'structure'}),
     writeExport:(options:Omit<DocumentExportOptions,'purpose'|'staleAssignments'|'withCell'> & {withCell?:boolean})=>operations.writeExport({...options,withCell:options.withCell??Boolean(snapshot.draft.structure.cell),staleAssignments:false,purpose:'structure',capturedDocument:snapshot}),
   };
 }
+import { deepJsonEqual } from '../../core/deep-equal';

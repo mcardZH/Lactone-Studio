@@ -8,6 +8,7 @@ import { createBuilderDraft } from '../../core/builder-draft';
 import type { DocumentStamp, FragmentSnapshot, ModelCoordinateObject, SharedModelConstraints } from '../contracts';
 import { advancedFrameWorkingCopy, assertAdvancedIsolated, captureAdvancedFrame,
   type AdvancedFrameRef, type AdvancedFrameSource } from '../advanced/frame-source';
+import { advancedElectronicSourceConfirmed } from '../advanced/electronic-confirmation';
 import { assertImageCoordinateExecutionSupported, modelCoordinateKey, validateSharedConstraints } from '../constraints';
 import { applySharedGaussianConstraints } from './gaussian-bridge';
 import { applySharedOrcaConstraints } from './orca-bridge';
@@ -101,7 +102,7 @@ function requireStem(stem: string): void {
 /** Revalidate at the handoff boundary without consulting a current view or model. */
 function scientificSource(source: AdvancedFrameSource): AdvancedFrameSource {
   if (source.coordinateUnit !== 'angstrom') throw Error('当前帧坐标单位必须明确为angstrom。');
-  const snapshot = captureAdvancedFrame(source.structure, source.ref, source.stamp, source.label, source.constraints);
+  const snapshot = captureAdvancedFrame(source.structure, source.ref, source.stamp, source.label, source.constraints, source.electronicStateConfirmed);
   if (snapshot.structure.dimension === 2 || snapshot.structure.atoms.some(atom => !ELEMENTS.includes(atom.element))) throw Error('当前帧需要已知元素的完整三维科学结构。');
   if (snapshot.structure.atoms.some(atom => atom.sourceIndex !== undefined && !Number.isSafeInteger(atom.sourceIndex))) throw Error('当前帧原子源编号无效。');
   return snapshot;
@@ -128,7 +129,7 @@ export function advancedFrameFragment(source: AdvancedFrameSource): FragmentSnap
 }
 
 function frameManifest(source: AdvancedFrameSource, order: number, constraints: SharedModelConstraints,
-  electronicState = { charge: source.structure.charge!, multiplicity: source.structure.multiplicity! },
+  electronicState: AdvancedOutputFrameManifest['electronicState'] = { charge: source.structure.charge!, multiplicity: source.structure.multiplicity! },
   sourceElectronicState = { charge: source.structure.charge ?? null, multiplicity: source.structure.multiplicity ?? null }): AdvancedOutputFrameManifest {
   return { order, label: source.label, ref: structuredClone(source.ref), stamp: structuredClone(source.stamp), coordinateUnit: 'angstrom',
     atoms: source.structure.atoms.map(atom => ({ id: atom.id!, element: atom.element, ...(atom.sourceIndex === undefined ? {} : { sourceIndex: atom.sourceIndex }) })),
@@ -201,7 +202,7 @@ export function prepareAdvancedFrameInputs(request: { frames: readonly AdvancedF
       const previousName = names.get(frame.stem.toLowerCase());
       if (previousName !== undefined) throw Error(`输出名称与第${previousName + 1}项重名。`);
       names.set(frame.stem.toLowerCase(), index);
-      if (frame.electronicState.confirmed !== true) throw Error('请逐结构确认电荷与多重度，模板确认不能代替本帧确认。');
+      if (frame.electronicState.confirmed !== true && !advancedElectronicSourceConfirmed(source, frame.electronicState)) throw Error('请逐结构确认电荷与多重度，模板确认不能代替本帧确认。');
       const stateError = electronicStateInputError(source.structure.atoms, frame.electronicState.charge, frame.electronicState.multiplicity);
       if (stateError) throw Error(stateError);
       const { sharedConstraints } = frameConstraints(source);
@@ -209,7 +210,7 @@ export function prepareAdvancedFrameInputs(request: { frames: readonly AdvancedF
       verifyIndependentTemplate(request.template); verifyTemplateAtoms(request.template, source.structure, sharedConstraints);
       const structure = advancedFrameWorkingCopy(source);
       structure.charge = frame.electronicState.charge; structure.multiplicity = frame.electronicState.multiplicity;
-      const entry = frameManifest(source, index + 1, sharedConstraints, frame.electronicState, frame.source.sourceElectronicState);
+      const entry = frameManifest(source, index + 1, sharedConstraints, { ...frame.electronicState, confirmed: true }, frame.source.sourceElectronicState);
       if (request.template.engine === 'gaussian') {
         const req = structuredClone(request.template.request), projection = applySharedGaussianConstraints(structure, req.settings, sharedConstraints);
         if (projection.errors.length) throw Error(projection.errors.join('\n'));
@@ -266,15 +267,14 @@ function* preflightTrajectory(request: TrajectoryRequest, errors: string[]): Gen
       const stateError = electronicStateInputError(source.structure.atoms, source.structure.charge!, source.structure.multiplicity!);
       if (stateError) throw Error(stateError);
       frameConstraints(source);
-      validateXyzGeometry(source.structure, request.format, true);
+      validateXyzGeometry(source.structure, true);
     } catch (cause) { issues.push(message(cause)); }
     yield { order: index + 1, sourceRef: structuredClone(frame.ref), errors: issues, warnings: [], fileNames: issues.length ? [] : [filename] };
   }
 }
 function* trajectoryChunks(request: TrajectoryRequest): Generator<string> {
   for (const [index, source] of request.frames.entries()) {
-    const identity = encodeURIComponent(JSON.stringify(source.ref));
-    yield* exportXyzChunks(source.structure, request.format, true, ` coordinate_unit="angstrom" output_frame=${index + 1} sciyue_frame_ref=${identity}`);
+    yield* exportXyzChunks(source.structure, request.format, true, ` coordinate_unit="angstrom" output_frame=${index + 1}`);
   }
 }
 function* trajectoryManifestFrames(request: TrajectoryRequest, filename: string): Generator<AdvancedOutputFrameManifest> {

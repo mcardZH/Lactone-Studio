@@ -1,3 +1,0 @@
-module_abi:
-  - gfortran
-  - flang  # [win]

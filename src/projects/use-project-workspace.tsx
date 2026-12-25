@@ -5,6 +5,7 @@ import {commitWorkspaceProjectCapture} from './workspace-snapshot';
 import WorkspaceChoiceDialog from '../web/WorkspaceChoiceDialog';
 import {InputSettingsField,InputSettingsRow} from '../web/InputSettingsFields';
 import {InputSettingsAction} from '../web/InputSettingsLayout';
+import type {DisplaySettings} from '../modeling/contracts';
 
 export interface ProjectWorkspacePorts<CaptureAnchor=undefined> {
   startManualCapture?():CaptureAnchor;
@@ -38,9 +39,27 @@ export function createProjectReaderRouter(invoke:SyProjectInvoke,sessionId:strin
   })());},
  },clearBatchCache,rebind(next:string){selected=next;clearBatchCache();return Promise.allSettled([...active]).then(()=>undefined);}};
 }
+/** Display preference validation and project hydration may emit different key orders. */
+export function projectDisplayRevision(display: DisplaySettings): string {
+ return JSON.stringify(display, (_key,value:unknown) => {
+  if(value===null||typeof value!=='object'||Array.isArray(value))return value;
+  const fields=value as Record<string,unknown>;
+  return Object.fromEntries(Object.keys(fields).sort().map(key=>[key,fields[key]]));
+ });
+}
 export const projectCloseSaveIsCurrent=(savedRevision:string|null,currentRevision:string)=>savedRevision!==null&&savedRevision===currentRevision;
 export const projectCopyName=(indexPath?:string)=>indexPath?indexPath.split(/[\\/]/).at(-1)!.replace(/\.es$/i,'')+'-copy':'project';
 const noRevisionSubscription=()=>()=>{};
+export type ProjectCloseDecision =
+ | {kind:'clean'|'saved'|'discard';revision:string}
+ | {kind:'cancel'};
+interface ProjectCloseOptions {
+ force?:boolean;
+ notice?:string;
+ hasOwnedWork?:boolean;
+ signal?:AbortSignal;
+}
+
 /** A window owns one project. No timer writes an unnamed workspace. */
 export function useProjectWorkspace<CaptureAnchor=undefined>(p:ProjectWorkspacePorts<CaptureAnchor>){
  const current=useRef(p);current.current=p;
@@ -54,7 +73,7 @@ export function useProjectWorkspace<CaptureAnchor=undefined>(p:ProjectWorkspaceP
  const [initialRevision]=useState(revisionNow);
  const saving=useRef(false),savedRevision=useRef<string|null>(initialRevision),automaticRevision=useRef<string|null>(null),alive=useRef(true),baselinePending=useRef(false),claimed=useRef(false),claiming=useRef(false);
  const formatFloor=useRef<ProjectFormatVersion>(1),writeBlocked=useRef(false);
- const [,setBaselineEpoch]=useState(0),routers=useRef(new Map<string,ReturnType<typeof createProjectReaderRouter>>()),closePending=useRef<Promise<boolean>|null>(null);
+ const [,setBaselineEpoch]=useState(0),routers=useRef(new Map<string,ReturnType<typeof createProjectReaderRouter>>()),closePending=useRef<{pending:Promise<ProjectCloseDecision>;signal?:AbortSignal}|null>(null);
  const [closeChoice,setCloseChoice]=useState<{force:boolean;notice?:string;clean:boolean;stopOwnedWork:boolean;stopping?:boolean;resolve(value:'save'|'discard'|'cancel'):void}|null>(null);
  const [nameChoice,setNameChoice]=useState<{name:string;location?:{locationToken:string;label:string};choosing:boolean;resolve(value:{name:string;locationToken:string}|null):void}|null>(null);
  // UI observes the dirty transition. Save and restore still compare each exact revision.
@@ -64,7 +83,8 @@ export function useProjectWorkspace<CaptureAnchor=undefined>(p:ProjectWorkspaceP
   baselinePending.current=false;savedRevision.current=revisionNow();automaticRevision.current=savedRevision.current;setBaselineEpoch(value=>value+1);
  }},[project,p.revision,p.restoring,revisionNow]);
  const readerFor=useCallback((value:ProjectSessionDescription)=>{let router=routers.current.get(value.sessionId);if(!router){router=createProjectReaderRouter(invoke!,value.sessionId);routers.current.set(value.sessionId,router);}return router.reader;},[invoke]);
- const save=useCallback(async(asNew=false,automatic=false,providedTarget?:{name:string;locationToken:string},throwOnError=false)=>{
+ const save=useCallback(async(asNew=false,automatic=false,providedTarget?:{name:string;locationToken:string},throwOnError=false,signal?:AbortSignal)=>{
+  if(signal?.aborted)return false;
   if(!invoke||saving.current||claiming.current||current.current.restoring||baselinePending.current){if(throwOnError)throw Object.assign(new Error('项目正在保存或载入，请在当前操作完成后再保存。'),{code:'SY_SAVE_BUSY'});return false;}
   if(writeBlocked.current||live.current?.writeProtection){if(!automatic){current.current.onError('项目恢复点由较新版本保存，当前项目只读；未覆盖保存或回收资产。');setStatus('项目只读');}if(throwOnError)throw Object.assign(new Error('项目由较新版本保存，当前项目只读。'),{code:'SY_SCHEMA_UNSUPPORTED'});return false;}
   if(live.current?.readOnly&&!asNew){
@@ -82,9 +102,18 @@ export function useProjectWorkspace<CaptureAnchor=undefined>(p:ProjectWorkspaceP
    const sourceFormatFloor=projectFormatFloor(formatFloor.current,previous?.manifest?.formatVersion,previous?.recovery.auto?.formatVersion,previous?.recovery.previous?.formatVersion);
    if(asNew||!selected){
     const name=projectCopyName(previous?.indexPath);
-    const target=providedTarget??await new Promise<{name:string;locationToken:string}|null>(resolve=>setNameChoice({name,choosing:false,resolve}));setNameChoice(null);
-    if(!target){setStatus('');return false;}const value=await invokeProject(invoke,{action:'create',...target});if('cancelled'in value){setStatus('');return false;}selected=value;
+    const target=providedTarget??await new Promise<{name:string;locationToken:string}|null>(resolve=>{
+     const cancel=()=>complete(null);
+     function complete(value:{name:string;locationToken:string}|null){
+      signal?.removeEventListener('abort',cancel);resolve(value);
+     }
+     if(signal?.aborted){complete(null);return;}
+     signal?.addEventListener('abort',cancel,{once:true});
+     setNameChoice({name,choosing:false,resolve:complete});
+    });setNameChoice(null);
+    if(!target||signal?.aborted){setStatus('');return false;}const value=await invokeProject(invoke,{action:'create',...target});if('cancelled'in value){setStatus('');return false;}selected=value;
    }
+   if(signal?.aborted){setStatus('');return false;}
    const revision=anchoredRevision??revisionNow();
    const started=await invokeProject(invoke,{action:'begin',sessionId:selected.sessionId,kind:automatic?'auto':'manual',state:null});transactionId=started.transactionId;
    const io=createProjectAssetIO(selected.sessionId,transactionId,invoke,[],Object.keys(selected.manifest?.assets??{}));
@@ -97,6 +126,7 @@ export function useProjectWorkspace<CaptureAnchor=undefined>(p:ProjectWorkspaceP
    const visit=(value:unknown):void=>{if(typeof value==='string'&&(selected!.manifest?.assets[value]||references.has(value)))references.add(value);else if(Array.isArray(value))value.forEach(visit);else if(value&&typeof value==='object'){if((value as {preserveUnlistedAssets?:boolean}).preserveUnlistedAssets)preserveUnlisted=true;Object.values(value).forEach(visit);}};visit(state);
    if(preserveUnlisted&&previous?.sessionId===selected.sessionId)for(const id of previous.manifest?.assetIds??[])references.add(id);
    const requiredFormatVersion=projectSaveFormatVersion(state,sourceFormatFloor);
+   if(signal?.aborted){setStatus('');return false;}
    const result=await invokeProject(invoke,{action:'commit',sessionId:selected.sessionId,transactionId,state,assetIds:[...references],requiredFormatVersion});transactionId=undefined;
    if(!alive.current)return false;
    const draining=!automatic&&previous&&previous.sessionId!==result.sessionId
@@ -164,25 +194,65 @@ export function useProjectWorkspace<CaptureAnchor=undefined>(p:ProjectWorkspaceP
   const stopNative=invoke?window.sciyueDesktop?.onProjectAction?.(action=>listener(new CustomEvent('sciyue-project-action',{detail:action}))):undefined;
   const key=(event:KeyboardEvent)=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'&&!event.altKey){event.preventDefault();event.stopImmediatePropagation();void save(event.shiftKey);}};
   if(invoke)window.addEventListener('keydown',key,true);return()=>{stopNative?.();window.removeEventListener('sciyue-project-action',listener);window.removeEventListener('keydown',key,true);};},[invoke,save]);
- const prepareClose=useCallback((force=false,notice?:string,stopOwnedWork?:()=>Promise<void>)=>{
-  if(closePending.current)return closePending.current;
-  const pending=(async()=>{
-  if(saving.current)throw new Error('项目正在保存，请完成后关闭。');
-  const clean=projectCloseSaveIsCurrent(savedRevision.current,revisionNow());
-  if(!force&&clean&&!notice)return true;
-  const choice=await new Promise<'save'|'discard'|'cancel'>(resolve=>setCloseChoice({force,notice,clean,stopOwnedWork:!!stopOwnedWork,resolve}));
-  try {
-   if(choice!=='cancel'&&stopOwnedWork){
-    setCloseChoice(previous=>previous?{...previous,stopping:true}:null);
-    await stopOwnedWork();
+ // Preparation issues a revision-bound choice. Only a completed save
+ // changes the persisted baseline. Discard leaves the working state intact.
+ const requestClose=useCallback(({force=false,notice,hasOwnedWork=false,signal}:ProjectCloseOptions,stopOwnedWork?:()=>Promise<void>)=>{
+  const active=closePending.current;
+  if(active){
+   if(active.signal===signal)return active.pending;
+   // A different window-close request must never borrow this request's approval.
+   return Promise.resolve<ProjectCloseDecision>({kind:'cancel'});
+  }
+  const pending=(async():Promise<ProjectCloseDecision>=>{
+   if(signal?.aborted)return {kind:'cancel'};
+   if(saving.current)throw new Error('项目正在保存，请完成后关闭。');
+   const revision=revisionNow(),clean=projectCloseSaveIsCurrent(savedRevision.current,revision);
+   if(!force&&clean&&!notice&&!hasOwnedWork)return {kind:'clean',revision};
+   const choice=await new Promise<'save'|'discard'|'cancel'>(resolve=>{
+    const cancel=()=>complete('cancel');
+    function complete(value:'save'|'discard'|'cancel'){
+     signal?.removeEventListener('abort',cancel);resolve(value);
+    }
+    if(signal?.aborted){complete('cancel');return;}
+    signal?.addEventListener('abort',cancel,{once:true});
+    setCloseChoice({force,notice,clean,stopOwnedWork:hasOwnedWork,resolve:complete});
+   });
+   try{
+    if(choice==='cancel'||signal?.aborted)return {kind:'cancel'};
+    if(choice==='discard'&&revisionNow()!==revision){
+     current.current.onError('确认期间项目又有修改，已保留窗口；请检查后重新关闭。');
+     return {kind:'cancel'};
+    }
+    if(stopOwnedWork){
+     setCloseChoice(previous=>previous?{...previous,stopping:true}:null);
+     await stopOwnedWork();
+    }
+   }finally{setCloseChoice(null);}
+   if(signal?.aborted)return {kind:'cancel'};
+   // Stopping can publish the final frame. Seal the state after that publication.
+   if(choice==='discard')return {kind:'discard',revision:revisionNow()};
+   if(!await save(!!live.current?.readOnly,false,undefined,false,signal)||signal?.aborted)return {kind:'cancel'};
+   const saved=revisionNow();
+   if(!projectCloseSaveIsCurrent(savedRevision.current,saved)){
+    current.current.onError('保存期间项目又有修改，已保留窗口；请检查后重新关闭。');
+    return {kind:'cancel'};
    }
-  } finally { setCloseChoice(null); }
-  if(choice==='cancel')return false;if(choice==='save'){if(!await save(!!live.current?.readOnly))return false;if(!projectCloseSaveIsCurrent(savedRevision.current,revisionNow())){current.current.onError('保存期间项目又有修改，已保留窗口；请检查后重新关闭。');return false;}return true;}return true;})();
-  closePending.current=pending;void pending.finally(()=>{if(closePending.current===pending)closePending.current=null;}).catch(()=>{});return pending;
+   return {kind:'saved',revision:saved};
+  })();
+  const request={pending,signal};closePending.current=request;
+  void pending.finally(()=>{if(closePending.current===request)closePending.current=null;}).catch(()=>{});
+  return pending;
  },[save,revisionNow]);
+ const prepareCloseDecision=useCallback((options?:ProjectCloseOptions,stopOwnedWork?:()=>Promise<void>)=>
+  requestClose(options??{},stopOwnedWork),[requestClose]);
+ const prepareClose=useCallback(
+  async(force=false,notice?:string,stopOwnedWork?:()=>Promise<void>)=>
+   (await requestClose({force,notice,hasOwnedWork:!!stopOwnedWork},stopOwnedWork)).kind!=='cancel',
+  [requestClose],
+ );
  const chooseLocation=async()=>{if(!invoke||!nameChoice||nameChoice.choosing)return;setNameChoice(value=>value?{...value,choosing:true}:value);try{const value=await invokeProject(invoke,{action:'choose-location'});if(!('cancelled'in value))setNameChoice(previous=>previous?{...previous,location:value}:previous);}catch(error){current.current.onError(error instanceof Error?error.message:String(error));}finally{setNameChoice(value=>value?{...value,choosing:false}:value);}};
  const validName=Boolean(nameChoice&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(nameChoice.name)&&!/\.$/.test(nameChoice.name)&&!/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(nameChoice.name));
- return{project,currentProject:()=>live.current,busy,status,dirty,save,reopen,prepareClose,reader:project?readerFor(project):null,
+ return{project,currentProject:()=>live.current,busy,status,dirty,save,reopen,prepareClose,prepareCloseDecision,closeRevision:revisionNow,reader:project?readerFor(project):null,
   dialog:nameChoice?<WorkspaceChoiceDialog title="保存项目" onCancel={()=>nameChoice.resolve(null)} actions={<>
     <InputSettingsAction onClick={()=>nameChoice.resolve(null)}>取消</InputSettingsAction>
     <InputSettingsAction variant="primary" disabled={!validName||!nameChoice.location||nameChoice.choosing}

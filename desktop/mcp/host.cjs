@@ -4,7 +4,8 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { isRecord, isId, isToolName, isToolDescriptor, isSecret, newSecret, failure, errorRecord, proof, verifyProof, readMessages, sendMessage } = require('./wire.cjs');
-const { hash, protect, pipeName, writePrivateJSON } = require('./identity.cjs');
+const { hash, protect, pipeName, sameExecutable, writePrivateJSON } = require('./identity.cjs');
+const { installedConnection, stableBridgePath, presentBridge, legacyBridgeConnection } = require('./installed-connection.cjs');
 
 const clientFingerprint = (label, key) => hash(JSON.stringify([label, key]));
 
@@ -20,10 +21,16 @@ function checkedCatalog(value) {
   return { tools: value.tools, names };
 }
 
-function createMcpHost({ profileRoot, discoveryDir, executable, entry, send, confirm, show, log = () => {}, protection = { protect }, listenPath = pipeName }) {
+function createMcpHost({ profileRoot, discoveryDir, executable, entry, installRoot, bridgePath, legacyEnvironment = process.env,
+  send, confirm, show, log = () => {}, protection = { protect }, listenPath = pipeName }) {
   const instanceId = randomUUID();
   const instanceSecret = newSecret();
+  const installation = installRoot ? installedConnection(installRoot) : undefined;
+  const bridge = bridgePath ?? stableBridgePath(installation?.installRoot);
   const descriptor = discoveryDir && path.join(discoveryDir, 'instances', `${instanceId}.json`);
+  const legacy = installation && legacyBridgeConnection(installation.installRoot, legacyEnvironment);
+  const legacyDescriptor = legacy && !sameExecutable(discoveryDir, legacy.discoveryDir)
+    ? path.join(legacy.discoveryDir, 'instances', `${instanceId}.json`) : undefined;
   const rememberedFile = path.join(profileRoot, 'mcp-clients-v1.json');
   const windows = new Map();
   const sockets = new Set();
@@ -79,7 +86,14 @@ function createMcpHost({ profileRoot, discoveryDir, executable, entry, send, con
       const tools = [...new Map(registeredWindows.flatMap(row => row.catalog.tools).map(tool => [
         tool.name, { name: tool.name, description: tool.description, inputSchema: tool.inputSchema },
       ])).values()];
-      await writePrivateJSON(descriptor, { version: 1, instanceId, pid: process.pid, executable, protectedSecret, windows: registeredWindows.map(targetOf), tools });
+      const publication = {
+        version: 1, instanceId, pid: process.pid, executable, protectedSecret, windows: registeredWindows.map(targetOf), tools,
+        ...(installation ? { installRoot: installation.installRoot } : {}),
+      };
+      await writePrivateJSON(descriptor, publication);
+      if (legacyDescriptor) {
+        await writePrivateJSON(legacyDescriptor, publication).catch(error => report(failure('legacy_discovery_write_failed', String(error))));
+      }
     });
     discoveryWrite = publication.catch(error => report(failure('discovery_write_failed', String(error))));
     return publication;
@@ -351,10 +365,19 @@ function createMcpHost({ profileRoot, discoveryDir, executable, entry, send, con
   function connectionConfig(owner) {
     const { windowId } = windowRow(owner);
     if (!discoveryDir) throw failure('discovery_unavailable', '找不到当前用户的 ES 连接目录。');
-    return {
-      command: executable, args: [entry],
-      env: { ELECTRON_RUN_AS_NODE: '1', ES_MCP_DISCOVERY_DIR: discoveryDir, ES_MCP_INSTANCE_ID: instanceId, ES_MCP_WINDOW_ID: windowId },
-    };
+    const env = { ES_MCP_DISCOVERY_DIR: discoveryDir, ES_MCP_INSTANCE_ID: instanceId, ES_MCP_WINDOW_ID: windowId };
+    if (installation) {
+      if (presentBridge(bridge)) {
+        const args = sameExecutable(bridge, stableBridgePath(installation.installRoot)) ? [] : ['--install-root', installation.installRoot];
+        return { command: bridge, args, env: { ES_MCP_INSTANCE_ID: instanceId, ES_MCP_WINDOW_ID: windowId } };
+      }
+      if (legacy && presentBridge(legacy.executable)) {
+        return { command: legacy.executable, args: ['--install-root', installation.installRoot],
+          env: { ...env, ES_MCP_DISCOVERY_DIR: legacy.discoveryDir } };
+      }
+      throw failure('bridge_unavailable', '找不到此安装的 Ester Studio MCP 桥。请使用安装器修复 MCP 连接。');
+    }
+    return { command: executable, args: [entry], env: { ...env, ELECTRON_RUN_AS_NODE: '1' } };
   }
   async function invokeDirect(owner, { id, clientName, allWindows = false }, name, args, { signal } = {}) {
     if (signal?.aborted) throw failure('cancelled', 'ES 操作等待已取消。');
@@ -408,6 +431,9 @@ function createMcpHost({ profileRoot, discoveryDir, executable, entry, send, con
           report(cause);
           throw cause;
         }
+      });
+      if (legacyDescriptor) await fs.unlink(legacyDescriptor).catch(error => {
+        if (error.code !== 'ENOENT') report(failure('legacy_discovery_close_failed', String(error)));
       });
     })();
     return closeTask;

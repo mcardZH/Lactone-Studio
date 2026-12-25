@@ -1,6 +1,6 @@
 {
   "schema": "ester-v201-public-component-sources/v1",
-  "version": "2.2.1",
+  "version": "2.2.7",
   "publicDistributionApproved": false,
   "scope": "Exact component source and notice provision; whole-product native clean rebuild and final release identity are separate",
   "native": {
@@ -175,8 +175,8 @@
   },
   "correspondingSourceIndex": {
     "path": "../third-party/corresponding-source-index.json",
-    "bytes": 388410,
-    "sha256": "fd64c9be17a7197412365df0b48699793017297a127dbeac901846458307d490",
+    "bytes": 389832,
+    "sha256": "3e09e69d4154fea26602fbeb2bb41f3fed4a2bbe0a54632d80ce6ac4d00afa20",
     "schema": "sy-corresponding-sources/v2",
     "componentScope": {
       "sourceAcquiredAndIncluded": "completed",
@@ -240,7 +240,13 @@
   },
   "fonts": {
     "DejaVuSans": "fonts/DejaVu-LICENSE.txt",
-    "embeddedAsset": "src/web/results/fonts/DejaVuSans.woff2.txt"
+    "embeddedAsset": "src/web/results/fonts/DejaVuSans.woff2.txt",
+    "FreeSans": {
+      "license": "GPL-2.0-or-later",
+      "notice": "fonts/freefont/NOTICE.md",
+      "runtimeBinary": "runtime/resources/chemistry/_internal/rdkit/Chem/Draw/FreeSans.ttf",
+      "correspondingSourceIndex": "../third-party/corresponding-sources/fonts/freefont-20060501cvs-12/INDEX.json"
+    }
   },
   "externalGxtb": {
     "distributionRole": "external-user-supplied",
@@ -257,7 +263,7 @@
     "scope": "PES libraries, static dependencies, exact patches and re-link/build materials",
     "desktopModifiedLibraryAdmission": "pending-actual-candidate-check"
   },
-  "sourceMaterialLocation": "Paths referencing ../third-party/ and ../scripts/ resolve in companion Ester-Studio-v2.2.1-source-code.zip.",
+  "sourceMaterialLocation": "References to ../third-party/ and ../scripts/ resolve in the companion Ester-Studio-v2.2.7-source-code.zip. These are not paths within the installed programme. Public application sources and scripts: Ester-Studio-v2.2.7-app-source.zip. For the corresponding third-party archives see THIRD-PARTY-SOURCES.md in that ZIP. Download the unchanged sources from https://github.com/Ahey1/Ester-Studio/releases/download/v2.2.3/Ester-Studio-v2.2.3-source-code.zip (SHA-256 ead99292c6088af6784839fbd5b784583273b477c16ee64ea7cb34bb87ce48fc).",
   "netCore": {
     "component": "NET product adapter and attributed scientific source",
     "notes": "NET-CORE-ADAPTATIONS.md",

@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import { isPeriodic, minimumImage } from '../../core/periodic';
 import { isPesNetMethod } from '../pes/contracts';
 import { observedNetDispersion, sameNetDispersion } from '../pes/dispersion';
@@ -74,10 +75,10 @@ function validateScanPoint(scan: AdvancedPathScanSettings, data: { pointIndex?: 
   if (!ordinal(data.pointIndex)) throw new Error('扫描点身份或目标无效。');
   const expected = pathScanPoint(scan, data.pointIndex!);
   if ('coordinates' in scan || data.targets !== undefined || data.gridIndices !== undefined) {
-    if (JSON.stringify(data.gridIndices) !== JSON.stringify(expected.gridIndices) || data.targets?.length !== expected.targets.length) throw new Error('扫描网格索引或目标维度不符。');
+    if (!deepJsonEqual(data.gridIndices, expected.gridIndices) || data.targets?.length !== expected.targets.length) throw new Error('扫描网格索引或目标维度不符。');
     for (let i = 0; i < expected.targets.length; i++) {
       const actual = data.targets[i], target = expected.targets[i];
-      if (actual.type !== target.type || JSON.stringify(actual.atomIds) !== JSON.stringify(target.atomIds) || actual.unit !== target.unit || !finite(actual.target)
+      if (actual.type !== target.type || !deepJsonEqual(actual.atomIds, target.atomIds) || actual.unit !== target.unit || !finite(actual.target)
         || Math.abs(actual.target - target.target) > 8 * Number.EPSILON * Math.max(1, Math.abs(target.target))) throw new Error('扫描点目标或原子对应发生变化。');
     }
   } else if (!finite(data.target) || Math.abs(data.target - expected.targets[0].target) > 8 * Number.EPSILON * Math.max(1, Math.abs(expected.targets[0].target))) throw new Error('扫描点目标与有向区间不符。');
@@ -131,7 +132,7 @@ function validateNativeSamplingProtection(request: ConformerSamplingRequest,data
   const wanted=request.nativeProtection,evidence=data.nativeMD?.nativeProtection,constraints=request.constraints??[];
   if(!wanted&&!constraints.length&&evidence===undefined)return;
   if(!evidence)throw new Error('原生保护缺少实际定义/单位/原子对应。');
-  const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b),near=(a:unknown,b:number)=>finite(a)&&Math.abs(a-b)<=1e-9*Math.max(1,Math.abs(b)),atoms=request.structure.atoms;
+  const same=(a:unknown,b:unknown)=>deepJsonEqual(a, b),near=(a:unknown,b:number)=>finite(a)&&Math.abs(a-b)<=1e-9*Math.max(1,Math.abs(b)),atoms=request.structure.atoms;
   if(wanted?.core){const c=evidence.core,w=wanted.core,indices=w.atomIds.map(id=>atoms.findIndex(a=>a.id===id)+1);
     const factor=.529177210903**2/27.211386024367243;
     if(!c||c.kind!=='pairwise-distance'||!same(c.atomIds,w.atomIds)||!same(c.nativeAtomIndices,indices)||c.forceConstantEVPerAngstrom2!==w.forceConstantEVPerAngstrom2
@@ -163,16 +164,15 @@ function validateNativeSamplingProtection(request: ConformerSamplingRequest,data
 function validateAseSamplingEvidence(request: ConformerSamplingRequest, data: ConformerSamplingFramePayload, structure: Structure) {
   const evidence = data.aseMD, calculator = evidence?.calculatorEvidence;
   const fixed = request.frozenAtomIds ?? [];
-  const json = (value: unknown) => JSON.stringify(value);
   if (!evidence || evidence.driver !== 'ase-bussi' || evidence.method !== request.method || evidence.thermostat !== 'Bussi'
     || evidence.thermostatTimeConstantFs !== 500 || evidence.dtFs !== (request.dtFs ?? 2)
     || evidence.hydrogenMassAmu !== (request.hydrogenMassAmu ?? (request.shakeHydrogenBonds ? 1 : 4))
     || evidence.shakeHydrogenBonds !== (request.shakeHydrogenBonds === true) || evidence.periodic !== isPeriodic(structure)
-    || json(evidence.frozenAtomIds) !== json(fixed)
+    || !deepJsonEqual(evidence.frozenAtomIds, fixed)
     || evidence.fixedPositionResidualAngstrom !== 0 || evidence.fixedVelocityResidualAngstromPerFs !== 0
     || !calculator || calculator.method !== request.method || calculator.version === ''
     || typeof calculator.version !== 'string' || !ordinal(calculator.evaluations) || calculator.evaluations < 1
-    || calculator.engine !== evidence.backend || json(calculator) !== json(data.calculatorEvidence)
+    || calculator.engine !== evidence.backend || !deepJsonEqual(calculator, data.calculatorEvidence)
     || evidence.physicalEnergyEV !== data.physicalEnergyEV || evidence.sphereBiasEV !== data.sphereBiasEV
     || evidence.sampledPotentialEV !== data.sampledPotentialEV) throw Error('ASE MD 的方法、能量、固定晶胞或冻结回执与采样帧不符。');
   if (isPesNetMethod(request.method) || request.device !== undefined && calculator.engine === 'net') {
@@ -193,7 +193,7 @@ function validateAseSamplingEvidence(request: ConformerSamplingRequest, data: Co
     const delta = actual - row.value;
     const residual = row.type === 'D' ? ((delta + 180) % 360 + 360) % 360 - 180 : delta;
     if (!observed || observed.id !== row.id || observed.type !== row.type || observed.target !== row.value
-      || json(observed.atomIds) !== json(row.atomIds) || json(observed.images) !== json(row.images)
+      || !deepJsonEqual(observed.atomIds, row.atomIds) || !deepJsonEqual(observed.images, row.images)
       || observed.action !== 'freeze' || observed.mode !== 'ase-rattle'
       || observed.unit !== (row.type === 'B' ? 'angstrom' : 'degree') || !finite(observed.actual) || !finite(observed.residual)
       || Math.abs(residual) > 1e-6 || Math.abs(residual - observed.residual) > 1e-8)
@@ -208,7 +208,7 @@ export function validateSamplingFrame(request: ConformerSamplingRequest, data: C
   if(native&&request.operation==='metadynamics'){
     const m=request.metadynamics??{},e=data.nativeMD?.metadynamics,near=(a:unknown,b:number)=>finite(a)&&Math.abs(a-b)<=1e-9*Math.max(1,Math.abs(b));
     const ids=m.atomIds??request.structure.atoms.map(a=>a.id!),height=m.heightEV??.01,sigma=m.sigmaAngstrom??.5,interval=m.depositEveryFs??100,dt=request.dtFs??2;
-    if(!e||JSON.stringify(e.atomIds)!==JSON.stringify(ids)||JSON.stringify(e.nativeAtomIndices)!==JSON.stringify(ids.map(id=>request.structure.atoms.findIndex(a=>a.id===id)+1))
+    if(!e||!deepJsonEqual(e.atomIds, ids)||!deepJsonEqual(e.nativeAtomIndices, ids.map(id=>request.structure.atoms.findIndex(a=>a.id===id)+1))
       ||e.heightEV!==height||e.sigmaAngstrom!==sigma||e.depositEveryFs!==interval||e.maxHistory!==(m.maxHistory??1000)
       ||e.depositSteps!==Math.round(interval/dt)||!near(e.factorHartree,height/27.211386024367243)||!near(e.alphaInverseBohr2,.529177210903**2/(2*sigma*sigma))
       ||e.scoordFs!==(e.depositSteps-1)*dt||e.rampPerStep!==.03||e.initialReference!=='explicit-input-geometry'||e.historyPolicy!=='complete-no-rolling'
@@ -277,7 +277,7 @@ export function validateSamplingCompletion(request: ConformerSamplingRequest, ev
   if (event.samplingCompleted !== true || event.optimizationPerformed !== false || event.requiresUnbiasedOptimization !== true
     || !ordinal(event.candidateCount) || event.candidateCount < 1 || event.candidateCount !== candidates || event.frameCount !== frames
     || !(native?event.driver==='native-xtb-md'&&event.evaluations===null&&event.evaluationCountSource==='not-reported-native-md'&&event.budgetEvaluationUpperBound===n+2:ordinal(event.evaluations)&&event.evaluations<=request.maxEvaluations!)
-    || JSON.stringify(event.postSamplingPotentials) !== JSON.stringify({ core: false, metadynamics: false, sphere: false })
+    || !deepJsonEqual(event.postSamplingPotentials, { core: false, metadynamics: false, sphere: false })
     || event.exit?.code !== 0 || event.exit.signal !== null) throw new Error('采样完成数量或后续撤势合同不匹配；候选没有被冒充优化结果。');
   validateSamplingFrame(request, event.lastFrame);
   if (bussi && (event.driver !== driver || event.step !== n || event.lastFrame.step !== n
@@ -286,7 +286,7 @@ export function validateSamplingCompletion(request: ConformerSamplingRequest, ev
     throw Error('ASE MD 完成回执的终态积分步与物理求值数量不符。');
   if(request.method==='gxtb'&&(event.seed!==undefined||event.seedTreatment!=='native-program-random'||event.effectiveSeed!==null)
     ||event.seedTreatment==='native-controlled'&&(event.seed!==request.seed||event.effectiveSeed!==request.seed))throw new Error('原生 MD/MTD 有效随机种子与运行请求不一致。');
-  if(event.nativeSolvation!==undefined){validateConformerNativeSolvation(request,event.nativeSolvation);if(JSON.stringify(event.nativeSolvation)!==JSON.stringify(event.lastFrame.nativeMD?.nativeSolvation))throw Error('采样终态与末帧原生溶剂回执不一致。');}
+  if(event.nativeSolvation!==undefined){validateConformerNativeSolvation(request,event.nativeSolvation);if(!deepJsonEqual(event.nativeSolvation, event.lastFrame.nativeMD?.nativeSolvation))throw Error('采样终态与末帧原生溶剂回执不一致。');}
   const w=event.thermostatWarning;
   if(w){const target=request.operation==='metadynamics'?request.metadynamics?.temperatureK??300:request.molecularMD?.temperatureK??600;
     if(!native||event.nativeClosed!==true||event.step<500||w.kind!=='average-temperature-deviation'||w.message!=='thermostating problem'||w.targetTemperatureK!==target||!finite(w.averageTemperatureK)||w.averageTemperatureK<=0||w.averageTemperatureK>10000||!finite(w.relativeDeviation)||Math.abs(w.relativeDeviation)<=.02||Math.abs(w.relativeDeviation-(w.averageTemperatureK-target)/target)>1e-12)throw new Error('原生MD平均温度警告与实际目标或完成回执不一致。');
@@ -345,13 +345,13 @@ function validateDockingResult(request: AissRequest, event: AissCompletionEvent 
       || event.searchCheckpoint.completedGenerations < 1 || event.searchCheckpoint.completedGenerations > settings.search.maxGenerations
       || event.searchCheckpoint.completedGenerations !== backend?.counts?.geneticGenerations
       || !Number.isSafeInteger(event.exit?.code) || event.exit.code === 0 || event.exit.signal !== null
-      || event.nativeRefinement?.status !== 'failed' || JSON.stringify(event.nativeRefinement.exit) !== JSON.stringify(event.exit)
+      || event.nativeRefinement?.status !== 'failed' || !deepJsonEqual(event.nativeRefinement.exit, event.exit)
       || event.nativeRefinement.error?.code !== 'AISS_NATIVE_REFINEMENT_FAILED' || !event.nativeRefinement.error.message
       || !event.artifacts?.some(file => file.name === 'structures_after_gen.xyz' && Number.isSafeInteger(file.bytes) && file.bytes > 0 && /^[a-f0-9]{64}$/.test(file.sha256))) throw new Error('aISS搜索checkpoint缺少完整阶段、文件或原生精修失败证据。');
   } else if (event.resultKind !== 'refined-pose-candidates' || event.optimizationAcceptance !== 'not-individually-verified'
     || event.exit?.code !== 0 || event.exit.signal !== null || !Array.isArray(event.refinedCandidates) || event.refinedCandidates.length !== n) throw new Error('aISS原生完整完成证据不符。');
   if (event.nativeClosed !== true || event.requiresUnbiasedOptimization !== true || event.evaluations !== null
-    || JSON.stringify(event.sourceStamps) !== JSON.stringify(request.sources.map(source => source.stamp))
+    || !deepJsonEqual(event.sourceStamps, request.sources.map(source => source.stamp))
     || backend?.engine !== 'xtb-aiss' || !backend.version || backend.precomputeMethod !== 'gfn2' || backend.scoreMethod !== 'xTB-IFF' || backend.solvation !== 'gas'
     || backend.internalRefinement?.convergencePerPose !== 'not-reported' || backend.internalRefinement.method !== 'gfn2' || backend.internalRefinement.optLevel !== 'normal'
     || backend.internalRefinement.candidateCount !== n || backend.internalRefinement.maxSteps !== settings.refinement.maxSteps
@@ -359,8 +359,8 @@ function validateDockingResult(request: AissRequest, event: AissCompletionEvent 
     || !backend.calculator || Object.entries(settings.calculator).some(([key, value]) => backend.calculator[key as keyof typeof backend.calculator] !== value)
     || backend.counts?.evaluations !== null || backend.counts.refinedCandidates !== (checkpoint ? 0 : n)
     || !Array.isArray(backend.monomerEnergiesHartree) || backend.monomerEnergiesHartree.length !== 2 || !backend.monomerEnergiesHartree.every(finite)
-    || JSON.stringify(backend.sourceElectronicStates) !== JSON.stringify([{ charge: 0, uhf: 0 }, { charge: 0, uhf: 0 }])
-    || JSON.stringify(backend.combinedElectronicState) !== JSON.stringify({ charge: 0, uhf: 0, coupling: 'sum-of-unpaired-electrons' })
+    || !deepJsonEqual(backend.sourceElectronicStates, [{ charge: 0, uhf: 0 }, { charge: 0, uhf: 0 }])
+    || !deepJsonEqual(backend.combinedElectronicState, { charge: 0, uhf: 0, coupling: 'sum-of-unpaired-electrons' })
     || !Array.isArray(event.screenedPoses) || event.screenedPoses.length !== n) throw new Error('aISS完成来源、实际方法、能量类型或未逐姿态收敛边界不符。');
   const combined = dockingCombinedStructure(request, event.sourceAtomMapping);
   for (const [i, pose] of event.screenedPoses.entries()) {

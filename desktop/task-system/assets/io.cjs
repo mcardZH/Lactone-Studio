@@ -1,4 +1,5 @@
 "use strict";
+const { isDeepStrictEqual } = require('node:util');
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
@@ -69,7 +70,7 @@ async function hashLocal(file) {
 		await handle.close();
 	}
 	const after = await localIdentity(file);
-	if (JSON.stringify(before) !== JSON.stringify(after)) throw fail("ASSET_CHANGED");
+	if (!isDeepStrictEqual(before, after)) throw fail("ASSET_CHANGED");
 	return { ...after, sha256: hash.digest("hex") };
 }
 async function atomicJSON(file, value) {

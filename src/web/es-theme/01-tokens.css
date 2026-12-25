@@ -1,7 +1,7 @@
 /* ============================================================================
  * Ester Studio · Layer 01 — Tokens, 8 Curated Skins, Day/Night & Typography
  * Single Source of Truth: references/01-tokens-color-typography.md
- * Default Skin: mint (清透薄荷) · Default Font: inter-noto · 8 Skins × Light/Dark
+ * Default Skin: spatial (苹果通透) · Default Font: inter-noto · 8 Skins × Light/Dark
  * ============================================================================ */
 
 /* ----------------------------------------------------------------------------
@@ -10,13 +10,13 @@
 :root[data-opus-edition]:not([data-opus-edition=""]) .workspace-module-rail .workspace-symbol.workspace-global-settings {
   position: relative;
   overflow: hidden;
-  background: var(--opus-es-bg, linear-gradient(135deg, #22bf9d 0%, #179b86 54%, #117371 100%)) !important;
+  background: var(--opus-es-bg, linear-gradient(135deg, #2563eb 0%, #0ea5e9 54%, #0284c7 100%)) !important;
   color: #ffffff !important;
   border: 1px solid rgba(255, 255, 255, 0.32) !important;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.44),
     inset 0 -1px 0 rgba(0, 0, 0, 0.16),
-    0 5px 15px -3px var(--opus-es-glow, rgba(22, 175, 146, 0.54)) !important;
+    0 5px 15px -3px var(--opus-es-glow, rgba(37, 99, 235, 0.48)) !important;
   text-shadow: 0 1px 2px rgba(6, 28, 28, 0.24);
   letter-spacing: 0.03em;
   transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 200ms ease, filter 180ms ease;
@@ -47,7 +47,7 @@
   filter: brightness(1.08) saturate(1.1);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.56),
-    0 8px 22px -3px var(--opus-es-glow, rgba(22, 175, 146, 0.68)) !important;
+    0 8px 22px -3px var(--opus-es-glow, rgba(37, 99, 235, 0.56)) !important;
 }
 
 
@@ -56,7 +56,7 @@
  * ---------------------------------------------------------------------------- */
 :root[data-opus-edition]:not([data-opus-edition=""]) {
   --ui-font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
-  --opus-code-font: "Cascadia Mono", Consolas, monospace;
+  --opus-code-font: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
   --ui-control-focus: var(--opus-accent);
 }
 
@@ -109,11 +109,13 @@
 
 /* Harmonized skin-matched disabled palette (eliminates legacy muddy khaki/beige across ALL 8 skins!) */
 :root[data-opus-edition]:not([data-opus-edition=""]):not([data-interface-paradigm="dark-studio"]) {
+  --ui-popover-bg: #ffffff;
   --ui-action-disabled-bg: color-mix(in srgb, var(--ui-page-bg) 70%, var(--ui-surface-bg));
   --ui-action-disabled-border: color-mix(in srgb, var(--ui-surface-border) 86%, transparent);
   --ui-action-disabled-ink: color-mix(in srgb, var(--ui-note-ink) 72%, var(--ui-page-bg));
 }
 :root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] {
+  --ui-popover-bg: #1f2633;
   --ui-page-bg: #151a22;
   --ui-sidebar-bg: #1a202a;
   --ui-workspace-rail-bg: #12161e;
@@ -125,6 +127,12 @@
   --ui-control-hover-bg: #252e3f;
   --ui-surface-border: #2c3545;
   --ui-control-border: #374357;
+  --ui-table-header-bg: #1b222e;
+  --ui-table-body-bg: #181e29;
+  --ui-table-line: #2a3446;
+  --ui-divider-line: #273142;
+  --ui-analysis-tools-bg: #161b24;
+  --ui-workspace-group-bg: #1b2230;
   --ui-control-ink: #dde5f0;
   --ui-field-ink: #e4ecf5;
   --ui-label-ink: #b0c0d4;
@@ -427,6 +435,8 @@
   --ui-surface-bg: rgba(255, 255, 255, 0.95); --ui-subcard-bg: #f6fbfd;
   --ui-control-bg: #ffffff; --ui-control-hover-bg: #ebf4f8;
   --ui-surface-border: #cadbe6; --ui-control-border: #bad1e0;
+  --ui-table-header-bg: #edf5fa; --ui-table-line: #cddde8; --ui-divider-line: #cadbe6;
+  --ui-analysis-tools-bg: #f0f6fa; --ui-workspace-group-bg: #e5f0f7; --ui-workspace-canvas-bg: #f9fcfe;
   --ui-section-ink: #1a6778; --ui-control-ink: #1e3342; --ui-field-ink: #1e3342;
   --ui-label-ink: #42596a; --ui-note-ink: #5d7284; --ui-control-muted: #5d7284;
   --ui-control-accent: #227f91; --ui-control-selected-bg: #e0f0f7; --ui-control-selected-ink: #175c6b;
@@ -463,6 +473,8 @@
   --ui-surface-bg: #ffffff; --ui-subcard-bg: #f8faff;
   --ui-control-bg: #ffffff; --ui-control-hover-bg: #eff5fe;
   --ui-surface-border: #d4e0f2; --ui-control-border: #c2d4ec;
+  --ui-table-header-bg: #eef4fc; --ui-table-line: #d4e0f2; --ui-divider-line: #d4e0f2;
+  --ui-analysis-tools-bg: #f3f7fc; --ui-workspace-group-bg: #e6effc; --ui-workspace-canvas-bg: #fafcff;
   --ui-section-ink: #1e40af; --ui-control-ink: #172540; --ui-field-ink: #172540;
   --ui-label-ink: #435574; --ui-note-ink: #607290; --ui-control-muted: #607290;
   --ui-control-accent: #2563eb; --ui-control-selected-bg: #e8f0fe; --ui-control-selected-ink: #1d4ed8;
@@ -499,6 +511,8 @@
   --ui-surface-bg: rgba(255, 255, 255, 0.84); --ui-subcard-bg: rgba(255, 255, 255, 0.92);
   --ui-control-bg: rgba(255, 255, 255, 0.94); --ui-control-hover-bg: #ffffff;
   --ui-surface-border: rgba(22, 46, 74, 0.11); --ui-control-border: rgba(22, 46, 74, 0.16);
+  --ui-table-header-bg: #eef4fa; --ui-table-line: #d5e2f0; --ui-divider-line: #d5e2f0;
+  --ui-analysis-tools-bg: #f0f5fa; --ui-workspace-group-bg: #e5effa; --ui-workspace-canvas-bg: #f9fbfe;
   --ui-section-ink: #0c6bc4; --ui-control-ink: #1b2532; --ui-field-ink: #1b2532;
   --ui-label-ink: #47586c; --ui-note-ink: #6d7e92; --ui-control-muted: #6d7e92;
   --ui-control-accent: #0c74d4; --ui-control-selected-bg: #e7f2fe; --ui-control-selected-ink: #0859a8;
@@ -537,6 +551,8 @@
   --ui-surface-bg: #fffdf9; --ui-subcard-bg: #fffdf9;
   --ui-control-bg: #faf7f1; --ui-control-hover-bg: #f3ece2;
   --ui-surface-border: #dfd6c7; --ui-control-border: #d2c6b4;
+  --ui-table-header-bg: #f4eee4; --ui-table-line: #dfd6c7; --ui-divider-line: #dfd6c7;
+  --ui-analysis-tools-bg: #f7f3ec; --ui-workspace-group-bg: #efe7db; --ui-workspace-canvas-bg: #fcfaf6;
   --ui-section-ink: #a65235; --ui-control-ink: #27231e; --ui-field-ink: #27231e;
   --ui-label-ink: #4d473f; --ui-note-ink: #746c61; --ui-control-muted: #746c61;
   --ui-control-accent: #b85e3e; --ui-control-selected-bg: #f7e9e1; --ui-control-selected-ink: #8f4328;
@@ -576,6 +592,8 @@
   --ui-surface-bg: rgba(255, 255, 255, 0.94); --ui-subcard-bg: #faf9fe;
   --ui-control-bg: #ffffff; --ui-control-hover-bg: #f2f1fc;
   --ui-surface-border: #dcd9ea; --ui-control-border: #cfcce2;
+  --ui-table-header-bg: #f1effa; --ui-table-line: #dcd9ea; --ui-divider-line: #dcd9ea;
+  --ui-analysis-tools-bg: #f4f3fa; --ui-workspace-group-bg: #eae7f8; --ui-workspace-canvas-bg: #fbfafe;
   --ui-section-ink: #4954a6; --ui-control-ink: #24283b; --ui-field-ink: #24283b;
   --ui-label-ink: #4d5169; --ui-note-ink: #6a6d85; --ui-control-muted: #6a6d85;
   --ui-control-accent: #5d64c9; --ui-control-selected-bg: #eceaf9; --ui-control-selected-ink: #42489e;
@@ -612,6 +630,8 @@
   --ui-surface-bg: #ffffff; --ui-subcard-bg: #f9fafc;
   --ui-control-bg: #f8f9fc; --ui-control-hover-bg: #eef1f7;
   --ui-surface-border: #dce1ea; --ui-control-border: #cdd4e2;
+  --ui-table-header-bg: #f1f4f9; --ui-table-line: #dce1ea; --ui-divider-line: #dce1ea;
+  --ui-analysis-tools-bg: #f5f7fa; --ui-workspace-group-bg: #eaedf5; --ui-workspace-canvas-bg: #fbfcfe;
   --ui-section-ink: #3c4bc8; --ui-control-ink: #171b26; --ui-field-ink: #171b26;
   --ui-label-ink: #4b5264; --ui-note-ink: #727a8e; --ui-control-muted: #727a8e;
   --ui-control-accent: #4c5be0; --ui-control-selected-bg: #eceefe; --ui-control-selected-ink: #3441b8;
@@ -659,9 +679,9 @@
   border-color: var(--ui-control-border) !important;
 }
 :root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] :is(
-  .analysis-tile-toggle[aria-pressed="true"],
-  .scientific-tabs button[aria-selected="true"],
-  .scientific-tabs button[aria-pressed="true"]
+  .analysis-tile-toggle[aria-pressed="true"]:not(:disabled),
+  .scientific-tabs button[aria-selected="true"]:not(:disabled),
+  .scientific-tabs button[aria-pressed="true"]:not(:disabled)
 ) {
   background-color: var(--ui-control-selected-bg) !important;
   border-color: var(--opus-accent) !important;
@@ -758,7 +778,7 @@
   --ui-control-radius: 6px;
   --ui-control-height: 29px;
   --ui-control-compact-height: 26px;
-  --opus-mono: var(--opus-mono-font, "JetBrains Mono", "Cascadia Mono", "Consolas", monospace);
+  --opus-mono: var(--opus-mono-font, "JetBrains Mono", "Cascadia Mono", "Consolas", "Microsoft YaHei UI", monospace);
   --opus-heading: var(--opus-heading-font, var(--ui-font-family));
   /* A27 CUBE Workbench semantic variable bridge (eliminates 5 undefined-var fallbacks to legacy #147d75 / transparent tiles) */
   --ui-accent: var(--opus-accent);
@@ -867,6 +887,10 @@
   font-variant-numeric: tabular-nums;
 }
 :root[data-opus-edition]:not([data-opus-edition=""]) :is(
+  code,
+  kbd,
+  pre,
+  samp,
   .fingertip-frame-values dd,
   .fingertip-hotkey kbd,
   .settings-transfer-progress output,

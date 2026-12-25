@@ -380,7 +380,7 @@ test('createPesHost releases lease and resets activeCount on pre-spawn failure, 
 
       const request = makeMinimalPesRequest({
         operation: 'scan',
-        algorithm: 'sella-scan',
+        algorithm: 'lbfgs-scan',
         method: 'gfn2',
         coordinates: [],
         parameters: { executionProfile: 'pes-v222' }

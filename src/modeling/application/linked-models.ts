@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import type { Structure } from '../../core/types';
 import { createModelStoreLinkGroup } from '../../core/modeling/model-store';
 import { clone, getFrozenAtomIds } from '../../core/modeling/graph';
@@ -151,7 +152,7 @@ export function findAtomReindexCandidates(reference: Structure, target: Structur
     const ref = order[depth];
     for (const candidate of allowed[ref]) {
       if (used.has(candidate)) continue;
-      if (order.slice(0, depth).some(prior => JSON.stringify(ra[ref].get(prior) ?? []) !== JSON.stringify(ta[candidate].get(mapping[prior]) ?? []))) continue;
+      if (order.slice(0, depth).some(prior => !deepJsonEqual(ra[ref].get(prior) ?? [], ta[candidate].get(mapping[prior]) ?? []))) continue;
       mapping[ref] = candidate; used.add(candidate); walk(depth + 1); used.delete(candidate); mapping[ref] = -1;
       if (result.truncated) break;
     }

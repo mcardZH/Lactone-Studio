@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import {isWorkspaceDataGetter} from '../../core/modeling/workspace-lazy-data';
 import type { ModelDocument, ModelStore } from '../contracts';
 import type { WorkspaceCommand, WorkspaceDesktopBridge, WorkspaceDocumentEvent, WorkspaceDocumentSnapshot, WorkspaceMembership } from '../workspace-contracts';
@@ -121,7 +122,7 @@ function samePublicationContent(current: WorkspaceDocumentSnapshot, next: Worksp
   // Display-only updates can keep the scientific model revision. Compare the
   // changed view first so an actual seek never serializes the old model to
   // decide whether to publish.
-  const equal = (key: keyof WorkspaceDocumentSnapshot) => current[key] === next[key] || JSON.stringify(current[key]) === JSON.stringify(next[key]);
+  const equal = (key: keyof WorkspaceDocumentSnapshot) => current[key] === next[key] || deepJsonEqual(current[key], next[key]);
   return equal('viewport') && nextKeys.every(key => key === 'viewport' || key === 'publicationSerial' || (Object.hasOwn(current, key) && equal(key)));
 }
 function checkedMembership(raw: WorkspaceMembership, isOwner: boolean, previous?: WorkspaceMembership): WorkspaceMembership {
@@ -202,7 +203,7 @@ export function createWorkspaceOwnerAdapter(options: WorkspaceOwnerOptions) {
     requireValue(!disposed && !unavailable, '共享文档 adapter 已关闭或不可用。');
     const membership = checkedMembership(raw, true);
     requireValue(membership.documentId === documentId && membership.snapshot.documentEpoch === initial.documentEpoch, '共享文档注册回执身份不匹配。');
-    requireValue(JSON.stringify(membership.snapshot) === JSON.stringify(initial), '共享文档注册回执未确认原始快照。');
+    requireValue(deepJsonEqual(membership.snapshot, initial), '共享文档注册回执未确认原始快照。');
     state = { ...state, membership }; publicationErrors.resolve(); update(null); return membership;
   }).catch(error => {
     unavailable = true; endPublications(error);
@@ -239,7 +240,7 @@ export function createWorkspaceOwnerAdapter(options: WorkspaceOwnerOptions) {
       result = freeze({ ...current, revision: request.revision, snapshot: checked });
     } else {
       result = checkedMembership(await bridge.publishWorkspaceDocument(request), true, current);
-      requireValue(JSON.stringify(result.snapshot) === JSON.stringify(checked), '共享文档 host 回执未确认实际发布快照。');
+      requireValue(deepJsonEqual(result.snapshot, checked), '共享文档 host 回执未确认实际发布快照。');
     }
     state = { ...state, membership: result }; publicationFailure = null; publicationErrors.resolve(operationId); update(null); return result;
   }
@@ -369,7 +370,7 @@ export function createWorkspaceReplica({ bridge, membership: initial }: { bridge
   function accept(raw: WorkspaceMembership) {
     const next = checkedMembership(raw, false, membership);
     if (next.snapshot.publicationSerial < membership.snapshot.publicationSerial) return;
-    if (next.snapshot.publicationSerial === membership.snapshot.publicationSerial) { requireValue(JSON.stringify(next.snapshot) === JSON.stringify(membership.snapshot), '共享文档同序列快照不一致。'); return; }
+    if (next.snapshot.publicationSerial === membership.snapshot.publicationSerial) { requireValue(deepJsonEqual(next.snapshot, membership.snapshot), '共享文档同序列快照不一致。'); return; }
     requireValue(next.revision >= membership.revision, '共享文档修订倒退。');
     membership = next; modelNotifications.emit(); update();
   }

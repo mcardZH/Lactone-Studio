@@ -8,6 +8,7 @@ function TemplateStructure({template,large=false}:{template:GroupTemplate;large?
   const right=Math.max(...points.map(p=>p.x))+.4;
   const bottom=Math.min(...points.map(p=>-p.y))-.45;
   const top=Math.max(...points.map(p=>-p.y))+.45;
+  // @es-bloodline-allow raw-data-svg: 二维基团库化学结构缩略图，非 2D 数据图
   return <svg className={large?'two-d-group-structure is-large':'two-d-group-structure'} viewBox={`${left} ${bottom} ${right-left} ${top-bottom}`} aria-hidden="true">
     <line x1={a.x-.72} y1={-a.y} x2={a.x} y2={-a.y} stroke="var(--ui-control-selected-stroke,#a8801b)" strokeWidth=".05" strokeDasharray=".12 .08"/>
     <circle data-template-connection="true" cx={a.x-.78} cy={-a.y} r=".085" fill="#a8801b"/>
@@ -18,7 +19,7 @@ function TemplateStructure({template,large=false}:{template:GroupTemplate;large?
     {points.map((p,i)=>{
       if(p.label==='C'&&points.length>1)return null;
       const h=p.attachedHydrogens??0;
-      return <text key={i} x={p.x} y={-p.y} dominantBaseline="central" textAnchor="middle" fontSize=".3" fontWeight="600" fill="currentColor" paintOrder="stroke" stroke="white" strokeWidth=".085" strokeLinejoin="round">
+      return <text key={i} x={p.x} y={-p.y} dominantBaseline="central" textAnchor="middle" fontSize=".3" fontWeight="600" fill="currentColor" paintOrder="stroke" stroke="var(--ui-surface-bg, #ffffff)" strokeWidth=".085" strokeLinejoin="round">
         {p.label}{h>0&&<>H{h>1&&<tspan fontSize=".22" baselineShift="sub">{h}</tspan>}</>}{!!p.charge&&<tspan fontSize=".22" baselineShift="super">{Math.abs(p.charge)>1?Math.abs(p.charge):''}{p.charge>0?'+':'−'}</tspan>}
       </text>;
     })}

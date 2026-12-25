@@ -2,6 +2,7 @@
 const { StringDecoder } = require('node:string_decoder');
 const { assert, plain, string, MAX_BYTES } = require('./security.cjs');
 const OPERATIONS = new Set(['symmetry', 'primitive', 'conventional', 'p1', 'idealize', 'supercell', 'slab-terminations', 'slab']);
+const GEOMETRY_BOND_SOURCES = new Set(['periodic-distance', 'empirical-distance', 'empirical-organic']);
 const finiteVector = value => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
 function validateGeometry(structure) {
   assert(plain(structure) && string(structure.id) && Array.isArray(structure.atoms) && structure.atoms.length > 0, 'Invalid crystal atom inventory');
@@ -59,8 +60,8 @@ function validateCrystalResult(result, request) {
 }
 const PROTOCOL = 'sciyue-crystal-worker/v1';
 /** One bounded serial worker. Only an actual close releases its process slot. */
-function createCrystalModelingHost({ spawn, resolveRuntime, canSpawn = () => true, timeoutMs, idleMs = 30000, closeMs = 6000 }) {
-  assert(typeof spawn === 'function' && typeof resolveRuntime === 'function' && (timeoutMs === undefined || Number.isSafeInteger(timeoutMs) && timeoutMs > 0) && Number.isInteger(idleMs) && idleMs >= 0 && idleMs <= 60000 && Number.isInteger(closeMs) && closeMs > 0 && closeMs <= 10000, 'Invalid crystal host configuration');
+function createCrystalModelingHost({ spawn, resolveRuntime, canSpawn = () => true, timeoutMs, idleMs = 300000, closeMs = 6000 }) {
+  assert(typeof spawn === 'function' && typeof resolveRuntime === 'function' && (timeoutMs === undefined || Number.isSafeInteger(timeoutMs) && timeoutMs > 0) && Number.isInteger(idleMs) && idleMs >= 0 && idleMs <= 300000 && Number.isInteger(closeMs) && closeMs > 0 && closeMs <= 10000, 'Invalid crystal host configuration');
   const jobs = new Set(), pending = []; let disposed = false, worker = null, active = null, serial = 0;
   function finish(job, error, result) {
     clearTimeout(job.timer); jobs.delete(job); if (active === job) active = null;
@@ -132,6 +133,14 @@ function createCrystalModelingHost({ spawn, resolveRuntime, canSpawn = () => tru
   function run(owner, request) {
     assert(!disposed && Number.isSafeInteger(owner) && owner >= 0, 'Crystal host unavailable or busy');
     const snapshot = structuredClone(request); validateCrystalRequest(snapshot);
+    // The worker maps and may merge equivalent connections. A mapped bond
+    // cannot claim evidence from the source cell or conflict by its old MBO.
+    if (snapshot.operation !== 'symmetry' && snapshot.operation !== 'slab-terminations') {
+      for (const bond of snapshot.structure.bonds ?? []) {
+        delete bond.mbo;
+        if (!GEOMETRY_BOND_SOURCES.has(bond.perception)) delete bond.perception;
+      }
+    }
     const id = `crystal-${++serial}`, payload = JSON.stringify({ protocol: PROTOCOL, id, owner, documentId: snapshot.documentId, expectedRevision: snapshot.expectedRevision, request: snapshot });
     return new Promise((resolve, reject) => {
       const job = { owner, id, request: snapshot, payload, resolve, reject };

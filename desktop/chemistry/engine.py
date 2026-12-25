@@ -5,10 +5,15 @@ The desktop host owns deadlines/cancellation by terminating this process.
 """
 from __future__ import annotations
 
+import sys
+
+# CPython 3.12 platform queries can wait indefinitely on Windows WMI.
+if sys.platform == 'win32':
+    sys.modules.setdefault('_wmi', None)
+
 import copy
 import json
 import math
-import sys
 
 from rdkit import Chem, RDLogger, rdBase
 from rdkit.Chem import AllChem, rdDetermineBonds
@@ -945,18 +950,8 @@ def main():
 
 if __name__ == "__main__":
     if "--capabilities" in sys.argv:
-        capabilities = dict(schema="sciyue-native-capabilities/v1", periodicGfn2BondOrders=False)
-        try:
-            import importlib.metadata
-            import xtb_periodic_bonds
-            from tblite.interface import Calculator
-            from tblite.library import get_version
-            if callable(xtb_periodic_bonds.PeriodicBondEvaluator) and callable(Calculator):
-                capabilities.update(periodicGfn2BondOrders=True, module="xtb_periodic_bonds",
-                                    tbliteVersion=importlib.metadata.version("tblite"),
-                                    libraryVersion=".".join(map(str, get_version())))
-        except Exception:
-            pass
+        capabilities = dict(schema="sciyue-native-capabilities/v1", periodicGfn2BondOrders=False,
+                            periodicBondPerception="empirical")
         print(json.dumps(capabilities, allow_nan=False, separators=(",", ":")))
         raise SystemExit(0)
     if "--crystal-modeling" in sys.argv:

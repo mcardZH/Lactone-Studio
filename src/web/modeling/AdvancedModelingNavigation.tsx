@@ -1,5 +1,5 @@
 import { ArrowLeft, ChevronDown, ChevronRight } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import SoftwareChooser, { type SoftwareChoice } from '../SoftwareChooser';
 import OpusInfoBadge from '../OpusInfoBadge';
 import { WorkflowContentCard } from '../WorkflowPresentation';
@@ -19,8 +19,9 @@ export default function AdvancedModelingNavigation({ route, onChange, disabled =
   expandedTasks?: readonly string[];
   onExpandedTasksChange?(tasks: string[]): void;
   renderTask?(task: PeriodicModelingTask | GeometryTransformTask, active: boolean): ReactNode;
-  onWrap?(): void; onDeleteCell?(): void; hasCell?: boolean;
+  onWrap?(mode?: 'molecule' | 'atom'): void; onDeleteCell?(): void; hasCell?: boolean;
 }) {
+  const [wrapMode, setWrapMode] = useState<'molecule' | 'atom'>('molecule');
   if (route?.category === 'fingertip') return null;
   const categoryLabel = route?.category === 'periodic' ? '周期建模' : '几何变换';
   const tasks = route?.category === 'periodic' ? periodicModelingTasks : geometryTransformTasks;
@@ -60,7 +61,10 @@ export default function AdvancedModelingNavigation({ route, onChange, disabled =
         disabled={disabled} onChoose={category => onChange(category === 'fingertip' ? { category, task: 'fingertip' } : { category, task: null })}/>
     </WorkflowContentCard> : renderTask ? <div className="advanced-modeling-accordion">
       {route.category === 'periodic' && <div className="advanced-modeling-actions">
-        <button type="button" className="shared-input-action" disabled={disabled || !hasCell} onClick={onWrap}>回卷晶胞</button>
+        <div className="advanced-modeling-wrap-group">
+          <select aria-label="回卷方式" className="advanced-modeling-wrap-select" disabled={disabled || !hasCell} value={wrapMode} onChange={event => setWrapMode(event.target.value as 'molecule' | 'atom')}><option value="molecule">按分子</option><option value="atom">按原子</option></select>
+          <button type="button" className="shared-input-action" disabled={disabled || !hasCell} onClick={() => onWrap?.(wrapMode)}>回卷晶胞</button>
+        </div>
         <button type="button" className="shared-input-action" disabled={disabled || !hasCell} onClick={onDeleteCell}>删除晶胞</button>
       </div>}
       {tasks.map(task => {

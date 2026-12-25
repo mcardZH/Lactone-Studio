@@ -1,7 +1,7 @@
 import type { StructureLibraryProvenance } from './types';
 
 const categories = new Set(['metals','nonmetals','metal-oxides','nonmetal-oxides','semiconductors','two-dimensional','layered-crystals','mof','cof','catalysts','ceramics','glasses','minerals','molecular-crystals','nanotubes','organics','polymers','repeat-units','zeolites']);
-const sourceKeys = ['name','recordId','url','license','licenseUrl','structureKind','citation','doi','version','conditions','retrievedAt'];
+const sourceKeys = ['name','recordId','url','license','licenseUrl','structureKind','citation','doi','version','conditions','retrievedAt','authors','datasets','attributionVerifiedAt'];
 function object(value: unknown, keys: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw new Error('结构库来源含无效或未支持的字段。');
   return value as Record<string, unknown>;
@@ -14,6 +14,20 @@ function web(value: unknown): void {
   try { const url = new URL(value); if (!['https:','http:'].includes(url.protocol) || url.username || url.password) throw new Error(); }
   catch { throw new Error('结构库来源链接无效。'); }
 }
+/** Preserve optional attribution from curated records, with identical intake and IPC validation. */
+export function validateLibraryAttribution(source: Record<string, unknown>): void {
+  for (const key of ['authors', 'datasets']) {
+    const values = source[key];
+    if (values === undefined) continue;
+    if (!Array.isArray(values) || values.length === 0 || values.length > 1024) throw new Error('结构库署名列表无效。');
+    for (const value of values) text(value, 1024);
+  }
+  const date = source.attributionVerifiedAt;
+  if (date !== undefined && (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)
+    || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date)) {
+    throw new Error('结构库署名核验日期无效。');
+  }
+}
 /** Validate on persistence/IPC boundaries; never interpret provenance as live science. */
 export function validateStructureLibraryProvenance(value: unknown): asserts value is StructureLibraryProvenance {
   const row = object(value, ['entryId','category','name','formula','phase','source','normalization']);
@@ -21,6 +35,7 @@ export function validateStructureLibraryProvenance(value: unknown): asserts valu
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(row.entryId) || !categories.has(String(row.category))) throw new Error('结构库来源标识或分类无效。');
   for (const key of ['name','formula','phase']) text(row[key], 1024);
   const source = object(row.source, sourceKeys);
+  validateLibraryAttribution(source);
   for (const key of ['name','recordId','license','structureKind']) text(source[key], 1024);
   if (!['experimental','computed','curated','derived'].includes(String(source.structureKind))) throw new Error('结构库来源类型无效。');
   web(source.url); web(source.licenseUrl);

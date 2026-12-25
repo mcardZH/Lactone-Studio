@@ -1,20 +1,58 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
-const { createReadStream, createWriteStream } = require('node:fs');
+const { createReadStream } = require('node:fs');
 const { lstat, mkdir, readFile, readdir, rename, rmdir, unlink, writeFile } = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
-const { Readable, Transform } = require('node:stream');
-const { pipeline } = require('node:stream/promises');
-const { ASSETS, NetError } = require('./net-model-registry.cjs');
-const { activeLocation, activeName, installationPaths, requireOrdinary, anysolvAssetId } = require('./net-install-paths.cjs');
+const { Worker } = require('node:worker_threads');
+const { ASSETS, NetError, activateImportedWeight, importedWeightPath, mirroredWeightUrl, readImportedWeight,
+  weightBySize } = require('./net-model-registry.cjs');
+const { activeLocation, activeName, createProjectionInventory, installationPaths, ordinaryPathSpelling, requireOrdinary, anysolvAssetId, sharedTorchAssetId } = require('./net-install-paths.cjs');
 const { bytecodePlan } = require('./net-install-layers.cjs');
 const { createLayerIntegrity } = require('./net-layer-integrity.cjs');
-const { withIdleAbort } = require('./component-download.cjs');
-const { createNetTransaction, finishNetTransaction, leafNames, netTemporaryStorage, pinNetHelper } = require('./net-install-temp.cjs');
+const { createNetDownloadPool, stageNetComponentArchive } = require('./net-download-pool.cjs');
+const { createNetTransaction, finishNetTransaction, leafNames, netTemporaryStorage, pinNetHelper,
+  componentStageName, bytecodeStageName } = require('./net-install-temp.cjs');
 const { stageWeight, weightMismatch } = require('./net-weight-transfer.cjs');
 const { pythonEnvironment } = require('./pes-runtime.cjs');
+const { isolatedPythonArgs } = require('./python-spawn.cjs');
+const { storageOwnerIdentity } = require('./storage-owner-identity.cjs');
+const { defaultNetDevice } = require('./cpu-resources.cjs');
+const { pythonVersion, pythonSha256 } = require('./packaging/pes-runtime.lock.json');
+
+const projectedReceiptName = /^[a-f0-9]{64}$/;
+const compiledReceiptName = /^\.pyc-v1-[a-f0-9]{64}$/;
+const verifiedReceiptPrefix = '.pyc-v1-verified-';
+const verifiedReceiptName = /^\.pyc-v1-verified-[a-f0-9]{64}$/;
+const bytecodeLock = createHash('sha256').update('es-net-bytecode-verification-v1').digest('hex');
+const cacheTagFor = version => {
+  const [major, minor] = version.split('.');
+  return 'cpython-' + major + minor;
+};
+
+// A single directory read proves the managed receipt-set identity. This
+// witness only gates optional startup work; it never authorizes imports,
+// component installation, or execution. Explicit verification still checks
+// the component bytes and CPython checks the derived cache on import.
+async function readBytecodeWitness(receipts, identity) {
+  const entries = await readdir(receipts, { withFileTypes: true }).catch(error => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  const projection = [];
+  const compiled = [];
+  const verified = [];
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    if (projectedReceiptName.test(entry.name)) projection.push(entry.name);
+    else if (compiledReceiptName.test(entry.name)) compiled.push(entry.name);
+    else if (verifiedReceiptName.test(entry.name)) verified.push(entry.name);
+  }
+  const fingerprint = createHash('sha256').update(JSON.stringify([identity, projection.sort(), compiled.sort()])).digest('hex');
+  const name = verifiedReceiptPrefix + fingerprint;
+  return { name, projection, verified, hit: verified.includes(name) };
+}
 
 async function ownDirectory(location) {
   try { requireOrdinary(location, true); }
@@ -65,18 +103,28 @@ async function activate(location, pointer = activeName, signal) {
 
 const jobKey = (id, device, part) => [id, device, part ?? 'all'].join(':');
 const fileIdentity = stat => JSON.stringify([stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]);
+const userSource = async file => {
+  const stat = await lstat(path.toNamespacedPath(file));
+  if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('请选择普通的本机文件。');
+  return stat;
+};
 
-function weightUrl(asset, artifact, mirror) {
+function weightUrl(asset, artifact, mirror = 'official') {
+  if (artifact?.mirrorUrl && mirror !== 'official') return artifact.mirrorUrl;
   let address = artifact?.url;
   if (!address && asset.distribution === 'user') {
+    if (mirror === 'hf-mirror') {
+      const variant = asset.weightVariants?.find(identity => identity.downloadUrl);
+      address = mirroredWeightUrl(variant?.downloadUrl);
+    }
     const source = new URL(asset.source);
-    if (source.hostname === 'github.com' && source.pathname.includes('/releases/tag/'))
+    if (!address && source.hostname === 'github.com' && source.pathname.includes('/releases/tag/'))
       address = asset.source.replace('/releases/tag/', '/releases/download/') + '/' + encodeURIComponent(asset.fileName);
   }
   if (!address) return undefined;
   const url = new URL(address);
   if (url.protocol !== 'https:' || url.username || url.password) throw new Error('权重下载地址无效。');
-  if (mirror === 'hf-mirror' && url.hostname === 'huggingface.co') url.hostname = 'hf-mirror.com';
+  if (mirror !== 'official' && url.hostname === 'huggingface.co') url.hostname = 'hf-mirror.com';
   return url.href;
 }
 
@@ -90,46 +138,10 @@ function transferError(error) {
   return '';
 }
 
-async function fetchAsset(fetcher, location, signal) {
-  // Upstream repositories delegate immutable assets to HTTPS object storage.
-  for (let redirects = 0; redirects <= 10; redirects++) {
-    const url = new URL(location);
-    if (url.protocol !== 'https:' || url.username || url.password) throw new Error('NET 下载跳转地址无效。');
-    const response = await fetcher(url, { signal, redirect: 'manual' });
-    if (![301, 302, 303, 307, 308].includes(response.status)) return response;
-    await response.body?.cancel();
-    const target = response.headers.get('location');
-    if (!target) throw new Error('NET 下载跳转缺少目标。');
-    location = new URL(target, url);
-  }
-  throw new Error('NET 下载跳转过多。');
-}
-
-async function download(fetcher, artifact, file, signal, onBytes) {
-  const response = await fetchAsset(fetcher, artifact.url, signal);
-  if (!response.ok || !response.body) {
-    await response.body?.cancel();
-    throw new Error('NET 官方下载源返回 HTTP ' + response.status + '。');
-  }
-  let size = 0;
-  const digest = createHash('sha256');
-  const check = new Transform({ transform(chunk, _encoding, done) {
-    size += chunk.length;
-    if (size > artifact.bytes) return done(new Error('NET 下载大小不符合发行清单。'));
-    digest.update(chunk);
-    onBytes(chunk.length);
-    done(null, chunk);
-  } });
-  await pipeline(Readable.fromWeb(response.body), check, createWriteStream(file, { flags: 'wx', mode: 0o600 }), { signal });
-  if (size !== artifact.bytes || digest.digest('hex') !== artifact.sha256) {
-    throw new Error('NET 下载的 SHA-256 或字节数与发行清单不符。');
-  }
-}
-
 function runHelper({ python, spawn, helper, workingDirectory, signal }, command, onProgress) {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const child = spawn(python, ['-I', '-B', '-X', 'utf8', helper], {
+    const child = spawn(python, isolatedPythonArgs(helper), {
       cwd: workingDirectory, windowsHide: true, shell: false, stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...pythonEnvironment(python), HF_HUB_OFFLINE: '1', OMP_NUM_THREADS: '1', OPENBLAS_NUM_THREADS: '1' },
     });
@@ -172,9 +184,110 @@ function runHelper({ python, spawn, helper, workingDirectory, signal }, command,
 const POSIX_MANAGED_UNAVAILABLE_ERROR =
   'macOS / Linux 暂不提供自动下载托管运行库，请使用本地/Conda Python（通过 SCIYUE_PYTHON 或 SCIYUE_NET_PYTHON 指定）并安装对应依赖，然后在下方直接导入或下载模型权重。';
 
+// Directory scans amortize receipt validation across wheels. CPython still
+// checks cached bytecode against its source during import.
+async function checkedBytecodeReceipt(layerRoot, job, version, inventory, signal) {
+  const receipt = path.join(layerRoot, 'receipts', '.pyc-v1-' + job.key);
+  try {
+    if (requireOrdinary(receipt, false).size > 4096) return false;
+    const record = JSON.parse(await readFile(receipt, 'utf8'));
+    if (record.key !== job.key || record.cacheTag !== cacheTagFor(version) || record.python !== version
+        || !Number.isSafeInteger(record.files) || record.files < 0
+        || !Number.isSafeInteger(record.skippedSyntax) || record.skippedSyntax < 0
+        || record.files + record.skippedSyntax !== job.members.length) return false;
+    let present = 0;
+    for (const { cache } of job.members) {
+      signal?.throwIfAborted();
+      if (await inventory.member(layerRoot, path.join(layerRoot, cache))) present++;
+    }
+    return present === record.files;
+  } catch { signal?.throwIfAborted(); return false; }
+}
+
+async function planInstalledBytecode({ root, projection, version, platform, recipe, assets = ASSETS, signal }, accept) {
+  const paths = installationPaths(root, recipe, platform, assets);
+  const seen = new Set();
+  const keys = new Set(projection);
+  const inventory = createProjectionInventory();
+  let known = 0;
+  let safeToSeal = true;
+  async function project(candidate) {
+    for (const artifact of candidate?.environmentArtifacts ?? []) {
+      signal?.throwIfAborted();
+      if (!keys.has(artifact.key) || seen.has(artifact.key)) continue;
+      seen.add(artifact.key);
+      if (!paths.installedLayer(artifact) || candidate.config.python !== version) { safeToSeal = false; continue; }
+      known++;
+      const job = bytecodePlan(artifact, cacheTagFor(version));
+      if (!job.members.length || await checkedBytecodeReceipt(paths.layerRoot, job, version, inventory, signal)) continue;
+      let complete = true;
+      for (const { target, bytes } of job.members) {
+        signal?.throwIfAborted();
+        if (!await inventory.member(paths.layerRoot, path.join(paths.layerRoot, target), bytes)) { complete = false; break; }
+      }
+      if (complete) await accept(job);
+    }
+  }
+  for (const assetId of [...Object.keys(assets), sharedTorchAssetId, anysolvAssetId]) {
+    for (const device of ['cpu', 'gpu']) {
+      signal?.throwIfAborted();
+      let plan, compatible;
+      try {
+        plan = paths.sharedPlan(assetId, device);
+        if (device === 'cpu' && plan?.config.warpCpu) compatible = paths.sharedPlan(assetId, device, true);
+      } catch { /* An unavailable family cannot prevent repair of other installed layers. */ }
+      await project(plan);
+      if (compatible) await project(compatible);
+    }
+  }
+  return known > 0 && safeToSeal;
+}
+
+async function planBytecodeInWorker(input, signal, accept) {
+  signal.throwIfAborted();
+  const worker = new Worker(path.join(__dirname, 'net-bytecode-plan-worker.cjs'), { workerData: input });
+  let abort;
+  try {
+    return await new Promise((resolve, reject) => {
+      let job;
+      worker.on('message', message => {
+        try {
+          signal.throwIfAborted();
+          if (message.kind === 'members') {
+            job ??= { key: message.key, members: [] };
+            if (job.key !== message.key) throw new Error('NET 字节码计划身份不一致。');
+            job.members.push(...message.rows);
+            if (message.final) {
+              accept(job);
+              job = undefined;
+            }
+            worker.postMessage('ack');
+          } else if (message.kind === 'done' && !job) resolve(message.safeToSeal);
+          else reject(new Error('无法读取 NET 字节码计划。'));
+        } catch (error) { reject(error); }
+      });
+      worker.once('error', reject);
+      worker.once('exit', code => reject(new Error('NET 字节码计划进程已退出：' + code)));
+      abort = () => reject(signal.reason);
+      signal.addEventListener('abort', abort, { once: true });
+      if (signal.aborted) abort();
+    });
+  } finally {
+    if (abort) signal.removeEventListener('abort', abort);
+    await worker.terminate();
+  }
+}
+
 function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downloadIdleMs = 60_000, onChange = () => {}, recipe, platform, assets = ASSETS, legacySourceRoots = [],
+  mirrorPolicyPath = root && path.join(root, 'mirror-policy.json'), acquireStorageMutation = () => () => {}, acquireStorageReclaim,
+  recordInstalledStorage, bytecodeDelayMs = 6000,
   fetch: fetcher = require('./component-download.cjs').componentFetch, helper = path.join(__dirname, 'chemistry', 'net_install.py') }) {
   const paths = installationPaths(root, recipe, platform, assets);
+  const receipts = path.join(paths.layerRoot, 'receipts');
+  const version = recipe?.python ?? pythonVersion;
+  const bytecodeIdentity = JSON.stringify([cacheTagFor(version), version, pythonSha256,
+    ordinaryPathSpelling(receipts), platform ?? process.platform + '-' + process.arch]);
+  const pool = createNetDownloadPool({ root, fetcher, idleMs: downloadIdleMs });
   const integrity = createLayerIntegrity(paths.layerRoot, safeStorage);
   const lifetime = new AbortController();
   const activeJobs = new Map();
@@ -189,9 +302,57 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
   const verified = new Map();
   const damagedComponents = new Set();
   const damagedViews = new Set();
+  let mirrorPolicy = 'auto-cn';
+  let loadPolicy;
+
+  function readPolicy() {
+    return loadPolicy ??= (async () => {
+      if (!mirrorPolicyPath) return;
+      try {
+        const stat = await lstat(mirrorPolicyPath);
+        if (!stat.isFile() || stat.size > 1024) return;
+        const record = JSON.parse(await readFile(mirrorPolicyPath, 'utf8'));
+        if (record?.schema === 1 && ['auto-cn', 'official'].includes(record.policy)) mirrorPolicy = record.policy;
+      } catch (error) {
+        if (!['ENOENT', 'EACCES', 'EPERM'].includes(error.code) && !(error instanceof SyntaxError)) throw error;
+      }
+    })();
+  }
+
+  function lightweightAvailable(assetId) {
+    const options = assetId ? [assetId] : Object.keys(assets);
+    return options.some(id => {
+      try {
+        const cpu = paths.sharedPlan(id, 'cpu');
+        const gpu = paths.sharedPlan(id, 'gpu');
+        return !!cpu && !!gpu && cpu.config.torch !== gpu.config.torch;
+      } catch { return false; }
+    });
+  }
+
+  function metadata(assetId) {
+    return { mirrorPolicy, sharedNetRoot: root, cpuLightweightAvailable: lightweightAvailable(assetId) };
+  }
+
+  async function setPolicy(policy) {
+    if (!['auto-cn', 'official'].includes(policy)) throw new NetError('NET_INSTALL_INPUT', '请选择有效的 NET 镜像策略。');
+    if (!mirrorPolicyPath) return { ...snapshot, ...metadata(snapshot.assetId) };
+    return locked('mirror-policy', lifetime.signal, async () => {
+      await ownDirectory(path.dirname(mirrorPolicyPath));
+      const temporary = mirrorPolicyPath + '.' + randomUUID() + '.tmp';
+      try {
+        await writeFile(temporary, JSON.stringify({ schema: 1, policy }), { flag: 'wx', mode: 0o600 });
+        await rename(temporary, mirrorPolicyPath);
+      } finally { await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; }); }
+      mirrorPolicy = policy;
+      snapshot = { ...snapshot, ...metadata(snapshot.assetId) };
+      try { onChange(snapshot); } catch { /* A closed window does not own this setting. */ }
+      return snapshot;
+    });
+  }
 
   function publish(job, details) {
-    job.state = { ...job.state, ...details };
+    job.state = { ...job.state, ...details, ...metadata(job.state.assetId) };
     latest.set(job.key, job.state);
     snapshot = { ...job.state, jobs: [...latest.values()] };
     job.result = snapshot;
@@ -266,12 +427,119 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
   }
 
   function localStage(phase, stage, extra) {
-    return { phase, stage, host: undefined, fileName: undefined, speedBytesPerSec: undefined,
+    return { phase, stage, host: undefined, activeMirrorHost: undefined, fileName: undefined, speedBytesPerSec: undefined,
       itemIndex: undefined, itemTotal: undefined, ...extra };
   }
 
   function component(artifact) { return paths.weightContainer(artifact); }
-  const instance = container => path.join(container, 'instance-' + randomUUID());
+  const instance = container => path.join(container, 'r-' + randomUUID().replaceAll('-', '').slice(0, 16));
+  const retiredWeights = new Map();
+  let idleCleanup;
+  let idleRetry;
+  let checkedOldContainers = false;
+
+  async function findOldWeightContainers() {
+    if (checkedOldContainers || !root) return;
+    checkedOldContainers = true;
+    const modelIds = await readdir(path.join(root, 'models')).catch(() => []);
+    for (const assetId of modelIds) {
+      if (!Object.hasOwn(assets, assetId)) continue;
+      try {
+        const artifact = paths.sharedPlan(assetId, 'gpu')?.artifacts.find(row => row.kind === 'weight');
+        if (!artifact) continue;
+        const container = component(artifact);
+        if (activeLocation(container)) retiredWeights.set(container, { artifact,
+          names: [...artifact.members.map(member => member.target), '.component.json', '.weight-source.json'] });
+      } catch { /* An unrelated or unsupported model has no automatic cleanup. */ }
+    }
+  }
+
+  async function clearEndedImports() {
+    if (!cacheRoot) return 0;
+    let names;
+    try { requireOrdinary(cacheRoot, true); names = await readdir(cacheRoot); }
+    catch { return 0; }
+    const importName = /^\.import-(?:([1-9]\d*)-)?[a-f0-9-]{36}\.tmp$/;
+    let removed = 0;
+    for (const name of new Set(names.map(name => name.replace(/\.owner\.json$/, '')))) {
+      const match = importName.exec(name);
+      if (!match) continue;
+      const file = path.join(cacheRoot, name);
+      const marker = file + '.owner.json';
+      try {
+        const stat = await lstat(file).catch(error => { if (error.code !== 'ENOENT') throw error; return null; });
+        if (stat && !stat.isFile()) continue;
+        if (match[1]) {
+          const proof = requireOrdinary(marker, false);
+          if (proof.size > 8192) continue;
+          const owner = JSON.parse(await readFile(marker, 'utf8'));
+          if (owner.schema !== 1 || owner.pid !== Number(match[1]) || !storageOwnerIdentity.classify
+              || await storageOwnerIdentity.classify({ ...owner, legacyFileTimeMs: Math.max(proof.mtimeMs, proof.birthtimeMs) }) !== 'dead') continue;
+        } else if (!stat || Date.now() - stat.mtimeMs < 86400000) continue;
+        if (stat) {
+          requireOrdinary(file, false);
+          await unlink(file);
+          if (stat.nlink === 1) removed += stat.size;
+        }
+        if (match[1]) await unlink(marker);
+      } catch { /* An unfamiliar or busy temporary import remains recoverable. */ }
+    }
+    return removed;
+  }
+
+  async function drainRetiredWeights() {
+    const instanceName = /^(?:instance-[a-f0-9-]{36}|r-[a-f0-9]{16})$/;
+    for (const [container, { artifact, names }] of retiredWeights) {
+      const current = activeLocation(container);
+      if (!current) continue;
+      const knownLeaves = new Set(names);
+      const knownParents = new Set(names.flatMap(name => {
+        const parts = name.split('/');
+        return parts.slice(1).map((_, index) => parts.slice(0, index + 1).join('/'));
+      }));
+      async function managedContents(directory, parent = '') {
+        requireOrdinary(directory, true);
+        for (const row of await readdir(directory, { withFileTypes: true })) {
+          const child = parent ? parent + '/' + row.name : row.name;
+          if (row.isFile() && knownLeaves.has(child)) continue;
+          if (!row.isDirectory() || !knownParents.has(child)
+              || !await managedContents(path.join(directory, row.name), child)) return false;
+        }
+        return true;
+      }
+      let incomplete = false;
+      for (const name of await readdir(container).catch(() => [])) {
+        const target = path.join(container, name);
+        try {
+          if (instanceName.test(name) && target !== current) {
+            const receipt = path.join(target, '.component.json');
+            if (!await managedContents(target) || requireOrdinary(receipt, false).size !== artifact.key.length
+                || await readFile(receipt, 'utf8') !== artifact.key) continue;
+            await clearFiles(target, names);
+          } else if (/^\.activate-[a-f0-9-]{36}$/.test(name) && requireOrdinary(target, false).size <= 64
+              && instanceName.test(await readFile(target, 'utf8'))) await unlink(target);
+        } catch { incomplete = true; }
+      }
+      if (!incomplete) retiredWeights.delete(container);
+    }
+  }
+
+  function cleanIdle(retry = 0) {
+    if (!acquireStorageReclaim || activeJobs.size || lifetime.signal.aborted) return Promise.resolve();
+    return idleCleanup ??= (async () => {
+      await findOldWeightContainers();
+      const release = await acquireStorageReclaim();
+      if (!release) {
+        if (retry < 3 && !lifetime.signal.aborted && !idleRetry) {
+          idleRetry = setTimeout(() => { idleRetry = null; void cleanIdle(retry + 1); }, 5000 * 2 ** retry);
+          idleRetry.unref();
+        }
+        return;
+      }
+      try { await clearEndedImports(); await drainRetiredWeights(); }
+      finally { release(); }
+    })().catch(() => {}).finally(() => { idleCleanup = null; });
+  }
 
   async function matches(location, members, signal) {
     try {
@@ -332,23 +600,23 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
   }
 
   async function prepareBytecode(artifacts, version, helpers, report) {
-    const [major, minor] = version.split('.');
-    const cacheTag = 'cpython-' + major + minor;
-    const destination = paths.layerRoot;
+    const inventory = createProjectionInventory();
     const jobs = [];
     for (const artifact of artifacts) {
-      const receipt = path.join(destination, 'receipts', '.pyc-v1-' + artifact.key);
-      try {
-        requireOrdinary(receipt, false);
-        const recorded = JSON.parse(await readFile(receipt, 'utf8'));
-        if (recorded.key === artifact.key && recorded.cacheTag === cacheTag && recorded.python === version) continue;
-      } catch { /* Old shared layers keep working until their next explicit installation. */ }
-      const job = bytecodePlan(artifact, cacheTag);
-      if (job.members.length) jobs.push(job);
+      helpers.signal.throwIfAborted();
+      const job = bytecodePlan(artifact, cacheTagFor(version));
+      if (!job.members.length) continue;
+      if (!await checkedBytecodeReceipt(paths.layerRoot, job, version, inventory, helpers.signal)) jobs.push(job);
     }
-    if (!jobs.length) return;
+    return compileBytecode(jobs, version, helpers, report);
+  }
+
+  async function compileBytecode(jobs, version, helpers, report, verifyOutput = false) {
+    const cacheTag = cacheTagFor(version);
+    const destination = paths.layerRoot;
+    if (!jobs.length) return true;
     const names = jobs.flatMap(({ key, members }) => {
-      const staging = 'bytecode-' + key + '/';
+      const staging = bytecodeStageName(key) + '/';
       return [staging + '.bytecode.json', ...members.map(({ cache }) => staging + cache)];
     });
     const transaction = await createNetTransaction(root, names);
@@ -364,11 +632,124 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
       helpers.signal.throwIfAborted();
       // The verified source remains importable if the optional cache cannot be written.
       report({ bytecodeWarning: error.message });
+      return false;
     } finally {
       await finishNetTransaction(transaction);
       activeTransactions.delete(path.basename(transaction));
       await netTemporaryStorage(root, true, path.basename(transaction));
     }
+    if (!verifyOutput) return true;
+    const written = createProjectionInventory();
+    for (const job of jobs) {
+      if (!await checkedBytecodeReceipt(paths.layerRoot, job, version, written, helpers.signal)) return false;
+    }
+    return true;
+  }
+
+  async function clearBytecodeWitness() {
+    const existing = await readBytecodeWitness(receipts, bytecodeIdentity);
+    if (!existing.verified.length) return;
+    requireOrdinary(receipts, true);
+    for (const name of existing.verified) {
+      const file = path.join(receipts, name);
+      try { requireOrdinary(file, false); await unlink(file); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+  }
+
+  // Explicit environment operations keep their verification and purge a
+  // previous shortcut even if they repair files under the same artifact key.
+  async function prepareInstalledBytecode(plan, helpers, report) {
+    try {
+      return await locked('shared-bytecode', helpers.signal, () =>
+        pool.withArtifactLock(bytecodeLock, helpers.signal, async () => {
+          await clearBytecodeWitness();
+          return prepareBytecode(plan.environmentArtifacts, plan.config.python, helpers, report);
+        }));
+    } catch (error) {
+      helpers.signal.throwIfAborted();
+      report({ bytecodeWarning: error.message });
+      return false;
+    } finally { prepareMigratedBytecode(); }
+  }
+
+  let bytecodeTimer, bytecodeRepair, stopBytecode;
+  let bytecodeRequested = false, bytecodeInvalidated = false;
+  // Existing managed installations may have come from a migration that copied
+  // the layer receipts but omitted the derived files. This work needs no probe,
+  // wheel downloads, or CUDA access, and yields to an explicit install.
+  function prepareMigratedBytecode({ invalidate = false } = {}) {
+    bytecodeRequested = true;
+    bytecodeInvalidated ||= invalidate;
+    scheduleBytecode();
+  }
+
+  function scheduleBytecode(retry = 0) {
+    if (!bytecodeRequested || !root || !python || lifetime.signal.aborted
+        || activeJobs.size || bytecodeTimer || bytecodeRepair) return;
+    bytecodeTimer = setTimeout(() => {
+      bytecodeTimer = undefined;
+      if (activeJobs.size) return;
+      bytecodeRequested = false;
+      const invalidated = bytecodeInvalidated;
+      bytecodeInvalidated = false;
+      stopBytecode = new AbortController();
+      const signal = AbortSignal.any([lifetime.signal, stopBytecode.signal]);
+      let nextRetry = 0;
+      bytecodeRepair = repairInstalledBytecode(signal, invalidated).then(acquired => {
+        if (!acquired && retry < 3) {
+          bytecodeRequested = true;
+          bytecodeInvalidated ||= invalidated;
+          nextRetry = retry + 1;
+        }
+      }).catch(() => {
+        if (stopBytecode.signal.aborted) {
+          bytecodeRequested = true;
+          bytecodeInvalidated ||= invalidated;
+        }
+      }).finally(() => {
+        bytecodeRepair = stopBytecode = undefined;
+        scheduleBytecode(nextRetry);
+      });
+    }, bytecodeDelayMs * 2 ** retry);
+    bytecodeTimer.unref();
+  }
+
+  async function repairInstalledBytecode(signal, invalidated) {
+    const before = await readBytecodeWitness(receipts, bytecodeIdentity);
+    signal.throwIfAborted();
+    if (before.hit && !invalidated || !before.projection.length) return true;
+    const release = await acquireStorageMutation();
+    if (!release) return false;
+    try {
+      await locked('shared-bytecode', signal, () => pool.withArtifactLock(bytecodeLock, signal, async () => {
+        const current = await readBytecodeWitness(receipts, bytecodeIdentity);
+        if (current.hit && !invalidated || !current.projection.length) return;
+        requireOrdinary(receipts, true);
+        await clearBytecodeWitness();
+        const jobs = [];
+        const input = { root, projection: current.projection, version, platform };
+        const append = job => jobs.push(job);
+        const safeToSeal = recipe === undefined && assets === ASSETS
+          ? await planBytecodeInWorker(input, signal, append)
+          : await planInstalledBytecode({ ...input, recipe, assets, signal }, append);
+        const helpers = { python, spawn, helper, workingDirectory: root, signal };
+        if (!await compileBytecode(jobs, version, helpers, () => {}, true) || !safeToSeal) return;
+        const verified = await readBytecodeWitness(receipts, bytecodeIdentity);
+        signal.throwIfAborted();
+        // Another process may stage a new projection while we compile. A
+        // changed set is verified on the next scheduled pass.
+        if (current.projection.join(',') !== verified.projection.join(',')) {
+          bytecodeRequested = true;
+          return;
+        }
+        requireOrdinary(receipts, true);
+        await writeFile(path.join(receipts, verified.name), '', { flag: 'wx' }).catch(error => {
+          if (error.code !== 'EEXIST') throw error;
+        });
+      }));
+    } finally { release(); }
+    return true;
   }
 
   async function recoverComponent(artifact, signal) {
@@ -390,11 +771,11 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
     return location && !damagedViews.has(location) ? location : null;
   }
 
-  async function recordProbe(view, device) {
+  async function recordProbe(view, device, torchOnly = false) {
     requireOrdinary(view, true);
-    const receipt = path.join(view, paths.deviceProbeFile(device));
+    const receipt = path.join(view, paths.deviceProbeFile(device, torchOnly));
     await writeFile(receipt, '', { flag: 'wx' }).catch(error => {
-      if (error.code !== 'EEXIST' || !paths.deviceProbed(view, device)) throw error;
+      if (error.code !== 'EEXIST' || !paths.deviceProbed(view, device, torchOnly)) throw error;
     });
   }
 
@@ -404,78 +785,198 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
       .map(root => ({ ...root, targets: root.artifact && new Map(root.artifact.members.map(row => [row.target, row])) }));
   }
 
-  function legacyFiles(artifact, roots, checkFiles) {
-    const alternatives = roots.filter(root => !root.artifact || root.sha256 === artifact.sha256);
-    function choose(row) {
-      for (const { location, targets, relocated } of alternatives) {
-        for (const old of row.legacyTargets ?? [row.target]) {
-          const target = relocated ? old.replace(/^common\//, 'aimnet/') : old;
-          const known = targets?.get(target);
-          if (targets && (known?.sha256 !== row.sha256 || known.bytes !== row.bytes)) continue;
-          const candidate = path.join(location, target);
-          if (!checkFiles && known) return candidate;
-          try {
-            if (requireOrdinary(candidate, false).size === row.bytes) return candidate;
-          } catch { /* An incomplete old instance is not a donor for this member. */ }
-        }
+  function* donorCandidates(row, alternatives) {
+    for (const { location, targets, relocated, layerMounts } of alternatives) {
+      for (const old of row.legacyTargets ?? [row.target]) {
+        const target = relocated ? old.replace(/^common\//, 'aimnet/') : old;
+        const known = targets?.get(target);
+        if (targets && (known?.sha256 !== row.sha256 || known.bytes !== row.bytes)) continue;
+        const [group, ...relative] = target.split('/');
+        const candidates = layerMounts
+          ? (layerMounts[group] ?? []).map(folder => path.join(location, folder, ...relative))
+          : [path.join(location, target)];
+        for (const candidate of candidates) yield { location, candidate };
       }
-      return null;
     }
+  }
+
+  function legacyFiles(artifact, roots) {
+    const alternatives = roots.filter(root => !root.artifact || root.sha256 === artifact.sha256);
     const files = [];
     for (const row of artifact.members) {
-      const file = choose(row);
+      let file;
+      for (const { candidate } of donorCandidates(row, alternatives)) {
+        try {
+          if (requireOrdinary(candidate, false).size === row.bytes) { file = candidate; break; }
+        } catch { /* An incomplete old instance is not a donor for this member. */ }
+      }
       if (!file) return null;
       files.push(file);
     }
     return files;
   }
 
-  async function describe(plan, device, mirror = 'official', weightCompletion = false) {
-    const model = installedModel(plan, device);
-    const env = paths.installedEnvironment(plan, device) ?? paths.installedEnvironment(plan.legacy, device);
-    const view = model ?? (damagedViews.has(env) ? null : env);
+  async function availableDonor(artifact, roots, inventory) {
+    const alternatives = roots.filter(root => !root.artifact || root.sha256 === artifact.sha256);
+    const files = [];
+    for (const row of artifact.members) {
+      let file;
+      for (const { location, candidate } of donorCandidates(row, alternatives)) {
+        if (await inventory.member(location, candidate, artifact.layer ? undefined : row.bytes)) {
+          file = candidate;
+          break;
+        }
+      }
+      if (!file) return null;
+      files.push(file);
+    }
+    return files;
+  }
+
+  async function projectedMembers(artifact, root, inventory) {
+    for (const { target } of artifact.members) {
+      if (!await inventory.member(root, path.join(root, target))) return false;
+    }
+    return true;
+  }
+
+  async function presentLayer(artifact, inventory) {
+    return !!await existing(artifact) && projectedMembers(artifact, paths.layerRoot, inventory);
+  }
+
+  function archiveBytes(artifacts) {
+    return [...new Map(artifacts.map(artifact => [artifact.sha256, artifact.bytes])).values()]
+      .reduce((sum, bytes) => sum + bytes, 0);
+  }
+
+  async function describeTorch(plan, device) {
+    let donors;
+    let installed = true;
+    const inventory = createProjectionInventory();
+    const downloads = [];
+    for (const artifact of plan.artifacts) {
+      if (await presentLayer(artifact, inventory)) continue;
+      installed = false;
+      if (!await pool.has(artifact) && !await availableDonor(artifact, donors ??= legacySources(), inventory)) downloads.push(artifact);
+    }
+    const downloadBytes = archiveBytes(downloads);
+    let sharedPath;
+    let ready = false;
+    if (installed) {
+      // A model probe exercises the same versioned Torch files when all common
+      // artifacts are installed, so a working device need not be installed twice.
+      const view = installedModel(plan, device);
+      const probed = (view && paths.deviceProbed(view, device, true)) ||
+        [...Object.keys(assets), anysolvAssetId].some(assetId => {
+          const model = paths.installedSharedRoot(assetId, device);
+          return model && !damagedViews.has(model) && paths.deviceProbed(model, device);
+        });
+      try {
+        sharedPath = paths.sharedLocations(plan, { verifyReceipts: true })?.roots.common[0];
+        ready = Boolean(sharedPath && probed);
+      } catch { /* A missing shared directory is repaired during install. */ }
+    }
+    const { python, torch, cuda } = plan.config;
+    return { downloadBytes, requiresImport: false, environment: {
+      ready, sharedReady: ready, deviceVerified: ready, downloadBytes, python, torch, cuda, sharedPath,
+    } };
+  }
+
+  async function describe(plan, device, mirror = 'official', weightOnly = false) {
+    if (plan.torchOnly) return describeTorch(plan, device);
+    const shared = paths.installedSharedRoot(plan.assetId, device);
+    const sharedModel = shared && !damagedViews.has(shared) ? shared : null;
+    const env = paths.installedEnvironment(plan, device);
+    const installed = sharedModel ?? (damagedViews.has(env) ? null : env);
     const weightArtifact = plan.artifacts.find(entry => entry.kind === 'weight');
     const asset = paths.assetFor(plan.assetId);
-    const importedPath = cacheRoot && path.join(cacheRoot, plan.assetId + '-' + asset.sha256 + '.model');
-    const imported = plan.requiresImport && importedPath && (weightCompletion
-      ? await lstat(importedPath).then(stat => stat.isFile() && stat.size === asset.bytes, () => false)
-      : await matches(cacheRoot, [{ target: path.basename(importedPath), bytes: asset.bytes, sha256: asset.sha256 }], lifetime.signal));
+    const importedState = plan.requiresImport ? await readImportedWeight(cacheRoot, asset, () => !weightOnly) : null;
+    const imported = importedState?.status === 'imported' ? importedState : null;
     let donors;
     const present = new Set();
+    const cached = new Set();
+    const installedLayers = new Set();
+    const inventory = createProjectionInventory();
     for (const artifact of plan.artifacts) {
-      if (artifact.layer && view || artifact === weightArtifact && model || await existing(artifact)) {
+      const exists = artifact.layer && !weightOnly
+        ? await presentLayer(artifact, inventory) : await existing(artifact);
+      if (exists || artifact.layer && weightOnly && installed || artifact === weightArtifact && sharedModel) {
         present.add(artifact.key);
+        if (artifact.layer && exists) installedLayers.add(artifact.key);
         continue;
       }
-      if (weightCompletion) continue;
-      const retained = legacyFiles(artifact, donors ??= legacySources(), false);
+      if (weightOnly) continue;
+      if (await pool.has(artifact)) {
+        cached.add(artifact.key);
+        continue;
+      }
+      const retained = await availableDonor(artifact, donors ??= legacySources(), inventory);
       if (retained && (artifact.layer || await matches(path.dirname(retained[0]),
         [{ ...artifact.members[0], target: path.basename(retained[0]) }], lifetime.signal))) present.add(artifact.key);
     }
-    const common = plan.environmentArtifacts.filter(artifact => artifact.members.some(member => member.target.startsWith('common/')));
+    const current = installed && (weightOnly || plan.environmentArtifacts.every(artifact => installedLayers.has(artifact.key)))
+      ? installed : null;
+    let standalone, legacy;
+    if (!current) {
+      const olderModel = paths.installedStandaloneRoot(plan.assetId, device);
+      const olderEnv = paths.installedEnvironment(plan.legacy, device);
+      const candidates = new Set([olderModel, olderEnv]);
+      for (const candidate of candidates) {
+        if (!candidate || damagedViews.has(candidate)) continue;
+        let complete = true;
+        if (!weightOnly) {
+          for (const artifact of plan.legacy?.environmentArtifacts ?? []) {
+            if (!await projectedMembers(artifact, candidate, inventory)) { complete = false; break; }
+          }
+        }
+        if (!complete) continue;
+        standalone = candidate;
+        if (candidate === olderModel && weightArtifact) present.add(weightArtifact.key);
+        break;
+      }
+      if (!standalone) {
+        const legacyModel = paths.legacyShared?.(plan.assetId, device);
+        legacy = legacyModel || paths.legacyShared?.(plan.assetId, device, true);
+        if (legacyModel && weightArtifact) present.add(weightArtifact.key);
+      }
+    }
+    const view = current || standalone || legacy?.view;
+    const common = plan.environmentArtifacts.filter(artifact => artifact.members.some(member =>
+      member.legacyTargets?.some(target => target.startsWith('common/')) ?? member.target.startsWith('common/')));
     const deviceVerified = Boolean(view && paths.deviceProbed(view, device));
     const compatible = !deviceVerified && (paths.legacyCompatibleRoot(plan.assetId, device) || paths.legacyEnvironment(plan.assetId, device));
     const upgradeReason = compatible ? 'shared-ops' : !deviceVerified && paths.legacyGasRoot(plan.assetId, device) ? 'missing-d3' : undefined;
-    const layout = model ? paths.locations(model, plan.assetId, device)
-      : env && paths.installedEnvironment(plan, device) === env ? paths.sharedLocations(plan) : null;
+    const layout = view && view === legacy?.view ? legacy.layout : sharedModel && current ? paths.locations(sharedModel, plan.assetId, device)
+      : env && current ? paths.sharedLocations(plan) : null;
     const environment = { ready: Boolean(view), sharedReady: Boolean(view) || common.every(artifact => present.has(artifact.key)),
       ...(view ? { sharedPath: layout?.roots.common?.[0] ?? path.join(view, 'common') } : {}),
-      downloadBytes: view ? 0 : plan.environmentArtifacts.reduce((sum, artifact) => sum + (present.has(artifact.key) ? 0 : artifact.bytes), 0),
-      python: plan.config.python, torch: plan.config.torch, cuda: plan.config.cuda,
+      downloadBytes: current || standalone || weightOnly && view ? 0 : archiveBytes(plan.environmentArtifacts.filter(artifact =>
+        !present.has(artifact.key) && !cached.has(artifact.key))),
+      python: plan.config.python, torch: view && view === legacy?.view ? legacy.torch : plan.config.torch,
+      cuda: view && view === legacy?.view ? legacy.cuda : plan.config.cuda,
       deviceVerified, ...(upgradeReason ? { upgradeRequired: true, upgradeReason } : {}) };
     const weightReady = plan.requiresImport ? Boolean(imported) : !weightArtifact || present.has(weightArtifact.key);
-    const url = asset.assetId === anysolvAssetId ? undefined : weightUrl(asset, weightArtifact, mirror);
-    const official = asset.assetId === anysolvAssetId ? undefined : weightUrl(asset, weightArtifact);
+    const downloadable = cacheRoot && plan.userWeightDownload;
+    const download = downloadable ?? weightArtifact;
+    const requiresImport = plan.requiresImport && !downloadable;
+    const url = asset.assetId === anysolvAssetId ? undefined : weightUrl(asset, download, mirror);
+    const official = asset.assetId === anysolvAssetId ? undefined : weightUrl(asset, download);
+    const alternate = official && weightUrl(asset, download, 'hf-mirror');
+    const linkedVariant = plan.requiresImport && mirror === 'hf-mirror' && asset.weightVariants?.find(variant => variant.downloadUrl);
+    const shownIdentity = imported?.identity ?? (linkedVariant || asset);
     const stored = weightArtifact && paths.cachedWeight(plan.assetId, device);
     let origin;
     if (stored) {
       try { origin = JSON.parse(await readFile(path.join(stored.root,'.weight-source.json'),'utf8')).origin; } catch { /* Older verified weights have no acquisition receipt. */ }
     }
-    const weight = { ready: weightReady, requiresImport: plan.requiresImport, fileName:asset.fileName, bytes:asset.bytes,
-      downloadUrl:url, host:url && new URL(url).hostname, mirrorAvailable:!!official && new URL(official).hostname === 'huggingface.co',
-      installedPath: imported ? importedPath : stored?.file, origin: imported ? 'local' : origin,
-      downloadBytes: weightReady || !weightArtifact ? 0 : weightArtifact.bytes };
-    return { downloadBytes: environment.downloadBytes + weight.downloadBytes, requiresImport: plan.requiresImport,
+    const weightCached = download && (downloadable ? weightOnly || await pool.has(download) : cached.has(download.key));
+    const weight = { ready: weightReady, requiresImport, fileName:asset.fileName, bytes:shownIdentity.bytes,
+      ...(imported ? { sha256: shownIdentity.sha256, source: shownIdentity.source } : {}),
+      downloadUrl:url, host:url && new URL(url).hostname, mirrorAvailable:Boolean(alternate && alternate !== official),
+      ...(downloadable ? { officialDownloadUrl: official, mirrorDownloadUrl: alternate } : {}),
+      installedPath: imported?.file ?? stored?.file, origin: imported && !downloadable ? 'local' : origin,
+      downloadBytes: weightReady || !download || weightCached ? 0 : download.bytes };
+    return { downloadBytes: environment.downloadBytes + weight.downloadBytes, requiresImport,
       environment, weight };
   }
 
@@ -507,12 +1008,34 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
     } finally { await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; }); }
   }
 
+  function fetchWeight(asset, artifact, signal, job, transaction) {
+    const { mirror } = job;
+    const url = weightUrl(asset, artifact, mirror);
+    let sampleTime = performance.now(), sampleBytes = 0;
+    return pool.acquire(artifact, { signal, policy: mirror, transaction,
+      onProgress: ({ receivedBytes, resumedBytes, networkBytes, host, mirrorHost, reused }) => {
+        if (reused) return;
+        const now = performance.now(), elapsed = now - sampleTime;
+        const reset = mirrorHost !== job.state.activeMirrorHost || networkBytes < sampleBytes;
+        if (job.state.stage === 'downloading' && receivedBytes !== artifact.bytes && elapsed < 250
+            && !reset) return;
+        const speedBytesPerSec = reset ? undefined : elapsed >= 250
+          ? (networkBytes - sampleBytes) * 1000 / elapsed : job.state.speedBytesPerSec;
+        if (reset || elapsed >= 250) { sampleTime = now; sampleBytes = networkBytes; }
+        publish(job, { phase: 'downloading', stage: networkBytes > 0 ? 'downloading' : 'connecting',
+          host: host ?? new URL(url).hostname, fileName: asset.fileName, downloadBytes: artifact.bytes,
+          activeMirrorHost: mirrorHost, resumedBytes, speedBytesPerSec,
+          progress: { receivedBytes, totalBytes: artifact.bytes } });
+      },
+    });
+  }
+
   async function acquireWeight(plan, device, artifact, signal, job, { legacyFile, beforePublish } = {}) {
     const asset = paths.assetFor(plan.assetId);
     const member = artifact.members[0];
     const report = details => publish(job, details);
     return locked('artifact:' + artifact.key, signal, async () => {
-      const { sourcePath, mirror } = job;
+      const { sourcePath } = job;
       if (!sourcePath) {
         const installed = await existing(artifact, signal) ?? await recoverComponent(artifact, signal);
         if (installed) {
@@ -522,9 +1045,10 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
       }
       await ownDirectory(root);
       const container = await ownDirectory(component(artifact));
-      const transaction = await createNetTransaction(root, [...leafNames([artifact]), 'component-' + artifact.key + '/.weight-source.json']);
+      const stagingName = componentStageName(artifact.key);
+      const transaction = await createNetTransaction(root, [...leafNames([artifact]), stagingName + '/.weight-source.json']);
       activeTransactions.add(path.basename(transaction));
-      const staging = path.join(transaction, 'component-' + artifact.key);
+      const staging = path.join(transaction, stagingName);
       const file = path.join(staging, member.target);
       const names = [member.target, '.component.json', '.weight-source.json'];
       // All possible leaves, including provenance, must be known to temporary storage.
@@ -539,7 +1063,8 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
         const selected = sourcePath ?? legacyFile ?? legacyWeightFile(plan, device, member);
         if (selected) {
           try {
-            if (requireOrdinary(selected, false).size !== asset.bytes) throw mismatch();
+            const stat = sourcePath ? await userSource(selected) : requireOrdinary(selected, false);
+            if (stat.size !== asset.bytes) throw mismatch();
             await stageWeight(createReadStream(selected, { signal }), file, member, { signal, mismatch });
           } catch (error) {
             signal.throwIfAborted();
@@ -550,31 +1075,10 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
         } else origin = 'download';
 
         if (origin === 'download') {
-          downloadBytes = artifact.bytes;
-          const url = weightUrl(asset, artifact, mirror);
-          let sampleTime = performance.now(), sampleBytes = 0;
-          report({ phase: 'downloading', stage: 'connecting', host: new URL(url).hostname, fileName: asset.fileName,
-            downloadBytes, speedBytesPerSec: undefined, progress: { receivedBytes: 0, totalBytes: downloadBytes } });
-          await withIdleAbort(signal, downloadIdleMs, async (network, touch) => {
-            const response = await fetchAsset(fetcher, url, network);
-            touch();
-            if (!response.ok || !response.body) {
-              await response.body?.cancel();
-              throw new Error('NET 官方下载源返回 HTTP ' + response.status + '。');
-            }
-            await stageWeight(Readable.fromWeb(response.body), file, member, { signal: network,
-              mismatch: () => new Error('NET 下载的 SHA-256 或字节数与发行清单不符。'),
-              onBytes(receivedBytes) {
-                touch();
-                const now = performance.now(), elapsed = now - sampleTime;
-                if (job.state.stage !== 'connecting' && receivedBytes !== downloadBytes && elapsed < 250) return;
-                const speedBytesPerSec = elapsed >= 250 ? (receivedBytes - sampleBytes) * 1000 / elapsed : job.state.speedBytesPerSec;
-                if (elapsed >= 250) { sampleTime = now; sampleBytes = receivedBytes; }
-                report({ phase: 'downloading', stage: 'downloading', speedBytesPerSec,
-                  progress: { receivedBytes, totalBytes: downloadBytes } });
-              },
-            });
-          });
+          const fetched = await fetchWeight(asset, artifact, signal, job, transaction);
+          if (fetched.reused) { origin = 'verified'; downloadBytes = 0; }
+          else downloadBytes = fetched.networkBytes;
+          await stageWeight(createReadStream(fetched.file, { signal }), file, member, { signal, mismatch });
         }
         report(localStage('verifying', 'verifying'));
         await beforePublish?.();
@@ -601,6 +1105,8 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
         verified.set(fileIdentity(stat) + ':' + member.sha256, true);
         await activate(destination, activeName, signal);
         active = true;
+        retiredWeights.set(container, { artifact, names });
+        await pool.consume(artifact).catch(() => {});
         return { location: destination, downloadBytes };
       } finally {
         try {
@@ -670,50 +1176,102 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
     }
   }
 
+  async function installUserWeight(plan, device, signal, job) {
+    const asset = paths.assetFor(plan.assetId);
+    const { sourcePath } = job;
+    const download = sourcePath ? undefined : plan.userWeightDownload;
+    const mismatch = () => weightMismatch(asset);
+    const identity = sourcePath ? weightBySize(asset, (await userSource(sourcePath)).size) : asset;
+    if (!identity) throw mismatch();
+    return locked('user-weight:' + asset.assetId, signal, async () => {
+      let environment;
+      async function preparePublication() {
+        publish(job, localStage('verifying', 'verifying'));
+        await job.beforeCommit?.();
+        environment = await probeWeightEnvironment(plan, device, signal);
+        signal.throwIfAborted();
+      }
+      if (download && (await readImportedWeight(cacheRoot, asset, () => true)).status === 'imported') {
+        await preparePublication();
+        if (environment && !environment.readyModel) await activateWeightModel(plan, device);
+        return 0;
+      }
+
+      await ownDirectory(cacheRoot);
+      const target = importedWeightPath(cacheRoot, asset, identity);
+      const temporary = path.join(cacheRoot, '.import-' + process.pid + '-' + randomUUID() + '.tmp');
+      const marker = temporary + '.owner.json';
+      let transaction;
+      try {
+        let fetched;
+        if (download) {
+          await ownDirectory(root);
+          transaction = await createNetTransaction(root, [download.sha256 + '.src']);
+          activeTransactions.add(path.basename(transaction));
+          fetched = await fetchWeight(asset, download, signal, job, transaction);
+        }
+        await writeFile(marker, JSON.stringify({ schema: 1, pid: process.pid,
+          ownerIdentity: await storageOwnerIdentity.current() }), { flag: 'wx', mode: 0o600 });
+        await stageWeight(createReadStream(sourcePath ?? fetched.file, { signal }), temporary, identity, { signal, mismatch });
+        await preparePublication();
+        try { requireOrdinary(target, false); }
+        catch (error) { if (error.code !== 'ENOENT') throw error; }
+        await rename(temporary, target);
+        if (environment && !environment.readyModel) await activateWeightModel(plan, device);
+        await activateImportedWeight(cacheRoot, asset, identity, signal);
+        verified.set(fileIdentity(requireOrdinary(target, false)) + ':' + identity.sha256, true);
+        if (download) await pool.consume(download).catch(() => {});
+        return fetched?.networkBytes ?? 0;
+      } finally {
+        try {
+          await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; });
+          await unlink(marker).catch(error => { if (error.code !== 'ENOENT') throw error; });
+        } finally {
+          if (transaction) {
+            await finishNetTransaction(transaction);
+            activeTransactions.delete(path.basename(transaction));
+            await netTemporaryStorage(root, true, path.basename(transaction));
+          }
+        }
+      }
+    });
+  }
+
   async function installWeight(plan, device, signal, job) {
     const report = details => publish(job, details);
-    report(localStage('verifying', 'verifying', { requiresImport: plan.requiresImport }));
-    let environment;
-    const beforePublish = async () => {
-      await job.beforeCommit?.();
-      environment = await probeWeightEnvironment(plan, device, signal);
-    };
-    let downloadBytes = 0;
+    report(localStage('verifying', 'verifying', { requiresImport: plan.requiresImport && !plan.userWeightDownload }));
+    let downloadBytes;
     if (plan.requiresImport) {
-      const asset = paths.assetFor(plan.assetId);
-      const selected = job.sourcePath;
-      const mismatch = () => weightMismatch(asset);
-      const stat = await lstat(selected);
-      if (!stat.isFile() || stat.size !== asset.bytes) throw mismatch();
-      await locked('user-weight:' + asset.assetId, signal, async () => {
-        await ownDirectory(cacheRoot);
-        const target = path.join(cacheRoot, `${asset.assetId}-${asset.sha256}.model`);
-        const temporary = path.join(cacheRoot, '.import-' + randomUUID() + '.tmp');
-        try {
-          await stageWeight(createReadStream(selected, { signal }), temporary, asset, { signal, mismatch });
-          await beforePublish();
-          signal.throwIfAborted();
-          try { requireOrdinary(target, false); }
-          catch (error) { if (error.code !== 'ENOENT') throw error; }
-          await rename(temporary, target);
-          verified.set(fileIdentity(requireOrdinary(target, false)) + ':' + asset.sha256, true);
-        } finally {
-          await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; });
-        }
-      });
+      downloadBytes = await installUserWeight(plan, device, signal, job);
     } else {
+      let environment;
+      const beforePublish = async () => {
+        await job.beforeCommit?.();
+        environment = await probeWeightEnvironment(plan, device, signal);
+      };
       const artifact = plan.artifacts.find(row => row.kind === 'weight');
-      ({ downloadBytes } = await acquireWeight(plan, device, artifact, signal, job, { beforePublish }));
+      const acquired = await acquireWeight(plan, device, artifact, signal, job, { beforePublish });
+      downloadBytes = acquired.downloadBytes;
+      if (environment && !environment.readyModel) await activateWeightModel(plan, device);
+      if (!job.sourcePath) await recordStorage(plan, acquired.location);
     }
-    if (environment && !environment.readyModel) await activateWeightModel(plan, device);
+    // Completion is scoped to the verified weight. Any explicit follow-up
+    // plan, including a weight plan, inspects the installed environment.
     return report(localStage('ready', undefined, { ...await describe(plan, device, job.mirror, true), downloadBytes }));
   }
 
-  async function prepareEnvironment(artifacts, local, locations, helpers, transaction, report) {
+  async function recordStorage(plan, weightRoot) {
+    try { await recordInstalledStorage?.(plan, { weightRoot }); }
+    catch { /* Maintenance bookkeeping must not change the installed runtime's status. */ }
+  }
+
+  async function prepareEnvironment(artifacts, local, locations, helpers, transaction, report, policy) {
     const { signal } = helpers;
     const itemTotal = artifacts.length;
     let downloadBytes = 0;
     let receivedBytes = 0;
+    let resumedBytes = 0;
+    let transferredBytes = 0;
     let lastProgress = -Infinity;
     let sampleTime = performance.now();
     let sampleBytes = 0;
@@ -724,35 +1282,49 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
 
     async function acquire({ artifact, itemIndex }, group, stopSiblings) {
       return wheelSlot(group, async () => {
-        const source = path.join(transaction, artifact.key + '.download');
-        const url = new URL(artifact.url);
+        let wheelBytes = 0, wheelResumed = 0, wheelTransferred = 0, firstUpdate = true;
+        let host = new URL(artifact.url).hostname, activeMirrorHost;
         const requestStage = (stage, force = false) => {
           const now = performance.now();
           if (!force && now - lastProgress < 250) return;
           const elapsed = now - sampleTime;
           if (elapsed >= 250) {
-            speedBytesPerSec = (receivedBytes - sampleBytes) * 1000 / elapsed;
+            speedBytesPerSec = Math.max(0, transferredBytes - sampleBytes) * 1000 / elapsed;
             sampleTime = now;
-            sampleBytes = receivedBytes;
+            sampleBytes = transferredBytes;
           }
           lastProgress = now;
-          report({ phase: 'downloading', stage, downloadBytes, host: url.hostname, fileName: fileName(artifact), speedBytesPerSec,
+          report({ phase: 'downloading', stage, downloadBytes, host, activeMirrorHost, resumedBytes,
+            fileName: fileName(artifact), speedBytesPerSec,
             itemIndex, itemTotal, progress: { receivedBytes, totalBytes: downloadBytes } });
         };
-        requestStage(receivedBytes ? 'downloading' : 'connecting', true);
         try {
-          await withIdleAbort(group, downloadIdleMs, (network, touch) =>
-            download(fetcher, artifact, source, network, bytes => {
-              touch();
-              const first = receivedBytes === 0;
-              receivedBytes += bytes;
-              requestStage('downloading', first || receivedBytes === downloadBytes);
-            }));
+          const fetched = await pool.acquire(artifact, { signal: group, policy, transaction,
+            onProgress: update => {
+              if (update.reused) {
+                if (receivedBytes === 0) downloadBytes -= artifact.bytes;
+                else receivedBytes += artifact.bytes;
+                return;
+              }
+              const changedHost = update.mirrorHost !== activeMirrorHost;
+              const nextTransferred = update.networkBytes;
+              host = update.host ?? host;
+              activeMirrorHost = update.mirrorHost;
+              receivedBytes += update.receivedBytes - wheelBytes;
+              resumedBytes += update.resumedBytes - wheelResumed;
+              transferredBytes += nextTransferred - wheelTransferred;
+              wheelBytes = update.receivedBytes;
+              wheelResumed = update.resumedBytes;
+              wheelTransferred = nextTransferred;
+              requestStage(receivedBytes ? 'downloading' : 'connecting', firstUpdate || changedHost || receivedBytes === downloadBytes);
+              firstUpdate = false;
+            },
+          });
+          return await stageNetComponentArchive(artifact, fetched.file, path.join(transaction, artifact.key + '.download'), group);
         } catch (error) {
           stopSiblings.abort(error);
           throw error;
         }
-        return source;
       });
     }
 
@@ -771,7 +1343,7 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
 
       const fallback = new Set();
       const extracting = itemIndex => report(localStage('installing', 'extracting', {
-        fileName: fileName(artifacts[itemIndex - 1]), itemIndex, itemTotal, downloadBytes,
+        fileName: fileName(artifacts[itemIndex - 1]), itemIndex, itemTotal, downloadBytes, resumedBytes,
         progress: { receivedBytes, totalBytes: downloadBytes },
       }));
       extracting(jobs[0].itemIndex);
@@ -783,11 +1355,11 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
         }));
       for (const command of jobs) {
         if (fallback.has(command.itemIndex)) continue;
-        if (command.source) await unlink(command.source);
         const { artifact } = command;
         if (!paths.installedLayer(artifact)) throw new Error('NET 运行库未生成安装回执。');
         locations.set(artifact.key, destination);
         damagedComponents.delete(artifact.key);
+        await pool.consume(artifact).catch(() => {});
       }
       return jobs.filter(command => fallback.has(command.itemIndex));
     }
@@ -802,7 +1374,7 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
       const fallback = await batch(jobs);
       for (const command of fallback) {
         const { artifact } = command;
-        await clearFiles(path.join(transaction, 'component-' + artifact.key),
+        await clearFiles(path.join(transaction, componentStageName(artifact.key)),
           ['.component.json', ...artifact.members.map(member => member.target)]);
         delete command.localFiles;
       }
@@ -814,7 +1386,7 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
         }
       }
     });
-    return { receivedBytes, downloadBytes };
+    return { receivedBytes, downloadBytes, resumedBytes, transferredBytes };
   }
 
   async function install(plan, device, part, signal, job) {
@@ -822,7 +1394,9 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
     const report = details => publish(job, details);
     const { mirror } = job;
     const environmentOnly = part === 'environment';
-    report(localStage('verifying', 'verifying', { requiresImport: plan.requiresImport }));
+    const userWeightBytes = !environmentOnly && cacheRoot && plan.userWeightDownload
+      ? await installUserWeight(plan, device, signal, job) : 0;
+    report(localStage('verifying', 'verifying', { requiresImport: plan.requiresImport && !plan.userWeightDownload }));
     const installed = paths.installedSharedRoot(plan.assetId, device);
     const view = environmentOnly ? paths.installedEnvironment(plan, device) : null;
     const requested = environmentOnly ? plan.environmentArtifacts : plan.artifacts;
@@ -837,7 +1411,7 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
         ?? (!artifact.layer && requested.includes(artifact) ? await recoverComponent(artifact, signal) : null);
       if (location) locations.set(artifact.key, location);
       else {
-        const files = legacyFiles(artifact, donors ??= legacySources(), true);
+        const files = legacyFiles(artifact, donors ??= legacySources());
         if (files) local.set(artifact.key, files);
       }
     }
@@ -845,11 +1419,12 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
       : view && plan.environmentArtifacts.every(artifact => locations.has(artifact.key))
         && !unrequested.every(artifact => locations.has(artifact.key) || local.has(artifact.key)) ? view : null;
     if (recheck) {
-      await locked('shared-bytecode', signal, () => prepareBytecode(plan.environmentArtifacts, plan.config.python, helpers, report));
+      await prepareInstalledBytecode(plan, helpers, report);
       await runHelper(helpers, { action: 'probe', view: recheck, config: plan.config, device, layout: paths.sharedLocations(plan) });
-      await recordProbe(recheck, device);
+      await recordProbe(recheck, device, plan.torchOnly);
       damagedViews.delete(recheck);
-      return report(localStage('ready', undefined, { ...(await describe(plan, device, mirror)), downloadBytes: 0 }));
+      await recordStorage(plan);
+      return report(localStage('ready', undefined, { ...(await describe(plan, device, mirror)), downloadBytes: userWeightBytes }));
     }
     if (installed) damagedViews.add(installed);
     if (view) damagedViews.add(view);
@@ -863,27 +1438,30 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
     await ownDirectory(path.join(paths.layerRoot, 'receipts'));
     await ownDirectory(paths.setPath(plan));
     const modelDirectory = path.join(paths.setPath(plan), 'r-' + randomUUID().replaceAll('-', '').slice(0, 16));
-    const viewNames = ['runtime.json', '.installed.json', paths.deviceProbeFile(device)];
+    const viewNames = ['runtime.json', '.installed.json', paths.deviceProbeFile(device, plan.torchOnly)];
     const transaction = await createNetTransaction(root, leafNames(toPrepare.filter(artifact => artifact.layer), viewKey, viewNames));
     activeTransactions.add(path.basename(transaction));
     let activated = false;
     let transfers;
+    let weightRoot;
     try {
-      transfers = await prepareEnvironment(toPrepare.filter(artifact => artifact.layer), local, locations, helpers, transaction, report);
+      transfers = await prepareEnvironment(toPrepare.filter(artifact => artifact.layer), local, locations, helpers, transaction, report, mirror);
       for (const artifact of toPrepare.filter(artifact => !artifact.layer)) {
         const acquired = await acquireWeight(plan, device, artifact, signal, job,
           { legacyFile: local.get(artifact.key)?.[0] });
         locations.set(artifact.key, acquired.location);
+        weightRoot = acquired.location;
         transfers.downloadBytes += acquired.downloadBytes;
         transfers.receivedBytes += acquired.downloadBytes;
+        transfers.transferredBytes += acquired.downloadBytes;
       }
-      await locked('shared-bytecode', signal, () => prepareBytecode(plan.environmentArtifacts, plan.config.python, helpers, report));
+      await prepareInstalledBytecode(plan, helpers, report);
       report(localStage('installing', 'activating', { progress: { receivedBytes: transfers.receivedBytes, totalBytes: transfers.downloadBytes } }));
       const layout = paths.sharedLocations(plan, { verifyReceipts: true });
       if (!layout) throw new Error('NET 共享运行库的安装未完成。');
       await runHelper(helpers, { action: 'view', transaction, destination: modelDirectory,
         config: plan.config, key: viewKey, runtime: complete ? plan.runtime : plan.environmentRuntime, device, layout });
-      await recordProbe(modelDirectory, device);
+      await recordProbe(modelDirectory, device, plan.torchOnly);
       signal.throwIfAborted();
       await activate(modelDirectory, complete ? paths.modelPointer(device) : paths.environmentPointer(device));
       activated = true;
@@ -898,30 +1476,48 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
         await netTemporaryStorage(root, true, path.basename(transaction));
       }
     }
-    return report(localStage('ready', undefined, { ...(await describe(plan,device,mirror)), downloadBytes: transfers.downloadBytes }));
+    await recordStorage(plan, weightRoot);
+    return report(localStage('ready', undefined, { ...(await describe(plan,device,mirror)),
+      downloadBytes: transfers.transferredBytes + userWeightBytes }));
   }
 
   async function dispatch(input, sourcePath, beforeCommit) {
-    if (input?.action === 'status') return snapshot;
+    await readPolicy();
+    if (input?.action === 'status') return { ...snapshot, ...metadata(snapshot.assetId) };
+    if (input?.action === 'set-mirror-policy') return setPolicy(input.policy);
     if (input?.action === 'storage' || input?.action === 'clear-temp') {
-      const report = root ? await netTemporaryStorage(root, input.action === 'clear-temp', null, activeTransactions)
-        : { tempBytes: 0, removedBytes: 0, skippedActive: false };
-      return { phase: 'idle', ...report };
+      const clear = input.action === 'clear-temp';
+      if (!root) return { phase: 'idle', ...metadata(), tempBytes: 0, removedBytes: 0, skippedActive: false };
+      const release = clear ? await (acquireStorageReclaim ?? acquireStorageMutation)() : undefined;
+      if (clear && !release) return { ...await dispatch({ action: 'storage' }), skippedActive: true };
+      try {
+        const [transactions, partials] = await Promise.all([
+          netTemporaryStorage(root, clear, null, activeTransactions), pool.storage(clear, { includeOffline: true }),
+        ]);
+        const imports = clear && acquireStorageReclaim ? await clearEndedImports() : 0;
+        if (clear && acquireStorageReclaim) await drainRetiredWeights();
+        return { phase: 'idle', ...metadata(), tempBytes: transactions.tempBytes + partials.tempBytes,
+          removedBytes: transactions.removedBytes + partials.removedBytes + imports, skippedActive: transactions.skippedActive || partials.skippedActive };
+      } finally { release?.(); }
     }
     if (input?.action === 'cancel') {
       const matching=[...activeJobs.values()].filter(job=>(!input.assetId || job.state.assetId===input.assetId)
         && (!input.device || job.state.device===input.device) && (!input.part || job.state.part===input.part));
-      if(matching.length===1) {matching[0].stop.abort(new Error('已取消 NET 安装。'));return matching[0].done;}
+      for (const job of matching) job.stop.abort(new Error('已取消 NET 安装。'));
+      if (matching.length === 1) return matching[0].done;
+      if (matching.length > 1) await Promise.all(matching.map(job => job.done));
       return snapshot;
     }
+    const torchOnly = input?.assetId === sharedTorchAssetId;
     if (!['plan', 'install'].includes(input?.action) || typeof input.assetId !== 'string'
         || input.mirror!==undefined && !['official','hf-mirror'].includes(input.mirror)
-        || !paths.assetFor(input.assetId) || !['gpu', 'cpu'].includes(input.device ?? 'gpu')
+        || !torchOnly && !paths.assetFor(input.assetId) || !['gpu', 'cpu'].includes(input.device ?? 'gpu')
         || input.part !== undefined && !['environment', 'weight'].includes(input.part)) {
       throw new NetError('NET_INSTALL_INPUT', '请选择已登记的 NET 模型和计算设备。');
     }
-    const { assetId, part } = input;
-    const device = input.device ?? 'gpu';
+    const { assetId } = input;
+    const part = input.part ?? (torchOnly && input.action === 'install' ? 'environment' : undefined);
+    const device = input.device ?? await defaultNetDevice();
     if (!paths.hasProfile()) {
       const asset = paths.assetFor(assetId);
       let weight;
@@ -965,20 +1561,26 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
       };
     }
     let plan;
-    try { plan = root && python && paths.sharedPlan(assetId, device); }
+    try {
+      plan = root && python && paths.sharedPlan(assetId, device);
+      if (device === 'cpu' && plan) plan = paths.compatibleCpuPlan(assetId, plan) ?? plan;
+    }
     catch (error) { return { phase: 'unavailable', assetId, device, part, error: error.message }; }
     if (!plan) return { phase: 'unavailable', assetId, device, part, error: '此版本暂无该模型和设备的安装清单。' };
+    const mirror = input.mirror ?? mirrorPolicy;
+    if (torchOnly && part === 'weight') {
+      return { phase: 'unavailable', assetId, device, part, error: '共用 Torch 环境无需模型权重。' };
+    }
     if (input.action === 'plan') {
-      return { phase: 'idle', assetId, device, part, ...await describe(plan, device, input.mirror) };
+      return { phase: 'idle', assetId, device, part, ...metadata(assetId), ...await describe(plan, device, mirror) };
     }
     if (part === 'weight' && assetId === anysolvAssetId) {
       return { phase: 'unavailable', assetId, device, part, error: 'AnySolv Compact 随官方组件一并安装。' };
     }
-    if (part === 'weight' && plan.requiresImport && (!sourcePath || !cacheRoot)) {
+    if (part === 'weight' && plan.requiresImport && (!cacheRoot || !sourcePath && !plan.userWeightDownload)) {
       return { phase: 'unavailable', assetId, device, part, requiresImport: true,
         error: '请按官方许可取得模型权重后导入。' };
     }
-    lifetime.signal.throwIfAborted();
     const key=jobKey(assetId,device,part);
     const existingJob=activeJobs.get(key);
     if(existingJob){
@@ -987,25 +1589,117 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
       }
       return existingJob.done;
     }
-    const stop=new AbortController(), signal=AbortSignal.any([lifetime.signal,stop.signal]);
-    const job={key,stop,sourcePath,beforeCommit,mirror:input.mirror??'official',state:{key,phase:'installing',stage:'queued',assetId,part,device}};
+    const job = { key, sourcePath, beforeCommit, mirror, state: { assetId, part, device } };
+    return startJob(job, signal => locked('model:' + assetId + ':' + device, signal,
+      () => install(plan, device, part, signal, job)));
+  }
+
+  function startJob(job, execute) {
+    lifetime.signal.throwIfAborted();
+    const { key } = job;
+    stopBytecode?.abort(new Error('正在安装 NET，暂停后台字节码补齐。'));
+    job.stop = new AbortController();
+    job.state = { ...job.state, key, phase: 'installing', stage: 'queued' };
+    const signal = AbortSignal.any([lifetime.signal, job.stop.signal]);
     activeJobs.set(key,job);
     job.done=(async()=>{
       let acquired=false;
+      let release;
       try{
         await enterSlot(signal);acquired=true;
-        return await locked('model:'+assetId+':'+device,signal,()=>install(plan,device,part,signal,job));
+        if (idleCleanup) await idleCleanup;
+        signal.throwIfAborted();
+        release = await acquireStorageMutation();
+        if (!release) throw new Error('正在清理共享存储，请在清理结束后重试 NET 操作。');
+        return await execute(signal);
       }catch(error){
         const raw=[error.code,error.cause?.code,error.message].filter(Boolean).join(' · ');
         const detail=transferError(error);
         return publish(job,{phase:'failed',stage:undefined,error:detail ? detail+'（'+raw+'）' : raw,errorDetail:detail||raw});
       }finally{
+        release?.();
         activeJobs.delete(key);
         if(acquired) leaveSlot();
+        scheduleBytecode();
+        void cleanIdle();
       }
     })();
     publish(job,{});
     return job.done;
+  }
+
+  async function importOfflineBundle(archivePath, device) {
+    if (typeof archivePath !== 'string' || !path.isAbsolute(archivePath)
+        || device !== undefined && !['cpu', 'gpu'].includes(device)) {
+      throw new NetError('NET_INSTALL_INPUT', '请选择本机 NET 离线环境包和计算设备。');
+    }
+    if (!root || !python) return { phase: 'unavailable', error: '当前未配置 NET 共享运行库。' };
+    const source = path.resolve(archivePath);
+    await userSource(source);
+    await readPolicy();
+    const key = 'offline-bundle';
+    const previous = activeJobs.get(key);
+    if (previous) {
+      if (previous.sourcePath === source && previous.requestedDevice === device) return previous.done;
+      await previous.done;
+      return importOfflineBundle(source, device);
+    }
+    const allowed = {};
+    const artifacts = new Map();
+    const projections = new Map();
+    for (const target of device ? [device] : ['cpu', 'gpu']) {
+      const entries = {};
+      for (const assetId of [...Object.keys(assets), anysolvAssetId]) {
+        const plan = paths.sharedPlan(assetId, target);
+        for (const artifact of plan?.artifacts ?? []) {
+          entries[artifact.sha256] = artifact.bytes;
+          artifacts.set(artifact.sha256, artifact);
+          const key = target + ':' + artifact.sha256;
+          const references = projections.get(key) ?? new Map();
+          references.set(artifact.key, artifact);
+          projections.set(key, references);
+        }
+      }
+      if (Object.keys(entries).length) allowed[target] = entries;
+    }
+    const job = { key, sourcePath: source, requestedDevice: device, state: { device, part: 'environment' } };
+    return startJob(job, async signal => {
+      await ownDirectory(root);
+      const transaction = await createNetTransaction(root, [...artifacts.keys()].map(digest => digest + '.offline'));
+      activeTransactions.add(path.basename(transaction));
+      try {
+        let found;
+        await runHelper({ python, spawn, helper, workingDirectory: root, signal },
+          { action: 'offline', source, transaction, allowed }, update => {
+            if (Array.isArray(update.digests)) { found = update; return; }
+            const { device: chosen, itemIndex, itemTotal, receivedBytes, totalBytes } = update;
+            if (Number.isSafeInteger(receivedBytes) && Number.isSafeInteger(totalBytes)) {
+              publish(job, localStage('verifying', 'verifying', { device: chosen, itemIndex, itemTotal,
+                progress: { receivedBytes, totalBytes } }));
+            }
+          });
+        if (!found?.digests.length || !Object.hasOwn(allowed, found.device)
+            || !found.digests.every(digest => Object.hasOwn(allowed[found.device], digest))) {
+          throw new Error('NET 离线包没有生成有效的组件回执。');
+        }
+        let importedBytes = 0;
+        for (const digest of found.digests) {
+          const artifact = artifacts.get(digest);
+          const pending = [];
+          for (const reference of projections.get(found.device + ':' + digest).values()) {
+            if (!await existing(reference, signal)) pending.push(reference.key);
+          }
+          if (pending.length) await pool.accept(path.join(transaction, digest + '.offline'), artifact, signal, { pending });
+          importedBytes += artifact.bytes;
+        }
+        return publish(job, localStage('ready', undefined, { device: found.device, downloadBytes: 0,
+          offlineBundleImportedBytes: importedBytes, offlineBundleArtifactCount: found.digests.length }));
+      } finally {
+        await finishNetTransaction(transaction);
+        activeTransactions.delete(path.basename(transaction));
+        await netTemporaryStorage(root, true, path.basename(transaction));
+      }
+    });
   }
 
   function handle(input){return dispatch(input);}
@@ -1016,10 +1710,13 @@ function createNetInstaller({ root, cacheRoot, python, spawn, safeStorage, downl
 
   function close() {
     lifetime.abort(new Error('ES 已退出。再次启动后可以继续安装 NET。'));
-    return Promise.allSettled([...activeJobs.values()].map(job=>job.done));
+    clearTimeout(idleRetry);
+    clearTimeout(bytecodeTimer);
+    return Promise.allSettled([...activeJobs.values()].map(job=>job.done)).then(() => Promise.allSettled([idleCleanup, bytecodeRepair]));
   }
 
-  return { handle, importWeight, close, installing: () => activeJobs.size>0 };
+  void cleanIdle();
+  return { handle, importWeight, importOfflineBundle, prepareMigratedBytecode, close, installing: () => activeJobs.size>0 };
 }
 
-module.exports = { createNetInstaller };
+module.exports = { createNetInstaller, planBytecodeInWorker, planInstalledBytecode, readBytecodeWitness };

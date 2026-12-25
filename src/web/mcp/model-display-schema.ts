@@ -47,7 +47,7 @@ export const modelDisplayPatchSchema = objectSchema({
   axisDisplay:objectSchema({colors:objectSchema({X:rgb,Y:rgb,Z:rgb},['X','Y','Z']),
     lineWidth:pixels(.5,8),length:pixels(10,120),fontSize:pixels(8,32)},['colors','lineWidth','length','fontSize']),
   periodicDisplay:objectSchema({boundaryStyle:values('thin','stubs'),outerColor:rgb,images:boolean,
-    showCrossBoxBonds:boolean,rangeAngstrom:{type:'number',minimum:0,description:'Image range in Å.'}},['boundaryStyle','outerColor','images','rangeAngstrom']),
+    showCrossBoxBonds:boolean,wrapMode:values('off','molecule','atom'),rangeAngstrom:{type:'number',minimum:0,description:'Image range in Å.'}},['boundaryStyle','outerColor','images','rangeAngstrom']),
 } satisfies Record<keyof DisplaySettings,unknown>);
 
 export const selectableStylePresets = STRUCTURE_APPEARANCE_PRESETS.map(({id,label})=>({id,label}));

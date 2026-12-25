@@ -53,16 +53,26 @@ const framePagePins = new Set();
 const framePageMaxRows = 32;
 const framePageMaxBytes = 8 * 1024 * 1024;
 const hash = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
-function writeJSON(file, value) {
-	const candidate = file + ".candidate-" + crypto.randomUUID(),
-		fd = fs.openSync(candidate, "wx", 0o600);
+const publicationQueues = new Map();
+async function writeJSON(file, bytes, beforeRename) {
+	const candidate = file + ".candidate-" + crypto.randomUUID();
+	const handle = await fs.promises.open(candidate, "wx", 0o600);
 	try {
-		fs.writeFileSync(fd, JSON.stringify(value));
-		fs.fsyncSync(fd);
-	} finally {
-		fs.closeSync(fd);
+		try {
+			await handle.writeFile(bytes);
+			await handle.sync();
+		} finally {
+			await handle.close();
+		}
+		if (beforeRename) {
+			// Keep the ownership check and the commit rename in one turn.
+			beforeRename();
+			fs.renameSync(candidate, file);
+		} else await fs.promises.rename(candidate, file);
+	} catch (error) {
+		await fs.promises.unlink(candidate).catch(() => {});
+		throw error;
 	}
-	fs.renameSync(candidate, file);
 }
 // Arrays replace under the library's recursive merge contract. A single exact
 // display structure therefore cannot inherit an omitted bonds/cell from an old frame.
@@ -88,6 +98,7 @@ function createMonitoring({
 	settings,
 	beforeRefresh = () => {},
 	collectAuxiliaries,
+	isPreparingInput = () => false,
 	taskOwned = () => false,
 	finalPreparation = () => null,
 	trackDisplayPreparation = () => {},
@@ -185,23 +196,25 @@ function createMonitoring({
 		if (!/^[A-Za-z0-9_.-]+$/.test(runId)) throw fail("RUN_ID_INVALID");
 		return path.join(cacheRoot, runId + ".json");
 	}
-	function cache(runId, { forRetention = false } = {}) {
+	function validateCache(value) {
+		if (
+			typeof value.revision !== "string" ||
+			!Array.isArray(value.frameRefs) ||
+			value.frameCount !== value.frameRefs.length ||
+			!Array.isArray(value.previousFrameRefs) ||
+			[...value.frameRefs, ...value.previousFrameRefs].some(
+				(key) => typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key)
+			)
+		)
+			throw fail("MONITOR_CACHE_IDENTITY_INVALID");
+		return value;
+	}
+	function cache(runId) {
 		try {
 			const file = cachePath(runId);
 			noLinks(file);
-			const value = JSON.parse(fs.readFileSync(file, "utf8"));
+			const value = validateCache(JSON.parse(fs.readFileSync(file, "utf8")));
 			if (
-				typeof value.revision !== "string" ||
-				!Array.isArray(value.frameRefs) ||
-				value.frameCount !== value.frameRefs.length ||
-				!Array.isArray(value.previousFrameRefs) ||
-				[...value.frameRefs, ...value.previousFrameRefs].some(
-					(key) => typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key)
-				)
-			)
-				throw fail("MONITOR_CACHE_IDENTITY_INVALID");
-			if (
-				!forRetention &&
 				(value.readerImplementationVersion ?? null) !== readerImplementationVersion
 			)
 				return null;
@@ -214,8 +227,45 @@ function createMonitoring({
 	function sourceCacheKey(task) {
 		return "source-" + hash(JSON.stringify([task.taskId, task.sourceSetId, task.sourceVersion]));
 	}
-	function writePublication(run, prepared, task = null, final = false) {
-		operationScope.getStore()?.assert();
+	function enqueuePublication(run, prepared, task, final, claim, signal) {
+		const taskId = run?.taskId || task.taskId;
+		const beforeCommit = () => {
+			const currentTask = store.read("task", taskId);
+			if (signal.aborted || !validClaim(claim) || !currentTask || currentTask.deleted ||
+				(run ? currentTask.latestRunId !== run.runId
+					: currentTask.latestRunId || currentTask.sourceSetId !== task.sourceSetId ||
+						currentTask.sourceVersion !== task.sourceVersion))
+				throw fail("MONITOR_PUBLICATION_STALE");
+			operationScope.getStore()?.assert();
+		};
+		const previous = publicationQueues.get(frameRoot) || Promise.resolve();
+		const next = previous.catch(() => {}).then(async () => {
+			beforeCommit();
+			const publication = { published: false, freshFrames: new Map() };
+			try {
+				return await writePublication(run, prepared, task, final, beforeCommit, signal, publication);
+			} finally {
+				if (!publication.published && validClaim(claim)) {
+					for (const [file, key] of publication.freshFrames) {
+						try {
+							noLinks(file);
+							const bytes = await fs.promises.readFile(file);
+							if (validClaim(claim) && hash(bytes) === key) fs.unlinkSync(file);
+						} catch (error) {
+							if (error.code !== "ENOENT")
+								onError({ taskId, code: error.code || "MONITOR_CACHE_RETIRE_FAILED" });
+						}
+					}
+				}
+			}
+		});
+		publicationQueues.set(frameRoot, next);
+		void next.finally(() => {
+			if (publicationQueues.get(frameRoot) === next) publicationQueues.delete(frameRoot);
+		}).catch(() => {});
+		return next;
+	}
+	async function writePublication(run, prepared, task, final, beforeCommit, signal, publication) {
 		const cacheKey = run?.runId || sourceCacheKey(task);
 		const previous = cache(cacheKey),
 			frames = prepared.frames || [],
@@ -224,21 +274,30 @@ function createMonitoring({
 		if (
 			previous?.revision === String(prepared.revision) &&
 			previous.collectionId === prepared.collectionId &&
-			JSON.stringify(previous.archiveFailure || null) === JSON.stringify(prepared.archiveFailure || null) &&
-			JSON.stringify(previous.actualReadLocation || null) === JSON.stringify(prepared.actualReadLocation || null) &&
+			isDeepStrictEqual(previous.archiveFailure || null, prepared.archiveFailure || null) &&
+			isDeepStrictEqual(previous.actualReadLocation || null, prepared.actualReadLocation || null) &&
 			(prepared.scientificState === undefined || previous.scientificProjectionVersion === 1)
 		) {
 			if (final) operationScope.getStore()?.didPrepare(prepared);
 			return previous;
 		}
+		const retainedFrames = new Set([...(previous?.frameRefs || []), ...(previous?.previousFrameRefs || [])]);
 		for (const frame of frames) {
 			let key = frameKeys.get(frame);
-			if (!key) {
+			if (!key || !retainedFrames.has(key)) {
 				const bytes = JSON.stringify(frame);
-				key = hash(bytes);
-				frameKeys.set(frame, key);
+				key ||= hash(bytes);
 				const file = path.join(frameRoot, key + ".json");
-				if (!fs.existsSync(file)) writeJSON(file, frame);
+				try {
+					await fs.promises.access(file);
+				} catch (error) {
+					if (error.code !== "ENOENT") throw error;
+					await writeJSON(file, bytes);
+					publication.freshFrames.set(file, key);
+					if (signal.aborted) throw fail("MONITOR_PUBLICATION_STALE");
+				}
+				frameKeys.set(frame, key);
+				retainedFrames.add(key);
 			}
 			frameRefs.push(key);
 		}
@@ -271,7 +330,8 @@ function createMonitoring({
 			previousCollectionId: previous?.collectionId || null,
 			previousFrameRefs: previous?.frameRefs || []
 		};
-		writeJSON(cachePath(cacheKey), scalar);
+		await writeJSON(cachePath(cacheKey), JSON.stringify(scalar), beforeCommit);
+		publication.published = true;
 		for (const page of framePagePins)
 			if (page.frameRoot === frameRoot && page.cacheKey === cacheKey &&
 				(page.collectionId !== scalar.collectionId || page.sourceGeneration !== scalar.sourceGeneration)) {
@@ -408,41 +468,53 @@ function createMonitoring({
 				}
 			]
 		});
-		// Only known retired cache chunks, never source assets or a directory glob.
-		const retained = new Set([...scalar.frameRefs, ...scalar.previousFrameRefs]);
-		for (const other of iterateRecords(store, "run"))
-			if (other.runId !== run.runId) {
-				// An incompatible projection still owns its cached bytes until replacement succeeds.
-				const publication = cache(other.runId, { forRetention: true });
-				for (const key of [
-					...(publication?.frameRefs || []),
-					...(publication?.previousFrameRefs || [])
-				])
-					retained.add(key);
-			}
-		const deferred = deferredFrameRetirements.get(cacheKey) ?? [];
-		const retiring = [...new Set([...(previous?.previousFrameRefs || []), ...deferred])].filter(key => !retained.has(key));
-		if (retiring.length) for (const page of framePagePins)
-			if (page.frameRoot === frameRoot) for (const key of page.refs) retained.add(key);
-		const pinned = [];
-		for (const key of retiring) {
-			if (retained.has(key)) {
-				pinned.push(key);
-				continue;
-			}
-			const file = path.join(frameRoot, key + ".json");
+		await retireFrames();
+		async function retireFrames() {
+			const retained = new Set([...scalar.frameRefs, ...scalar.previousFrameRefs]);
+			const deferred = deferredFrameRetirements.get(cacheKey) ?? [];
+			const retiring = [...new Set([...(previous?.previousFrameRefs || []), ...deferred])].filter(key => !retained.has(key));
+			if (!retiring.length) return;
 			try {
-				noLinks(file);
-				const bytes = fs.readFileSync(file);
-				if (hash(bytes) !== key) throw fail("MONITOR_FRAME_CACHE_CORRUPT");
-				fs.unlinkSync(file);
+				// Read only when a previously published chunk is actually eligible.
+				// Source-only publications share the same content-addressed chunks.
+				for (const filename of await fs.promises.readdir(cacheRoot)) {
+					if (filename === cacheKey + ".json" || !/^[A-Za-z0-9_.-]+\.json$/.test(filename)) continue;
+					const file = path.join(cacheRoot, filename);
+					noLinks(file);
+					const publication = validateCache(JSON.parse(await fs.promises.readFile(file, "utf8")));
+					for (const key of [...publication.frameRefs, ...publication.previousFrameRefs]) retained.add(key);
+				}
 			} catch (error) {
-				if (error.code !== "ENOENT")
-					onError({ taskId: run.taskId, code: error.code || "MONITOR_CACHE_RETIRE_FAILED" });
+				deferredFrameRetirements.set(cacheKey, retiring);
+				onError({ taskId: run.taskId, code: error.code || "MONITOR_CACHE_RETIRE_FAILED" });
+				return;
 			}
+			const pinned = [];
+			for (const key of retiring) {
+				if (retained.has(key)) {
+					pinned.push(key);
+					continue;
+				}
+				const file = path.join(frameRoot, key + ".json");
+				try {
+					noLinks(file);
+					const bytes = await fs.promises.readFile(file);
+					if (hash(bytes) !== key) throw fail("MONITOR_FRAME_CACHE_CORRUPT");
+					if ([...framePagePins].some(page => page.frameRoot === frameRoot && page.refs.includes(key))) {
+						pinned.push(key);
+						continue;
+					}
+					// A page cannot start between testing its lease and unlinking.
+					fs.unlinkSync(file);
+				} catch (error) {
+					if (error.code !== "ENOENT")
+						onError({ taskId: run.taskId, code: error.code || "MONITOR_CACHE_RETIRE_FAILED" });
+				}
+			}
+			if (pinned.length) deferredFrameRetirements.set(cacheKey, pinned);
+			else deferredFrameRetirements.delete(cacheKey);
 		}
-		if (pinned.length) deferredFrameRetirements.set(cacheKey, pinned);
-		else deferredFrameRetirements.delete(cacheKey);
+
 		onChanged({
 			type: "monitor-publication",
 			taskId: run.taskId,
@@ -875,6 +947,17 @@ function createMonitoring({
 		const claim = manager(),
 			controller = new AbortController(),
 			state = { controller, again: false, promise: null, operationId: operationScope.getStore()?.operationId };
+		const intermediate = new Set();
+		function publishIntermediate(run, prepared, task) {
+			const work = enqueuePublication(run, prepared, task, false, claim, controller.signal)
+				.catch(error => {
+					if (!controller.signal.aborted && error.code !== "MONITOR_PUBLICATION_STALE")
+						onError({ taskId, runId: run?.runId, code: error.code || "MONITOR_PUBLICATION_FAILED" });
+				});
+			intermediate.add(work);
+			void work.finally(() => intermediate.delete(work)).catch(() => {});
+			return work;
+		}
 		const work = (scientific ? serial : controlSerial)
 			.catch(() => {})
 			.then(async () => {
@@ -882,6 +965,7 @@ function createMonitoring({
 				const task = store.read("task", taskId);
 				if (task?.deleted) return;
 				let run = task && store.read("run", task.latestRunId);
+				if (run && isPreparingInput(run.runId)) return;
 				if (!run) {
 					if (!scientific || !provider || !task?.sourceSetId) return;
 					const sourceSet = store.read("sourceSet", task.sourceSetId);
@@ -931,7 +1015,7 @@ function createMonitoring({
 										current?.sourceVersion === task.sourceVersion &&
 										prepared?.prepared === true
 									)
-										writePublication(null, prepared, task);
+										return publishIntermediate(null, prepared, task);
 								}
 							});
 							if (!validClaim(claim) || controller.signal.aborted) {
@@ -956,7 +1040,7 @@ function createMonitoring({
 								store.read("task", taskId)?.sourceVersion === task.sourceVersion &&
 								store.read("task", taskId)?.sourceSetId === task.sourceSetId
 							)
-								writePublication(null, prepared, task);
+								await enqueuePublication(null, prepared, task, false, claim, controller.signal);
 						} finally {
 							await prepared?.release?.();
 						}
@@ -1162,7 +1246,7 @@ function createMonitoring({
 										store.read("task", taskId)?.latestRunId === run.runId &&
 										prepared?.prepared === true
 									)
-										writePublication(run, prepared);
+										return publishIntermediate(run, prepared, null);
 								},
 								epoch: claim.epoch,
 								signal: controller.signal
@@ -1194,7 +1278,8 @@ function createMonitoring({
 							return;
 						}
 						try {
-							if (prepared && prepared.prepared === true) writePublication(run, prepared, null, true);
+							if (prepared && prepared.prepared === true)
+								await enqueuePublication(run, prepared, null, true, claim, controller.signal);
 						} finally {
 							await prepared?.release?.();
 						}
@@ -1293,7 +1378,8 @@ function createMonitoring({
 					onChanged({ type: "monitor-error", taskId });
 				}
 			})
-			.finally(() => {
+			.finally(async () => {
+				await Promise.allSettled(intermediate);
 				lane.delete(taskId);
 				if (state.again && validClaim(claim) && !stopped) void refresh(taskId, scientific);
 				void trimIdleOwners().catch((error) =>

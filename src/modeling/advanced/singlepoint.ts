@@ -1,5 +1,4 @@
-import type { AdvancedController } from './controller';
-import type { AdvancedXtbOptions } from './contracts';
+import type { AdvancedTaskSpec, AdvancedXtbOptions } from './contracts';
 import type { AdvancedFrameRef, AdvancedFrameSource } from './frame-source';
 import { isPeriodic } from '../../core/periodic';
 import { isPesNetMethod, type PesBridge, type PesEvent, type PesMethodDraft, type PesNetMethod, type PesRequestBase } from '../pes/contracts';
@@ -43,7 +42,12 @@ export interface NetSinglepointEvidence {
   resourceGrant?: ComputeResourceEvidence;
 }
 
-export function startAdvancedSinglepoint(controller: Pick<AdvancedController, 'createTask' | 'start'>, source: AdvancedFrameSource,
+interface SinglepointController {
+  createTask(spec: AdvancedTaskSpec): string;
+  start(taskId: string): string;
+}
+
+export function startAdvancedSinglepoint(controller: SinglepointController, source: AdvancedFrameSource,
   selection: AdvancedSinglepointOptions, originFrame?: AdvancedFrameRef) {
   let applied = selection;
   if (selection.backend === 'net') {

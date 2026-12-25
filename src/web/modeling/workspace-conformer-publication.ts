@@ -1,6 +1,7 @@
 import type {AdvancedTaskRecord,AdvancedResultFrame} from '../../modeling/advanced/contracts';
+import type {AdvancedFrameSource} from '../../modeling/advanced/frame-source';
 import type {ConformerResultCollection,ConformerTrajectoryResult} from '../../modeling/conformers/trajectory';
-import type {WorkspaceDocumentEntry} from '../../modeling/workspace-registry';
+import {workspaceTrajectoryKey,type WorkspaceDocumentEntry} from '../../modeling/workspace-registry';
 import type {WorkspaceTrajectoryIdentity,WorkspaceTrajectoryBinding} from '../../modeling/workspace-contracts';
 import type {TrajectoryResult} from '../../results/contracts';
 import {assertResultNotAborted} from '../../results/contracts';
@@ -88,6 +89,35 @@ export function conformerTrajectoryObservedSource(binding:WorkspaceTrajectoryBin
  if(!members.has(binding.currentFrameId))return undefined;
  const frame=conformerPlaybackFrameIndex(task).get(binding.currentFrameId);
  return frame?.taskId===binding.identity.taskId?frame.source:undefined;
+}
+/** Resolve the exact selected real AdvancedFrameSource from the trajectory owner by task/run/stage/collection/frame. */
+export function resolveTrajectoryConfirmedSource(params:{
+ trajectory:WorkspaceTrajectoryBinding|undefined;
+ task:AdvancedTaskRecord|undefined;
+ collections?:readonly ConformerResultCollection[];
+ collectionMatchesPublished?:boolean;
+ submittedFrame?:{result:TrajectoryResult;index:number}|undefined;
+ legacyResult?:TrajectoryResult;
+ analysisAvailable:boolean;
+}):AdvancedFrameSource|undefined{
+ const {trajectory,task,collections,collectionMatchesPublished,submittedFrame,legacyResult,analysisAvailable}=params;
+ if(!trajectory||!task||!analysisAvailable)return undefined;
+ if(task.id!==trajectory.identity.taskId)return undefined;
+ if(!trajectory.frameIds.includes(trajectory.currentFrameId))return undefined;
+ if(submittedFrame&&(submittedFrame.result!==legacyResult||trajectory.frameIds[submittedFrame.index]!==trajectory.currentFrameId))return undefined;
+ const key=workspaceTrajectoryKey(trajectory.identity);
+ const collection=collections?.find(value=>workspaceTrajectoryKey(value.identity)===key);
+ let frame:AdvancedResultFrame|undefined;
+ if(collection){
+  if(collectionMatchesPublished===false)return undefined;
+  frame=collection.frames.find(row=>row.id===trajectory.currentFrameId);
+ }else if(trajectory.identity.stageId==='retained'&&trajectory.identity.runId){
+  const run=task.runs.find(row=>row.id===trajectory.identity.runId);
+  frame=run?.frames.find(row=>row.id===trajectory.currentFrameId);
+ }
+ if(!frame||frame.taskId!==trajectory.identity.taskId)return undefined;
+ const source=frame.source as AdvancedFrameSource&{electronicStateConfirmed?:boolean};
+ return source.electronicStateConfirmed===true?frame.source:undefined;
 }
 
 type Owner=Pick<WorkspaceDocumentEntry,'id'|'epoch'>;

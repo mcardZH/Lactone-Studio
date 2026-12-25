@@ -1,6 +1,12 @@
 """Owned, one-thread electronic lanes for a path or independent Hessian probes."""
 from __future__ import annotations
 
+import sys
+
+# CPython 3.12 platform queries can wait indefinitely on Windows WMI.
+if sys.platform == 'win32':
+    sys.modules.setdefault('_wmi', None)
+
 from concurrent.futures import Future, TimeoutError
 from contextlib import contextmanager
 import math
@@ -9,13 +15,12 @@ from pathlib import Path
 from queue import Empty, Queue
 import signal
 import subprocess
-import sys
 import threading
 from time import monotonic
 
 import numpy as np
 
-from pes_core import PesCancelled, PesError, make_context
+from pes_core import PesCancelled, PesError, default_path_beads, make_context
 from pes_path_ipc import read_message, write_message
 
 _COUNTS = ('physicalEvaluations', 'attemptedPhysicalEvaluations', 'libxtbEvaluations',
@@ -42,7 +47,7 @@ def path_lane_count(request):
             or request.get('method') not in ('gfn0', 'gfn1', 'gfn2', 'gfnff')):
         return 1
     options = request.get('parameters', {})
-    lanes, beads = options.get('xtbBatchParallelism', 1), options.get('beads', 12)
+    lanes, beads = options.get('xtbBatchParallelism', 1), options.get('beads', default_path_beads(request))
     if type(lanes) is not int or type(beads) is not int:
         return 1  # Domain/native request validation owns bad setting diagnostics.
     return max(1, min(lanes, beads))
@@ -223,7 +228,7 @@ def _child_command():
     bootstrap = executable.parent.parent / 'bootstrap.py'
     if not bootstrap.is_file():
         raise PesError('PES path lanes require the bundled worker bootstrap', 'PES_PATH_LANE')
-    return [str(executable), '-I', '-B', str(bootstrap), '--pes-path-lane']
+    return [str(executable), '-I', '-B', '-X', 'utf8', str(bootstrap), '--pes-path-lane']
 
 
 class _PathLane:

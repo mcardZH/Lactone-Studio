@@ -1,6 +1,10 @@
 import type { Atom, Bond, PeriodicCell, Structure, Vector3 } from './types';
 import { DEFAULT_EMPIRICAL_BOND_PARAMETERS, empiricalPairBounds, validateEmpiricalBondParameters, type EmpiricalBondPerceptionParameters } from './bond-perception-parameters';
 
+export function isSelectiveDynamics(value: unknown): value is NonNullable<Atom['selectiveDynamics']> {
+  return Array.isArray(value) && value.length === 3 && [value[0], value[1], value[2]].every(axis => typeof axis === 'boolean');
+}
+
 export const dot3 = (a: Vector3, b: Vector3): number => a.reduce((s, x, i) => s + x * b[i], 0);
 export const cross3 = (a: Vector3, b: Vector3): Vector3 => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
 export const norm3 = (a: Vector3): number => Math.sqrt(dot3(a,a));
@@ -87,6 +91,11 @@ export function minimumImage(s:Structure,a:Point,b:Point):{delta:Vector3;image:V
 // retained B=.85 construction/near-overlap policies; do not merge by name alone.
 const RADII:Record<string,number>={H:.31,He:.28,Li:1.28,Be:.96,B:.84,C:.76,N:.71,O:.66,F:.57,Ne:.58,Na:1.66,Mg:1.41,Al:1.21,Si:1.11,P:1.07,S:1.05,Cl:1.02,K:2.03,Ca:1.76,Sc:1.70,Ti:1.60,V:1.53,Cr:1.39,Mn:1.39,Fe:1.32,Co:1.26,Ni:1.24,Cu:1.32,Zn:1.22,Ga:1.22,Ge:1.20,As:1.19,Se:1.20,Br:1.20,Rb:2.20,Sr:1.95,Y:1.90,Zr:1.75,Nb:1.64,Mo:1.54,Ru:1.46,Rh:1.42,Pd:1.39,Ag:1.45,Cd:1.44,In:1.42,Sn:1.39,Sb:1.39,Te:1.38,I:1.39,Cs:2.44,Ba:2.15,La:2.07,Ce:2.04,W:1.62,Pt:1.36,Au:1.36,Hg:1.32,Pb:1.46,Bi:1.48,U:1.96};
 const PERIODIC_CONNECTION_SEARCH_SCALE=1.45;
+/** Conservative upper reach for existing connections used to group a moving frame. */
+export function periodicBondReach(first: string, second: string): number | undefined {
+  const a = RADII[first], b = RADII[second];
+  return a === undefined || b === undefined ? undefined : (a + b) * PERIODIC_CONNECTION_SEARCH_SCALE;
+}
 /** Conservative display workload bound derived from the same radius rules. */
 export const MAX_PERIODIC_CONNECTION_SEARCH_RADIUS=2*Math.max(...Object.values(RADII))*PERIODIC_CONNECTION_SEARCH_SCALE;
 export function canonicalPeriodicBond(a: number, b: number, image: Vector3 = [0, 0, 0]): { a: number; b: number; image: Vector3; key: string } {
@@ -289,6 +298,16 @@ export function perceivePeriodicConnections(s: Structure, options: { allowUnconf
   }
   if(parameters.bondOrderMode==='auto-organic')assignReliableOrganicOrders(s,result);
   return {bonds:result,issues,preview,warnings:preview?[`周期方向未确认；连接预览暂用候选 ${cell.pbc.map(value=>value?'T':'F').join(' ')}，运行前须确认。`]:[]};
+}
+
+/** Rebuild using the source cell and its actual PBC. Manual/source edges may
+ * be preserved, but inferred historical MBO never seeds a new graph. */
+export function rebuildPeriodicGeometryBonds(structure: Structure, parameters?: EmpiricalBondPerceptionParameters,
+  options: { preserveExplicit?: boolean } = {}): PeriodicConnectivity {
+  const bonds = options.preserveExplicit
+    ? structure.bonds?.filter(bond => bond.perception === undefined && bond.mbo === undefined)
+    : undefined;
+  return perceivePeriodicConnections({ ...structure, bonds }, { parameters, allowUnconfirmedPreview: true, preserveExisting: !!bonds });
 }
 
 /** Conservative local organic assignments. A repeated image pair or infinite

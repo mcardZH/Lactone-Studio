@@ -21,6 +21,45 @@ export interface PortableUpdateSnapshot {
 }
 
 export interface PortableUpdateBridge {
-  portableUpdate(request: PortableUpdateRequest): Promise<PortableUpdateSnapshot>;
-  subscribePortableUpdate(listener: (snapshot: PortableUpdateSnapshot) => void): () => void;
+  portableUpdate(request: PortableUpdateRequestV2): Promise<PortableUpdateSnapshotV2>;
+  subscribePortableUpdate(listener: (snapshot: PortableUpdateSnapshotV2) => void): () => void;
 }
+
+export type UpdateChannel = 'stable' | 'beta';
+
+export interface PortableUpdateReleaseV2 {
+  version: string;
+  notes: string;
+  bytes?: number;
+  fullBytes?: number;
+  deliveryKind?: 'delta' | 'full';
+  changedLayers?: string[];
+  channel?: UpdateChannel;
+  publishedAt?: string;
+  requiresInstaller?: boolean;
+  downloadPageUrl?: string;
+}
+
+export interface PortableUpdateSnapshotV2 extends PortableUpdateSnapshot {
+  channel?: UpdateChannel;
+  sourceIssues?: { channel: UpdateChannel; kind: 'invalid' | 'unavailable'; message: string }[];
+  pendingChannel?: UpdateChannel;
+  autoDownload?: boolean;
+  applyOnExitEnabled?: boolean;
+  applyOnExitArmed?: boolean;
+  activeMirrorHost?: string;
+  resumedBytes?: number;
+  installRoot?: string;
+  sharedDataRoot?: string;
+  installMode?: 'installed' | 'portable';
+  release?: PortableUpdateReleaseV2;
+}
+
+export type PortableUpdateRequestV2 =
+  | PortableUpdateRequest
+  | { action: 'cancel' }
+  | { action: 'set-channel'; channel: UpdateChannel }
+  | { action: 'set-auto-download'; enabled: boolean }
+  | { action: 'set-auto-update'; enabled: boolean; armOnExit: boolean }
+  | { action: 'arm-apply-on-exit'; enabled: boolean }
+  | { action: 'choose-patch' };

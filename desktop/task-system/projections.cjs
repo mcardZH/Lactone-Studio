@@ -2,7 +2,7 @@
 const path = require("node:path");
 const { listAll } = require("./operation-guards.cjs");
 const { failureNotices } = require("./task-failures.cjs");
-const { taskStopControl } = require("./stop-control.cjs");
+const { operationIndex, taskStopControl } = require("./stop-control.cjs");
 const { groupIds } = require("./library/organization.cjs");
 const { resolveLocation } = require("./library/markers.cjs");
 const { runtimeTiming } = require("./runtime-timing.cjs");
@@ -122,13 +122,13 @@ function taskCard(store, task, stopOptions) {
 		archive = listAll(store, "archiveManifest", { taskId: task.taskId })
 			.find((value) => value.status === "verified" && (!run || value.runId === run.runId));
 	const directoryMode = task.directoryMode || (task.plannedArchiveLocation || archive ? "dual" : env?.connection.kind === "local" ? "single" : "dual");
-	const archiveOperation = run && listAll(store, "operation").filter(operation => operation.type === "archive" && operation.authorizationScope?.manifest?.runId === run.runId).at(-1);
+	const archiveOperation = run && (stopOptions?.operations || operationIndex(store)).archive.get(run.runId);
 	const archiveObservation = stopOptions?.archiveObservations?.get(task.taskId);
 	const summaryCurrent = !!run?.monitorSummary?.revision && run.monitorSummary.readerImplementationVersion === stopOptions?.readerImplementationVersion;
 	const limitedState = summaryCurrent ? Object.values(run.state.scientificState || {}).find(value => value.active !== false && value.source?.kind === "scientific-monitor" && value.source.revision === run.monitorSummary.revision && (["not-satisfied", "conflict"].includes(value.state) || ["damaged-tail", "changed-during-read", "incomplete", "partial", "no-compatible-companion", "unsupported", "conflict"].includes(value.diagnosticStatus))) : null;
 	const limitedNotice = summaryCurrent ? (run.monitorSummary.notices || []).find(notice => notice.limited === true || notice.severity === "error" || notice.kind === "limited") : null;
 	const sourceArchived = !run && sourceSet?.state === "archived";
-	const archiveState = archiveObservation && archiveObservation.runId === (run?.runId || null) && archiveObservation.state === "failed" ? "failed" : ["cleared", "cleaned"].includes(task.archiveState) ? "cleared" : archive || sourceArchived ? "archived" : archiveOperation && !["succeeded", "failed", "cancelled", "partial", "waiting-verification"].includes(archiveOperation.operationState) ? "archiving" : archiveOperation && ["failed", "partial", "waiting-verification"].includes(archiveOperation.operationState) ? "failed" : "unarchived";
+	const archiveState = archiveObservation && archiveObservation.runId === (run?.runId || null) && archiveObservation.state === "failed" ? "failed" : ["cleared", "cleaned"].includes(task.archiveState) ? "cleared" : archive || sourceArchived ? "archived" : archiveOperation && !["succeeded", "failed", "cancelled", "partial", "waiting-verification"].includes(archiveOperation) ? "archiving" : archiveOperation && ["failed", "partial", "waiting-verification"].includes(archiveOperation) ? "failed" : "unarchived";
 	const readerVersion = stopOptions?.readerImplementationVersion;
 	const thumbnailVersion = run ? run.monitorSummary?.thumbnailSourceVersion : task.thumbnailSourceVersion;
 	const thumbnailStructure = displaySnapshot(run ? run.monitorSummary?.thumbnailSnapshot : task.thumbnailSnapshot,

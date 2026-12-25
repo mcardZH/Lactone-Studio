@@ -1,3 +1,4 @@
+import { netBoundaryLabel } from '../../modeling/pes/net-boundaries';
 import {GxtbAvailability,useGxtbBackend,gxtbMethodLabel,gxtbRunBlocked} from '../results/GxtbPathControl';
 import { useState, useSyncExternalStore } from 'react';
 import { DismissibleNotice } from '../DismissibleNotice';
@@ -14,7 +15,8 @@ import { useProjectState } from '../../projects/ui-state';
 import { XtbElectronicFields } from './XtbOptimizationPanel';
 import SimulationCurveMonitor from './SimulationCurveMonitor';
 import { ConformerDeviceField, ConformerMethodField, conformerNetMethods } from '../advanced/ConformerMethodFields';
-import { isPesNetMethod } from '../../modeling/pes/contracts';
+import { isPesNetMethod, isPesTrainedStateNetMethod } from '../../modeling/pes/contracts';
+import { NetPeriodicityNote } from './NetPeriodicityNote';
 import { NetDispersionFields } from './NetDispersionFields';
 import { NetSolvationFields } from './NetSolvationFields';
 import { netDispersionLabel, type NetDispersionSettings } from '../../modeling/pes/dispersion';
@@ -41,9 +43,10 @@ export type ModelMdDraft={temperature:string;method:MDMethod;integrator?:MDInteg
 const initialModelMdDraft=():ModelMdDraft=>({temperature:'300',method:'gfn2'});
 export function useModelMdDraft(documentId:string){return useProjectState<ModelMdDraft>('modeling-md-draft',initialModelMdDraft,documentId);}
 interface DynamicsPanelProps {controller:DynamicsController;disabled?:boolean;compact?:boolean;beforeStart?:BeforeStart;onStartFailure?():void;
+  structure?: import('../../core/types').Structure;
   documentKey?:string;periodic?:boolean;electronicState?:{charge:number;multiplicity:number};onElectronicStateChange?(value:{charge:number;multiplicity:number}):void;
   electronicRawText?:{charge:string;multiplicity:string};onElectronicRawTextChange?(field:'charge'|'multiplicity',text:string):void;onElectronicRawTextCommit?(field:'charge'|'multiplicity',text:string):void;electronicDisabled?:boolean;electronicWarning?:string|null;}
-export default function DynamicsPanel({controller,disabled=false,compact=true,beforeStart,onStartFailure,documentKey='default',periodic=false,electronicState,onElectronicStateChange,electronicRawText,onElectronicRawTextChange,onElectronicRawTextCommit,electronicDisabled,electronicWarning}:DynamicsPanelProps) {
+export default function DynamicsPanel({controller,disabled=false,compact=true,beforeStart,onStartFailure,documentKey='default',periodic=false,structure,electronicState,onElectronicStateChange,electronicRawText,onElectronicRawTextChange,onElectronicRawTextCommit,electronicDisabled,electronicWarning}:DynamicsPanelProps) {
   const gxtbBackend=useGxtbBackend();
   const state=useSyncExternalStore(controller.subscribe,controller.getSnapshot,controller.getSnapshot);
   const [draft,setDraft]=useModelMdDraft(documentKey);
@@ -79,12 +82,20 @@ export default function DynamicsPanel({controller,disabled=false,compact=true,be
   const nativeEvidence=state.mode==='md'?shownFrame?.nativeMD:undefined;
   const aseEvidence=state.mode==='md'?shownFrame?.aseMD:undefined;
   const calculatorIdentity=aseEvidence?.calculatorEvidence?.identity as Record<string,unknown>|undefined;
+  const observedAxes = netBoundaryLabel(calculatorIdentity);
   const dispersionLabel=netDispersionLabel(calculatorIdentity);
   const solventLabel=netSolvationLabel(calculatorIdentity?.netSolvation);
   const observedSolvation=calculatorIdentity?.netSolvation as {correctionEnergyHartree?:number}|undefined;
   const observedDispersion=calculatorIdentity?.netDispersion as {dispersionEnergyHartree?:number}|undefined;
   const threads=aseEvidence?.calculatorEvidence?.threads;
   const stateText=states[state.status]??state.status;
+  const inlineSolvent=!!electronicState&&!!onElectronicStateChange&&!netSolvation;
+  const netSolventField=netMethodSupportsSolvation(method,periodic)
+    ? <NetSolvationFields compactReview={inlineSolvent} method={method} periodic={periodic} value={netSolvation}
+        disabled={disabled||active||startPending} onChange={netSolvation=>update({netSolvation})}/>
+    : null;
+  const dispersionProps={method,value:draft.dispersion,disabled:disabled||active||startPending,
+    onChange:(dispersion:NetDispersionSettings)=>update({dispersion})};
   return <section className={'model-simulation-card dynamics-panel'+(compact?' dynamics-panel-compact':'')} data-testid="dynamics-panel" data-compact={compact} data-running={activelyRunning || undefined} aria-label="分子动力学" onKeyDown={event=>event.stopPropagation()} onKeyUp={event=>event.stopPropagation()}>
     <header className="model-simulation-heading"><strong>分子动力学（MD）</strong></header>
     <InputSettingsLayout><InputSettingsStack>{integrator==='xtb'&&<GxtbAvailability method={method}/>}
@@ -114,16 +125,20 @@ export default function DynamicsPanel({controller,disabled=false,compact=true,be
           <InputSettingsAction disabled={!active||state.status==='stopping'} onClick={()=>void stop()}>停止</InputSettingsAction>
         </div>
       </div>
-      {electronicState&&onElectronicStateChange&&<XtbElectronicFields prefix="MD" {...electronicState} method={method} periodic={periodic||net}
-        electronicRawText={electronicRawText} onElectronicRawTextChange={onElectronicRawTextChange} onElectronicRawTextCommit={onElectronicRawTextCommit} electronicDisabled={electronicDisabled} electronicWarning={electronicWarning}
+      {net&&<NetPeriodicityNote structure={structure}/>}
+      {electronicState&&onElectronicStateChange&&(()=>{const trainedState=isPesTrainedStateNetMethod(method,periodic);return <XtbElectronicFields prefix="MD" {...electronicState} method={method} periodic={periodic} trainedState={trainedState}
+        electronicRawText={electronicRawText} onElectronicRawTextChange={onElectronicRawTextChange} onElectronicRawTextCommit={onElectronicRawTextCommit} electronicDisabled={electronicDisabled} electronicWarning={trainedState?undefined:electronicWarning}
         multiplicityLabel="自旋多重度" disabled={disabled||active||startPending} onElectronicStateChange={onElectronicStateChange}
-        solvation={solvation} onSolvationChange={solvation=>update({solvation})}/>}
+        solventControl={net?(inlineSolvent?netSolventField:null):undefined}
+        solvation={solvation} onSolvationChange={solvation=>update({solvation})}/>;})()}
       {net&&<>
-        <InputSettingsRow><ConformerDeviceField ariaLabel="MD设备" device={device} disabled={disabled||active||startPending}
-          onChange={device=>update({device})}/></InputSettingsRow>
-        <NetDispersionFields method={method} value={draft.dispersion} disabled={disabled||active||startPending} onChange={dispersion=>update({dispersion})}/>
-        <NetSolvationFields method={method} periodic={periodic} value={netSolvation} disabled={disabled||active||startPending}
-          onChange={netSolvation=>update({netSolvation})}/>
+        {!inlineSolvent&&netSolventField}
+        <InputSettingsRow>
+          <ConformerDeviceField ariaLabel="MD设备" device={device} disabled={disabled||active||startPending}
+            onChange={device=>update({device})}/>
+          <NetDispersionFields variant="toggle" {...dispersionProps}/>
+        </InputSettingsRow>
+        <NetDispersionFields variant="settings" {...dispersionProps}/>
       </>}
       <InputSettingsRow className="opus-md-hydrogen-row">
         <InputSettingsCheckbox label="含氢键长约束" ariaLabel="MD含氢键长约束" checked={hydrogen.shakeHydrogenBonds}
@@ -148,6 +163,7 @@ export default function DynamicsPanel({controller,disabled=false,compact=true,be
     {aseEvidence&&<details className="dynamics-advanced"><summary>ASE MD 详情</summary>
       <p>V-rescale · 步长 {aseEvidence.dtFs} fs · 耦合时间 {aseEvidence.thermostatTimeConstantFs} fs</p>
       {aseEvidence.backend==='net'&&<p>{aseEvidence.method}{typeof calculatorIdentity?.device==='string'&&` · ${calculatorIdentity.device.toUpperCase()}`}{typeof threads==='number'&&` · ${threads} 线程`}</p>}
+      {observedAxes&&<p>{observedAxes}</p>}
       {dispersionLabel&&<p>{dispersionLabel}{typeof observedDispersion?.dispersionEnergyHartree==='number'&&` · ${observedDispersion.dispersionEnergyHartree} Eh`}</p>}
       {solventLabel&&<p>{solventLabel}{typeof observedSolvation?.correctionEnergyHartree==='number'&&` · ${observedSolvation.correctionEnergyHartree} Eh`}</p>}
       <p>自由度 {aseEvidence.degreesOfFreedom} · 固定原子 {aseEvidence.frozenAtomIds.length}{aseEvidence.shake&&` · 含氢键长约束 ${aseEvidence.shake.hydrogenBondCount}`}</p>

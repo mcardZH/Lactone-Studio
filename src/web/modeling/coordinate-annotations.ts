@@ -2,10 +2,9 @@ import type {MeasurementRecord,ModelCoordinate,SharedModelConstraints} from '../
 import type {Structure} from '../../core/types';
 import type {PesGeometry,PesGroup} from '../../modeling/pes/contracts';
 import {modelCoordinateKey} from '../../modeling/constraints';
-import {cardSource,projectPesConstraintDefinitions} from '../../modeling/pes/request';
+import {projectPesConstraintDefinitions} from '../../modeling/pes/request';
 import {sharedScanCard} from '../../modeling/pes/expressions';
-import {scanSourceKey} from '../../modeling/pes/scan-source';
-import {pickerStructureIdentity} from '../../core/geometry-guides';
+import {samePesScanSource} from '../../modeling/pes/scan-source';
 
 const typeOf=(record:MeasurementRecord)=>record.mode==='distance'?'B':record.mode==='angle'?'A':'D';
 export const coordinateAnnotationKey=(record:MeasurementRecord)=>modelCoordinateKey({type:typeOf(record),atomIds:record.atomIds,images:record.images});
@@ -34,18 +33,27 @@ export function frozenCoordinateAnnotations(constraints:SharedModelConstraints,s
     ?[coordinateAnnotation(row,`annotation:${sourceKey}:freeze:${row.id??index}`,`冻结内坐标${index+1}`,sourceKey,'#2374d1')]:[]);
 }
 /** A card projects only into its actual source; equal atom ordinals are insufficient. */
-export function pesCoordinateAnnotations(group:PesGroup,geometry:PesGeometry,sourceKey:string):MeasurementRecord[]{
+export function pesCoordinateAnnotations(group:PesGroup,geometry:PesGeometry,sourceKey:string,displayed?:PesGeometry|null):MeasurementRecord[]{
   const records=frozenCoordinateAnnotations(projectPesConstraintDefinitions(group,geometry.structure).constraints,geometry.structure,sourceKey);
   const run=geometry.source?.runId?group.runs[geometry.source.runId]:undefined;
-  if(run?.request.operation==='scan'&&run.nodeId===geometry.source?.nodeId){
+  if(run?.request.operation==='scan'&&run.nodeId===geometry.source?.nodeId&&geometry.source?.groupId===group.id){
+    // Historical frames carry their own immutable definitions, never the current edited card.
     for(const row of run.request.coordinates)records.push(coordinateAnnotation(row,`annotation:${sourceKey}:run:${run.request.id}:${row.id}`,row.name,sourceKey));
+    return mergeCoordinateAnnotations([],records);
   }
+  const node=group.nodes.find(item=>item.id===group.activeNodeId);
+  // The scan card follows the displayed scientific source. Without a viewport owner
+  // only an unambiguous static node can be compared. Explicit null means not ready.
+  const source=displayed===undefined&&node&&node.kind!=='result'&&!node.selection&&!node.followRunId
+    ?{...node.geometry,source:{groupId:group.id,nodeId:node.id}}:displayed;
+  if(!node||!source||source.source?.groupId!==group.id||source.source.nodeId!==node.id||
+    !group.cards.some(card=>card.kind==='scan')||!samePesScanSource(source,geometry))return records;
+  const atoms=new Set(geometry.structure.atoms.map(atom=>atom.id));
   for(const card of group.cards){
     if(card.kind!=='scan')continue;
-    let source:PesGeometry;try{source=cardSource(group,card);}catch{continue;}
-    if(source.documentId!==geometry.documentId||source.revision!==geometry.revision||scanSourceKey(source)!==scanSourceKey(geometry)
-      ||pickerStructureIdentity(source.structure)!==pickerStructureIdentity(geometry.structure))continue;
-    for(const row of sharedScanCard(card).scanCoordinates??[])records.push(coordinateAnnotation(row,`annotation:${sourceKey}:scan:${card.id}:${row.id}`,row.name,sourceKey));
+    for(const row of sharedScanCard(card).scanCoordinates??[]){
+      if(row.atomIds.every(id=>atoms.has(id)))records.push(coordinateAnnotation(row,`annotation:${sourceKey}:scan:${card.id}:${row.id}`,row.name,sourceKey));
+    }
   }
   return mergeCoordinateAnnotations([],records);
 }

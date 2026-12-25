@@ -1,6 +1,8 @@
 'use strict';
+const { readUtf8Chunks } = require('./utf8-stream.cjs');
+const { isDeepStrictEqual } = require('node:util');
 const { StringDecoder } = require('node:string_decoder');
-const { assert, plain, string, validateChemistry, validateStampedChemistryModel, validateStructure } = require('./security.cjs');
+const { assert, plain, string, isEqualAfterJsonTransfer, validateChemistry, validateStampedChemistryModel, validateStructure } = require('./security.cjs');
 const PROJECTION_MODE = 'bond-projection-v1';
 const FRAME_REPLY_MODE = 'empirical-frame-graph-v1';
 const frameRequestFields = new Set(['operation', 'bondPerceptionPolicy', 'aggression', 'stamp', 'structure', 'movableAtomIds']);
@@ -38,11 +40,11 @@ function workerResult(result, job) {
   return { ...metadata, structure, stamp: job.request.stamp, movableAtomIds: job.request.movableAtomIds };
 }
 
-/** One serial reusable worker; only the existing perceive-bonds operation is accepted. */
+/** One serial worker for bond perception and structure generation. */
 function createEmpiricalChemistryHost({ spawn, resolveRuntime, canSpawn = () => true, limits = {} }) {
-  const policy = { closeMs: 6000, idleMs: 30000, ...limits };
+  const policy = { closeMs: 6000, idleMs: 300000, ...limits };
   assert(typeof spawn === 'function' && typeof resolveRuntime === 'function');
-  assert((policy.requestMs === undefined || Number.isSafeInteger(policy.requestMs) && policy.requestMs > 0) && Number.isInteger(policy.closeMs) && policy.closeMs > 0 && policy.closeMs <= 10000 && Number.isInteger(policy.idleMs) && policy.idleMs >= 0 && policy.idleMs <= 60000 && (policy.maxPending === undefined || Number.isSafeInteger(policy.maxPending) && policy.maxPending > 0), 'Invalid empirical worker bounds');
+  assert((policy.requestMs === undefined || Number.isSafeInteger(policy.requestMs) && policy.requestMs > 0) && Number.isInteger(policy.closeMs) && policy.closeMs > 0 && policy.closeMs <= 10000 && Number.isInteger(policy.idleMs) && policy.idleMs >= 0 && policy.idleMs <= 300000 && (policy.maxPending === undefined || Number.isSafeInteger(policy.maxPending) && policy.maxPending > 0), 'Invalid empirical worker bounds');
   const pending = [], jobs = new Map(), closedOwners = new Set(); let worker = null, active = null, serial = 0, disposed = false;
   const key = (owner, id) => `${owner}:${id}`;
   function finish(job, error, result) {
@@ -54,7 +56,10 @@ function createEmpiricalChemistryHost({ spawn, resolveRuntime, canSpawn = () => 
   function closeWorker(reason, kill = false) {
     const w = worker; if (!w || w.closing) return;
     w.closing = true; clearTimeout(w.idleTimer);
-    if (active?.worker === w) finish(active, new Error(reason));
+    if (active?.worker === w) {
+      clearTimeout(active.timer);
+      w.closeReason = new Error(reason);
+    }
     try { if (kill) w.child.kill(); else w.child.stdin.end(); } catch { /* Actual close is still required. */ }
     w.killTimer = setTimeout(() => { if (!w.closed) try { w.child.kill(); } catch {} }, policy.closeMs); w.killTimer.unref?.();
   }
@@ -80,8 +85,8 @@ function createEmpiricalChemistryHost({ spawn, resolveRuntime, canSpawn = () => 
             const result = workerResult(response.result, job);
             assert(result.operation === job.request.operation && Array.isArray(result.warnings) && string(result.engine) && typeof result.engineVersion === 'string', 'Invalid chemistry engine response');
             if (!job.compact) {
-              assert(JSON.stringify(result.stamp) === JSON.stringify(job.request.stamp), 'Chemistry response stamp changed');
-              assert(JSON.stringify(result.movableAtomIds) === JSON.stringify(job.request.movableAtomIds), 'Chemistry response movable identities changed');
+              assert(isEqualAfterJsonTransfer(result.stamp, job.request.stamp), 'Chemistry response stamp changed');
+              assert(isDeepStrictEqual(result.movableAtomIds, job.request.movableAtomIds), 'Chemistry response movable identities changed');
             }
             validateStructure(result.structure);
             if (result.error) finish(job, new Error(`${result.error.code || 'CHEMISTRY_FAILED'}: ${result.error.message || '经验成键失败'}`));
@@ -100,12 +105,12 @@ function createEmpiricalChemistryHost({ spawn, resolveRuntime, canSpawn = () => 
         }
       } catch (error) { closeWorker('CHEMISTRY_PROTOCOL: ' + error.message, true); }
     });
-    child.stderr.on('data', bytes => { w.stderr = (w.stderr + bytes.toString('utf8')).slice(-8192); });
+    readUtf8Chunks(child.stderr, text => { w.stderr = (w.stderr + text).slice(-8192); });
     child.stdin.on('error', error => closeWorker('CHEMISTRY_INPUT_FAILED: ' + error.message, true));
     child.on('error', error => closeWorker('CHEMISTRY_SPAWN_FAILED: ' + error.message, true));
     child.once('close', (code, signal) => {
       w.closed = true; clearTimeout(w.killTimer); clearTimeout(w.idleTimer);
-      if (worker === w) { worker = null; if (active?.worker === w) finish(active, new Error(`CHEMISTRY_WORKER_EXIT: ${code}, ${signal ?? 'none'} ${w.stderr}`)); }
+      if (worker === w) { worker = null; if (active?.worker === w) finish(active, w.closeReason ?? new Error(`CHEMISTRY_WORKER_EXIT: ${code}, ${signal ?? 'none'} ${w.stderr}`)); }
       w.resolveClosed(); schedule();
     });
     return w;
@@ -121,18 +126,23 @@ function createEmpiricalChemistryHost({ spawn, resolveRuntime, canSpawn = () => 
     try {
       job.beforeStart?.();
       active = job; const w = job.worker = ensureWorker();
-      if (policy.requestMs !== undefined) { job.timer = setTimeout(() => closeWorker('CHEMISTRY_TIMEOUT: 原生化学任务超过显式时限', true), policy.requestMs); job.timer.unref?.(); }
+      const requestMs = job.request.maxWallTimeSeconds === undefined ? policy.requestMs : job.request.maxWallTimeSeconds * 1000;
+      if (requestMs !== undefined) {
+        job.timer = setTimeout(() => closeWorker('CHEMISTRY_TIMEOUT: 原生化学任务超过显式时限', true), requestMs);
+        job.timer.unref?.();
+      }
       w.child.stdin.write(job.payload + '\n');
     } catch (error) { finish(job, error); schedule(); }
   }
   function start(owner, request, jobId, beforeStart, frameReply = false) {
     assert(!disposed && Number.isSafeInteger(owner) && owner >= 0 && !closedOwners.has(owner), 'Empirical owner closed');
     assert(string(jobId, 100) && /^[a-zA-Z0-9_-]+$/.test(jobId), 'Invalid chemistry job identity');
-    assert(plain(request) && request.operation === 'perceive-bonds', 'Reusable worker accepts empirical perception only');
+    assert(plain(request) && ['perceive-bonds', 'generate3d'].includes(request.operation), 'Invalid resident chemistry operation');
+    assert(!frameReply || request.operation === 'perceive-bonds', 'Frame reply requires empirical perception');
     if (frameReply) validateFrameRequest(request);
     else validateChemistry(request);
     assert(!jobs.has(key(owner, jobId)) && (policy.maxPending === undefined || jobs.size < policy.maxPending), 'Empirical pending budget reached');
-    const compact = request.bondPerceptionPolicy === 'composite-v1' && request.bondOrderEvidence === undefined;
+    const compact = request.operation === 'perceive-bonds' && request.bondPerceptionPolicy === 'composite-v1' && request.bondOrderEvidence === undefined;
     // Frame requests are detached IPC objects held exclusively by the trusted
     // host. The payload is sealed before queueing; no full structure is echoed.
     // Keep the legacy response's JSON semantics for old callers.
@@ -151,7 +161,9 @@ function createEmpiricalChemistryHost({ spawn, resolveRuntime, canSpawn = () => 
     // finish() clears active; retain whether shutdown must interrupt native work.
     const hadActive = Boolean(worker && active?.worker === worker);
     disposed = true;
-    for (const job of [...jobs.values()]) finish(job, new Error('CHEMISTRY_CANCELLED: 应用退出'));
+    for (const job of [...jobs.values()]) {
+      if (job !== active) finish(job, new Error('CHEMISTRY_CANCELLED: 应用退出'));
+    }
     pending.length = 0;
     closeWorker('CHEMISTRY_CANCELLED: 应用退出', hadActive);
   }

@@ -1,5 +1,5 @@
 import type { AdvancedTaskRecord } from '../../modeling/advanced/contracts';
-import { captureAdvancedFrame, type AdvancedFrameSource } from '../../modeling/advanced/frame-source';
+import type { AdvancedFrameSource } from '../../modeling/advanced/frame-source';
 import { makeDocumentStamp } from '../../core/modeling';
 import type { Structure } from '../../core/types';
 import { fingertipFrameRef, fingertipFrameRequest, type FingertipFrame,
@@ -13,7 +13,7 @@ import { assertResultNotAborted, type PesResultFrameOrigin, type TrajectoryResul
 import { trajectoryViewDocument } from '../../results/playback';
 import type { PostprocessDocument, PostprocessScientificFileDocument } from '../../results/postprocess-document';
 import { postprocessFileJob } from '../../results/postprocess-sources';
-import { boundAdvancedCanvasResult } from '../advanced/capture-source';
+import { boundAdvancedCanvasResult, captureAdvancedFrameWithConfirmation } from '../advanced/capture-source';
 import type { AnalysisCanvas } from '../results/analysis-canvas';
 import type { PublicTrajectoryPlaybackCommand, TrajectoryPlaybackBridge } from '../results/trajectory-playback-bridge';
 import type { FrameOwner, FrameToolContext } from './frame-tools';
@@ -295,11 +295,13 @@ export function createFrameShell(getPorts: () => FrameShellPorts): FrameToolCont
         const frozen = { canonical: true as const, frozenAtomIds: request.frozenAtomIds,
           coordinates: request.constraints.filter(row => row.action === 'freeze') };
         const actual = { ...document, draft: { ...document.draft, structure }, sharedConstraints: frozen };
-        return captureAdvancedFrame(structure, {
+        return captureAdvancedFrameWithConfirmation(structure, {
           documentId: entry.id, documentEpoch: entry.epoch, revision: document.revision, sourceId: run.id,
           sourceRevision: request.sourceKey, runId: run.id, taskId: run.taskId, collectionId: run.id,
           stageId: ref.segmentId, sourceFrameIndex: frame.index, frameId: ref.frameId,
-        }, makeDocumentStamp(actual), entry.label, frozen);
+        }, makeDocumentStamp(actual), entry.label, frozen,
+        Number.isSafeInteger(request.charge) && Number.isSafeInteger(request.multiplicity)
+          && structure.charge === request.charge && structure.multiplicity === request.multiplicity);
       },
     };
   }

@@ -4,10 +4,12 @@ import type { NetInstallAssetId, NetInstallDevice, NetInstallEnvironment, NetIns
 import { NET_MODELS_CHANGED, type NetModelStatus } from '../../modeling/pes/net-model-settings';
 import { DismissibleNotice } from '../DismissibleNotice';
 import { InputSettingsAction } from '../InputSettingsLayout';
+import { NetInstallDiagnostic } from './net-diagnostic-format';
 import TransferProgress, { transferSize } from './TransferProgress';
 
-export const netInstallBusy = (snapshot?: NetInstallSnapshot) =>
-  snapshot?.phase === 'downloading' || snapshot?.phase === 'verifying' || snapshot?.phase === 'installing';
+export function netInstallBusy(snapshot?: NetInstallSnapshot | NetInstallSnapshotV2) {
+  return snapshot?.phase === 'downloading' || snapshot?.phase === 'verifying' || snapshot?.phase === 'installing';
+}
 
 export function formatNetArtifactLabel(fileName?: string): string | undefined {
   if (!fileName) return undefined;
@@ -19,7 +21,7 @@ export function formatNetArtifactLabel(fileName?: string): string | undefined {
   return decoded.replace(/\.tar\.gz$/i, '');
 }
 
-function netItemCounter(job?: NetInstallSnapshot): string {
+function netItemCounter(job?: NetInstallSnapshot | NetInstallSnapshotV2): string {
   const { itemIndex: current, itemTotal: total } = job ?? {};
   if (current !== undefined && total !== undefined && Number.isSafeInteger(current) && Number.isSafeInteger(total) && current > 0 && current <= total) {
     return ` (${current}/${total})`;
@@ -27,17 +29,17 @@ function netItemCounter(job?: NetInstallSnapshot): string {
   return '';
 }
 
-function isDownloadStage(job?: NetInstallSnapshot) {
+function isDownloadStage(job?: NetInstallSnapshot | NetInstallSnapshotV2) {
   return job?.stage ? job.stage === 'downloading' : job?.phase === 'downloading';
 }
 
-export function NetJobProgress({ job, label }: { job?: NetInstallSnapshot; label: string }) {
+export function NetJobProgress({ job, label }: { job?: NetInstallSnapshot | NetInstallSnapshotV2; label: string }) {
   const downloading = isDownloadStage(job);
   const transfer = downloading || job?.stage === 'connecting' || job?.stage === 'queued';
   return <TransferProgress value={downloading ? job?.progress : undefined} speed={downloading ? job?.speedBytesPerSec : undefined} label={`${label}${transfer ? '下载' : '安装'}进度`}/>;
 }
 
-export function formatNetJobStatus(job?: NetInstallSnapshot): string | undefined {
+export function formatNetJobStatus(job?: NetInstallSnapshot | NetInstallSnapshotV2): string | undefined {
   if (!job || !netInstallBusy(job)) return undefined;
   const stage = job.stage;
   const pkg = formatNetArtifactLabel(job.fileName);
@@ -61,22 +63,34 @@ export function formatNetJobStatus(job?: NetInstallSnapshot): string | undefined
   return '正在准备…';
 }
 
-function NetInstallLiveProgress({
+import {
+  createWaveAPreviewBridges,
+  isWaveAPreviewEnabled,
+  type NetInstallAssetIdV2,
+  type NetInstallRequestV2,
+  type NetInstallSnapshotV2,
+  type NetMirrorPolicy,
+} from './wave-a-contracts';
+import { netModelAssets, netModelMirrorSources, netOverseasDirectAssets } from './net-model-picker-data';
+
+export function NetInstallLiveProgress({
   title,
   isEnvironment,
   status,
 }: {
   title: string;
   isEnvironment: boolean;
-  status?: NetInstallSnapshot;
+  status?: NetInstallSnapshotV2;
 }) {
   const stage = status?.stage;
   const pkg = formatNetArtifactLabel(status?.fileName);
   const counter = netItemCounter(status);
+  const activeHost = status?.activeMirrorHost || status?.host;
+  const resumedBytes = status?.resumedBytes;
   const stageLine = stage === 'connecting'
-    ? `正在连接${pkg ? ` · ${pkg}` : ''}${counter}${status?.host ? `（${status.host}）` : ''}`
+    ? `正在连接${pkg ? ` · ${pkg}` : ''}${counter}${activeHost ? `（${activeHost}）` : ''}`
     : isDownloadStage(status)
-      ? `正在下载${pkg ? ` · ${pkg}` : ''}${counter}${status?.host ? `（${status.host}）` : ''}`
+      ? `正在下载${pkg ? ` · ${pkg}` : ''}${counter}${activeHost ? `（${activeHost}）` : ''}`
       : stage === 'compiling'
         ? `正在编译 Python 字节码缓存${counter}…`
         : stage === 'activating'
@@ -92,18 +106,21 @@ function NetInstallLiveProgress({
     <>
       <div className="net-install-live-status" role="status">{stageLine}</div>
       <NetJobProgress job={status} label={title}/>
+      {resumedBytes !== undefined && resumedBytes > 0 && isDownloadStage(status) && (
+        <p className="net-install-progress-hint">已续传 {transferSize(resumedBytes)}，支持断点续下。</p>
+      )}
       {isEnvironment && (stage === 'extracting' || stage === 'verifying') && (
-        <p className="net-install-progress-hint">本地逐包解压并校验 SHA-256，完成后自动继续。</p>
+        <p className="net-install-progress-hint">正在解压并校验组件完整性…</p>
       )}
     </>
   );
 }
 
 export function findActiveNetJob(
-  installation: { jobs?: readonly NetInstallSnapshot[]; state?: NetInstallSnapshot; pendingKeys?: readonly string[] },
-  assetId: NetInstallAssetId,
+  installation: { jobs?: readonly NetInstallSnapshotV2[]; state?: NetInstallSnapshotV2; pendingKeys?: readonly string[] },
+  assetId: NetInstallAssetIdV2,
   device: NetInstallDevice,
-): { job?: NetInstallSnapshot; part?: NetInstallPart } | undefined {
+): { job?: NetInstallSnapshotV2; part?: NetInstallPart } | undefined {
   const jobs = installation.jobs ?? (installation.state ? [installation.state] : []);
   const matching = jobs.filter(job => job.assetId === assetId && job.device === device && netInstallBusy(job));
   const preferred = matching.find(job => job.part === 'weight') ?? matching[0];
@@ -114,7 +131,7 @@ export function findActiveNetJob(
   return undefined;
 }
 
-export function findNetJobIssue(jobs: readonly NetInstallSnapshot[], assetId: NetInstallAssetId, device: NetInstallDevice) {
+export function findNetJobIssue(jobs: readonly NetInstallSnapshotV2[], assetId: NetInstallAssetIdV2, device: NetInstallDevice) {
   return jobs.find(job => job.assetId === assetId && job.device === device && (job.phase === 'failed' || job.phase === 'unavailable') && job.error)?.error;
 }
 
@@ -128,14 +145,16 @@ export function netInstallEnvironmentReady(environment?: NetInstallEnvironment, 
 
 export function useNetInstallation(ownerWindow: Window, active = true) {
   const bridge: Partial<DesktopBridge> | undefined = ownerWindow.sciyueDesktop;
-  const install = bridge?.netInstall;
-  const [state, setState] = useState<NetInstallSnapshot>();
+  const previewNet = !bridge?.netInstall && isWaveAPreviewEnabled(ownerWindow) ? createWaveAPreviewBridges().net : undefined;
+  const install = (bridge?.netInstall ?? previewNet?.netInstall) as ((request: NetInstallRequestV2) => Promise<NetInstallSnapshotV2>) | undefined;
+  const subscribe = (bridge?.subscribeNetInstall ?? previewNet?.subscribeNetInstall) as ((listener: (snapshot: NetInstallSnapshotV2) => void) => () => void) | undefined;
+  const [state, setState] = useState<NetInstallSnapshotV2>();
   const [revision,setRevision]=useState(0);
   const [pendingKeys,setPendingKeys]=useState<string[]>([]);
-  const [localFailures,setLocalFailures]=useState<Record<string,NetInstallSnapshot>>({});
+  const [localFailures,setLocalFailures]=useState<Record<string,NetInstallSnapshotV2>>({});
   const [cancelError,setCancelError]=useState('');
   const running=useRef(new Set<string>());
-  const keyFor=(assetId:NetInstallAssetId, device:NetInstallDevice, part:NetInstallPart)=>[assetId,device,part].join(':');
+  const keyFor=(assetId:NetInstallAssetIdV2, device:NetInstallDevice, part:NetInstallPart)=>[assetId,device,part].join(':');
   function clearLocalFailure(key: string) {
     setLocalFailures(previous => {
       if (!previous[key]) return previous;
@@ -147,7 +166,7 @@ export function useNetInstallation(ownerWindow: Window, active = true) {
   useEffect(()=>{
     if(!active||!install)return;
     let live=true,received=false;
-    const accept=(next:NetInstallSnapshot)=>{
+    const accept=(next:NetInstallSnapshotV2)=>{
       if(!live)return;
       received=true;setState(next);
       if(next.key&&(netInstallBusy(next)||next.phase==='ready'))clearLocalFailure(next.key);
@@ -158,28 +177,34 @@ export function useNetInstallation(ownerWindow: Window, active = true) {
     };
     const refresh=()=>setRevision(value=>value+1);
     ownerWindow.addEventListener(NET_MODELS_CHANGED,refresh);
-    const off=bridge?.subscribeNetInstall?.(accept);
+    const off=subscribe?.(accept);
     void install({action:'status'}).then(next=>{if(!received)accept(next);}).catch(()=>{});
     return ()=>{live=false;off?.();ownerWindow.removeEventListener(NET_MODELS_CHANGED,refresh);};
-  },[active,bridge,install,ownerWindow]);
-  async function start(assetId:NetInstallAssetId,device:NetInstallDevice,part:NetInstallPart,mirror:'official'|'hf-mirror'='official'){
+  },[active,subscribe,install,ownerWindow]);
+  async function start(assetId:NetInstallAssetIdV2,device:NetInstallDevice,part:NetInstallPart,mirror?:'official'|'hf-mirror'){
     const key=keyFor(assetId,device,part);
     if(!install||running.current.has(key))return;
     running.current.add(key);setPendingKeys([...running.current]);setCancelError('');
     clearLocalFailure(key);
     try{
-      const next=await install({action:'install',assetId,device,part,mirror});
+      const req = (mirror && assetId !== 'shared-torch'
+        ? {action:'install',assetId,device,part,mirror}
+        : {action:'install',assetId,device,part}) as NetInstallRequestV2;
+      const next=await install(req);
       if(next.phase==='unavailable')setLocalFailures(previous=>({...previous,[key]:{...next,assetId,device,part,key}}));
-      else if(!bridge?.subscribeNetInstall){setState(next);setRevision(value=>value+1);}
+      else if(!subscribe){setState(next);setRevision(value=>value+1);}
     }catch(error){
-      const failed:NetInstallSnapshot={phase:'failed',assetId,device,part,key,error:error instanceof Error?error.message:String(error)};
+      const failed:NetInstallSnapshotV2={phase:'failed',assetId,device,part,key,error:error instanceof Error?error.message:String(error)};
       setLocalFailures(previous=>({...previous,[key]:failed}));
     }finally{running.current.delete(key);setPendingKeys([...running.current]);}
   }
-  async function cancel(assetId:NetInstallAssetId,device:NetInstallDevice,part:NetInstallPart){
+  async function cancel(assetId:NetInstallAssetIdV2,device:NetInstallDevice,part:NetInstallPart){
     if(!install)return;
-    try{const next=await install({action:'cancel',assetId,device,part});if(!bridge?.subscribeNetInstall)setState(next);}
-    catch(error){setCancelError(error instanceof Error?error.message:String(error));}
+    try{
+      const req = {action:'cancel',assetId,device,part} as NetInstallRequestV2;
+      const next=await install(req);
+      if(!subscribe)setState(next);
+    }catch(error){setCancelError(error instanceof Error?error.message:String(error));}
   }
   const nativeJobs=state?.jobs??(state?[state]:[]);
   const jobs=[...Object.values(localFailures),...nativeJobs.filter(job=>!job.key||!localFailures[job.key])];
@@ -189,16 +214,16 @@ export function useNetInstallation(ownerWindow: Window, active = true) {
 
 type Installation = ReturnType<typeof useNetInstallation>;
 
-export function useNetInstallPlan(installation: Installation, assetId: NetInstallAssetId | undefined,
+export function useNetInstallPlan(installation: Installation, assetId: NetInstallAssetIdV2 | undefined,
   device: NetInstallDevice, active: boolean) {
   const { install, revision } = installation;
-  const [plan, setPlan] = useState<NetInstallSnapshot>();
+  const [plan, setPlan] = useState<NetInstallSnapshotV2>();
   const [error, setError] = useState('');
   useEffect(() => {
     if (!active || !install || !assetId) return;
     let current = true;
     setError('');
-    void install({ action: 'plan', assetId, device }).then(next => {
+    void install({ action: 'plan', assetId, device } as NetInstallRequestV2).then(next => {
       if (!current) return;
       if (next.assetId && next.assetId !== assetId || next.device && next.device !== device) {
         setPlan(undefined);
@@ -244,7 +269,7 @@ function fallbackDownloadUrl(fileName: string, sourceUrl?: string): string | und
 export function NetLocalWeightParts({ model, installation, plan, device, disabled = false, importWeights, sourceUrl }: {
   model: NetModelStatus;
   installation: Installation;
-  plan?: NetInstallSnapshot;
+  plan?: NetInstallSnapshot | NetInstallSnapshotV2;
   device: NetInstallDevice;
   disabled?: boolean;
   importWeights?: () => void;
@@ -335,29 +360,46 @@ export function NetLocalWeightParts({ model, installation, plan, device, disable
   );
 }
 
-export function NetInstallParts({ model, assetId = model?.assetId, installation, plan, planError, device, disabled = false, importWeights }: {
+export function NetInstallParts({ model, assetId = model?.assetId, installation, plan, planError, device, mirrorPolicy, disabled = false, importWeights }: {
   model?: NetModelStatus;
   assetId?: NetInstallAssetId;
   installation: Installation;
-  plan?: NetInstallSnapshot;
+  plan?: NetInstallSnapshot | NetInstallSnapshotV2;
   planError?: string;
   device: NetInstallDevice;
+  mirrorPolicy?: NetMirrorPolicy;
   disabled?: boolean;
   importWeights?: () => void;
 }) {
   const {start,cancel,cancelError}=installation;
   const jobs=installation.jobs ?? (installation.state?[installation.state]:[]);
-  const [source,setSource]=useState<'official'|'hf-mirror'>('official');
+  const effectivePolicy = mirrorPolicy ?? (installation.state as NetInstallSnapshotV2 | undefined)?.mirrorPolicy;
+  const [userSource,setUserSource]=useState<'official'|'hf-mirror'>();
   const [actionError,setActionError]=useState('');
-  const mirror=plan?.weight?.mirrorAvailable ? source : 'official';
-  const directUrl=plan?.weight?.downloadUrl ? new URL(plan.weight.downloadUrl) : undefined;
-  if(directUrl && mirror==='hf-mirror' && directUrl.hostname==='huggingface.co')directUrl.hostname='hf-mirror.com';
+  useEffect(()=>{setUserSource(undefined);},[effectivePolicy]);
+  const manualMirror=assetId ? netModelMirrorSources[assetId] : undefined;
+  const hasMirrorChoice=Boolean(plan?.weight?.mirrorAvailable || manualMirror);
+  const displayMirror:'official'|'hf-mirror'=hasMirrorChoice
+    ? (userSource ?? (effectivePolicy==='auto-cn' ? 'hf-mirror' : 'official'))
+    : 'official';
+  const installMirror:'official'|'hf-mirror'|undefined=plan?.weight?.mirrorAvailable
+    ? (userSource ?? (effectivePolicy==='official' ? 'official' : undefined))
+    : undefined;
+  const directUrl=(()=>{
+    const explicitUrl = displayMirror === 'hf-mirror' ? plan?.weight?.mirrorDownloadUrl : plan?.weight?.officialDownloadUrl;
+    if (explicitUrl) return new URL(explicitUrl);
+    if(manualMirror && displayMirror==='hf-mirror')return new URL(manualMirror.directUrl);
+    if(!plan?.weight?.downloadUrl)return undefined;
+    const url=new URL(plan.weight.downloadUrl);
+    if(displayMirror==='hf-mirror' && url.hostname==='huggingface.co')url.hostname='hf-mirror.com';
+    return url;
+  })();
   const owner=installation.ownerWindow;
   async function weightAction(kind:'copy'|'download'|'folder'){
     if(!assetId || !owner)return;
     try{
       if(kind==='copy' && directUrl)await owner.navigator.clipboard.writeText(directUrl.href);
-      else if(kind!=='copy')await owner.sciyueDesktop?.openNetModelLink?.({assetId:assetId as NetModelStatus['assetId'],device,kind,mirror});
+      else if(kind!=='copy')await owner.sciyueDesktop?.openNetModelLink?.({assetId:assetId as NetModelStatus['assetId'],device,kind,mirror:displayMirror});
       setActionError('');
     }catch(error){setActionError(error instanceof Error?error.message:String(error));}
   }
@@ -380,14 +422,21 @@ export function NetInstallParts({ model, assetId = model?.assetId, installation,
   const upgradeRequired = environment?.upgradeRequired === true;
   const performanceUpgrade = upgradeRequired && environment.upgradeReason === 'shared-ops';
   const needsDeviceCheck = !upgradeRequired && environment?.ready && !envReady;
+  const localEnvPresent = !upgradeRequired && !envReady && !needsDeviceCheck && environment?.downloadBytes === 0;
   const envFacts = performanceUpgrade ? envReady ? '已就绪，可升级加速组件' : '待配置新版加速组件'
     : upgradeRequired ? '气相可用，需补齐 D3 组件'
-    : envReady ? '已就绪' : needsDeviceCheck ? '待验证设备' : environment?.sharedReady ? '复用已装 Torch' : '待配置';
+    : envReady ? '已就绪'
+    : needsDeviceCheck ? '待验证设备'
+    : localEnvPresent ? '本地组件已就绪（无需重新下载）'
+    : environment?.sharedReady ? '复用已装 Torch' : '待配置';
   const environmentAction = performanceUpgrade ? '升级加速组件' : upgradeRequired ? '补齐运行环境'
-    : needsDeviceCheck ? '验证设备' : model ? '安装运行环境' : '安装 AnySolv Compact';
+    : needsDeviceCheck ? '验证设备'
+    : localEnvPresent ? '验证并启用环境'
+    : model ? '安装运行环境' : '安装 AnySolv Compact';
   const confirmedWeight = !!model && netWeightReady(model);
   const weightsReady = confirmedWeight || weight?.ready === true;
-  const manual = model?.distribution === 'user' || weight?.requiresImport === true;
+  const downloadableUserWeight = model?.distribution === 'user' && Boolean(netModelAssets[model.assetId]?.downloadUrl);
+  const manual = weight?.requiresImport ?? (model?.distribution === 'user' && !downloadableUserWeight);
   const reportedError = planError || plan?.error;
   const parts: readonly NetInstallPart[] = model ? ['environment', 'weight'] : ['environment'];
   return <div className="settings-tool-list net-install-parts">
@@ -399,12 +448,18 @@ export function NetInstallParts({ model, assetId = model?.assetId, installation,
       const ready = isEnvironment ? envReady : weightsReady;
       const canInstall = !ready || isEnvironment && performanceUpgrade;
       const manualWeight = !isEnvironment && manual;
+      const overseasDirectWeight = !isEnvironment && !manual && !hasMirrorChoice && Boolean(assetId && netOverseasDirectAssets.has(assetId));
       const bytes = isEnvironment ? environment?.downloadBytes : weight?.downloadBytes;
       const facts = isEnvironment ? envFacts
         : model?.status === 'damaged' ? '文件不匹配' : weight?.origin==='local' ? '已从本地导入' : confirmedWeight
-          ? model.status === 'imported' ? '已从本地导入' : model.installedOnDemand ? '已下载并校验' : '已随包提供'
-          : weightsReady ? '已下载并校验' : manual ? '需自行获取' : '可单独下载';
+          ? model.status === 'imported' ? downloadableUserWeight ? '权重已校验' : '已从本地导入'
+            : model.installedOnDemand ? '已下载并校验' : '已随包提供'
+          : weightsReady ? '已下载并校验'
+          : manual ? `${model?.license ?? '上游许可'} · 下载后导入本地权重`
+          : overseasDirectWeight ? '海外官方源 · 若直连较慢可复制直链下载后点「导入本地权重…」启用'
+          : '可单独下载';
       const installLabel = isEnvironment ? environmentAction : '下载权重';
+      const partMirror = isEnvironment ? undefined : installMirror;
       return <div className="net-install-part" key={part} data-install-active={work ? 'true' : undefined}>
         <div className="net-settings-row">
           <div>
@@ -421,14 +476,14 @@ export function NetInstallParts({ model, assetId = model?.assetId, installation,
             {!work && canInstall && !manualWeight && <InputSettingsAction variant={isEnvironment ? 'surface' : 'primary'}
               className={isEnvironment ? 'opus-settings-tonal-btn' : undefined}
               disabled={disabled || plan?.phase !== 'idle'}
-              onClick={() => void start(assetId, device, part, mirror)}>{installLabel}</InputSettingsAction>}
+              onClick={() => void start(assetId, device, part, partMirror)}>{installLabel}</InputSettingsAction>}
           </div>
         </div>
         {!isEnvironment && weight?.fileName && <div className="settings-tool-actions net-weight-meta-strip">
           <span>{weight.fileName}{weight.bytes!==undefined && ' · '+transferSize(weight.bytes)}{directUrl && ' · '+directUrl.hostname}</span>
           <div className="net-weight-meta-actions">
-            {weight.mirrorAvailable && <select aria-label="权重下载源" value={mirror} disabled={work}
-              onChange={event=>setSource(event.currentTarget.value==='hf-mirror'?'hf-mirror':'official')}>
+            {hasMirrorChoice && <select aria-label="权重下载源" value={displayMirror} disabled={work}
+              onChange={event=>setUserSource(event.currentTarget.value==='hf-mirror'?'hf-mirror':'official')}>
               <option value="official">官方源</option><option value="hf-mirror">国内镜像</option></select>}
             {directUrl && <><InputSettingsAction variant="surface" onClick={()=>void weightAction('copy')}>复制直链</InputSettingsAction>
               <InputSettingsAction variant="surface" onClick={()=>void weightAction('download')}>浏览器下载 ↗</InputSettingsAction></>}
@@ -436,24 +491,25 @@ export function NetInstallParts({ model, assetId = model?.assetId, installation,
           </div>
         </div>}
         {work && <NetInstallLiveProgress title={title} isEnvironment={isEnvironment} status={status} />}
-        {!work && status?.error && <DismissibleNotice identity={status.error}>{status.error}
-          <div className="settings-tool-actions"><InputSettingsAction variant="surface" disabled={work} onClick={()=>void start(assetId,device,part,mirror)}>重试</InputSettingsAction>
+        {!work && status?.error && <DismissibleNotice identity={status.error}><NetInstallDiagnostic raw={status.error}/>
+          <div className="settings-tool-actions"><InputSettingsAction variant="surface" disabled={work} onClick={()=>void start(assetId,device,part,partMirror)}>重试</InputSettingsAction>
             {!isEnvironment && directUrl && <InputSettingsAction variant="surface" onClick={()=>void weightAction('copy')}>复制直链</InputSettingsAction>}
             {!isEnvironment && importWeights && <InputSettingsAction variant="surface" onClick={importWeights}>导入本地权重…</InputSettingsAction>}</div>
         </DismissibleNotice>}
-        {!isEnvironment && actionError && <DismissibleNotice identity={actionError}>{actionError}</DismissibleNotice>}
-        {work && cancelError && <DismissibleNotice identity={cancelError}>{cancelError}</DismissibleNotice>}
+        {!isEnvironment && actionError && <DismissibleNotice identity={actionError}><NetInstallDiagnostic raw={actionError}/></DismissibleNotice>}
+        {work && cancelError && <DismissibleNotice identity={cancelError}><NetInstallDiagnostic raw={cancelError}/></DismissibleNotice>}
       </div>;
     })}
     {!plan && !reportedError && <p className="settings-tool-desc" role="status">正在读取所需组件…</p>}
-    {reportedError && <DismissibleNotice identity={reportedError}>{reportedError}</DismissibleNotice>}
+    {reportedError && <DismissibleNotice identity={reportedError}><NetInstallDiagnostic raw={reportedError}/></DismissibleNotice>}
   </div>;
 }
 
-export default function NetInstallAction({ model, installation, initialDevice = 'gpu', disabled = false, importWeights, environmentMode }: {
+export default function NetInstallAction({ model, installation, initialDevice = 'gpu', mirrorPolicy, disabled = false, importWeights, environmentMode }: {
   model: NetModelStatus;
   installation: Installation;
   initialDevice?: NetInstallDevice;
+  mirrorPolicy?: NetMirrorPolicy;
   disabled?: boolean;
   importWeights?: (trigger: HTMLElement) => void;
   environmentMode?: 'managed' | 'local-python';
@@ -466,7 +522,7 @@ export default function NetInstallAction({ model, installation, initialDevice = 
   return <div className="net-install-controls" ref={controls} tabIndex={-1}>
     <div className="settings-tool-actions"><NetDeviceControl device={device} setDevice={setDevice} disabled={disabled}/></div>
     <NetInstallParts model={model} installation={installation} plan={plan} planError={error}
-      device={device} disabled={disabled}
+      device={device} mirrorPolicy={mirrorPolicy} disabled={disabled}
       importWeights={importWeights && (() => { if (controls.current) importWeights(controls.current); })}/>
   </div>;
 }

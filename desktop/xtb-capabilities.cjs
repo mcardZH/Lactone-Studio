@@ -8,7 +8,7 @@ const xtbMethodCapability=method=>isXtbMethod(method)?data.methodDefinitions[met
 function supportsXtbOperation(method,operation,periodic=false){
  const row=xtbMethodCapability(method);if(!row||periodic&&!row.periodic)return false;
  if(operation==='wavefunction')return !periodic&&row.wavefunction;
- if(operation==='bond-perception')return method==='gfn2';
+ if(operation==='bond-perception')return method==='gfn2'&&!periodic;
  if(operation==='singlepoint')return method==='gfn2'||method==='gxtb'&&!periodic;
  if(operation==='metadynamics')return !periodic;
  return ['optimize','md'].includes(operation);

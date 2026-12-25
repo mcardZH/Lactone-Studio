@@ -52,6 +52,10 @@ function migrate(store, manager) {
 	const mutations = [];
 	for (const task of listAll(store, "task")) {
 		if (task.requiredCapabilities?.includes(CAP)) continue;
+		// Legacy physical restores verify the exact task revision, including
+		// capability flags. Retain that snapshot until the task is active again.
+		if (task.recycleState === "recycled" && task.recycleId &&
+			store.read("recycleRecord", task.recycleId)?.mode !== "logical") continue;
 		if (task.groupId && store.read("group", task.groupId))
 			mutations.push(...membershipMutations(store, [task.taskId], task.groupId));
 		mutations.push({

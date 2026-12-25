@@ -1,4 +1,6 @@
+import { deepJsonEqual } from './deep-equal';
 import { parseStructures } from './parsers';
+import { readStructureImportText } from './chemistry-text';
 import { parseOrcaInput, referencedXyz } from './orca-readers';
 import { QuantumOutputReader } from './gaussian-reader';
 import type { Structure } from './types';
@@ -7,7 +9,7 @@ import { looksLikeFchk,streamFchkRecords,type FchkByteSource,type FchkRecordOpti
 import { gaussianRouteTokens } from './gaussian-source';
 import { parsePeriodicStructures } from './periodic-parsers';
 import { outputLines } from '../results/output-lines';
-export type StructureImportFile = Pick<File, 'name' | 'size' | 'text' | 'stream'>;
+export type StructureImportFile = Pick<File, 'name' | 'size' | 'text' | 'stream'> & { decodedText?: true };
 async function readOutputStructures(file: StructureImportFile): Promise<Structure[]> {
   const reader = new QuantumOutputReader();
   let damage: string | undefined;
@@ -39,7 +41,7 @@ async function isFchkFile(file:StructureImportFile):Promise<boolean>{
 async function readGaussianFile(file:StructureImportFile):Promise<Structure[]>{
   if(/\.fch(?:k)?$/i.test(file.name)||await isFchkFile(file))return [await readFchkStructure(file)];
   if(/\.(out|log)$/i.test(file.name))return readOutputStructures(file);
-  return parseStructures(await file.text(),file.name);
+  return parseStructures(await readStructureImportText(file),file.name);
 }
 const stem=(name:string)=>name.replace(/\.[^.]+$/,'').toLowerCase();
 function identicalGeometry(a:Structure,b:Structure):boolean{return a.charge===b.charge&&a.multiplicity===b.multiplicity&&a.atoms.length===b.atoms.length&&a.atoms.every((atom,i)=>atom.element===b.atoms[i].element&&Math.hypot(atom.x-b.atoms[i].x,atom.y-b.atoms[i].y,atom.z-b.atoms[i].z)<1e-5);}
@@ -61,9 +63,9 @@ export function reconcileGaussianSources(structures:Structure[]):Structure[]{
       if(canonicalRoute(source.route)!==canonicalRoute(donor.route))conflicts.push('completeRoute/task/stateOptions');
     }
     if(source.routeOverrides.basisTail&&donor.routeOverrides.basisTail&&norm(source.routeOverrides.basisTail)!==norm(donor.routeOverrides.basisTail))conflicts.push('basisTail');
-    if(source.fragments&&donor.fragments&&JSON.stringify(source.fragments)!==JSON.stringify(donor.fragments))conflicts.push('fragmentStates');
-    if(source.frozenAtoms!==null&&JSON.stringify(source.frozenAtoms)!==JSON.stringify(donor.frozenAtoms))conflicts.push('frozenAtoms');
-    if(source.coordinates!==null&&JSON.stringify(source.coordinates)!==JSON.stringify(donor.coordinates))conflicts.push('coordinates');
+    if(source.fragments&&donor.fragments&&!deepJsonEqual(source.fragments, donor.fragments))conflicts.push('fragmentStates');
+    if(source.frozenAtoms!==null&&!deepJsonEqual(source.frozenAtoms, donor.frozenAtoms))conflicts.push('frozenAtoms');
+    if(source.coordinates!==null&&!deepJsonEqual(source.coordinates, donor.coordinates))conflicts.push('coordinates');
     if(conflicts.length){
       source.issues.push({code:'paired-level-conflict',message:`同帧Gaussian文件科学设置冲突（${conflicts.join(', ')}）；不自动合并，保留各自来源。`,field:'method',severity:'conflict'});return result;
     }
@@ -80,17 +82,17 @@ export async function importStructureFiles(files:StructureImportFile[]):Promise<
   const main=files.find(file=>/\.(?:inp|restart)(?:-\d+)?$/i.test(file.name))??files[0];
   if(/\.fch(?:k)?$/i.test(main.name)||await isFchkFile(main))return [await readFchkStructure(main)];
   if(/\.(out|log)$/i.test(main.name))return readOutputStructures(main);
-  const text=await main.text();
+  const text=await readStructureImportText(main);
   if (/\.(?:inp|restart)(?:-\d+)?$/i.test(main.name) && /^\s*&(?:SUBSYS|FORCE_EVAL)\b/im.test(text)) {
     const external:Record<string,string>={};
     for(const file of files.filter(file=>file!==main)){
       if(Object.keys(external).some(name=>name.toLowerCase()===file.name.toLowerCase()))throw new Error('依赖文件名重复：'+file.name);
-      external[file.name]=await file.text();
+      external[file.name]=await readStructureImportText(file);
     }
     const periodic=parsePeriodicStructures(text,main.name,external);if(periodic)return periodic;
   }
   if(/\.inp$/i.test(main.name)){
-    const external:Record<string,Structure[]>={};for(const name of referencedXyz(text)){const matches=files.filter(file=>file!==main&&file.name.toLowerCase()===name.toLowerCase());if(matches.length!==1)throw new Error('请将INP引用的XYZ一起选择：'+name);const file=matches[0];external[file.name]=parseStructures(await file.text(),file.name);}
+    const external:Record<string,Structure[]>={};for(const name of referencedXyz(text)){const matches=files.filter(file=>file!==main&&file.name.toLowerCase()===name.toLowerCase());if(matches.length!==1)throw new Error('请将INP引用的XYZ一起选择：'+name);const file=matches[0];external[file.name]=parseStructures(await readStructureImportText(file),file.name);}
     return parseOrcaInput(text,main.name,external);
   }
   return parseStructures(text,main.name);

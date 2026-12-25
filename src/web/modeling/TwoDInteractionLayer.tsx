@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Eraser } from "lucide-react";
+import { hasNonEmptyTextSelection, isEditableElement } from "./shortcut-guard";
 import {
 	Action,
 	Atom,
@@ -11,6 +12,7 @@ import {
 	fromAtomAddition,
 	fromAtomsAttrs,
 	fromBondAddition,
+	fromBondFlipping,
 	fromBondsAttrs,
 	fromFragmentDeletion,
 	fromMultipleMove,
@@ -81,6 +83,44 @@ const bonds = [
 	{ name: "实楔", type: 1, stereo: 1, icon: "◀" },
 	{ name: "虚楔", type: 1, stereo: 6, icon: "◁" }
 ];
+export const isTwoDWedgeStereo = (stereo: number | undefined): boolean => stereo === 1 || stereo === 6;
+export type TwoDWedgeHotkeyState = { bondId: number; stereo: number; flipped: boolean } | null;
+export type TwoDWedgeHotkeyDecision =
+	| { action: "attrs"; stereo: 0 | 1 | 6; bondIndex: number; nextState: TwoDWedgeHotkeyState }
+	| { action: "flip"; stereo: 1 | 6; bondIndex: number };
+export function decideTwoDSingleBondHotkey(
+	bondId: number,
+	target: { type: number; stereo?: number },
+	tracked: TwoDWedgeHotkeyState
+): TwoDWedgeHotkeyDecision {
+	const currentStereo = target.stereo ?? 0;
+	if (target.type !== 1) return { action: "attrs", stereo: 0, bondIndex: 0, nextState: null };
+	if (currentStereo === 0) {
+		return {
+			action: "attrs",
+			stereo: 1,
+			bondIndex: 3,
+			nextState: { bondId, stereo: 1, flipped: false }
+		};
+	}
+	if (currentStereo === 1 || currentStereo === 6) {
+		const alreadyFlipped =
+			tracked?.bondId === bondId && tracked.stereo === currentStereo && tracked.flipped;
+		if (!alreadyFlipped) {
+			return { action: "flip", stereo: currentStereo, bondIndex: currentStereo === 1 ? 3 : 4 };
+		}
+		if (currentStereo === 1) {
+			return {
+				action: "attrs",
+				stereo: 6,
+				bondIndex: 4,
+				nextState: { bondId, stereo: 6, flipped: false }
+			};
+		}
+		return { action: "attrs", stereo: 0, bondIndex: 0, nextState: null };
+	}
+	return { action: "attrs", stereo: 0, bondIndex: 0, nextState: null };
+}
 export function TwoDIcon({ name }: { name: string }) {
 	if (name === "delete") return <Eraser size={24} strokeWidth={1.65} aria-hidden="true" />;
 	const paths: Record<string, string> = {
@@ -189,6 +229,7 @@ export default function TwoDInteractionLayer({
 	const [moreElements, setMoreElements] = useState(false),
 		[groupOpen, setGroupOpen] = useState(false),
 		[moreStructures, setMoreStructures] = useState(false);
+	const wedgeHotkeyRef = useRef<TwoDWedgeHotkeyState>(null);
 	const [canvas, setCanvas] = useState<HTMLElement | null>(null);
 	const [warnings, setWarnings] = useState<{ id: number; point: Point2; reason: string }[]>([]);
 	const [warningDetail, setWarningDetail] = useState<number | null>(null);
@@ -313,8 +354,12 @@ export default function TwoDInteractionLayer({
 		const props = bonds[g.bond];
 		if (g.hit.bond !== undefined && !g.moved) {
 			const edge = graphBond(graph, g.hit.bond);
-			edge.order = props.type;
-			edge.stereo = props.stereo;
+			if (isTwoDWedgeStereo(props.stereo) && edge.order === props.type && edge.stereo === props.stereo) {
+				[edge.begin, edge.end] = [edge.end, edge.begin];
+			} else {
+				edge.order = props.type;
+				edge.stereo = props.stereo;
+			}
 			const result = validateGraphEdit(g.graph, graph, [edge.begin, edge.end], {
 				allowHypervalence: true
 			});
@@ -332,12 +377,18 @@ export default function TwoDInteractionLayer({
 		begin ??= addAtom(graph, node, "C", start);
 		end ??= addAtom(graph, node, oxygen ? "O" : "C", pos);
 		const existing = edgeBetween(graph, begin.id, end.id);
+		const nextOrder = oxygen ? 2 : props.type;
+		const nextStereo = oxygen ? 0 : props.stereo;
 		if (existing) {
-			existing.order = oxygen ? 2 : props.type;
-			existing.stereo = oxygen ? 0 : props.stereo;
+			existing.order = nextOrder;
+			existing.stereo = nextStereo;
+			if (isTwoDWedgeStereo(nextStereo) && existing.begin !== begin.id) {
+				existing.begin = begin.id;
+				existing.end = end.id;
+			}
 		} else {
-			const edge = addBond(graph, begin, end, oxygen ? 2 : props.type);
-			edge.stereo = oxygen ? 0 : props.stereo;
+			const edge = addBond(graph, begin, end, nextOrder);
+			edge.stereo = nextStereo;
 		}
 		const result = validateGraphEdit(g.graph, graph, [begin.id, end.id], {
 			allowHypervalence: true
@@ -425,7 +476,18 @@ export default function TwoDInteractionLayer({
 			struct = editor.editor.struct(),
 			props = bonds[g.bond];
 		if (g.hit.bond !== undefined && !g.moved) {
-			doAction(fromBondsAttrs(re, g.hit.bond, { type: props.type, stereo: props.stereo }));
+			wedgeHotkeyRef.current = null;
+			const currentBond = struct.bonds.get(g.hit.bond);
+			if (
+				currentBond &&
+				isTwoDWedgeStereo(props.stereo) &&
+				currentBond.type === props.type &&
+				currentBond.stereo === props.stereo
+			) {
+				doAction(fromBondFlipping(re, g.hit.bond));
+			} else {
+				doAction(fromBondsAttrs(re, g.hit.bond, { type: props.type, stereo: props.stereo }));
+			}
 			return;
 		}
 		const begin = g.hit.atom,
@@ -438,7 +500,20 @@ export default function TwoDInteractionLayer({
 					existing = id;
 			});
 			if (existing !== undefined) {
-				doAction(fromBondsAttrs(re, existing, { type: props.type, stereo: props.stereo }));
+				wedgeHotkeyRef.current = null;
+				const currentBond = struct.bonds.get(existing);
+				const attrs = { type: oxygen ? 2 : props.type, stereo: oxygen ? 0 : props.stereo };
+				if (currentBond && isTwoDWedgeStereo(attrs.stereo) && currentBond.begin !== begin) {
+					if (currentBond.type === attrs.type && currentBond.stereo === attrs.stereo) {
+						doAction(fromBondFlipping(re, existing));
+					} else {
+						const attrAction = fromBondsAttrs(re, existing, attrs);
+						const flipAction = fromBondFlipping(re, existing);
+						doAction(flipAction.mergeWith(attrAction));
+					}
+				} else {
+					doAction(fromBondsAttrs(re, existing, attrs));
+				}
 				return;
 			}
 		}
@@ -1142,22 +1217,24 @@ export default function TwoDInteractionLayer({
 			current.current.active &&
 			!(e.target as HTMLElement)?.closest('[data-two-d-readonly-preview],[data-two-d-window-resize]') &&
 			!!host.current?.closest(".two-d-editor-window")?.contains(e.target as Node);
-		const isInput = (e: KeyboardEvent) =>
-			(e.target as HTMLElement)?.matches('input,textarea,select,[contenteditable="true"]');
+		const isInput = (e: KeyboardEvent) => isEditableElement(e.target);
 		const key = (e: KeyboardEvent) => {
 			if (!scope(e)) return;
-			if((e.target as HTMLElement)?.closest('.two-d-group-library,.two-d-label-editor'))return;
+			if((e.target as HTMLElement)?.closest('.two-d-group-library,.two-d-label-editor,.two-d-smiles-bar'))return;
 			if ((e.target as HTMLElement)?.closest(".two-d-valence-warning,.two-d-valence-detail")) {
 				e.stopImmediatePropagation();
 				return;
 			}
-			if (isInput(e)) {
+			if (isInput(e) || e.isComposing) {
 				return;
 			}
-			e.stopImmediatePropagation();
 			const k = e.key.toLowerCase();
-			if (e.isComposing) return;
+			const ownerDoc = e.target instanceof Node ? e.target.ownerDocument : document;
+			if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && k === "c" && hasNonEmptyTextSelection(ownerDoc)) {
+				return;
+			}
 			if ((e.ctrlKey || e.metaKey) && ["z", "y", "a"].includes(k)) {
+				e.stopImmediatePropagation();
 				e.preventDefault();
 				if (k === "a") {
 					cancel();
@@ -1172,6 +1249,9 @@ export default function TwoDInteractionLayer({
 				return;
 			}
 			if (e.ctrlKey || e.metaKey || e.altKey) return;
+			const handledTwoDKey = k === "escape" || k === "delete" || k === "backspace" || /^[1-6a-z]$/.test(k);
+			if (!handledTwoDKey) return;
+			e.stopImmediatePropagation();
 			e.preventDefault();
 			if (e.repeat) return;
 			if (k === "escape") {
@@ -1198,12 +1278,31 @@ export default function TwoDInteractionLayer({
 					return;
 				}
 				if (k === '1') {
-					const selected=editor.editor.explicitSelected().bonds;
-					const id=h.bond??(selected?.length===1?selected[0]:undefined);
-					const target=id===undefined?undefined:editor.editor.struct().bonds.get(id);
-					const next=target?.type===1?((target.stereo??0)===0?3:target.stereo===1?4:0):0;
-					setBond(next);setTool('bond');
-					if(id!==undefined&&target)doAction(fromBondsAttrs(editor.editor.render.ctab,id,{type:1,stereo:bonds[next].stereo}));
+					const selected = editor.editor.explicitSelected().bonds;
+					const id = h.bond ?? (selected?.length === 1 ? selected[0] : undefined);
+					const target = id === undefined ? undefined : editor.editor.struct().bonds.get(id);
+					if (id === undefined || !target) {
+						wedgeHotkeyRef.current = null;
+						setBond(0);
+						setTool("bond");
+						return;
+					}
+					const decision = decideTwoDSingleBondHotkey(id, target, wedgeHotkeyRef.current);
+					setBond(decision.bondIndex);
+					setTool("bond");
+					if (decision.action === "flip") {
+						const oldBegin = target.begin;
+						const oldEnd = target.end;
+						doAction(fromBondFlipping(editor.editor.render.ctab, id));
+						let flippedId = id;
+						editor.editor.struct().bonds.forEach((b, bid) => {
+							if (b.begin === oldEnd && b.end === oldBegin) flippedId = bid;
+						});
+						wedgeHotkeyRef.current = { bondId: flippedId, stereo: decision.stereo, flipped: true };
+					} else {
+						wedgeHotkeyRef.current = decision.nextState;
+						doAction(fromBondsAttrs(editor.editor.render.ctab, id, { type: 1, stereo: decision.stereo }));
+					}
 					return;
 				}
 				setBond(Number(k) - 1);
@@ -1383,7 +1482,7 @@ export default function TwoDInteractionLayer({
 					<span className="sr-only">键类型</span>
 					<select
 						aria-label="键类型"
-						title={bonds[bond].name}
+						title={isTwoDWedgeStereo(bonds[bond].stereo) ? `${bonds[bond].name}（单击已有同种楔键可翻转方向）` : bonds[bond].name}
 						value={bond}
 						data-active={tool === "bond"}
 						onClick={() => {
@@ -1557,6 +1656,7 @@ export default function TwoDInteractionLayer({
 			{groupOpen&&<TwoDGroupLibrary current={group} onClose={()=>setGroupOpen(false)} onUse={name=>{setGroup(name);setGroupOpen(false);choose('group');}}/>}
 			{canvas &&
 				createPortal(
+					/* @es-bloodline-allow raw-data-svg: 二维编辑器手势选区与电荷高亮叠加层，非 2D 数据图 */
 					<svg className="two-d-gesture-preview" aria-hidden="true">
 						{inner&&chargeBox&&<rect data-testid="two-d-charge-hover" x={chargeBox.left-inner.left-1} y={chargeBox.top-inner.top-1} width={chargeBox.width+2} height={chargeBox.height+2} rx={2} fill="#ffdf5c55"/>}
 						{selectedView && (

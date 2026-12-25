@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { SliderNumberInput } from './SliderNumberInput';
 import {
   OPUS_BORDER_WIDTH_DEFAULT,
   OPUS_BORDER_WIDTH_MAX,
@@ -127,21 +128,22 @@ export default function InterfaceMotionControl() {
         </div>
 
         <div className="settings-interface-theme opus-bw-slider-group">
-          <h3>动效边框粗细</h3>
           <div className="opus-bw-slider-row">
-            <input
-              type="range"
+            <SliderNumberInput
               className="opus-bw-slider"
-              data-testid="settings-border-width-slider"
-              aria-label="动效边框粗细（像素）"
+              label="动效边框粗细"
+              ariaLabel="动效边框粗细（像素）"
+              testId="settings-border-width-slider"
               min={OPUS_BORDER_WIDTH_MIN}
               max={OPUS_BORDER_WIDTH_MAX}
               step={OPUS_BORDER_WIDTH_STEP}
+              unit="px"
+              size="xs"
               value={borderWidth}
               disabled={isOff}
-              onChange={(event) => setOpusBorderWidth(Number(event.target.value))}
+              onChange={(next) => setOpusBorderWidth(next)}
             />
-            <span className="opus-bw-value" data-testid="settings-border-width-value">
+            <span hidden data-testid="settings-border-width-value">
               {borderWidth.toFixed(1)} px
             </span>
             {borderWidth !== OPUS_BORDER_WIDTH_DEFAULT && (

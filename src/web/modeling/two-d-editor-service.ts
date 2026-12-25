@@ -44,17 +44,22 @@ export function assertTwoDEditorEditKet(ket:string):void {
 }
 /** Parse and lay out through the same serial Indigo service as the live editor.
  * The caller owns the draft/version check and its single native history commit. */
-export function layoutTwoDSmiles(smiles:string,signal?:AbortSignal):Promise<string>{
+export function layoutTwoDSmiles(smiles:string,signal?:AbortSignal,ketcherId?:string):Promise<string>{
   return serializeService(async()=>{
     signal?.throwIfAborted();
     if(!smiles.trim())throw Object.assign(new Error('SMILES 不能为空，原草稿已保留。'),{code:'INVALID_SKETCH_SMILES'});
     let result;
     try{
-      // Indigo's SMILES->KET conversion generates native 2D coordinates.
-      // Standalone.layout additionally looks up label rendering on its last
-      // registered Ketcher ID, which may be a disposed transient macro editor.
-      // This chemistry-only conversion needs no presentation-instance lookup.
-      getService();result=await rawService!.convert({struct:smiles,input_format:ChemicalMimeType.DaylightSmiles,output_format:ChemicalMimeType.KET});
+      // Indigo's SMILES->KET convert generates 2D coordinates without stereobond
+      // wedging; when an active editor ketcherId is supplied, bind it and run
+      // layout() so chiral @/@@ SMILES receive real 2D wedge/hash bonds.
+      getService();
+      if(ketcherId&&typeof rawService!.layout==='function'){
+        rawService!.addKetcherId?.(ketcherId);
+        result=await rawService!.layout({struct:smiles,output_format:ChemicalMimeType.KET});
+      }else{
+        result=await rawService!.convert({struct:smiles,input_format:ChemicalMimeType.DaylightSmiles,output_format:ChemicalMimeType.KET});
+      }
     }catch(cause){
       signal?.throwIfAborted();
       const reason=cause instanceof Error?cause.message:String(cause);

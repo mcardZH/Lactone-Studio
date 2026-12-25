@@ -64,18 +64,21 @@ function canonical(value) {
   return JSON.stringify(value);
 }
 const digest = value => createHash('sha256').update(canonical(value), 'utf8').digest('hex');
-function ordinary(root, relative, directory = false) {
+function ordinary(root, relative, directory = false, proof) {
   assert(typeof relative === 'string' && relative && !relative.includes('\\') && !relative.includes('\0') && !path.isAbsolute(relative)
     && relative.split('/').every(part => part && part !== '.' && part !== '..' && !part.includes(':')), 'XTB_RUNTIME_INVALID: unsafe member path');
   root = path.resolve(root); let target = root;
   assert(fs.lstatSync(root).isDirectory() && !fs.lstatSync(root).isSymbolicLink(), 'XTB_RUNTIME_INVALID: linked root');
   for (const part of relative.split('/')) { target = path.join(target, part); assert(!fs.lstatSync(target).isSymbolicLink(), 'XTB_RUNTIME_INVALID: linked member'); }
   const stat = fs.lstatSync(target);
-  assert(directory ? stat.isDirectory() : stat.isFile() && stat.nlink === 1, 'XTB_RUNTIME_INVALID: ordinary independent member required');
-  return { target, stat };
+  assert(directory ? stat.isDirectory() : stat.isFile() && (stat.nlink === 1 || proof), 'XTB_RUNTIME_INVALID: ordinary independent member required');
+  const signed = !directory && stat.nlink !== 1 ? proof(target) : undefined;
+  return { target, stat, signed };
 }
-function fileIdentity(root, relative) {
-  const { target, stat } = ordinary(root, relative), stamp = JSON.stringify([stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]);
+function fileIdentity(root, relative, proof) {
+  const { target, stat, signed } = ordinary(root, relative, false, proof);
+  if (signed) return { path: relative, bytes: signed.bytes, sha256: signed.sha256 };
+  const stamp = JSON.stringify([stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]);
   let sha256 = hashes.get(target)?.stamp === stamp ? hashes.get(target).sha256 : undefined;
   if (!sha256) {
     const handle = fs.openSync(target, 'r'), hash = createHash('sha256'), buffer = Buffer.alloc(1024 * 1024);
@@ -90,32 +93,32 @@ function fileIdentity(root, relative) {
   }
   return { path: relative, bytes: stat.size, sha256 };
 }
-function reference(root, expected) {
+function reference(root, expected, proof) {
   assert(expected && Object.keys(expected).sort().join(',') === 'bytes,path,sha256' && Number.isSafeInteger(expected.bytes) && expected.bytes >= 0 && SHA.test(expected.sha256), 'XTB_RUNTIME_INVALID: exact member identity required');
-  assert.deepEqual(fileIdentity(root, expected.path), expected, 'XTB_RUNTIME_CHANGED: member identity differs: ' + expected.path);
+  assert.deepEqual(fileIdentity(root, expected.path, proof), expected, 'XTB_RUNTIME_CHANGED: member identity differs: ' + expected.path);
   return path.join(root, expected.path);
 }
-function readJson(root, expected, maximum = 1024 * 1024) {
-  const target = reference(root, expected); assert(expected.bytes > 0 && expected.bytes <= maximum, 'XTB_RUNTIME_INVALID: metadata size');
+function readJson(root, expected, maximum = 1024 * 1024, proof) {
+  const target = reference(root, expected, proof); assert(expected.bytes > 0 && expected.bytes <= maximum, 'XTB_RUNTIME_INVALID: metadata size');
   const bytes = fs.readFileSync(target);
   assert(bytes.length === expected.bytes && createHash('sha256').update(bytes).digest('hex') === expected.sha256, 'XTB_RUNTIME_CHANGED: metadata changed');
   return JSON.parse(bytes.toString('utf8'));
 }
-function walk(root, relative) {
+function walk(root, relative, proof) {
   ordinary(root, relative, true); const found = [];
   for (const name of fs.readdirSync(path.join(root, relative)).sort()) {
     const member = relative + '/' + name, stat = fs.lstatSync(path.join(root, member));
     assert(!stat.isSymbolicLink(), 'XTB_RUNTIME_INVALID: linked inventory member');
-    if (stat.isDirectory()) found.push(...walk(root, member)); else { ordinary(root, member); found.push(member); }
+    if (stat.isDirectory()) found.push(...walk(root, member, proof)); else { ordinary(root, member, false, proof); found.push(member); }
   }
   return found;
 }
-function verifyMemberInventory(root, files, contentRoots = ['bin', 'share/xtb']) {
+function verifyMemberInventory(root, files, contentRoots = ['bin', 'share/xtb'], proof) {
   assert(Array.isArray(files) && files.length > 0 && files.length <= 4096 && new Set(files.map(row => row.path?.toLowerCase())).size === files.length, 'XTB_RUNTIME_INVALID: missing or duplicate inventory');
   for (const row of files) {
-    assert(contentRoots.some(directory => row.path?.startsWith(directory + '/')), 'XTB_RUNTIME_INVALID: inventory outside declared content'); reference(root, row);
+    assert(contentRoots.some(directory => row.path?.startsWith(directory + '/')), 'XTB_RUNTIME_INVALID: inventory outside declared content'); reference(root, row, proof);
   }
-  const actual = contentRoots.flatMap(directory => walk(root, directory)).sort(), declared = files.map(row => row.path).sort();
+  const actual = contentRoots.flatMap(directory => walk(root, directory, proof)).sort(), declared = files.map(row => row.path).sort();
   assert.deepEqual(actual, declared, 'XTB_RUNTIME_CHANGED: complete file membership differs');
   return [...files].map(({ path, bytes, sha256 }) => ({ path, bytes, sha256 })).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 }
@@ -275,26 +278,26 @@ function verifiedVariant(record, files, id, manifestSha256) {
   return { ...variant, engineIdentity: identity };
 }
 
-function verifyRuntimeVariant(root, expectedManifest, id) {
+function verifyRuntimeVariant(root, expectedManifest, id, proof) {
   assert(Object.hasOwn(SET_VARIANTS, id), 'XTB_RUNTIME_INVALID: unknown runtime variant');
-  const record = validateRuntimeSet(readJson(root, expectedManifest));
-  const inventory = readJson(root, record.inventory, 8 * 1024 * 1024), files = inventory.files;
+  const record = validateRuntimeSet(readJson(root, expectedManifest, undefined, proof));
+  const inventory = readJson(root, record.inventory, 8 * 1024 * 1024, proof), files = inventory.files;
   assert(inventory.schema === 'sciyue-xtb-runtime-inventory/v1' && Array.isArray(files)
     && new Set(files.map(row => row.path?.toLowerCase())).size === files.length,
   'XTB_RUNTIME_INVALID: missing or duplicate inventory');
   const selected = verifiedVariant(record, files, id, expectedManifest.sha256);
   const members = variantMembers(record, files, id);
   const variantRoot = selected.root ? ordinary(root, selected.root, true).target : root;
-  for (const row of members) reference(variantRoot, row);
+  for (const row of members) reference(variantRoot, row, proof);
   const source = files.find(row => row.path === 'provenance/' + id + '.json');
-  reference(root, source);
+  reference(root, source, proof);
   // Only the chosen executable, its loader DLL directory, and its parameters
   // can affect this run. Other native variants have independent availability.
   ordinary(variantRoot, 'bin', true);
   const actual = [
     ...fs.readdirSync(path.join(variantRoot, 'bin')).filter(name => name.toLowerCase().endsWith('.dll')).map(name => 'bin/' + name),
     selected.entry,
-    ...walk(variantRoot, 'share/xtb'),
+    ...walk(variantRoot, 'share/xtb', proof),
   ].sort();
   assert.deepEqual(actual, members.map(row => row.path).sort(),
     'XTB_RUNTIME_CHANGED: selected variant membership differs: ' + id);

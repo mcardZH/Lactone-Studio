@@ -1,3 +1,4 @@
+import {effectiveSharedFreezes} from '../../modeling/constraints';
 import { baseElectronicStateError, baseElectronicStateParameterError } from '../../core/base-electronic-state';
 import { isPeriodic } from '../../core/periodic';
 import { isXtbMethod, supportsXtbAlpb, supportsXtbOperation, usesXtbSccIterations, XTB_METHOD_IDS } from '../../core/xtb-capabilities';
@@ -24,6 +25,7 @@ import { gxtbRunBlocked } from '../results/GxtbPathControl';
 import { electronicOptions, flag, integer, oneOf, positive, record, targetSchema, textArray, textValue } from './science-arguments';
 import { isFrameReference } from './frame-tools';
 import { pesTools, pesRuns, pesSourceEvidence, type SciencePesContext } from './science-pes-tools';
+import {validCellOpt} from '../../modeling/pes/cell-opt';
 import { isScienceFrameReference, pesFrameEvidence, pesRequestEvidence, presentScienceRun, type ScienceMdOptions, type ScienceModelRuntime, type ScienceOptOptions, type ScienceOptSubmission, type ScienceRuntimeRun } from './science-runtime';
 import { publishConformerMcpConfiguration } from './science-conformer-state';
 import { aseSamplingSeedMax, availableSamplingCards, conformerSamplingPlan, discoverConformerSampling } from './science-conformer-discovery';
@@ -62,13 +64,16 @@ const positiveNumber = {type:'number',exclusiveMinimum:0};
 const device = {enum:['cpu','gpu'],description:'Use cpu or omit for xTB. Neural potentials can use cpu or gpu when available.'};
 const solvents = {anyOf:[{type:'null'},objectSchema({model:{const:'alpb'},solvent:string},['model','solvent'])]};
 const convergence = ['loose','medium','tight','custom'] as const;
-const limits = objectSchema({energyDifferenceHartree:positiveNumber,gradientNormHartreePerBohr:positiveNumber},
-  ['energyDifferenceHartree','gradientNormHartreePerBohr']);
-const ordinaryOptimizerNames = Object.keys(ordinaryOptimizers) as (keyof typeof ordinaryOptimizers)[];
-const conformerOptimizerNames = ['lbfgs', 'fire2', 'native-rf', 'tric'] as const;
+const limits = objectSchema({maxForceHartreePerBohr:positiveNumber,rmsForceHartreePerBohr:positiveNumber,maxDisplacementBohr:positiveNumber,rmsDisplacementBohr:positiveNumber},[]);
+const ordinaryOptimizerNames = Object.keys(ordinaryOptimizers).filter(key=>key!=='sella-xyz'&&key!=='sella-ric') as (keyof typeof ordinaryOptimizers)[];
+const conformerOptimizerNames = ['lbfgs','fire2','tric','tric-rfo','sqnm','bfgs','precon-exp'] as const;
 const optimizationMethods = [...new Set([...XTB_METHOD_IDS,...PES_NET_METHODS,...PES_PERIODIC_NET_METHODS])];
 const mdMethods = [...new Set([...XTB_METHOD_IDS,...NET_SAMPLING_METHODS,...NET_PERIODIC_SAMPLING_METHODS])];
 const netRecipeFields = {solvation:scienceSolvationSchema,dispersion:netDispersionSchema};
+const cellOptSchema=objectSchema({enabled:boolean,preset:{enum:['full','lengths_only','slab_inplane','isotropic','custom']},
+  vacuumAxis:{enum:['auto','a','b','c']},fixAxes:{type:'array',items:{enum:['a','b','c']}},
+  fixAngles:{type:'array',items:{enum:['alpha','beta','gamma']}},targetPressureGpa:{type:'number'},
+  optimizer:{enum:['relay','lbfgs','bfgs','fire2']}},['enabled']);
 const optimizationSchema = {
   method:{enum:optimizationMethods,
     description:'For NET, use models[].methods[].id from net_models. Match structure scope, runtimeDevices, model head and requested electronic state.'},device,
@@ -93,7 +98,7 @@ const samplingSchema={oneOf:[
 ]};
 const stageSchema = objectSchema({
   ...optimizationSchema,
-  optimizer:{enum:conformerOptimizerNames,description:'New molecular NET stages default to TRIC. Molecular xTB with a named convergence preset defaults to native RF. Fixed-cell stages default to L-BFGS. Omit to retain an existing stage’s optimizer.'},
+  optimizer:{enum:conformerOptimizerNames,description:'Opt-in algorithm for new conformer stages. Omit to use the geometry-specific default or retain an existing stage.'},
   convergencePreset:{enum:convergence,description:'New stages default to Normal (medium). Omit to retain an existing stage’s preset.'},
   netGpuBatchLimit:{enum:NET_GPU_BATCH_LIMITS,description:'Optional upper limit for one compatible NET GPU batch. Defaults to auto.'},
   resourceOverrides:objectSchema({xtbBatchParallelism:positiveInteger},['xtbBatchParallelism']),
@@ -110,8 +115,7 @@ function solvation(value:unknown) {
 
 function commonOptOptions(args:Record<string,unknown>,method?:string,periodic=false):Omit<ScienceOptOptions,'scope'|'optimizer'|'rebuildBonds'> {
   const requested=args.convergenceLimits===undefined?undefined:record(args.convergenceLimits,'convergenceLimits');
-  const convergenceLimits=requested?{energyDifferenceHartree:positive(requested.energyDifferenceHartree,'energyDifferenceHartree')!,
-    gradientNormHartreePerBohr:positive(requested.gradientNormHartreePerBohr,'gradientNormHartreePerBohr')!}:undefined;
+  const convergenceLimits=requested?Object.fromEntries(Object.entries(requested).map(([key,value])=>[key,positive(value,key)])):undefined;
   return {method,device:oneOf(args.device,['cpu','gpu'],'device'),
     convergencePreset:oneOf(args.convergencePreset,convergence,'convergencePreset'),convergenceLimits,
     maxSteps:integer(args.maxSteps,'maxSteps',1),maxSccIterations:integer(args.maxSccIterations,'maxSccIterations',1),
@@ -119,8 +123,10 @@ function commonOptOptions(args:Record<string,unknown>,method?:string,periodic=fa
 }
 
 function optOptions(args:Record<string,unknown>,periodic:boolean):ScienceOptOptions {
+  const cellOpt=args.cellOpt;
+  if(cellOpt!==undefined&&!validCellOpt(cellOpt))throw toolError('INVALID_ARGUMENT','变晶优化设置无效。');
   return {...commonOptOptions(args,oneOf(args.method,optimizationMethods,'method'),periodic),scope:oneOf(args.scope,['all','selection','unselected'],'scope'),
-    optimizer:oneOf(args.optimizer,ordinaryOptimizerNames,'optimizer'),rebuildBonds:flag(args.rebuildBonds,'rebuildBonds')};
+    cellOpt:cellOpt as ScienceOptOptions['cellOpt'],optimizer:oneOf(args.optimizer,ordinaryOptimizerNames,'optimizer'),rebuildBonds:flag(args.rebuildBonds,'rebuildBonds')};
 }
 
 function mdOptions(args:Record<string,unknown>,periodic:boolean):ScienceMdOptions{
@@ -573,6 +579,12 @@ function pesRunSummary(run:PesRun,targetRef?:string){
   const latestRecord=records.at(-1);
   const latestSelection=latestRecord&&pesRecordSelection(targetRef,latestRecord);
   const collections=retainedPesSeriesCollections(run),scientific=pesRunScientificEvidence(run);
+  const nebRecord=scientific.neb&&records.find(record=>record.id===scientific.neb?.recordId);
+  const neb=scientific.neb&&{...scientific.neb,stationaryPoints:scientific.neb.stationaryPoints.map(point=>{
+    const frame=nebRecord?.frames.find(frame=>frame.bead===point.bead);
+    return frame&&nebRecord?{...point,frameId:frame.id,seriesId:frame.seriesId,
+      next:{tool:'es_run_frame_read',arguments:{runId:run.request.id,recordId:nebRecord.id,seriesId:frame.seriesId,frameId:frame.id,geometry:true}}}:point;
+  })};
   const irc=scientific.irc&&{...scientific.irc,branches:scientific.irc.branches.map(branch=>({...branch,
     endpoint:branch.endpoint&&{...branch.endpoint,frameSelection:pesFrameSelection(run,branch.endpoint.frameId,collections)}}))};
   return {kind:'pes',...run.request.runIdentity,nodeId:run.nodeId,targetRef,operation:run.request.operation,algorithm:run.request.algorithm,status:run.status,
@@ -588,7 +600,7 @@ function pesRunSummary(run:PesRun,targetRef?:string){
     ...(collections.length?{collections,...(collections.length===1?{collectionRef:collections[0].collectionRef,collectionId:collections[0].collectionId}:{})}:{}),
     latestRecord:latestRecord&&{recordId:latestRecord.id,frameCount:latestRecord.frames.length,frameSelection:latestSelection,
       plot:pesRecordPlot(latestSelection,latestRecord)},
-    error:run.error,supersededByRunId:run.supersededByRunId,...scientific,...(irc?{irc}:{}),
+    error:run.error,supersededByRunId:run.supersededByRunId,...scientific,...(irc?{irc}:{}),...(neb?{neb}:{}),
     ciNeb:ciNebSettlement(run,records,targetRef),scan:pesScanSummary(run)};
 }
 
@@ -721,9 +733,9 @@ export function scienceTools(ctx:ScienceToolsContext):McTool[]{
       ...netRecipeFields,netSolvation:netSolvationSchema,...presentationFields}),
     async call(args,call){return submitSinglepoint(ctx,await advancedController(ctx),args,call);},
   },{
-    name:'es_opt_start',description:'Start ordinary optimization with the applied modeling method (also used by Space), or explicitly select a method for this system type. A compatible electronic pair updates the editable model or applies to this derived result-frame run. Set retainTrajectory=true for subsequent crop, export or frame-based inputs. Read the finished run with es_run_read, then pass its collectionRef as frames_select targetRef.',
-    inputSchema:objectSchema({target:targetSchema,...optimizationSchema,optimizer:{enum:ordinaryOptimizerNames},electronic:wavefunctionSchema.electronic,
-      scope:{enum:['all','selection','unselected']},rebuildBonds:boolean,retainTrajectory:boolean,
+    name:'es_opt_start',description:'Start ordinary optimization with the applied modeling method (also used by Space), or explicitly select a method for this system type. When rebuildBonds=true, periodic models rebuild PBC geometric bonds preserving explicit user/source bonds and lattice images (never running periodic GFN2 MBO), while finite molecules may use GFN2-assisted bond updates. A compatible electronic pair updates the editable model or applies to this derived result-frame run. Set retainTrajectory=true for subsequent crop, export or frame-based inputs. Read the finished run with es_run_read, then pass its collectionRef as frames_select targetRef.',
+    inputSchema:objectSchema({target:targetSchema,...optimizationSchema,cellOpt:cellOptSchema,optimizer:{enum:ordinaryOptimizerNames},electronic:wavefunctionSchema.electronic,
+      scope:{enum:['all','selection','unselected']},rebuildBonds:{...boolean,description:'Rebuild bonds on the final frame: periodic structures run geometric PBC rebuild preserving explicit bonds and lattice images (never periodic GFN2 MBO); finite molecules may use GFN2-assisted updates.'},retainTrajectory:boolean,
       resourceOverrides:objectSchema({xtbSingleTaskThreads:positiveInteger},['xtbSingleTaskThreads']),...presentationFields}),
     async call(args,call){
       const electronic=electronicOptions(args.electronic),presentation=presentationMode(args);
@@ -795,7 +807,7 @@ export function scienceTools(ctx:ScienceToolsContext):McTool[]{
       return {tasks:controller.getSnapshot().tasks.filter(task=>task.mixedSampling&&task.spec.kind==='sampling').map(task=>conformerSummary(conformerTask(controller,task.id)))};
     },
   },{
-    name:'es_conformer_configure',description:'Create or update the native mixed conformer workflow. New optimization stages default to Normal (medium). Molecular NET stages default to tric. Eligible molecular xTB stages default to native-rf. Fixed-cell stages default to lbfgs. Omitted sampling cards and stages preserve current settings. Supplied lists replace them.',
+    name:'es_conformer_configure',description:'Create or update the native mixed conformer workflow. New optimization stages default to Normal (medium). Molecular stages use geometry-dependent TRIC-RFO, TRIC or SQNM. Fixed-cell stages default to SQNM. Omitted sampling cards and stages preserve current settings. Supplied lists replace them.',
     inputSchema:objectSchema({target:targetSchema,taskId:string,expectedRevision:{type:'integer',minimum:0},expectedWorkflowRevision:{type:'integer',minimum:0},electronic:wavefunctionSchema.electronic,
       cards:{type:'array',items:samplingSchema},stages:{type:'array',items:stageSchema},deduplicationEnabled:boolean,dedupRmsdAngstrom:positiveNumber,
       allowResultInvalidation:boolean,...presentationFields}),
@@ -838,7 +850,7 @@ export function scienceTools(ctx:ScienceToolsContext):McTool[]{
         const configureSampling=args.cards!==undefined||args.deduplicationEnabled!==undefined||args.dedupRmsdAngstrom!==undefined;
         const definition=configureSampling?conformerConfiguration(source,task.id,args.target,()=>compileMixedDefinition(draft,source,resources)):undefined;
         const stages=args.stages===undefined?undefined:conformerConfiguration(source,task.id,args.target,
-          ()=>compileMixedStages(draft.stages,resources.threads,isPeriodic(source.structure)));
+          ()=>compileMixedStages(draft.stages,resources.threads,isPeriodic(source.structure),source.structure,effectiveSharedFreezes(source.constraints).frozenAtomIds));
         const samplingImpact=definition&&controller.previewMixedConfiguration(task.id,definition);
         const stageImpact=stages&&controller.previewStageConfiguration(task.id,stages);
         const dedupChanged=definition&&((definition.deduplicationEnabled!==false)!==(task.mixedSampling.draft.deduplicationEnabled!==false)||

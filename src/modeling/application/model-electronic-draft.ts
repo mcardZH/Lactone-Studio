@@ -1,7 +1,7 @@
 import type {ModelStore} from '../contracts';
 import {electronicStateParameterError} from '../../core/elements';
 import type {ProjectUiStore} from '../../projects/ui-state';
-import {pairEditedElectronicState,type ElectronicStateEditField,type PairedElectronicStateEdit} from '../../core/base-electronic-state';
+import {initialBaseElectronicState,pairEditedElectronicState,type ElectronicStateEditField,type PairedElectronicStateEdit} from '../../core/base-electronic-state';
 import type {Atom} from '../../core/types';
 import {electronicInventorySignature} from '../../core/modeling/electronic-state-policy';
 
@@ -23,16 +23,26 @@ export function modelElectronicDraftValues(draft:ModelElectronicDraft):{charge:n
 export function readModelElectronicDraft(store:ModelStore,ui:ProjectUiStore):ModelElectronicDraft {
   const document=store.getSnapshot(),source=document.draft.structure;
   const charge=source.charge??null,multiplicity=source.multiplicity??null;
+  const values=initialBaseElectronicState(source);
+  const chargeText=Number.isFinite(values.charge)?String(values.charge):'';
+  const multiplicityText=Number.isFinite(values.multiplicity)?String(values.multiplicity):'';
   const saved=ui.get<ModelElectronicDraft|undefined>(modelElectronicDraftKey(document.id),undefined);
   if(saved&&typeof saved.chargeText==='string'&&typeof saved.multiplicityText==='string'&&typeof saved.deferred==='boolean'){
-    if(saved.baseCharge===charge&&saved.baseMultiplicity===multiplicity)return saved;
+    if(saved.baseCharge===charge&&saved.baseMultiplicity===multiplicity){
+      // Legacy workspaces may have cached blanks while the source had no q/M.
+      // An empty field the user is actively editing remains their draft.
+      if(charge!==null&&multiplicity!==null)return saved;
+      return {...saved,
+        chargeText:charge===null&&saved.lastEditedField!=='charge'&&!saved.chargeText?chargeText:saved.chargeText,
+        multiplicityText:multiplicity===null&&saved.lastEditedField!=='multiplicity'&&!saved.multiplicityText?multiplicityText:saved.multiplicityText};
+    }
     // A structural edit may pair the committed M while one numeric field is
     // still being typed. Keep that text; refresh only untouched base fields.
     if(saved.deferred&&saved.lastEditedField&&saved.baseStructureId===source.id&&saved.baseInventory!==electronicInventorySignature(source))return {...saved,baseCharge:charge,baseMultiplicity:multiplicity,baseInventory:electronicInventorySignature(source),
-      chargeText:saved.lastEditedField==='charge'||saved.chargeText!==String(saved.baseCharge??'')?saved.chargeText:charge===null?'':String(charge),
-      multiplicityText:saved.lastEditedField==='multiplicity'||saved.multiplicityText!==String(saved.baseMultiplicity??'')?saved.multiplicityText:multiplicity===null?'':String(multiplicity)};
+      chargeText:saved.lastEditedField==='charge'||saved.chargeText!==String(saved.baseCharge??'')?saved.chargeText:chargeText,
+      multiplicityText:saved.lastEditedField==='multiplicity'||saved.multiplicityText!==String(saved.baseMultiplicity??'')?saved.multiplicityText:multiplicityText};
   }
-  return {chargeText:charge===null?'':String(charge),multiplicityText:multiplicity===null?'':String(multiplicity),baseCharge:charge,baseMultiplicity:multiplicity,baseStructureId:source.id,baseInventory:electronicInventorySignature(source),deferred:false};
+  return {chargeText,multiplicityText,baseCharge:charge,baseMultiplicity:multiplicity,baseStructureId:source.id,baseInventory:electronicInventorySignature(source),deferred:false};
 }
 /** Future settings use the existing per-project JSON draft owner. A live run's
  * Store, captured request and source identity are never edited or stopped. */

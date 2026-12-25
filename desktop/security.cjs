@@ -1,5 +1,6 @@
 'use strict';
 const path = require('node:path');
+const { isDeepStrictEqual } = require('node:util');
 const { validateStructureLibraryProvenance } = require('./structure-library-provenance-runtime.cjs');
 
 const FORMATS = Object.freeze({ sciyue: ['sciyue'], gjf: ['gjf'], com: ['com'], inp: ['inp'], xyz: ['xyz'], extxyz: ['extxyz'], mol: ['mol'], sdf: ['sdf'], pdb: ['pdb'], cif: ['cif'], poscar: ['vasp', 'poscar'] });
@@ -9,6 +10,14 @@ function assert(condition, message = 'Invalid desktop request') { if (!condition
 function plain(value) { return value !== null && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype; }
 function string(value, max = 1024) { return typeof value === 'string' && value.length > 0 && value.length <= max && !value.includes('\0'); }
 function boundedJSON(value) { const text = JSON.stringify(value); assert(typeof text === 'string', 'Payload must be JSON serializable'); return text; }
+// IPC objects may have an undefined optional member or negative zero before
+// reaching a JSON wire. Compare those equivalent representations as JSON.
+function isEqualAfterJsonTransfer(left, right) {
+  if (isDeepStrictEqual(left, right)) return true;
+  const a = JSON.stringify(left), b = JSON.stringify(right);
+  if (a === undefined || b === undefined) return false;
+  return isDeepStrictEqual(JSON.parse(a), JSON.parse(b));
+}
 function within(root, target) { const relative = path.relative(root, target); return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative); }
 function validateLayerDraftRoles(layers) {
   if (layers === undefined) return;
@@ -266,9 +275,14 @@ function suggestedSaveName(name, format) {
 function formatForPath(filePath, requested) {
   const extension = path.extname(filePath).slice(1).toLowerCase();
   const basename = path.basename(filePath).toLowerCase();
-  const match = requested.find(format => FORMATS[format.id].includes(extension) || format.id === 'poscar' && basename === 'poscar');
+  const match = requested.find(format => FORMATS[format.id].includes(extension) || format.id === 'poscar' && /^(poscar|contcar)$/.test(basename));
   assert(match, 'Filename extension does not match a selected output format'); return match.id;
 }
+function completeSavePath(filePath, defaultFormat, requested) {
+  if (path.extname(filePath) || (/^(poscar|contcar)$/i.test(path.basename(filePath)) && requested.some(format => format.id === 'poscar'))) return filePath;
+  return filePath + '.' + FORMATS[defaultFormat][0];
+}
+
 function allowedURL(raw, development) {
   try { const url = new URL(raw); if (url.username || url.password) return false; return development ? url.origin === 'http://127.0.0.1:4181' : url.protocol === 'app:' && url.hostname === 'studio' && !url.port; } catch { return false; }
 }
@@ -303,4 +317,4 @@ function validateCipUsageEvent(event) {
   assert(Buffer.byteLength(JSON.stringify(event), 'utf8') <= 512 * 1024, 'CIP usage control receipt is too large');
   return event;
 }
-module.exports = { FORMATS, MAX_BYTES, MAX_FINGERPRINT_BYTES, assert, plain, string, boundedJSON, within, validateStructure, validateAttachmentPorts, validateCoordinateObjects, validateSharedConstraints, validateClipboard, validateBondOrderEvidence, validateEmpiricalBondParameters, validateStampedChemistryModel, validateChemistry, validateSaveRequest, suggestedSaveName, formatForPath, allowedURL, createNavigationGuard, validateCipUsageEvent };
+module.exports = { FORMATS, MAX_BYTES, MAX_FINGERPRINT_BYTES, assert, plain, string, boundedJSON, isEqualAfterJsonTransfer, within, validateStructure, validateAttachmentPorts, validateCoordinateObjects, validateSharedConstraints, validateClipboard, validateBondOrderEvidence, validateEmpiricalBondParameters, validateStampedChemistryModel, validateChemistry, validateSaveRequest, suggestedSaveName, completeSavePath, formatForPath, allowedURL, createNavigationGuard, validateCipUsageEvent };

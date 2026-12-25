@@ -71,7 +71,7 @@ function validateNetMdMethod(method, periodic, device, charge, multiplicity) {
   assert(entry?.sampling && !entry.retired
     && (entry.scope === 'both' || entry.scope === (periodic ? 'periodic' : 'molecule'))
     && ['cpu','gpu'].includes(device), 'NET MD requires ASE, a matching model, and a specified device');
-  if (method === 'pet-mad-1.6-xs' && !periodic)
+  if (['pet-mad-1.6-xs', 'pet-mad-1.6-s'].includes(method) && !periodic)
     assert(charge === 0 && multiplicity === 1, 'Isolated PET-MAD MD requires a neutral closed-shell structure');
 }
 function validateStart(value) {
@@ -111,7 +111,7 @@ function validateStart(value) {
     // The shared structure validator already checks vectors, invertibility,
     // legal image identities and axis provenance syntax.
     assert(cell.pbcProvenance?.kind !== 'unconfirmed', 'Periodic source axes are unconfirmed');
-    if (ase) assert(cell.pbc.every(Boolean), 'Fixed-cell ASE MD requires three enabled working periodic axes');
+    if (ase && !net) assert(cell.pbc.every(Boolean), 'Fixed-cell ASE MD requires three enabled working periodic axes');
   }
   if (periodic && !ase) {
     assert(value.integrator === undefined, 'Periodic MD requires the fixed-cell ASE integrator');
@@ -272,7 +272,7 @@ function validateEvent(value, session) {
   if (value.event === 'frame' || value.event === 'completed' || value.event === 'stopped') assert(value.structure, 'Dynamics snapshot missing');
   if (value.structure) {
     validateStructure(value.structure);
-    assert(value.structure.id === session.request.structure.id && value.structure.dimension === session.request.structure.dimension && value.structure.atoms.length === session.request.structure.atoms.length && value.structure.atoms.every((atom, index) => atom.id === session.request.structure.atoms[index].id && atom.stereoParity === session.request.structure.atoms[index].stereoParity), 'Dynamics ordered atom or structure identity changed');
+    assert(value.structure.id === session.request.structure.id && value.structure.dimension === session.request.structure.dimension && value.structure.atoms.length === session.request.structure.atoms.length && value.structure.atoms.every((atom, index) => atom.id === session.request.structure.atoms[index].id && atom.stereoParity === session.request.structure.atoms[index].stereoParity && atom.geometryPresetId === session.request.structure.atoms[index].geometryPresetId), 'Dynamics ordered atom or structure identity changed');
     assert(sameOrderedGraph(value.structure, session.request.structure) || graph(value.structure) === session.graph, 'Dynamics graph or stable atom identities changed');
     value.structure.atoms.forEach((atom, index) => {
       const original = session.request.structure.atoms[index];

@@ -5,8 +5,8 @@ export const NET_MODELS = netCatalog.methods;
 export type NetMethod = keyof typeof NET_MODELS;
 export type NetModelAssetId = keyof typeof netCatalog.assets;
 export type NetPeriodicMethod = 'orb-v3-omat' | 'mace-polar-1-m' | 'mace-mh1-omat-pbe'
-  | 'mace-mh1-oc20' | 'pet-mad-1.6-xs';
-export type NetMolecularMethod = Exclude<NetMethod, NetPeriodicMethod> | 'pet-mad-1.6-xs';
+  | 'mace-mh1-oc20' | 'pet-mad-1.6-xs' | 'pet-mad-1.6-s';
+export type NetMolecularMethod = Exclude<NetMethod, NetPeriodicMethod> | 'pet-mad-1.6-xs' | 'pet-mad-1.6-s';
 type NetMethodScope = 'molecule' | 'periodic' | 'both';
 
 export const NET_METHOD_ASSET = Object.fromEntries(Object.entries(NET_MODELS)

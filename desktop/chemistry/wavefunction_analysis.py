@@ -5,6 +5,12 @@ executables. Native tools run in a separate disposable directory with local
 settings; cancellation kills this worker and its Windows job kills native children.
 """
 from __future__ import annotations
+import sys
+
+# CPython 3.12 platform queries can wait indefinitely on Windows WMI.
+if sys.platform == 'win32':
+    sys.modules.setdefault('_wmi', None)
+
 import hashlib
 import json
 import math
@@ -13,7 +19,6 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 from orbitals import OrbitalError, inspect_wavefunction, _number, _windows_owned_job, MultiwfnSession, SYMBOLS
@@ -150,7 +155,7 @@ def parse_charge(work, metadata, output, trusted_expectation=None):
     trusted=trusted_source_expectation(trusted_expectation,metadata)
     filename=work/'source.chg'
     if not filename.is_file(): raise OrbitalError('analysis-output','Multiwfn did not export the requested charge table.')
-    lines=filename.read_text().splitlines(); rows=atom_rows(metadata)
+    lines=filename.read_text(encoding='utf-8').splitlines(); rows=atom_rows(metadata)
     if len(lines)!=len(rows): raise OrbitalError('analysis-atoms','Charge result atom count differs from the source.')
     for row,line,atom in zip(rows,lines,metadata['atoms']):
         parts=line.split()
@@ -188,7 +193,7 @@ def parse_bonds(work,metadata):
     file=work/'bndmat.txt'
     if not file.is_file(): raise OrbitalError('analysis-output','Multiwfn did not export its complete bond order matrix.')
     count=len(metadata['atoms']); values={}; columns=[]
-    for line in file.read_text().splitlines():
+    for line in file.read_text(encoding='utf-8').splitlines():
         parts=line.split()
         if not parts: continue
         if all(p.isdigit() for p in parts):

@@ -12,6 +12,7 @@ export function createReactivityContextPool(factory = createReactivityDesktopBri
   let lifetime: string | undefined, serial = 0, disposed = false, disposal: Promise<void> | undefined;
   return {
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    has(context: SurfaceContext) { return entries.has(reactivityContextKey(context)); },
     progress(context: SurfaceContext) { return entries.get(reactivityContextKey(context))?.progress ?? null; },
     async activate(options: ReactivityDesktopBridgeOptions): Promise<ReactivityDesktopController | null> {
       if (disposed) throw new DOMException('反应性来源已关闭。', 'AbortError');

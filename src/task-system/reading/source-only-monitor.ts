@@ -1,6 +1,7 @@
 import type { Structure } from "../../core/types";
 import { elementSymbol } from "../../core/elements";
 import { parseStructures } from "../../core/parsers";
+import { decodeChemistryBytes } from "../../core/chemistry-text";
 import type { ManagedSourceSummaryView } from "../contracts";
 import type { MonitorGeometry, TaskMonitorResultView } from "../application-contracts";
 import {
@@ -280,7 +281,7 @@ export async function readSourceOnlyMonitor(input: {
 			} else {
 				if (kind.format === "output")
 					throw new Error("此来源输出应使用对应的公共科学输出读取入口。");
-				const text = new TextDecoder("utf-8", { fatal: true }).decode(
+				const text = decodeChemistryBytes(
 					await file.readRange(0, file.size, input.signal)
 				);
 				results = parseStructures(text, file.name).map((structure) =>

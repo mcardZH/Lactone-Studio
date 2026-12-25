@@ -26,7 +26,7 @@
   outline-offset: -2px;
 }
 .input-settings-layout.input-settings-surface .orbital-controls .orbital-selector[data-copy-all] .orbital-select-row {
-  background: var(--ui-control-selected-bg, #e1f1e7);
+  background: var(--ui-control-selected-bg, #e8f0fe);
 }
 /* Keep both spin channels in the frame. Narrow channels stack the occupation
    glyph/value inside their own cell instead of clipping the second channel. */

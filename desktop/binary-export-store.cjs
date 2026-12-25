@@ -1,4 +1,5 @@
 'use strict';
+const { isDeepStrictEqual } = require('node:util');
 const nativeFS = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID, createHash } = require('node:crypto');
@@ -108,7 +109,7 @@ function createBinaryExportStore({ chooseDestination, assertDestination, ownerAl
           active(entry); await entry.handle.sync(); await entry.handle.close(); entry.handle = null;
           await checkParent(entry); assertDestination(entry.target);
           const current = await fileIdentity(entry.target, fs, readers(owner));
-          assert(JSON.stringify(current) === JSON.stringify(entry.expected), 'EXPORT_PATH_CHANGED: 导出目标已变化，原文件已保留。');
+          assert(isDeepStrictEqual(current, entry.expected), 'EXPORT_PATH_CHANGED: 导出目标已变化，原文件已保留。');
           const ready = await fileIdentity(entry.temporary, fs, readers(owner)), digest = entry.hash.digest('hex');
           assert(ready?.bytes === entry.bytes && ready.hash === digest && inode(await fs.lstat(entry.temporary)) === entry.owned, 'EXPORT_PATH_CHANGED: 临时输出校验失败。');
           await checkParent(entry); alive(owner); assert(!entry.closed, 'EXPORT_CLOSED: 导出操作已关闭。');

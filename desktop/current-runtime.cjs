@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const assert = require('node:assert/strict');
-const { verifyMemberInventory, verifyRuntimeSet, verifyRuntimeVariant } = require('./xtb-runtime-contract.cjs');
+const { readJson, verifyMemberInventory, verifyRuntimeSet, verifyRuntimeVariant } = require('./xtb-runtime-contract.cjs');
+const { installedRuntimeProof } = require('./installed-runtime-proof.cjs');
 
 const hashes = new Map(), documents = new Map(), inventorySnapshots = new Map();
 const SHA = /^[a-f0-9]{64}$/;
@@ -873,6 +874,12 @@ function currentRuntimeEnvironment({
   }
   return result;
 }
+function packagedDependencies(provenance, proof, maximum = 1024 * 1024) {
+  if (!proof) return json(provenance, 'dependencies.json', maximum);
+  const { bytes, sha256 } = proof(path.join(provenance, 'dependencies.json'));
+  return readJson(provenance, { path: 'dependencies.json', bytes, sha256 }, maximum, proof);
+}
+
 function readTblitePackageVersion(sitePackagesDir, fallbackVersion) {
   try {
     if (sitePackagesDir && fs.existsSync(sitePackagesDir)) {
@@ -903,12 +910,17 @@ function resolveMdTblite({
   if (platformId === 'win32-x64') {
     if (packaged) {
       const member = 'chemistry/_internal/libtblite-0.dll';
-      const manifest = json(path.dirname(resourcesPath), 'provenance/dependencies.json');
+      const proof = installedRuntimeProof(resourcesPath);
+      const manifest = packagedDependencies(path.join(path.dirname(resourcesPath), 'provenance'), proof);
       assert(
         manifest.schema === 'sciyue-portable-dependency-summary/v1' &&
           typeof manifest.native?.versions?.tblite === 'string',
         'Packaged tblite declaration missing'
       );
+      if (proof) {
+        const library = path.join(resourcesPath, member);
+        return { library, sha256: proof(library).sha256, version: manifest.native.versions.tblite };
+      }
       return {
         library: admitted(resourcesPath, member).target,
         sha256: identity(resourcesPath, member).sha256,
@@ -988,7 +1000,8 @@ function packagedBackendInfo({ packaged, resourcesPath, provenanceRoot, platform
     assert(typeof provenanceRoot === 'string', 'Package provenance root required');
     assert(path.resolve(provenanceRoot) === path.resolve(resourcesPath, '../provenance'), 'Package provenance must belong to these resources');
     admitted(path.dirname(resourcesPath), 'provenance', true);
-    const summary = json(provenanceRoot, 'dependencies.json', 1024 * 1024), native = summary.native;
+    const proof = installedRuntimeProof(resourcesPath);
+    const summary = packagedDependencies(provenanceRoot, proof), native = summary.native;
     assert(summary.schema === 'sciyue-portable-dependency-summary/v1' && native.backend === 'OpenBLAS', 'Explicit current backend required');
     const expectedEntry = platform === 'win32' ? 'engine.exe' : 'engine';
     assert(
@@ -997,7 +1010,11 @@ function packagedBackendInfo({ packaged, resourcesPath, provenanceRoot, platform
         SHA.test(native.origin.buildContractSha256),
       'Current native origin required'
     );
-    reference(resourcesPath, { ...native.entry, path: 'chemistry/' + native.entry.path });
+    const relative = 'chemistry/' + native.entry.path;
+    if (proof) {
+      const verified = proof(path.join(resourcesPath, relative));
+      assert(verified.bytes === native.entry.bytes && verified.sha256 === native.entry.sha256, 'Packaged native entry differs from signed provenance');
+    } else reference(resourcesPath, { ...native.entry, path: relative });
     return { name: 'openblas', verified: true, source: 'package-provenance-not-live-DLL-observation' };
   } catch { return { name: 'unknown', verified: false, source: 'missing-or-invalid-package-provenance' }; }
 }

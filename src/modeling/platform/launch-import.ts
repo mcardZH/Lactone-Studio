@@ -1,4 +1,5 @@
 import type { ScientificSourceFile } from '../../results/input-file';
+import { readStructureImportText } from '../../core/chemistry-text';
 
 export interface LaunchSourceDescriptor { token: string; name: string; size: number }
 export interface LaunchImportBatch { id: string; sources: LaunchSourceDescriptor[]; error?: string }
@@ -25,7 +26,7 @@ export function launchSourceFile(source: LaunchSourceDescriptor, bridge: LaunchI
     if (!(bytes instanceof Uint8Array) || bytes.byteLength !== end - start) throw new Error('启动来源返回的字节范围不匹配。');
     return new Uint8Array(bytes);
   };
-  return {
+  const file: ScientificSourceFile = {
     name: source.name, size: source.size,
     async readCompanionSourceToken() { await read(0, 0); return source.token; },
     async readCompanionSourceDescriptor() {
@@ -35,10 +36,7 @@ export function launchSourceFile(source: LaunchSourceDescriptor, bridge: LaunchI
       return { token: source.token, ...descriptor };
     },
     async text() {
-      live();
-      const decoder = new TextDecoder('utf-8', { fatal: true }), parts: string[] = [];
-      for (let start = 0; start < source.size; start += 1024 ** 2) parts.push(decoder.decode(await read(start, Math.min(source.size, start + 1024 ** 2)), { stream: true }));
-      parts.push(decoder.decode()); live(); return parts.join('');
+      live(); const text = await readStructureImportText(file); live(); return text;
     },
     stream() {
       live(); let offset = 0, cancelled = false;
@@ -64,6 +62,7 @@ export function launchSourceFile(source: LaunchSourceDescriptor, bridge: LaunchI
     retain() { live(); refs++; let released = false; return async () => { if (!released) { released = true; await release(); }else await closeHandle(); }; },
     async close() { if (!rootClosed) { rootClosed = true; await release(); }else await closeHandle(); },
   };
+  return file;
 }
 
 /** Subscribe before claiming so cold-start and ready-time notifications cannot race. */

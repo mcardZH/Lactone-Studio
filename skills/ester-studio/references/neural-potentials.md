@@ -9,23 +9,31 @@
 | 中性闭壳层 CHNO 分子反应 | `aimnet2-rxn` | 保持该反应权重的原生求值配方。 |
 | 按分子实际多重度分流 | `aimnet2-auto` | 单重态用通用权重，其余获准电子态用 NSE。按实际分流核对权重和设备。 |
 | 非周期离子、非共价复合物、配合物及金属簇与有机物的整体系筛选 | `orbmol-v2` | 沿含 VV10 的训练参考。 |
-| 无机材料 | `orb-v3-omat` | 固定 XYZ 晶胞，默认 PBE-D3(BJ)。 |
-| 分子晶体 | `mace-polar-1-m` | 固定 XYZ 晶胞，沿含 VV10 的训练参考。 |
-| 材料、表面和框架 | `mace-mh1-omat-pbe` | 固定 XYZ 晶胞，`omat_pbe` 头，默认 PBE-D3(BJ)。 |
-| 表面 | `mace-mh1-oc20` | 固定 XYZ 晶胞，`oc20_usemppbe` 头，默认 RPBE-D3(0)。可在支持的 GPU 上运行模型，色散由 CPU 计算。 |
-| 适用的固定 XYZ 晶胞或非周期中性闭壳层体系 | `pet-mad-1.6-xs` | XS 1.6.0 权重，默认 r²SCAN-D3(BJ)。 |
+| 无机材料 | `orb-v3-omat` | 固定晶胞，默认 PBE-D3(BJ)。 |
+| 分子晶体 | `mace-polar-1-m` | 固定晶胞，沿含 VV10 的训练参考。 |
+| 材料、表面和框架 | `mace-mh1-omat-pbe` | 固定晶胞，`omat_pbe` 头，默认 PBE-D3(BJ)。 |
+| 表面 | `mace-mh1-oc20` | 固定晶胞，`oc20_usemppbe` 头，默认 RPBE-D3(0)。可在支持的 GPU 上运行模型，色散由 CPU 计算。 |
+| 适用的固定晶胞或非周期中性闭壳层体系 | `pet-mad-1.6-xs` | XS 1.6.0 权重，默认 r²SCAN-D3(BJ)。 |
+| 体相、表面、界面或非周期中性闭壳层体系 | `pet-mad-1.6-s` | 可选 S 1.6.0 权重，默认 r²SCAN-D3(BJ)。 |
+| 孤立分子、离子或自由基 | `pet-omol-s` | OMol25 ωB97M-V 权重，使用总电荷和自旋多重度。训练含 VV10，保持外加 D3 关闭。 |
+
+## 周期边界
+
+固定晶胞 NET 计算要求先确认真实周期轴。对于具有完整晶胞的一维链或二维表面，ES 保留建模、成键、折回、轨迹与结构导出的原周期轴。NET 与适用的外加 D3 使用原晶胞按 XYZ 三向周期求值，不补真空，不排除镜像。检查开放方向的间隔，吸附、脱附或长距离扫描时尤其要核对各帧的镜像影响。该近似不授权放开真空轴变胞。读取本次结果的 `netRuntime.sourcePeriodicBoundaryFlags`（来源）和 `netRuntime.periodicBoundaryFlags`（实际求值）。旧回执缺项按未知处理，不从当前设置反推。
+
+二维表面默认固定晶胞。已确认两个周期方向、真空轴垂直于表面、NET 支持解析应力时，可在普通优化中选择零外压面内变晶。例如 a、b 周期且 c 为真空轴时，向 `es_opt_start` 传 `cellOpt:{enabled:true,preset:"slab_inplane",vacuumAxis:"c",targetPressureGpa:0}`，允许面内夹角变化。要保持夹角、仅改面内边长，传 `cellOpt:{enabled:true,preset:"lengths_only",fixAxes:["c"],targetPressureGpa:0}`。轴名指晶格矢量。两种方式都固定真空轴，冻结原子保持分数坐标。应力仍按含真空的三维晶胞体积归一。不要把它当作二维面应力，比较不同真空厚度时请核对收敛阈值。
 
 ## 安装与设备
 
 - 程序、NET 运行环境和模型权重分别管理。用 `settings_show({page:"tools",section:"net",assetId})` 打开原生详情，由用户在设置中确认环境安装、权重下载及临时下载清理。兼容的运行组件可在同一安装中复用。
-- 当前 8 份活动权重均可从本地导入，文件可保留原名。用 `net_models` 确认 assetId 和 version，再将用户授权的绝对文件路径交给 `net_model_import`。ES 以官方字节数及 SHA-256 验证。六份在线权重也可在设置页下载或复制单文件直链，Hugging Face 权重可选择国内镜像。两份 MACE 权重沿发布方许可手动取得；MH-1 两个头共用一个文件。运行环境按设备分别启用，多模型任务可并发，取消只作用于选定模型、设备和组件。
+- 现役权重可从本地导入，文件可保留原名。用 `net_models` 确认 assetId 和 version，再将用户授权的绝对文件路径交给 `net_model_import`。ES 以官方字节数及 SHA-256 验证。提供在线权重的模型可在设置页下载或复制单文件直链，Hugging Face 权重可选择国内镜像。两份 MACE 权重沿发布方许可手动取得，MH-1 两个头共用一个文件。运行环境按设备分别启用，多模型任务可并发，取消只作用于选定模型、设备和组件。
 - Windows GPU 环境使用与 Torch cu128 配套的 NVIDIA Warp CUDA 12 组件。GPU 就绪要求 Torch 与 Warp 均能访问所选设备，安装时会检查 Warp 的实际设备和显存回读。若两者识别结果不一致，按提示检查驱动支持的 CUDA 版本，或选 CPU 继续。同一模型权重可以复用。
 - `bundled` 和 `imported` 表示找到了经核对的权重。设备就绪取 `runtimeDevices` 对应标志。AnySolv 另需本机安装相容的 Compact 组件。程序升级用 `settings_show({page:"update"})` 打开桌面设置，由用户确认继续。
 - SevenNet Nano、AIMNet2-Pd、QCOF、MOF0-v2、DPA-3.2 Cluster 的已存结果可按原身份读取和引用。新算或续算选择现役方法，明确记录新方法和旧结果来源。
 
 ## 色散和溶剂
 
-- 新建计算时，PET-MAD-1.6 XS 默认开启 r²SCAN-D3(BJ)，ORB-v3 OMat 与 MACE-MH-1 的 `omat_pbe` 头默认开启 PBE-D3(BJ)，MACE-MH-1 的 `oc20_usemppbe` 头默认开启 RPBE-D3(0)。四项的两体与配位数截断半径均默认 20 Å。两体末 2 Å 平滑截断，配位数用硬截断。在计算设置取消勾选「外加色散」，或调用 `net_dispersion({action:"set",dispersion:{enabled:false}})`，即可关闭工程中后续任务的外加项。单次 MCP 提交使用 `dispersion:{enabled:false,pairCutoffAngstrom:20,coordinationCutoffAngstrom:20}`，两个半径按该任务的实际设置填写。已保存结果按原运行回执读取。GPU 模型的 D3 由程序按实际配方和运行条件在 CPU 或 CUDA 上求值。用同一回执的 `netRuntime.device` 和 `netDispersion.device` 核对模型与色散设备。比较同组结构的能量时使用一致的色散及溶剂设置，记录实际分项及总量。
+- 新建计算时，PET-MAD-1.6 XS 和 S 默认开启 r²SCAN-D3(BJ)，ORB-v3 OMat 与 MACE-MH-1 的 `omat_pbe` 头默认开启 PBE-D3(BJ)，MACE-MH-1 的 `oc20_usemppbe` 头默认开启 RPBE-D3(0)。五项的两体与配位数截断半径均默认 20 Å。两体末 2 Å 平滑截断，配位数用硬截断。在计算设置取消勾选对应泛函的 D3 或 D3(BJ)，或调用 `net_dispersion({action:"set",dispersion:{enabled:false}})`，即可关闭工程中后续任务的外加项。单次 MCP 提交使用 `dispersion:{enabled:false,pairCutoffAngstrom:20,coordinationCutoffAngstrom:20}`，两个半径按该任务的实际设置填写。已保存结果按原运行回执读取。GPU 模型的 D3 由程序按实际配方和运行条件在 CPU 或 CUDA 上求值。用同一回执的 `netRuntime.device` 和 `netDispersion.device` 核对模型与色散设备。比较同组结构的能量时使用一致的色散及溶剂设置，记录实际分项及总量。
 - 适用的非周期 NET 可选气相、AnySolv Compact 或 Δ-ALPB。AnySolv 对选定模板用同设备计算溶剂增量，其可用元素为底座与 AnySolv 的交集。用 `net_models({includeSolvation:true})` 取模板 ID 和七项原始 SMD 值。用 `solvation:{model:"anysolv",solvent:"water"}` 选模板。自定义介电常数时加上 `descriptors` 数组，复制模板七项并仅修改第五项 ε。
 - R02 的 AnySolv 用 FP32 直接距离建立邻接。大体系可采用按空间分区的直接距离路线，按 `netSolvation.neighborMode`、`neighborPrecision` 和 `edgeCount` 核对本次求值。带电体系求梯度走原生 AnySolv FP32。实际使用图时，从 `canonicalGraphReused` 区分首次捕获与重放。从 `netRuntime.netSolvationExecutionMode` 核对这步是否与模型双流重叠。
 - 旧版保存的能量和轨迹仍可查看和导出。旧版 GPU 上的长链 OrbMol-v2＋AnySolv 水曾实测到邻接误差。旧结果若要用于能量比较、频率与反应路径判断或科学续算，应在 R02 从原始输入或核实的构型另行提交相应任务。用于比较时，对各结构采用同一新版和配方。沿各自的运行记录区分历史与重算结果。

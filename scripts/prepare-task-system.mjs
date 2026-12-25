@@ -5,7 +5,7 @@ import {resolve,relative} from 'node:path';
 import {createHash} from 'node:crypto';
 const root=resolve(import.meta.dirname,'..'),destination=resolve(root,'desktop/task-system');
 await mkdir(destination,{recursive:true});
-for(const [entry,name]of [['src/task-system/protocol.ts','protocol.cjs'],['src/task-system/reading/index.ts','reading-runtime.cjs']]){
+for(const [entry,name]of [['src/task-system/protocol.ts','protocol.cjs'],['src/task-system/reading/index.ts','reading-runtime.cjs'],['src/core/chemistry-text.ts','chemistry-text.cjs']]){
   const bundle=await rolldown({cwd:root,input:resolve(root,entry),platform:'node'});
   try{
     const {output}=await bundle.generate({format:'cjs',sourcemap:false,minify:false,inlineDynamicImports:true});

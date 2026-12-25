@@ -4,6 +4,7 @@ import type { NetInstallDevice } from '../../modeling/pes/net-install';
 import { InputSettingsField } from '../InputSettingsFields';
 import { DismissibleNotice } from '../DismissibleNotice';
 import { NET_PICKER_LABEL, NET_PICKER_OPTION, useNetModelPicker } from '../modeling/NetModelPicker';
+import { useNetPrewarm } from '../modeling/net-prewarm';
 import { molecularNetMethods, netMethods, periodicNetMethods } from '../modeling/tool-session';
 import { NET_SAMPLING_METHODS, NET_PERIODIC_SAMPLING_METHODS } from '../../modeling/pes/net-model-settings';
 
@@ -21,6 +22,7 @@ export function ConformerMethodField({ method, onChange, ariaLabel, xtb, net = [
   const selected = xtb.find(([id]) => id === method)?.[1] ?? (isPesNetMethod(method) ? netMethods[method] : method);
   const retained = !xtb.some(([id]) => id === method) && !net.some(id => id === method);
   const methodTitle=isPesTrainedStateNetMethod(method,periodic)?`${selected} 使用训练态，电荷和多重度用于记录结构来源。`:selected;
+  useNetPrewarm(method, device, multiplicity, !disabled && isPesNetMethod(method), { periodic });
   const picker = useNetModelPicker({ ownerKey, periodic, method, disabled, allowed: net, multiplicity, singlepoint, device, onApply: onChange });
   return <><InputSettingsField label="计算级别" className="conformer-choice-field" controlWidth="select">
     <select aria-label={ariaLabel} title={retainedLabel ?? methodTitle} value={method} disabled={disabled} onChange={event => {

@@ -6,7 +6,7 @@ import { InputSectionIcon } from './InputSectionIcons';
 import './numeric-input.css';
 import './shared-input-settings.css';
 
-export interface InputSettingsCardProps { title?: ReactNode; editingTitle?: ReactNode; children: ReactNode; className?: string; style?: CSSProperties; actions?: ReactNode; summary?: ReactNode; titleRole?:'subcard'; sectionKey?: string; ariaLabel?: string; status?: 'pending'|'error'|'confirmed'|'unavailable'; testId?:string; field?:string; tabIndex?:number; level?:'card'|'subcard'|'inline';collapsible?:boolean;stack?:boolean;disclosure?:{collapsed:boolean;onChange(next:boolean):void} }
+export interface InputSettingsCardProps { title?: ReactNode; editingTitle?: ReactNode; children: ReactNode; className?: string; style?: CSSProperties; actions?: ReactNode; summary?: ReactNode; titleRole?:'subcard'; sectionKey?: string; ariaLabel?: string; status?: 'pending'|'error'|'confirmed'|'unavailable'; testId?:string; field?:string; tabIndex?:number; level?:'card'|'subcard'|'inline';collapsible?:boolean;stack?:boolean;disclosure?:{collapsed:boolean;onChange(next:boolean):void}; /** Optional 3px matched left accent bar ONLY for cards paired 1:1 with a 3D viewport object color. */ accentColor?:string; /** Optional 4-state compute lifecycle relay attribute. */ computeState?:'queued'|'running'|'completed'|'failed' }
 /** An explicit subcard title keeps the same role when the header is hosted
  * inside a selection field rather than directly inside its surrounding card. */
 export function InputSettingsCardHeader({title,actions,titleRole,sectionKey,summary}:{title?:ReactNode;actions?:ReactNode;titleRole?:'subcard';sectionKey?:string;summary?:ReactNode}) {
@@ -25,7 +25,7 @@ export function InputSettingsCardHeader({title,actions,titleRole,sectionKey,summ
 export function inputSettingsCardClass(level:InputSettingsCardProps['level']='card',className='') {
   return `shared-input-card${level==='card'?'':` shared-input-${level}`} ${className}`;
 }
-export function InputSettingsCard({ title, editingTitle, children, className = '', style, actions, summary, titleRole, sectionKey, ariaLabel, status, testId, field, tabIndex, level='card',collapsible=false,stack=false,disclosure }: InputSettingsCardProps) {
+export function InputSettingsCard({ title, editingTitle, children, className = '', style, actions, summary, titleRole, sectionKey, ariaLabel, status, testId, field, tabIndex, level='card',collapsible=false,stack=false,disclosure,accentColor,computeState }: InputSettingsCardProps) {
   const [storedCollapsed,setStoredCollapsed]=useProjectState<boolean | undefined>('input-card.collapsed',disclosure ? undefined : false,sectionKey??testId??ariaLabel??(typeof title==='string'?title:className)),bodyId=useId();
   const canCollapse=collapsible || disclosure!==undefined;
   const collapsed=disclosure?.collapsed ?? storedCollapsed ?? false;
@@ -39,7 +39,10 @@ export function InputSettingsCard({ title, editingTitle, children, className = '
     : title && (canCollapse
       ? <button type="button" className="shared-input-card-toggle" aria-expanded={!collapsed} aria-controls={bodyId} onClick={toggle}><span aria-hidden="true">{collapsed?'▸':'▾'}</span><span className="shared-input-card-title-text">{title}</span></button>
       : title);
-  return <section className={inputSettingsCardClass(level,className)} style={style} data-input-section={sectionKey} aria-label={ariaLabel} data-state={status} data-testid={testId} data-field={field} tabIndex={tabIndex}>
+  const cardStyle = accentColor
+    ? ({ ...style, '--opus-object-accent': accentColor } as CSSProperties)
+    : style;
+  return <section className={inputSettingsCardClass(level,className)} style={cardStyle} data-input-section={sectionKey} data-object-accent={accentColor?'true':undefined} data-compute-state={computeState} aria-label={ariaLabel} data-state={status} data-testid={testId} data-field={field} tabIndex={tabIndex}>
     {(title||editingTitle||actions)&&<InputSettingsCardHeader sectionKey={sectionKey} summary={summary} title={renderedTitle} actions={actions} titleRole={titleRole}/>}
     {canCollapse?<div className="shared-input-card-body" id={bodyId} hidden={collapsed}>{body}</div>:body}
   </section>;

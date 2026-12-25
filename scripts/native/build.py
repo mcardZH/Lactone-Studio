@@ -14,7 +14,10 @@ import finite_empirical_extension
 import runtime_pruning
 from pathlib import Path
 
+WMI_RUNTIME_HOOK = 'desktop/packaging/windows-wmi-runtime-hook.py'
+
 BUILDERS = ('scripts/native/build.py', 'scripts/native/common.py', 'scripts/native/prepare.py', 'desktop/packaging/native-engine.spec',
+            WMI_RUNTIME_HOOK,
             'scripts/native/runtime_pruning.py', runtime_pruning.RECIPE, 'src/data/conformer-solvation.json',
             'scripts/native/finite_empirical_extension.py', finite_empirical_extension.SOURCE)
 
@@ -139,6 +142,11 @@ def validate_native_source_presence(profile, source_files, rows):
         matches = [row for row in rows if row['target'] == Path(name).name]
         c.require(len(matches) == 1 and matches[0]['kind'] == 'DATA', 'Required native data is missing or ambiguous: ' + name)
         c.require(all(matches[0].get(key) == value for key, value in {'source': name, 'bytes': source['bytes'], 'sha256': source['sha256']}.items()), 'Native data identity differs: ' + name)
+    hook = c.identity(c.ROOT / WMI_RUNTIME_HOOK)
+    matches = [row for row in rows if row.get('source') == WMI_RUNTIME_HOOK]
+    c.require(len(matches) == 1 and matches[0]['kind'] == 'PYSOURCE'
+              and all(matches[0].get(key) == hook[key] for key in ('bytes', 'sha256')),
+              'Required Windows WMI runtime hook is missing or has changed')
 
 
 def review_kind(review):
@@ -200,6 +208,7 @@ def analysis_rows(config, rows, namespaces, run, contract, finite_extension=None
     data_sources = {str((c.ROOT / row['path']).resolve()).casefold(): row
                     for row in contract.get('builderSources', [])
                     if row['path'] == 'src/data/conformer-solvation.json'}
+    runtime_hook = next((row for row in contract.get('builderSources', ()) if row['path'] == WMI_RUNTIME_HOOK), None)
     result = []
     for target, source, kind in rows:
         c.require(not str(target).casefold().startswith(('mkl', '_internal/mkl')), 'MKL compute target in Analysis')
@@ -221,6 +230,9 @@ def analysis_rows(config, rows, namespaces, run, contract, finite_extension=None
         elif key in data_sources:
             c.require(kind == 'DATA' and target == 'conformer-solvation.json', 'Native application data target/type differs')
             c.require(c.identity(c.safe(c.ROOT, path)) == data_sources[key], 'Reviewed native application data changed')
+        elif path == c.ROOT / WMI_RUNTIME_HOOK:
+            c.require(kind == 'PYSOURCE' and c.identity(c.safe(c.ROOT, path)) == runtime_hook,
+                      'Reviewed Windows WMI runtime hook changed')
         elif target == 'base_library.zip' and kind == 'DATA' and path == run / 'work/native-engine/base_library.zip':
             c.safe(run, path)
             c.require(path.is_file(), 'Generated base library is missing')

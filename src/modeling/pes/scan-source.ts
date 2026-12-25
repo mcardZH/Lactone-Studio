@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import { pickerStructureIdentity } from '../../core/geometry-guides';
 import type { PesCard, PesGeometry, PesGroup } from './contracts';
 
@@ -8,7 +9,7 @@ export const scanSourceKey = (value: Pick<PesGeometry, 'source'>) => JSON.string
 export function samePesScanSource(a: PesGeometry, b: PesGeometry): boolean {
   return a.documentId === b.documentId && a.revision === b.revision && scanSourceKey(a) === scanSourceKey(b) &&
     pickerStructureIdentity(a.structure) === pickerStructureIdentity(b.structure) &&
-    JSON.stringify(a.structure.cell) === JSON.stringify(b.structure.cell);
+    deepJsonEqual(a.structure.cell, b.structure.cell);
 }
 
 export function scanCardDraft(group: PesGroup): PesCard | undefined {

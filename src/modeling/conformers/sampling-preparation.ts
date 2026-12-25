@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import { requireConfirmedPeriodicity } from '../../core/periodic';
 import type {Structure,Vector3} from '../../core/types';
 import {superposeViewAtoms} from '../view-superposition';
@@ -7,8 +8,7 @@ export class SamplingCandidatePreparationError extends Error {}
 export function sameFixedConformerCell(a: Structure, b: Structure): boolean {
   const left = a.cell, right = b.cell;
   return !!left && !!right
-    && JSON.stringify([left.vectors, left.pbc, left.origin ?? [0, 0, 0]])
-      === JSON.stringify([right.vectors, right.pbc, right.origin ?? [0, 0, 0]]);
+    && deepJsonEqual([left.vectors, left.pbc, left.origin ?? [0, 0, 0]], [right.vectors, right.pbc, right.origin ?? [0, 0, 0]]);
 }
 
 /** Continue in the original Cartesian frame, including unwrapped mobile coordinates. */

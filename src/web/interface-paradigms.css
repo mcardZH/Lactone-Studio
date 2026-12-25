@@ -19,7 +19,7 @@
   --ui-card-shadow: var(--ui-card-stroke-inset), 0 2px 6px rgb(var(--ui-shadow-tint, 20 62 54) / 0.05), 0 10px 26px -10px rgb(var(--ui-shadow-tint, 20 62 54) / 0.09);
   --ui-card-hover-shadow: var(--ui-card-stroke-inset), 0 4px 12px rgb(var(--ui-shadow-tint, 20 62 54) / 0.08), 0 14px 30px -10px rgb(var(--ui-shadow-tint, 20 62 54) / 0.13);
   --ui-popover-shadow: 0 18px 46px -8px rgb(var(--ui-shadow-tint, 20 62 54) / 0.20), 0 3px 10px rgb(var(--ui-shadow-tint, 20 62 54) / 0.08);
-  --ui-popover-bg: color-mix(in srgb, var(--ui-surface-bg) 86%, transparent);
+  --ui-popover-bg: #ffffff;
   --ui-popover-blur: blur(16px) saturate(1.22);
 }
 :root[data-interface-paradigm=studio] .workspace-module-rail {
@@ -113,7 +113,7 @@
   --ui-card-shadow: var(--ui-card-stroke-inset), 0 2px 10px rgb(0 0 0 / 0.30);
   --ui-card-hover-shadow: var(--ui-card-stroke-inset), 0 4px 18px rgb(0 0 0 / 0.42);
   --ui-popover-shadow: 0 18px 46px rgb(0 0 0 / 0.56), 0 0 0 1px #39455a;
-  --ui-popover-bg: color-mix(in srgb, #202734 90%, transparent);
+  --ui-popover-bg: #1f2633;
   --ui-popover-blur: blur(16px) saturate(1.15);
 
   /* Legacy global token bridge */
@@ -426,10 +426,20 @@
 }
 :root[data-interface-paradigm=dark-studio] .two-d-editor-window,
 :root[data-interface-paradigm=dark-studio] .two-d-toolbar,
-:root[data-interface-paradigm=dark-studio] .two-d-sidebar {
+:root[data-interface-paradigm=dark-studio] .two-d-sidebar,
+:root[data-interface-paradigm=dark-studio] .two-d-editor-source,
+:root[data-interface-paradigm=dark-studio] .two-d-group-library {
   background: var(--ui-surface-bg);
   color: var(--ui-field-ink);
   border-color: var(--ui-surface-border);
+}
+:root[data-interface-paradigm=dark-studio] .two-d-editor-canvas,
+:root[data-interface-paradigm=dark-studio] .two-d-editor-canvas > [data-ketcher-editor] {
+  background: #141922;
+  color: #e6eef8;
+}
+:root[data-interface-paradigm=dark-studio] .two-d-editor-canvas > [data-ketcher-editor] svg {
+  filter: invert(0.88) hue-rotate(180deg);
 }
 :root[data-interface-paradigm=dark-studio] .viewer-builder-stage .viewer-builder-appearance,
 :root[data-interface-paradigm=dark-studio] .viewer-highlights-stage .viewer-bottom-controls {

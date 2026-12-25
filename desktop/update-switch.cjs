@@ -8,6 +8,8 @@ const path = require('node:path');
 const { pipeline } = require('node:stream/promises');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { MANIFEST, SIGNATURE } = require('./update-package.cjs');
+const { pythonEnvironment } = require('./pes-runtime.cjs');
+const { isolatedPythonArgs } = require('./python-spawn.cjs');
 
 const ID = /^[0-9a-f]{32}$/;
 const MARKER = '.es-update.pending';
@@ -60,8 +62,8 @@ function publish(file, content, python) {
     }
     // Windows Python uses a no-replace move. Readers see a complete file
     // with one link, and another publisher cannot replace a live record.
-    const result = spawnSync(python, ['-B', '-c', RENAME_WITHOUT_REPLACEMENT, draft, file], {
-      cwd: path.dirname(python), windowsHide: true, stdio: 'ignore', env: installedPythonEnvironment(python),
+    const result = spawnSync(python, isolatedPythonArgs('-c', RENAME_WITHOUT_REPLACEMENT, draft, file), {
+      cwd: path.dirname(python), windowsHide: true, stdio: 'ignore', env: pythonEnvironment(python),
     });
     if (result.error) throw result.error;
     if (result.status === 17) throw Object.assign(new Error('更新控制记录已存在。'), { code: 'EEXIST' });
@@ -71,22 +73,6 @@ function publish(file, content, python) {
     catch (cleanupError) { if (cleanupError.code !== 'ENOENT') throw cleanupError; }
     throw error;
   }
-}
-
-function childEnvironment() {
-  const env = { ...process.env };
-  for (const name of Object.keys(env)) {
-    if (/^(?:path|python.*|electron_run_as_node)$/i.test(name)) delete env[name];
-  }
-  const windows = process.env.SystemRoot ?? 'C:\\Windows';
-  env.PATH = [path.join(windows, 'System32'), windows].join(path.delimiter);
-  return env;
-}
-
-function installedPythonEnvironment(python) {
-  const env = childEnvironment();
-  env.PATH = [path.join(path.dirname(python), 'Library', 'bin'), env.PATH].join(path.delimiter);
-  return env;
 }
 
 function memberPath(relative) {
@@ -114,7 +100,7 @@ function filesOf(bundle) {
 }
 
 function pythonMember(relative) {
-  if (/^(?:python(?:3|312)?\.(?:exe|dll)|python312\._pth|vcruntime140(?:_1)?\.dll)$/i.test(relative)) return true;
+  if (/^(?:python(?:3\d{0,3}t?)?\.(?:exe|dll)|python3\d{1,3}t?\._pth|vcruntime140(?:_1)?\.dll)$/i.test(relative)) return true;
   if (relative === 'DLLs/_ctypes.pyd' || /^Library\/bin\/(?:ffi(?:-\d+)?|zlib)\.dll$/i.test(relative)) return true;
   return relative.startsWith('Lib/') && !/^Lib\/(?:site-packages|test|idlelib|tkinter|turtledemo)(?:\/|$)/.test(relative)
     && !/\/__pycache__\/|\.pyc$/i.test(relative);
@@ -159,8 +145,11 @@ async function beginPortableUpdate({ installRoot, python, oldPackage, newPackage
   const script = path.join(runner, 'update_switch.py');
   const pythonPrefix = path.relative(root, path.dirname(python)).split(path.sep).join('/') + '/';
   const runtime = oldFiles.filter(file => file.path.startsWith(pythonPrefix) && pythonMember(file.path.slice(pythonPrefix.length)));
-  if (!['python.exe', 'python312.dll', 'python312._pth', 'DLLs/_ctypes.pyd', 'Library/bin/zlib.dll', 'Library/bin/ffi.dll']
-    .every(name => runtime.some(file => file.path === pythonPrefix + name))) {
+  const runtimeNames = new Set(runtime.map(file => file.path.slice(pythonPrefix.length).toLowerCase()));
+  const hasPythonRuntime = [...runtimeNames].some(name =>
+    /^python3\d{1,3}t?\.dll$/.test(name) && runtimeNames.has(name.replace(/\.dll$/, '._pth')));
+  if (!hasPythonRuntime || !['python.exe', 'dlls/_ctypes.pyd', 'library/bin/zlib.dll'].every(name => runtimeNames.has(name))
+    || ![...runtimeNames].some(name => /^library\/bin\/ffi(?:-\d+)?\.dll$/.test(name))) {
     throw new Error('便携包没有完整的更新助手运行库。');
   }
   fs.mkdirSync(transaction);
@@ -220,8 +209,10 @@ async function beginPortableUpdate({ installRoot, python, oldPackage, newPackage
     const diagnosticHandle = fs.openSync(diagnostics, 'wx');
     let child;
     try {
-      child = spawn(path.join(runner, 'python.exe'), ['-B', script, 'install'], {
-        cwd: runner, windowsHide: true, detached: true, stdio: ['ignore', diagnosticHandle, diagnosticHandle], env: childEnvironment(),
+      const updater = path.join(runner, 'python.exe');
+      child = spawn(updater, isolatedPythonArgs(script, 'install'), {
+        cwd: runner, windowsHide: true, detached: true, stdio: ['ignore', diagnosticHandle, diagnosticHandle],
+        env: pythonEnvironment(updater),
       });
     } finally { fs.closeSync(diagnosticHandle); }
     await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
@@ -337,8 +328,8 @@ function retryPortableUpdateCleanup({ installRoot, python }) {
   }
   checkedFile(python);
   checkedFile(helper);
-  const child = spawn(python, ['-B', helper, 'cleanup-retry', transaction], {
-    cwd: path.dirname(python), windowsHide: true, detached: true, stdio: 'ignore', env: installedPythonEnvironment(python),
+  const child = spawn(python, isolatedPythonArgs(helper, 'cleanup-retry', transaction), {
+    cwd: path.dirname(python), windowsHide: true, detached: true, stdio: 'ignore', env: pythonEnvironment(python),
   });
   child.on('error', error => console.warn('Unable to resume portable update cleanup', error.message));
   child.unref();

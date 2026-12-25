@@ -1,8 +1,9 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import type { Structure } from '../../core/types';
 import { builderCoordinateValue } from '../../core/builder-geometry';
 import type { XtbCoordinate, XtbMetadata, XtbRequest, XtbResourceGrant } from '../xtb/contracts';
 import { validXtbOptimizationTerminal } from '../xtb/optimization-terminal';
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const same = (a: unknown, b: unknown) => deepJsonEqual(a, b);
 const delta = (type: string, n: number) => type === 'D' ? ((n + 180) % 360 + 360) % 360 - 180 : n;
 function requireValue(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
 

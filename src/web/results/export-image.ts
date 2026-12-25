@@ -291,6 +291,7 @@ export function canvasEmbeddedSvg(canvas: HTMLCanvasElement): Blob {
   if (!canvas.width || !canvas.height) throw new Error('没有可导出的已渲染画布。');
   const data = canvas.toDataURL('image/png');
   if (!data.startsWith('data:image/png;base64,')) throw new Error('画布 PNG 编码失败。');
+  // @es-bloodline-allow raw-data-svg: WebGL 三维画布 PNG 位图封装为可下载 SVG，非 2D 数据图
   return new Blob([`<svg xmlns="http://www.w3.org/2000/svg" width="${canvas.width}" height="${canvas.height}" viewBox="0 0 ${canvas.width} ${canvas.height}"><title>Ester Studio 三维图片</title><desc>WebGL 快照；嵌入 PNG 位图，非矢量分子。</desc><image width="${canvas.width}" height="${canvas.height}" href="${data}"/></svg>`], { type: 'image/svg+xml;charset=utf-8' });
 }
 /** Shared public capture path for modeling, analysis and their own renderer windows. */
@@ -455,20 +456,24 @@ export async function createOffscreenCapture(input: OffscreenCaptureSnapshot, si
           ? Math.max(1, Math.min(width / snapshot.viewportWidth, height / snapshot.viewportHeight)) : 1;
         const scaledFontSize = Math.round(snapshot.display.fontSize * overlayScale);
         const resultLabels:ResultLabelItem[]=[];
+        const overlayStructure = (() => {
+          const shown = adapter!.displayedStructure?.();
+          return shown && shown.atoms.length === renderedStructure.atoms.length ? shown : renderedStructure;
+        })();
         if (surfaceGeometry && snapshot.surfaceExtrema) {
           const bounds=host.getBoundingClientRect();
           resultLabels.push(...projectSurfaceExtremaLabels(snapshot.surfaceExtrema,frameDocument,adapter!.project,{x:bounds.left,y:bounds.top},scaledFontSize));
         }
         if(sameGeometry&&(snapshot.resultBondLabels||snapshot.resultHighlights?.bondPairs.length||snapshot.resultAtomLabels?.length)){
           const bounds=host.getBoundingClientRect(),offset={x:bounds.left,y:bounds.top};
-          for(const label of projectResultAtomLabels(renderedStructure,(snapshot.resultAtomLabels??[]).filter(row=>!hidden.has(row.atomId)),adapter!.project,offset))resultLabels.push({id:resultLabelTargetKey('atom',[label.atomId]),presentation:resultLabelPresentation(resultTargetLabel(renderedStructure,[label.atomId],label.label)??label.label,label,'top-left',scaledFontSize),target:{x:label.x-13*overlayScale,y:label.y-15*overlayScale}});
-          for(const label of projectResultMeasurementLabels(renderedStructure,resultPresentation.records,adapter!.project,offset)){const body=resultMeasurementValueLabel(label.record,label.valueLabel,snapshot.resultBondValues);resultLabels.push({id:resultLabelTargetKey('pair',label.record.atomIds),presentation:resultLabelPresentation(resultTargetLabel(renderedStructure,label.record.atomIds,body)??body,label,'center',scaledFontSize),target:{x:label.x,y:label.y},bond:true});}
-          for(const label of projectResultBondLabels(renderedStructure,(snapshot.resultBondValues??[]).filter(row=>snapshot.resultBondLabels&&visible(row.atomIds)&&!resultPresentation.records.some(record=>record.atomIds.every(id=>row.atomIds.includes(id)))),adapter!.project,offset))resultLabels.push({id:resultLabelTargetKey('pair',label.atomIds),presentation:resultLabelPresentation(resultTargetLabel(renderedStructure,label.atomIds,label.valueLabel)??label.valueLabel,label,'center',scaledFontSize),target:{x:label.x,y:label.y},bond:true});
+          for(const label of projectResultAtomLabels(overlayStructure,(snapshot.resultAtomLabels??[]).filter(row=>!hidden.has(row.atomId)),adapter!.project,offset))resultLabels.push({id:resultLabelTargetKey('atom',[label.atomId]),presentation:resultLabelPresentation(resultTargetLabel(overlayStructure,[label.atomId],label.label)??label.label,label,'top-left',scaledFontSize),target:{x:label.x-13*overlayScale,y:label.y-15*overlayScale}});
+          for(const label of projectResultMeasurementLabels(overlayStructure,resultPresentation.records,adapter!.project,offset)){const body=resultMeasurementValueLabel(label.record,label.valueLabel,snapshot.resultBondValues);resultLabels.push({id:resultLabelTargetKey('pair',label.record.atomIds),presentation:resultLabelPresentation(resultTargetLabel(overlayStructure,label.record.atomIds,body)??body,label,'center',scaledFontSize),target:{x:label.x,y:label.y},bond:true});}
+          for(const label of projectResultBondLabels(overlayStructure,(snapshot.resultBondValues??[]).filter(row=>snapshot.resultBondLabels&&visible(row.atomIds)&&!resultPresentation.records.some(record=>record.atomIds.every(id=>row.atomIds.includes(id)))),adapter!.project,offset))resultLabels.push({id:resultLabelTargetKey('pair',label.atomIds),presentation:resultLabelPresentation(resultTargetLabel(overlayStructure,label.atomIds,label.valueLabel)??label.valueLabel,label,'center',scaledFontSize),target:{x:label.x,y:label.y},bond:true});
         }
         if(sameGeometry&&snapshot.resultBondColor){
           const bounds=host.getBoundingClientRect(),offset={x:bounds.left,y:bounds.top};
           context.save();
-          for(const row of projectResultBondColors(renderedStructure,(snapshot.resultBondValues??[]).filter(row=>visible(row.atomIds)),adapter!.project,offset)){context.strokeStyle=row.color;context.lineWidth=4;context.beginPath();context.moveTo(row.x1,row.y1);context.lineTo(row.x2,row.y2);context.stroke();}
+          for(const row of projectResultBondColors(overlayStructure,(snapshot.resultBondValues??[]).filter(row=>visible(row.atomIds)),adapter!.project,offset)){context.strokeStyle=row.color;context.lineWidth=4;context.beginPath();context.moveTo(row.x1,row.y1);context.lineTo(row.x2,row.y2);context.stroke();}
           context.restore();
         }
         if (snapshot.includeLegend !== false) {
@@ -500,7 +505,7 @@ export async function createOffscreenCapture(input: OffscreenCaptureSnapshot, si
           if(shown.length){
             const bounds=host.getBoundingClientRect(),offset={x:bounds.left,y:bounds.top};
             context.save();
-            for(const marker of projectStateMarkers(renderedStructure.atoms,shown,adapter!.project,offset,renderedStructure)){
+            for(const marker of projectStateMarkers(overlayStructure.atoms,shown,adapter!.project,offset,overlayStructure)){
               if(marker.kind==='freeze'){drawFreezeMarker(context,marker.x,marker.y,marker.inactive);continue;}
               const selection=marker.kind==='selection',ink=selection?'#946b00':'#b85424';
               context.fillStyle=selection?'#ffe87ad9':'#fff1e6eb';context.strokeStyle=ink;context.lineWidth=1;
@@ -516,7 +521,7 @@ export async function createOffscreenCapture(input: OffscreenCaptureSnapshot, si
           if (snapshot.display.measurementMarks && state?.mode && count >= 2 && count <= 4 && visible(state.atomIds)) records.push({ id: 'transient-auto', mode: state.mode === 'auto' ? count === 2 ? 'distance' : count === 3 ? 'angle' : 'dihedral' : state.mode, atomIds: state.atomIds, images: state.images, color: '#277fdf' });
           const bounds = host.getBoundingClientRect();
           const offset={x:bounds.left,y:bounds.top};
-          const labels = projectMeasurementLabels(renderedStructure.atoms, records, adapter!.project, offset, renderedStructure);
+          const labels = projectMeasurementLabels(overlayStructure.atoms, records, adapter!.project, offset, overlayStructure);
           context.font = `600 ${scaledFontSize}px system-ui`; context.textAlign = 'center'; context.textBaseline = 'middle';
           for (const label of labels) {
             context.fillStyle=label.record.color;context.fillText(label.displayLabel??label.valueLabel,label.x,label.y);

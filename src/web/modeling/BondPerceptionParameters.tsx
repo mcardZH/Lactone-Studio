@@ -1,5 +1,6 @@
 import {DismissibleNotice} from '../DismissibleNotice';
 import NumericInput from '../NumericInput';
+import { EsRangeSlider } from '../SliderNumberInput';
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { elementPairKey, validateEmpiricalBondParameters, type EmpiricalBondPerceptionParameters } from '../../core/bond-perception-parameters';
 import {dialogSurfaceStyle} from '../DialogShell';
@@ -25,7 +26,7 @@ export default function BondPerceptionParameters({anchor,initial,elements,onAppl
   },[anchor]);
   const present=[...new Set(elements)].sort(),[first,setFirst]=useState(present[0]??''),[second,setSecond]=useState(present[1]??present[0]??'');
   const update=(change:Partial<EmpiricalBondPerceptionParameters>)=>{setDraft({...draft,...change});setError('');};
-  const factor=(key:'minDistanceFactor'|'maxDistanceFactor',label:string)=><label className="bond-perception-factor"><span>{label}</span><input type="range" aria-label={label+'滑杆'} min="0" max="3" step=".01" value={Number.isFinite(draft[key])?draft[key]:0} onChange={event=>update({[key]:Number(event.target.value)})}/><NumericInput stepper aria-label={label} min="0" max="3" step=".01" value={Number.isNaN(draft[key])?'':draft[key]} onChange={event=>update({[key]:event.target.value===''?NaN:Number(event.target.value)})}/></label>;
+  const factor=(key:'minDistanceFactor'|'maxDistanceFactor',label:string)=><label className="bond-perception-factor"><span>{label}</span><EsRangeSlider aria-label={label+'滑杆'} min="0" max="3" step=".01" value={Number.isFinite(draft[key])?draft[key]:0} onChange={event=>update({[key]:Number(event.target.value)})}/><NumericInput stepper aria-label={label} min="0" max="3" step=".01" value={Number.isNaN(draft[key])?'':draft[key]} onChange={event=>update({[key]:event.target.value===''?NaN:Number(event.target.value)})}/></label>;
   const apply=()=>{try{onApply(validateEmpiricalBondParameters(draft));}catch(cause){setError(cause instanceof Error?cause.message:String(cause));}};
   return <div ref={panel} className="bond-perception-parameters" role="dialog" aria-modal="false" popover="auto" style={{...dialogSurfaceStyle(),...position}} aria-label="经验成键参数" data-testid="bond-perception-parameters" data-no-reorder="true"
     onToggle={event=>{if(event.newState==='closed'&&event.currentTarget.isConnected)onCancel();}}

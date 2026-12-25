@@ -1,3 +1,4 @@
+import { netBoundaryLabel } from '../../../modeling/pes/net-boundaries';
 import { netDispersionLabel } from '../../../modeling/pes/dispersion';
 import { netSolvationLabel } from '../../../modeling/pes/net-solvation';
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
@@ -280,7 +281,9 @@ export default function FingertipResults({ state, dispatch, presentation, waitFo
   const internalCoordinate = actualRequest?.finger?.follow === 'internal' ? actualRequest.finger.coordinate : undefined;
 
   const sourceDetails: string[] = [];
+  const observedAxes = netBoundaryLabel(provenance);
   const dispersion = netDispersionLabel(provenance);
+  if (observedAxes) sourceDetails.push(observedAxes);
   if (dispersion) sourceDetails.push(dispersion);
   const solvent = netSolvationLabel(provenance?.netSolvation);
   if (solvent) sourceDetails.push(solvent);

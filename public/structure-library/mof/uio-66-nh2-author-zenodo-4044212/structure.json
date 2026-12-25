@@ -4,7 +4,7 @@
   "structure": {
     "id": "uio-66-nh2-author-zenodo-4044212",
     "name": "UiO-66-NH2",
-    "format": "cif",
+    "format": "CIF",
     "atoms": [
       {
         "id": "uio-66-nh2-author-zenodo-4044212-a0001",

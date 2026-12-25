@@ -8,6 +8,7 @@ const {
   DARWIN_ARCHITECTURES,
   isSupportedJavaExecutable,
 } = require('./ocr/molvec.cjs');
+const { createComponentIntegrity } = require('./component-integrity.cjs');
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const catalogue = new Map([['molvec', approvedMolvec]]);
 
@@ -53,10 +54,17 @@ async function checkedFile(root, relative, {requireExecutable = false, readConte
 
 /** Lightweight cross-platform OCR component resolver (validates component metadata,
  * launcher path contract, and executable/JAR presence without JRE file-tree hash pinning). */
-function createOcrRuntime({defaultRoot, distributionRoot, platform = process.platform, architecture = process.arch, approved = catalogue}) {
+function createOcrRuntime({defaultRoot, managedRoot, distributionRoot, integrityRoot, safeStorage, platform = process.platform, architecture = process.arch, approved = catalogue}) {
   const selected = new Map();
+  const integrity = createComponentIntegrity({ root: integrityRoot, safeStorage });
   async function defaultComponentRoot(engine) {
     if (defaultRoot !== undefined) return path.join(defaultRoot, engine);
+    if (managedRoot) {
+      const managed = path.join(managedRoot, engine);
+      try { await fs.lstat(managed); return managed; }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      if (!distributionRoot) return managed;
+    }
     const bundled = path.join(distributionRoot, 'runtime', 'ocr-components');
     try { await fs.lstat(bundled); }
     catch (error) {
@@ -65,7 +73,9 @@ function createOcrRuntime({defaultRoot, distributionRoot, platform = process.pla
     }
     return path.join(bundled, engine);
   }
-  async function resolve(engine, root) {
+  async function resolve(engine, root, options) {
+    const signal = options?.signal;
+    signal?.throwIfAborted();
     const rawEntry = approved.get(engine);
     assert(rawEntry, 'OCR_UNSUPPORTED: 当前版本尚未接入该识别组件。');
     const target = assertSupportedTarget(rawEntry, platform, architecture);
@@ -92,6 +102,7 @@ function createOcrRuntime({defaultRoot, distributionRoot, platform = process.pla
         'OCR_COMPONENT_EXECUTABLE: 组件Java启动器路径不受支持。',
       );
     }
+    signal?.throwIfAborted();
     const requireExecMode = platform !== 'win32' && process.platform !== 'win32';
     const checkedExec = await checkedFile(root, actual.executable, {
       requireExecutable: requireExecMode,
@@ -128,4 +139,4 @@ function createOcrRuntime({defaultRoot, distributionRoot, platform = process.pla
     return capabilities();
   }};
 }
-module.exports = {createOcrRuntime, sha256, checkedFile, safeDirectory};
+module.exports = {createOcrRuntime, sha256, safeDirectory};

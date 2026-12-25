@@ -33,6 +33,7 @@ finite_extension = finite_empirical_extension.build_extension(config, run)
 if finite_extension:
     binaries.append((str(finite_extension[0]), '.'))
 a = Analysis([str(root / profile['entry'])], pathex=[str(root / 'desktop/chemistry')], binaries=binaries, datas=datas,
+             runtime_hooks=[str(root / builder.WMI_RUNTIME_HOOK)],
              hiddenimports=list(dict.fromkeys([Path(name).stem for name in profile['nativeSources']] + profile['hiddenImports'] + ['analysis_result_wire'])), excludes=profile['excludes'], noarchive=False)
 a.binaries, binary_deduplication = builder.deduplicate_binaries(config, list(a.binaries), run, context['contract'])
 namespaces = {}

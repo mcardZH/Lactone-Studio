@@ -12,6 +12,7 @@ from pes_scan_ts import ATOM_FORCE_PRESETS, atom_force_convergence, constraint_v
 
 
 MAX_RELAX_STEP = .1
+ROTATION_INVERSE_DIAGONAL_LIMIT = .75  # Å²/Eh, before fitting the first accepted secant.
 DEFAULT_RELAX_STEPS = 20
 DEFAULT_RELEASE_RELAX_STEPS = 500
 # Curvature is a local approximation. Reset it when a new control step
@@ -146,10 +147,13 @@ class GrabObjective:
             self.accepted_hits += 1
         else:
             raw = self.physical.evaluate(positions)
+        return self.with_bias(positions, raw)
+
+    def with_bias(self, positions, raw):
         state = raw
         if self.spring is not None or self.fixed_bias is not None:
             energy, force = self.bias(positions)
-            state = dict(energyHartree=raw['energyHartree'] + energy / HARTREE_EV,
+            state = dict(raw, energyHartree=raw['energyHartree'] + energy / HARTREE_EV,
                          gradientHartreePerBohr=raw['gradientHartreePerBohr'] - force * BOHR_ANGSTROM / HARTREE_EV,
                          physicalRaw=raw)
         self.evaluation = positions.copy(), state
@@ -157,6 +161,49 @@ class GrabObjective:
             # The projected start is the first successful E/G for this target.
             self.budget.accepted = self.evaluation
         return state
+
+
+class ReleasePoint:
+    """Keep guide forces outside the accepted/trial electronic wavefunctions."""
+    def __init__(self, objective, physical_point):
+        self.ctx = objective
+        self.physical = physical_point
+        self.pending_seed = None
+
+    def start(self, positions):
+        if self.physical is None:
+            return self.ctx.evaluate(positions)
+        cached = self.ctx.accepted
+        if cached is not None and np.array_equal(positions, cached[0]):
+            self.pending_seed = positions.copy()
+            self.ctx.accepted_hits += 1
+            return self.ctx.with_bias(positions, cached[1])
+        return self.ctx.with_bias(positions, self.physical.start(positions))
+
+    def evaluate(self, positions):
+        self.ctx.check_cancelled()
+        if self.physical is None:
+            return self.ctx.evaluate(positions)
+        if self.pending_seed is not None:
+            if np.array_equal(positions, self.pending_seed):
+                return self.ctx.with_bias(positions, self.ctx.accepted[1])
+            self.physical.start(self.pending_seed)
+            self.pending_seed = None
+        raw = self.physical.evaluate(positions)
+        try:
+            self.ctx.check_cancelled()
+        except BaseException:
+            self.physical.reject()
+            raise
+        return self.ctx.with_bias(positions, raw)
+
+    def accept(self, positions, raw):
+        if self.physical is not None:
+            self.physical.accept(positions, raw.get('physicalRaw', raw))
+
+    def reject(self):
+        if self.physical is not None:
+            self.physical.reject()
 
 
 class InteractiveBudgetReached(Exception):
@@ -321,16 +368,23 @@ class GrabSession:
             scalar(settings[key], f'fingertip {key}', minimum=0.)
         self.interactive_steps = settings.get('relax', DEFAULT_RELAX_STEPS)
         budget_ms = settings.get('interactiveBudgetMs')
-        require(budget_ms is None or self.interactive_steps == 5 and budget_ms == 40,
-                'The soft fingertip budget applies only to the lightweight default')
+        require(budget_ms is None or type(budget_ms) in (int,float) and np.isfinite(budget_ms) and budget_ms > 0,
+                'The interactive budget must be positive and finite')
         self.interactive_seconds = None if budget_ms is None else budget_ms / 1000.
+        self.adaptive_budget = settings.get('adaptiveBudget',False)
+        require(type(self.adaptive_budget) is bool, 'Invalid adaptive interaction budget')
+        self.seconds_per_step = None
         self.release_steps = settings.get('finalRelax', DEFAULT_RELEASE_RELAX_STEPS)
         require(type(self.interactive_steps) is int and 0 <= self.interactive_steps <= 2**53 - 1,
                 'Invalid fingertip relaxation step count')
         require(type(self.release_steps) is int and 0 < self.release_steps <= 2**53 - 1,
                 'Invalid fingertip release relaxation step count')
         self.algorithm = settings.get('optimizer', 'lbfgs')
-        require(self.algorithm in ('lbfgs', 'fire2'), 'Unknown fingertip relaxation optimizer')
+        require(self.algorithm in ('lbfgs','fire2','tric','tric-rfo','sqnm','bfgs','precon-exp'), 'Unknown fingertip relaxation optimizer')
+        require(ctx.geometry is None or self.algorithm not in ('tric','tric-rfo'), 'TRIC requires a molecular geometry')
+        self.frame_state = {}
+        self.topology = None
+        self.electronic_point = None
         preset = settings.get('convergencePreset', 'loose')
         level = 'normal' if preset == 'medium' else preset
         require(level in ATOM_FORCE_PRESETS or level == 'custom', 'Unknown fingertip convergence preset')
@@ -354,14 +408,14 @@ class GrabSession:
             if staged or request.get('springs') or request.get('restraints'):
                 fields = ExternalFields(request, ctx.atom_ids, ctx.initial, self.masses, ctx.geometry) if staged else None
                 self.fixed_bias = BiasedObjective(ctx, request, self.masses, fields)
-        driver = 'ASE FIRE2' if self.algorithm == 'fire2' else 'projected L-BFGS'
+        driver = {'fire2':'ASE FIRE2','lbfgs':'projected L-BFGS'}.get(self.algorithm,self.algorithm)
         if self.boundaries is not None:
             driver = 'SLSQP with static hard boundaries'
         ctx.driver_evidence = dict(driver=driver, requestedOptimizer=self.algorithm, convergencePreset=preset,
                                    maximumRelaxationSteps=self.interactive_steps,
                                    maximumReleaseRelaxationSteps=self.release_steps, releaseRelaxationSteps=0,
                                    maximumOptimizerStepAngstrom=self.maximum, fmaxHartreePerBohr=self.threshold,
-                                   retainedCurvatureSteps=0, curvatureResets={},
+                                   retainedCurvatureSteps=0, curvatureResets={}, topologyBuilds=0,
                                    reusedAcceptedGeometryEvaluations=0, acceptedFrameObservations=0)
         if staged:
             ctx.driver_evidence.update(loadingSchedule=STAGED_SCHEDULE, boundaryTreatment='soft')
@@ -389,7 +443,11 @@ class GrabSession:
             energyDefinition='model-potential; separate instantaneous external-potential', measures=measures, **extra)
 
     def reset_curvature(self, reason):
-        self.optimizer.history.clear()
+        if self.optimizer is not None:
+            self.optimizer.history.clear()
+        if self.frame_state:
+            self.frame_state.clear()
+            self.optimizer = None
         resets = self.ctx.driver_evidence['curvatureResets']
         resets[reason] = resets.get(reason, 0) + 1
 
@@ -406,9 +464,15 @@ class GrabSession:
         if initial_projected:
             space = space.with_equations((), reuse_point_geometry=True)
             start = space.project(start)
+        fixed_cell_rotation = (self.algorithm == 'bfgs' and space.geometry is not None
+                               and signature[:2] == ('fixed', 'angle'))
         if self.optimizer is not None and self.optimizer.history:
             reason = curvature_change(self.curvature, signature, movement, relaxation_normals(space, start),
                                       self.positions, start, self.maximum)
+            if reason is None and fixed_cell_rotation and np.any(movement):
+                # Rotating the held atoms changes the potential seen by the
+                # mobile atoms even when the literal free-coordinate mask is fixed.
+                reason = 'rotated-periodic-anchor'
             if (reason is None and objective.spring is not None
                     and np.linalg.norm(movement, axis=1).max() > 2. * self.maximum * (1. + 1e-10)):
                 reason = 'spring-target-displacement'
@@ -416,6 +480,13 @@ class GrabSession:
                 self.reset_curvature(reason)
 
         carried = len(self.optimizer.history) if self.optimizer is not None else 0
+        modern = self.algorithm in ('tric','tric-rfo','sqnm','bfgs','precon-exp')
+        if modern and self.algorithm.startswith('tric') and self.topology is None:
+            from pes_tric import TricTopology
+            self.topology = TricTopology(self.positions, atom_numbers(self.ctx.request), self.ctx.request['structure'].get('bonds'))
+            self.ctx.driver_evidence['topologyBuilds'] += 1
+        if modern and self.electronic_point is None and hasattr(self.ctx,'optimization_point'):
+            self.electronic_point = self.ctx.optimization_point()
         if carried:
             self.ctx.driver_evidence['retainedCurvatureSteps'] += 1
 
@@ -427,11 +498,17 @@ class GrabSession:
             try:
                 return relax_projected(start, objective, space, budget, self.threshold,
                                        self.maximum, limit.observe if limit is not None else None, self.algorithm,
-                                       optimizer=self.optimizer, return_raw=True, initial_projected=initial_projected)
+                                       optimizer=None if modern else self.optimizer, return_raw=True, initial_projected=initial_projected,
+                                       tric_topology=self.topology, point=ReleasePoint(objective,self.electronic_point) if modern else None,
+                                       frame_state=self.frame_state if modern else None,
+                                       bfgs_inverse_diagonal_limit=ROTATION_INVERSE_DIAGONAL_LIMIT
+                                       if fixed_cell_rotation else None)
             except InteractiveBudgetReached as error:
                 return limit.result(space, self.threshold, self.algorithm, str(error))
             finally:
                 objective.budget = None
+                if modern:
+                    self.optimizer = self.frame_state.get('solver')
 
         result = run()
         if carried and result['optimizer']['terminationReason'] == 'no-feasible-step' and result['optimizer']['steps'] == 0:
@@ -518,11 +595,34 @@ class GrabSession:
                 definitions['frozenAtomIds'] = list(dict.fromkeys(
                     [*definitions['frozenAtomIds'], *(identities[i] for i in indices)]))
         space = ConstraintSpace(start, identities, definitions, equations=ctx.constraints.equations, geometry=geometry)
-        full_signature = (*signature, space.frozen.tobytes())
+        walls = self.fixed_bias.fields.walls if self.fixed_bias is not None and self.fixed_bias.fields is not None else ()
+        supports = tuple(np.any(wall.observe(start)[1] != 0.,axis=1).tobytes() for wall in walls)
+        full_signature = (*signature, space.frozen.tobytes(), supports)
         objective = GrabObjective(ctx, self.accepted_evaluation, spring, self.fixed_bias)
         pending = getattr(ctx, 'has_pending_pointer', None)
+        seconds = self.interactive_seconds
+        if self.adaptive_budget and self.interactive_steps:
+            # The first accepted source E/G gives a hardware- and method-specific
+            # estimate until an actual gesture frame supplies a per-step cost.
+            requests = getattr(ctx, 'eg_requests', 0) - getattr(ctx, 'exact_geometry_hits', 0)
+            eg_cost = getattr(ctx, 'eg_seconds', 0.) / max(1, requests)
+            cost = eg_cost if self.seconds_per_step is None else self.seconds_per_step
+            # Budget one additional physical trial per step for backtracking.
+            # A new pointer can still interrupt immediately after safe descent.
+            seconds = max(seconds or 0., cost * (self.interactive_steps + 1) + eg_cost * self.interactive_steps)
+            if seconds <= 0.:
+                seconds = None
+        started = perf_counter() if self.adaptive_budget else None
         result, carried = self.relax(start, space, objective, full_signature, movement,
-                                     self.interactive_steps, self.interactive_seconds, pending)
+                                     self.interactive_steps, seconds, pending)
+        if started is not None:
+            elapsed = perf_counter() - started
+            completed = result['optimizer']['steps']
+            if completed > 0:
+                observed = elapsed / completed
+                self.seconds_per_step = observed if self.seconds_per_step is None else .5*(observed+self.seconds_per_step)
+            if seconds is not None:
+                measures['interactiveBudgetMs'] = seconds * 1000.
         final = result['positions']
         if axis == 'internal':
             value, _ = primitive(final, kind, indices, offsets)
@@ -582,7 +682,28 @@ class GrabSession:
         space, spring, signature, movement, internal = self.accepted_control
         self.accepted_control = None
         objective = GrabObjective(self.ctx, self.accepted_evaluation, spring, self.fixed_bias)
-        result, carried = self.relax(self.positions, space, objective, signature, movement, self.release_steps)
+        if self.boundaries is not None:
+            # The contact solver also enforces hard wall inequalities.
+            result, carried = self.relax(self.positions, space, objective, signature, movement, self.release_steps)
+        else:
+            from contextlib import nullcontext
+            from pes_opt import default_geometry_optimizer
+            from pes_opt_state import OptimizationPoint
+            from pes_core import atom_numbers
+            from pes_tric import TricTopology
+            algorithm = self.settings.get('releaseOptimizer') or default_geometry_optimizer(self.ctx.request, self.positions, mobile=int(np.count_nonzero(~space.frozen)))
+            require(algorithm in (('bfgs','sqnm','lbfgs','fire2','precon-exp') if space.geometry is not None else ('tric-rfo','tric','sqnm','lbfgs','fire2','bfgs')), 'Unsupported release optimizer for this geometry')
+            physical = getattr(self.ctx, 'physical', None)
+            topology = self.topology if algorithm in ('tric','tric-rfo') else None
+            if algorithm in ('tric','tric-rfo') and topology is None:
+                topology = TricTopology(self.positions, atom_numbers(self.ctx.request), self.ctx.request['structure'].get('bonds'))
+            with OptimizationPoint(self.ctx) if physical is not None else nullcontext() as owned:
+                result = relax_projected(self.positions, objective, space, self.release_steps,
+                    self.threshold, self.maximum, None, algorithm, return_raw=True,
+                    tric_topology=topology, point=ReleasePoint(objective, owned))
+            carried = 0
+            self.ctx.driver_evidence['reusedAcceptedGeometryEvaluations'] += objective.accepted_hits
+            self.ctx.driver_evidence['releaseOptimizer'] = result['optimizer']
         self.ctx.check_cancelled()
         final = result['positions']
         measures = dict(relaxationDisplacementAngstrom=float(np.linalg.norm(final - self.positions, axis=1).max()))

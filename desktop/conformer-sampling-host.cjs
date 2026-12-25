@@ -1,4 +1,5 @@
 'use strict';
+const { readUtf8Chunks } = require('./utf8-stream.cjs');
 const path=require('node:path');
 const {StringDecoder}=require('node:string_decoder');
 const {isDeepStrictEqual:same}=require('node:util');
@@ -163,7 +164,7 @@ function createConformerSamplingHost({spawn,resolveRuntime,resolveXtbRuntime,res
           else if(!s.stopReason&&!(s.storeEntry&&value.kind==='bias'))emit(s,value);
         }assert(Buffer.byteLength(s.tail)<=policy.maxPacketBytes,'Unfinished sampling packet exceeded budget');
       }catch(error){s.failure=error;stop(s,'Invalid conformer sampling worker output');}});
-      child.stderr.on('data',chunk=>{s.bytes+=Buffer.byteLength(chunk);s.stderrBytes+=Buffer.byteLength(chunk);s.stderr=((s.stderr??'')+chunk.toString('utf8')).slice(-1024*1024);if(limits.maxOutputBytes!==undefined&&s.bytes>s.outputBudgetBytes)stop(s,'Sampling stderr/output exceeded budget');});
+      readUtf8Chunks(child.stderr,(text,bytes)=>{s.bytes+=bytes;s.stderrBytes+=bytes;s.stderr=((s.stderr??'')+text).slice(-1024*1024);if(limits.maxOutputBytes!==undefined&&s.bytes>s.outputBudgetBytes)stop(s,'Sampling stderr/output exceeded budget');});
       child.stdin.on('error',error=>{s.failure=error;stop(s,'Sampling worker input failed');});child.once('error',error=>{s.failure=error;stop(s,'Sampling worker spawn failed');});
       child.once('close',(code,signal)=>{s.tail+=out.end();void finish(s,code,signal??null);});
       child.stdin.write(JSON.stringify({schema:1,sessionId:id,request,...(s.xtbRuntime?{runtime:s.xtbRuntime,workspacePath:s.job}:{}),

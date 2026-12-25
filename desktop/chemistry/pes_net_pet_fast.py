@@ -11,7 +11,7 @@ import sys
 import numpy as np
 import torch
 import warp as wp
-from metatrain.pet.modules.adaptive_cutoff import _n_total
+from metatrain.pet.modules.utilities import cutoff_func_bump
 from pes_net_cuda_failure import raise_if_cuda_context_lost
 
 
@@ -90,6 +90,25 @@ def _wp_adaptive_cutoff_newton(
     out_dn[i] = dn_acc + 3.0 * num_nbr_target * x * x * inv_max_cutoff
 
 
+def _ordered_neighbor_count(radii, distances, centers, counts, width, inv_max, target):
+    # CSR row lengths already include isolated atoms. Keep metatrain's exact
+    # bump function and derivative, without unordered FP32 atomic additions.
+    per_edge = cutoff_func_bump(distances, radii[centers], width)
+    return torch.segment_reduce(per_edge, "sum", lengths=counts, unsafe=True) + target * (radii * inv_max).pow(3)
+
+
+def _ordered_images(centers, neighbors, shifts, size, *, single_image=False):
+    # The GPU cell list fills slots concurrently. Preserve every image and
+    # order by (center, neighbor, a, b, c) without packing unbounded shifts.
+    if single_image:
+        order = (centers * size + neighbors).argsort()
+        return centers[order], neighbors[order], shifts[order]
+    order = shifts[:, 2].argsort(stable=True)
+    for key in (shifts[:, 1], shifts[:, 0], centers * size + neighbors):
+        order = order[key[order].argsort(stable=True)]
+    return centers[order], neighbors[order], shifts[order]
+
+
 def warp_adaptive_cutoffs_solver(
     centers: torch.Tensor,
     edge_distances: torch.Tensor,
@@ -128,8 +147,8 @@ def warp_adaptive_cutoffs_solver(
             ],
         )
     # Attach the implicit derivative of the converged cutoff to positions.
-    n_residual = _n_total(
-        out_r, edge_distances, centers, num_nodes, cutoff_width,
+    n_residual = _ordered_neighbor_count(
+        out_r, edge_distances, centers, counts, cutoff_width,
         1.0 / float(max_cutoff), float(num_neighbors_adaptive),
     ) - float(num_neighbors_adaptive)
     return (out_r - n_residual / out_dn.clamp_min(1e-6)).clamp(float(max_cutoff) / 16.0, float(max_cutoff))
@@ -606,6 +625,10 @@ class FastPetGeometry:
             self.neighbor_list = neighbor_list
             self.prepare_neighbor_list = prepare_neighbor_list
             self.pbc = torch.ones((1, 3), dtype=torch.bool, device=device)
+            # If every lattice-plane spacing exceeds the cutoff diameter,
+            # no two images of one atom can occur in a single neighbor row.
+            spacing = 1. / np.linalg.norm(np.linalg.inv(self.cell_vectors), axis=0)
+            self.single_image = spacing.min() > 2 * evaluator.neighbor_cutoff + 1.e-3
             density = self.size / abs(float(np.linalg.det(self.cell_vectors)))
             expected = density * (4 * math.pi / 3) * evaluator.neighbor_cutoff**3
             self.capacity = max(64, int(expected * 1.3) + 32)
@@ -639,7 +662,8 @@ class FastPetGeometry:
             self.capacity = max(self.capacity + 32, int(required * 1.25) + 16)
             self.state = None
         centers, slots = ((neighbors >= 0) & (neighbors < self.size)).nonzero(as_tuple=True)
-        return centers, neighbors[centers, slots].long(), shifts[centers, slots].int()
+        return _ordered_images(centers, neighbors[centers, slots].long(), shifts[centers, slots].int(),
+                               self.size, single_image=self.single_image)
 
     def evaluate(self, cartesian, gradient, use_graph=True):
         # The prepared neighbor table returns image shifts for these coordinates.

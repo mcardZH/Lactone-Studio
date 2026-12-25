@@ -1,10 +1,12 @@
 import type { ResultConvergence, ResultFrameSummary, TrajectoryResult } from '../../results/contracts';
+import { deepJsonEqual } from '../../core/deep-equal';
 import { isXtbMethod } from '../../core/xtb-capabilities';
 import { convertEnergy, type EnergyUnit } from '../../results/energy';
 import { emptyScientificData, type VibrationMode } from '../../results/scientific-contracts';
 import type { PesFrame, PesFrameIndex, PesPathRecord, PesRun, PesScanPoint } from './contracts';
 import { isPesNetMethod } from './contracts';
 import { structureForPesFrame } from './controller';
+import { retainedOciVibrations } from './neb-result';
 import {registerPreparedTrajectoryFrameIdentities} from '../../results/prepared-trajectory';
 import {attachTrajectoryStages} from '../../results/trajectory-stages';
 import type {TrajectoryEnergyGap} from '../../results/trajectory-energy-extension';
@@ -73,6 +75,11 @@ function frameSeries(run: PesRun): FrameSeries[] {
     }
     (entry.frames as PesFrame[]).push(frame);
   }
+  const initial = series.get('ts'), retry = series.get('ts-origin');
+  if (initial && retry && run.request.operation === 'ts') {
+    initial.label = 'TS 初段（未收敛）';
+    retry.label = 'TS 原始输入重求';
+  }
   const result = [...series.values()];
   frameGroups.set(frames, {labels:run.result?.series,groups:result});
   return result;
@@ -112,6 +119,39 @@ export function projectPesScanGrid(run:PesRun,unit:EnergyUnit) {
   return{...surface,cells};
 }
 
+/** A native restart's step numbers are worker-local until the host adds the
+ * accepted prefix. Publish only evidence from this run and its own two series. */
+export function pesOriginRetry(run: PesRun) {
+  const {request, result} = run;
+  const retry = result?.provenance?.originRetry as Record<string, unknown> | undefined;
+  if (!result || request.operation !== 'ts' || request.method !== 'gfn2' ||
+      request.algorithm !== 'lanczos-minmode' || retry?.reason !== 'PES_XTB_SCC' ||
+      retry.separateSeries !== 'ts-origin') return;
+  const frames = result.frames, split = frames.findIndex(f => f.seriesId === 'ts-origin');
+  if (split < 1 || frames.some((frame, i) => frame.seriesId !== (i < split ? 'ts' : 'ts-origin'))) return;
+  const first = frames[split], last = frames.at(-1)!;
+  const recovery = result.provenance.nativeRecovery as Record<string, unknown> | undefined;
+  const seed = recovery?.seedStep;
+  if (recovery && (recovery.originSeries !== 'ts-origin' || recovery.originStartStep !== first.step ||
+      typeof seed !== 'number' || !Number.isSafeInteger(seed) || seed < 0 || seed >= split - 1 ||
+      frames[seed].id !== recovery.seedFrameId)) return;
+  const offset = typeof seed === 'number' ? seed + 1 : 0;
+  const {retainedSteps, remainingSteps, priorEvaluations, retryEvaluations} = retry;
+  if (retainedSteps !== split - offset - 1 ||
+      ![remainingSteps, priorEvaluations, retryEvaluations].every(n =>
+        typeof n === 'number' && Number.isSafeInteger(n) && n >= 0)) return;
+  const atoms = request.structure.atoms;
+  if (frames.some((f, i) => f.step !== i || f.id !== `${request.runIdentity.runId}:${f.seriesId}:${i}`) ||
+      first.positions.length !== atoms.length ||
+      atoms.some(({x,y,z},i) => !deepJsonEqual(first.positions[i], [x,y,z]))) return;
+  const hessian = result.hessian as {frameId?: string; atomIds?: string[]; geometryAngstrom?: number[][]} | undefined;
+  if (hessian && (hessian.frameId !== last.id || !deepJsonEqual(hessian.geometryAngstrom, last.positions) ||
+      !deepJsonEqual(hessian.atomIds, atoms.map(atom => atom.id)))) return;
+  return {reason: retry.reason, separateSeries: retry.separateSeries,
+    startFrameId: first.id, finalFrameId: last.id, startStep: first.step,
+    retainedSteps, remainingSteps, priorEvaluations, retryEvaluations};
+}
+
 const convergenceLabels = {
   energyDifferenceHartree: ['相邻步能量差', 'Eh'],
   stationaryEnergyVerificationHartree: ['驻点复核能量差', 'Eh'],
@@ -135,7 +175,8 @@ function convergence(run: PesRun, frame: PesFrameIndex): ResultConvergence[] {
     if (typeof value !== 'number' || !Number.isFinite(value)) return [];
     const nativeSella=typeof metrics.sellaMaxAtomForceHartreePerBohr==='number';
     const unified=run.request.parameters.policyVersion==='v212';
-    const thresholdValue=key==='stationaryEnergyVerificationHartree'?optEnergyLimit:
+    const thresholdValue=run.result?.provenance.convergenceCriterion==='four-criteria-tangent-cartesian' && returned && Object.hasOwn(returned,key) ? returned[key] :
+      key==='stationaryEnergyVerificationHartree'?optEnergyLimit:
       key==='energyDifferenceHartree'?(typeof metrics.stationaryEnergyVerificationHartree==='number'?null:optEnergyLimit):
       key==='gradientNormHartreePerBohr'?returned?.[key]??run.request.parameters[key]:
       key==='sellaMaxAtomForceHartreePerBohr'?(returned?.fmaxHartreePerBohr??(unified&&run.request.parameters.fmaxHartreePerBohr===undefined?null:metrics.fmaxHartreePerBohr??run.request.parameters.fmaxHartreePerBohr)):
@@ -145,10 +186,13 @@ function convergence(run: PesRun, frame: PesFrameIndex): ResultConvergence[] {
   });
 }
 
-function vibrationModes(run: PesRun, series: FrameSeries): { index: number; modes: VibrationMode[] } | undefined {
-  const hessian = run.result?.hessian as { frameId?: string; atomIds?: string[]; geometryAngstrom?: number[][] } | undefined;
-  const modes = run.result?.frequencies;
+function vibrationModes(run: PesRun, series: FrameSeries, frameId?:string) {
+  const oci=frameId?retainedOciVibrations(run,series.id,frameId):undefined;
+  if(run.request.operation==='path'&&!oci)return;
+  const hessian = (oci?.hessian??run.result?.hessian) as { frameId?: string; atomIds?: string[]; geometryAngstrom?: number[][]; derivativeMethod?:string } | undefined;
+  const modes = oci?.frequencies??run.result?.frequencies;
   if (!hessian?.frameId || !Array.isArray(modes) || !hessian.atomIds || !hessian.geometryAngstrom) return;
+  if (series.id === 'ts-origin' && hessian.frameId !== series.frames.at(-1)?.id) return;
   const index = series.frames.findIndex(frame => frame.id === hessian.frameId);
   if (index < 0) return;
   const atoms = run.request.structure.atoms;
@@ -162,7 +206,7 @@ function vibrationModes(run: PesRun, series: FrameSeries): { index: number; mode
     projected.push({ index: mode.mode, sourceIndex: mode.mode, frequency: mode.wavenumberCm1, sourceLine: 0, kind: 'vibration',
       atomElements: atoms.map(atom => atom.element), displacements: mode.displacements, displacementConvention: 'cartesian' });
   }
-  return { index, modes: projected };
+  return { index, modes: projected, numeric:'derivativeMethod' in hessian&&hessian.derivativeMethod==='central-unprojected-physical-gradient-difference' };
 }
 
 export interface PesTrajectoryView { result: TrajectoryResult; frameIds: string[]; seriesId: string; rawSeriesId: string;revision:string;baseRevision:string|null;incremental:boolean }
@@ -175,14 +219,15 @@ function frameIdentity(run:PesRun,frame:PesFrame):object{
   const known=frameIdentities.get(frame);if(known)return known;
   let records=requestFrames.get(run.request);if(!records){records=new Map();requestFrames.set(run.request,records);}
   const key=JSON.stringify([frame.seriesId,frame.id]),previous=records.get(key);
-  const same=previous&&previous.frame.positions.length===frame.positions.length&&previous.frame.positions.every((row,index)=>row.every((value,axis)=>value===frame.positions[index][axis]));
+  const same=previous&&deepJsonEqual(previous.frame.cell,frame.cell)&&previous.frame.positions.length===frame.positions.length&&previous.frame.positions.every((row,index)=>row.every((value,axis)=>value===frame.positions[index][axis]));
   const identity=same?previous.identity:Object.freeze({});records.set(key,{frame,identity});frameIdentities.set(frame,identity);return identity;
 }
 
 /** Adapt a homogeneous source series once, using its native scientific order and original energy. */
 export function pesTrajectory(run: PesRun, seriesId?: string): PesTrajectoryView | undefined {
   const groups = [...frameSeries(run),...otherScanSeries(run)];
-  const group = (seriesId ? groups.find(row => row.id === seriesId) : groups.find(row => row.id === 'path')) ?? groups[0];
+  const terminal = run.request.operation === 'ts' && groups.at(-1)?.id === 'ts-origin' ? 'ts-origin' : 'path';
+  const group = groups.find(row => row.id === (seriesId ?? terminal)) ?? groups[0];
   if (!group) return;
   return adaptPesSeries(run,group);
 }
@@ -210,9 +255,14 @@ function pesTrajectorySource(run: PesRun, id: string, name: string): TrajectoryR
 
 function pesResultFrameSummary(run:PesRun, frame:PesFrameIndex, index:number, recordId?:string):ResultFrameSummary {
   const {operation}=run.request;
+  const {latticeParams,volumeAng3,pressureGpa,smaxGpa,enthalpyEv,fmaxEvAng}=frame;
+  const cellOptimization=run.request.cellOpt?.enabled&&latticeParams&&volumeAng3!==undefined&&pressureGpa!==undefined
+    &&smaxGpa!==undefined&&enthalpyEv!==undefined&&fmaxEvAng!==undefined
+    ?{latticeParams,volumeAng3,pressureGpa,smaxGpa,enthalpyEv,fmaxEvAng}:undefined;
   const axes=Array.isArray(run.request.parameters.axes)?run.request.parameters.axes:[];
   return {
     index, sourceStep:frame.step, time:null, sourceLine:0, label:frame.status,
+    ...(cellOptimization?{cellOptimization}:{}),
     pesOrigin:{groupId:run.request.runIdentity.groupId,nodeId:run.nodeId,taskId:run.request.runIdentity.taskId,
       runId:run.request.runIdentity.runId,
       ...(recordId?{recordId}:{}),seriesId:frame.seriesId,frameId:frame.id},
@@ -263,7 +313,8 @@ function adaptPesSeries(run:PesRun,group:FrameSeries,pathRecord=false):PesTrajec
   if (cached&&cached.request===run.request&&cached.result===run.result&&cached.status===run.status) return cached.view;
   const { operation, structure, id: runId, algorithm } = run.request;
   const id = `${runId}:${group.id}`;
-  const status = run.status === 'completed' && ['completed','converged'].includes(run.result?.status??'') ? 'completed' : run.status === 'failed' && !group.frames.length ? 'failed' : 'incomplete';
+  const interrupted = operation === 'ts' && group.id === 'ts' && run.result?.frames.at(-1)?.seriesId === 'ts-origin';
+  const status = !interrupted && run.status === 'completed' && ['completed','converged'].includes(run.result?.status??'') ? 'completed' : run.status === 'failed' && !group.frames.length ? 'failed' : 'incomplete';
   let summaries=frameSummaries.get(run.request);
   if(!summaries){summaries=new WeakMap();frameSummaries.set(run.request,summaries);}
   const cachedSummaries=summaries;
@@ -279,15 +330,20 @@ function adaptPesSeries(run:PesRun,group:FrameSeries,pathRecord=false):PesTrajec
   scientific.route = [run.request.method, algorithm, run.request.solvation?.solvent].filter(Boolean).join(' / ');
   scientific.tasks = operation === 'scan' ? ['scan'] : operation === 'path' ? ['neb'] : operation === 'hessian' ? ['freq'] : operation === 'ts' ? ['ts'] : operation==='opt'?['opt']:operation==='irc'?['irc']:['unknown'];
   const net = isPesNetMethod(run.request.method) || typeof run.result?.provenance.weightSha256 === 'string';
-  const vibration = vibrationModes(run, group);
-  if (vibration?.modes.length) {
-    const hessian = run.result?.hessian as { derivativeMethod?: string } | undefined;
-    const numeric = hessian?.derivativeMethod === 'central-unprojected-physical-gradient-difference';
-    const convention = net ? (numeric ? 'NET 数值 Hessian · Cartesian' : 'NET 自动微分 Hessian · Cartesian')
+  const vibrations = operation==='path'
+    ? (run.result?.ociVibrations??[]).map(entry=>vibrationModes(run,group,entry.frameId))
+    : interrupted ? [] : [vibrationModes(run,group)];
+  const sets = vibrations.flatMap(vibration=>{
+    if(!vibration?.modes.length)return [];
+    const convention = net ? (vibration.numeric ? 'NET 数值 Hessian · Cartesian' : 'NET 自动微分 Hessian · Cartesian')
       : 'xTB 数值 Hessian · Cartesian';
-    scientific.vibrations = { sourceId: id, sourceName: group.label, frameIndex: vibration.index, modes: vibration.modes,
-      atomBinding: 'geometry-bound', convention };
-    if (operation === 'ts') scientific.tasks.push('freq');
+    return [{ sourceId: id, sourceName: group.label, frameIndex: vibration.index, modes: vibration.modes,
+      atomBinding: 'geometry-bound' as const, convention }];
+  });
+  if(sets.length){
+    if(operation==='path')scientific.vibrationSets=sets;
+    else scientific.vibrations=sets[0];
+    if (operation === 'ts'||operation==='path') scientific.tasks.push('freq');
   }
   // A path round is owned by its active read lease. Never retain its frames
   // or view in the request-scoped incremental TS/scan history maps.

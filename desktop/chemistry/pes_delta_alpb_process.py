@@ -54,7 +54,7 @@ def _command(descriptor):
     require(executable.is_absolute() and bootstrap.is_absolute() and executable.is_file() and bootstrap.is_file()
             and bootstrap.parent in (executable.parent.parent, executable.parent.parent.parent),
             'Invalid host-owned Δ-ALPB worker entry', 'PES_SHARED_RUNTIME')
-    return [str(executable), '-I', '-B', '-u', str(bootstrap), '--pes-delta-alpb-lane']
+    return [str(executable), '-I', '-B', '-X', 'utf8', '-u', str(bootstrap), '--pes-delta-alpb-lane']
 
 
 def _wait(future, check_cancelled):

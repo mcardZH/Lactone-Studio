@@ -18,6 +18,8 @@ ES MCP 将本机 Agent 接入正在运行的 Ester Studio 窗口。Agent 可读�
 
 ### 通用 stdio 客户端
 
+2.2.2 新安装可复制 MCP 面板生成的命令：使用安装根下的 `mcp/es-mcp-bridge.exe` 和空参数。版本槽切换后继续使用此入口。原 2.2.1 便携版的配置如下。
+
 标准便携包以 `runtime/Ester-Studio-host.exe` 的绝对路径为 `command`，以同包 `runtime/resources/app/desktop/mcp/stdio.cjs` 的绝对路径为 `args` 第一项。为适配器进程保留 `ELECTRON_RUN_AS_NODE=1`。适配器通过当前 Windows 用户的 `LOCALAPPDATA/Ester Studio/MCP/v1` 发现实例，经本机命名管道连接。显式配置 `ES_MCP_DISCOVERY_DIR` 时，以客户端传给适配器的目录为准。内嵌终端使用 `ES_MCP_INSTANCE_ID` 和 `ES_MCP_WINDOW_ID` 提供默认窗口。
 
 当这套便携包尚未运行时，未指定窗口的 `es_connect({})` 可启动同包的 `Ester-Studio.exe`，并等待工作台就绪。工作台启动时保持系统焦点，连接仍沿实际授权流程。将 `--list` 加到适配器参数末尾可只列出同包已运行的窗口。配置稳定的 `--client` 名称，或保持 MCP `initialize` 中的客户端名称稳定，便于 ES 识别已记住的客户端。
@@ -101,7 +103,10 @@ ES MCP 将本机 Agent 接入正在运行的 Ester Studio 窗口。Agent 可读�
 
 ### 专用建模和输入操作
 
-- `model_geometry` 接受按顺序排列的 2、3 或 4 个原子 ID 及目标值，分别编辑键长、键角和二面角。距离用 Å，角度用度。例如在 `sides` 中传 `{first:"fixed",last:"branch"}` 可固定第一侧、移动末端分支。`model_bond_perception` 在可编辑模型上使用原生经验成键或 GFN2 成键，可选重建或补充已有键。
+对非空可编辑模型，`model_read` 返回当前工作模型的总电荷和自旋多重度。来源缺失的数值会在建模时补为初值，自动补填或因原子清单变化而重整的电子态仍待确认。准备计算时核对当前模型和确切帧的电子态；同一组数值出现在已显示的输入框中，并不代表用户已确认。
+
+- `model_geometry` 接受按顺序排列的 2、3 或 4 个原子 ID 及目标值，分别编辑键长、键角和二面角。距离用 Å，角度用度。例如在 `sides` 中传 `{first:"fixed",last:"branch"}` 可固定第一侧、移动末端分支。
+- `model_bond_perception` 在可编辑模型上按 `mode:"rebuild"` 重建或按 `mode:"supplement"` 补充连接，携带 `model_read` 的当前模型修订。有限分子可选 `method:"empirical"` 或 `method:"gfn2"`。对一维、二维或三维周期模型用 `method:"empirical"`，按坐标距离和实际周期轴的邻居生成连接，跨胞连接保留晶格像 `image`。仅由距离支持的连接可以是键级未知（`orderKnown:false`）。周期轴未确认时，候选轴上的生成结果属于预览。
 - `model_stereochemistry` 读取原生碳立体中心 CIP 标注。指定 `modelRef` 读取工作结构，或传 `source:"frame"` 和 `model_read` 返回的 `frameKey` 读取当前已准备的结果帧。可根据 `assignments` 与 `status` 核对赋值。需要编辑时，`model_edit` 的 `invert-stereocenter` 反转指定立体中心。`model_crystal_inspect` 可查看对称性和可用的切面终止层，`model_transform` 可据此生成超胞、切面或有限团簇。
 - `model_read` 默认读取工作模型，活动结果页已有提交的科学帧时读取该帧。回执的 `source` 标明实际来源。需要当前科学帧时用 `source:"frame"` 取得同一帧的结构和 `frameKey`。用 `source:"working"` 可明确读取工作模型。工作模型回执没有科学帧键。
 - `model_fragment` 可捕获整个模型或按实际原子 ID 取得片段，也可提取成新模型。在结果页捕获或提取时传同一模型读回的 `frameKey`。可选的 `expectedRevision` 如有提供，须匹配该模型的当前修订。已经明确选出科学 `frameRef` 时，可以用 `frame_extract` 直接提取整帧。把捕获回执的 `fragmentRef` 或完整 `fragment` 交给 `model_edit` 的 `place-copied-fragment` 命令，可放置或连接。用 `model_library` 的 `kind:"personal"` 读取个人库版本，用 `model_personal_library` 的 `expectedVersion` 提交写入。
@@ -115,7 +120,16 @@ ES MCP 将本机 Agent 接入正在运行的 Ester Studio 窗口。Agent 可读�
 
 构象精修后如阶段已返回 `representativeSelection`，可直接传给 `frames_select`，再加所需的能量排序及数量。需要临时查其他集合时用 `es_targets({kind:"collection"})`。批量按各成员状态读取已完成的产物与失败原因。
 
-`es_opt_start` 省略 `method` 时使用工作台已应用的预优化方法。非周期新建普通优化默认 TRIC（`optimizer:"tric"`），周期默认 L-BFGS，既有设置沿实际选项。TRIC 无法构建有效步时自动回退 L-BFGS。周期优化和构象批量优化沿各自的现有优化器选项。显式传方法将同步到对应的分子或周期设置，手工按钮和空格键随后使用该方法。兼容的显式 `electronic:{charge,multiplicity}` 会同步到所属可编辑模型。从结果帧提交时，电子态随派生运行保存，原帧仍保留原始状态。用启动回执中的请求设置和 `es_run_read` 核对实际方法、原生后端和终态。
+固定晶胞 NET 计算要求先确认真实周期轴。对于具有完整晶胞的一维链或二维表面，ES 保留建模、成键、折回、轨迹与结构导出的原周期轴。NET 与适用的外加 D3 使用原晶胞按 XYZ 三向周期求值，不补真空，不排除镜像。检查开放方向的间隔，吸附、脱附或长距离扫描时尤其要核对各帧的镜像影响。该近似不授权放开真空轴变胞。读取本次结果的 `netRuntime.sourcePeriodicBoundaryFlags`（来源）和 `netRuntime.periodicBoundaryFlags`（实际求值）。旧回执缺项按未知处理，不从当前设置反推。
+
+二维表面默认固定晶胞。已确认两个周期方向、真空轴垂直于表面、NET 支持解析应力时，可在普通优化中选择零外压面内变晶。例如 a、b 周期且 c 为真空轴时，向 `es_opt_start` 传 `cellOpt:{enabled:true,preset:"slab_inplane",vacuumAxis:"c",targetPressureGpa:0}`，允许面内夹角变化。要保持夹角、仅改面内边长，传 `cellOpt:{enabled:true,preset:"lengths_only",fixAxes:["c"],targetPressureGpa:0}`。轴名指晶格矢量。两种方式都固定真空轴，冻结原子保持分数坐标。应力仍按含真空的三维晶胞体积归一。不要把它当作二维面应力，比较不同真空厚度时请核对收敛阈值。
+
+对解析应力可用的三维周期模型，`es_opt_start` 可传 `cellOpt:{enabled:true,preset:"lengths_only",targetPressureGpa:5}` 同时优化原子与晶胞。设 `enabled:false` 可显式选固定晶胞。变晶算法在 `cellOpt.optimizer` 选择，缺省是自适应接力 `relay`。预设为 `full`、`lengths_only`、`slab_inplane`、`isotropic` 或 `custom`。面内松弛的 `vacuumAxis` 可填 `auto`、`a`、`b`、`c`。自定义时用 `fixAxes` 和 `fixAngles` 指定锁定的轴和角。变晶帧保留实际 `cell.vectors`、`latticeParams`、`volumeAng3`、`pressureGpa`、`smaxGpa`、`enthalpyEv` 和 `fmaxEvAng`。
+
+`es_opt_start` 省略 `method` 时使用工作台已应用的预优化方法。新建分子优化在 ≤250 原子时默认 TRIC-RFO，251–500 原子时默认 TRIC，>500 原子或至少 20 个片段时默认 SQNM。固定晶胞按可动原子数分档，≤500 默认 Exp-BFGS，>500 默认 SQNM。周期准牛顿停滞时由同进程 FIRE2 接续。省略最大步数时采用 max(500, 2N)，显式算法和步数随请求保留。固定晶胞的 SQNM/BFGS 在能量微噪停滞时由同一进程的 FIRE2 接续。显式传方法将同步到对应的分子或周期设置，手工按钮和空格键随后使用该方法。兼容的显式 `electronic:{charge,multiplicity}` 会同步到所属可编辑模型。从结果帧提交时，电子态随派生运行保存，原帧仍保留原始状态。用启动回执中的请求设置和 `es_run_read` 核对实际方法、原生后端和终态。 新建极小点 OPT、SCAN 和构象阶段不接受 Sella；旧档可查看已有结果，过渡态入口保留 Sella 对照，并支持按体系选择自研 TS 求解器。
+
+普通 OPT、构象级、CI-NEB 端点与单端 TS 默认 Normal，逐点 SCAN 默认 Loose。自定义可分别传 `maxForceHartreePerBohr`、`rmsForceHartreePerBohr`、`maxDisplacementBohr` 与 `rmsDisplacementBohr`。从末帧的 `convergenceChannel` 区分四项齐备和后端安全阀。TS 的 `verificationMode` 指明完整频检或最低三模快检。指尖和 NEB 弦步继续使用力阈值。
+
 
 需要保留普通优化轨迹时，在 `es_opt_start` 指定 `retainTrajectory:true`。用实际运行 ID 查看有效终态，通过回执或 `es_targets({kind:"collection",query:runId})` 找到轨迹，再选择、裁剪或导出。已保留的构象运行在 `es_conformer_read.retainedCollections` 和 `es_run_read.collectionRef` 提供可直接传给 `frames_select` 的集合引用。
 
@@ -249,7 +263,7 @@ const paths = await call("es_ci_neb_batch", {
 
 用各成员的 `runId` 查看进展和科学终态。`es_run_read.ciNeb.climbingImage` 描述原生攀爬像及可用的下一步，`ciNeb.finalBand.plot` 指向最终路径图。没有内部势垒时可以交付实际路径，并报告攀爬像不可用的原因。`device` 适用于支持设备选择的 NET 方法。需要单独设定路径任务时，先用 `es_pes_configure` 设置实际计算卡，从 `es_pes_groups` 查看组、卡及结果节点，再用组的 `groupId` 和卡的 `cardId` 调用 `es_pes_run`。
 
-非周期新建 SCAN 默认 TRIC（`tric-scan`），周期 SCAN 默认 L-BFGS／XYZ（`lbfgs-scan`），新建 CI-NEB 路径优化默认 L-BFGS（`parameters.nebOptimizer` 为 `lbfgs`）。已有任务的实际配置可继续沿用。配置 SCAN 时，用 `target` 从模型或结果建立 PES 组，或用 `groupId` 更新现有组。默认配置会定位到对应任务卡，并回报 `cardId` 和 `presentation`。`axisCoordinates` 显示各轴实际原子顺序和键角顶点。配置和提交可用同一 `nodeId` 指定扫描来源。省略时从提交时的实际显示帧起算。缺可用已就绪帧时按回执定位，再继续提交。运行保留实际坐标及帧来源。双端路径继续使用各自录制的端点。内置扫描的 `es_run_read.scan.readPoints` 返回同次运行的网格记录读取动作，含失败和缺失点。需最低能收敛结构时用其 `lowestConverged` 帧的实际选择参数。
+新建 SCAN 的 `auto-scan` 随实际输入采用同档优化器的 `-scan` 入口，周期默认 `sqnm-scan`。新建 CI-NEB 路径优化默认 L-BFGS（`parameters.nebOptimizer` 为 `lbfgs`）。CI-NEB 支持 `parameters.nebOptimizer:"sqnm"` 力驱动弦步。启用 `preoptimizeEndpoints` 会先在副本上按几何规模精修两端。已有任务的实际配置可继续沿用。配置 SCAN 时，用 `target` 从模型或结果建立 PES 组，或用 `groupId` 更新现有组。默认配置会定位到对应任务卡，并回报 `cardId` 和 `presentation`。`axisCoordinates` 显示各轴实际原子顺序和键角顶点。配置和提交可用同一 `nodeId` 指定扫描来源。省略时从提交时的实际显示帧起算。缺可用已就绪帧时按回执定位，再继续提交。运行保留实际坐标及帧来源。双端路径继续使用各自录制的端点。内置扫描的 `es_run_read.scan.readPoints` 返回同次运行的网格记录读取动作，含失败和缺失点。需最低能收敛结构时用其 `lowestConverged` 帧的实际选择参数。
 
 当本组已有原子数不同的完成结果时，`es_pes_run` 返回 `CONFIRMATION_REQUIRED` 及 `data.retry`。收到用户明确同意后，用其中的参数和一次性 `confirmationId` 重提。返回的 `groupId`、`nodeId` 和 `runId` 属于本次新建的组与运行。未获同意时保留当前项目及快照。
 
@@ -287,7 +301,7 @@ const sampling = await call("es_conformer_run", {
 });
 ```
 
-`conformer-search` 卡可指定 `targetCount` 和 `torsions`。每个扭转用四个稳定原子 ID，并可选 `pointCount`。优化级可配置 `stages`，第一级用 `inputStride`，后续级用 `inputClusterCount`。非周期 NET 新级默认 TRIC，可显式选择 L-BFGS。支持原生优化的非周期 xTB 新级默认采用 `native-rf` 和普通收敛（`medium`），最多 500 步。也可显式指定该算法。原生 RF 使用宽松、普通或严格预设。新级使用自定义收敛且省略算法时沿用 L-BFGS。按原级 ID 更新并省略 `optimizer` 时保留该级原选择。用 `es_conformer_read` 的 `stages[].method.optimizer` 核对已保存设置。
+`conformer-search` 卡可指定 `targetCount` 和 `torsions`。每个扭转用四个稳定原子 ID，并可选 `pointCount`。优化级可配置 `stages`，第一级用 `inputStride`，后续级用 `inputClusterCount`。新建分子优化在 ≤250 原子时默认 TRIC-RFO，251–500 原子时默认 TRIC，>500 原子或至少 20 个片段时默认 SQNM。固定晶胞按可动原子数分档，≤500 默认 Exp-BFGS，>500 默认 SQNM。周期准牛顿停滞时由同进程 FIRE2 接续。构象优化级默认普通收敛（`medium`）。历史原生 RF 与极小点 Sella 的设置及结果可恢复查看。按原级 ID 更新并省略 `optimizer` 时保留该级原选择。用 `es_conformer_read` 的 `stages[].method.optimizer` 核对已保存设置。
 
 运行后用 `es_run_read` 的 `mixedSampling.cards` 和 `mixedSampling.executions` 核对采样卡、执行段和引擎实际采用的设置，后者的 `effective` 在获得原生证据后出现。候选、去重、留存时长和已接管集合各有自己的回执字段。`es_conformer_run` 支持 `sampling-append`、`sampling-restart`、`sampling-reorganize` 以及单级或全部优化级的运行。
 
@@ -295,7 +309,7 @@ const sampling = await call("es_conformer_run", {
 
 指尖建模的 `runId` 标识整条轨迹，提交或续段后用回执中的 `wait.arguments`。参数包含轨迹 `modelRef`、文档身份、`runId` 及该次 `segmentId`。手势可按 `gestureId` 等待，同时传两个 ID 时应是同一次手势。释放指尖后继续等待到松手松弛和原生收尾实际完成。旧段保持自己的状态与末帧，即使同一轨迹已有新段。若末帧仍在可用前缀，回执给 `sourceFrame` 和用于 `frames_select` 的 `next`。该轨迹未保留被撤销的手势段时，回执报告找不到该段，并指向原轨迹。中止观察不会执行原生停止。
 
-松手精修期间从最新已接收帧发起同轨迹新抓取时，新手势有独立的段和手势 ID。它可以先接收目标，等旧段确实停止再启动原生求值。旧段的 `preemptedByGestureId` 指向接替它的手势。若候发手势在原生提交前结束，回执给 `submitted:false`。新建指尖设置默认每次交互松弛最多 5 步，并在有效接受点检查约 40 ms 的软预算。既有明确设置的步数继续使用，松手精修沿其独立设置。
+松手精修期间从最新已接收帧发起同轨迹新抓取时，新手势有独立的段和手势 ID。它可以先接收目标，等旧段确实停止再启动原生求值。旧段的 `preemptedByGestureId` 指向接替它的手势。若候发手势在原生提交前结束，回执给 `submitted:false`。新建指尖握持和软边界形变每帧默认使用投影 L-BFGS，最多 15 步。握持以 40 ms 为软预算起点，按实测求值和接受步耗时调整；新指针目标可以从最近接受的几何接替。既有明确设置的步数继续使用，松手精修沿其独立设置。
 
 ### 单点能
 
@@ -305,11 +319,15 @@ const sampling = await call("es_conformer_run", {
 
 核实反应模态时，可沿 `es_run_read` 中 `hessian.readMode` 带所选 `mode`，或直接用 `es_pes_mode_read({runId,frameId,mode})`。传原 Hessian 帧号和从 1 开始的原生模态号。可用回执给带符号频率和按原子身份排列的 Å 几何与笛卡尔方向，方向的整体 L2 范数为 1。根据实际目标判断成断键、弯曲或扭转。IRC 可用 `es_pes_parameters({algorithm:"sella-irc"})` 查看原生参数。运行结果若已登记或回执不明，沿原窗口、组、任务或运行标识查询，再决定后续操作。
 
+CI-NEB 的离弦鞍点完成完整验频后，`es_run_read.neb.vibrations` 提供各鞍点的终态 `bead`、`frameId` 和读模态入口。主鞍点同时出现在 `hessian` 中。工作区选中该终态珠后可直接打开「振动」。在相同科学设置下，点击「计算TS」或向该节点提交 `es_pes_run` 的 `operation:"ts"` 会将已有 TS 与完整验频接入 CALC，可继续 IRC。
+
 - `hessian.space.kind:"cartesian-active"` 的 `activeDofs` 是原始原子顺序中从 0 开始的 XYZ 分量索引。活动 Hessian 仍用全体系梯度。数值中心差分对 K 个参与计算的分量通常取 2K 次梯度，无冻结时完整 3N 个分量对应 6N 次。`es_pes_mode_read` 返回所选模态在完整 3N 个笛卡尔分量上的位移方向，每个原子一组三维分量。
 - 本次曲率的位移次数读 `hessian.derivativeEvaluations`。发生复用、原生回退或不同初猜路径时，以实际 `derivativeMethod`、`displacementExecution`、`displacementSeedPolicy` 与已报告的 `displacementSeedFallback` 为准。可用的 `displacementCenterEvaluations` 是独立的平衡几何预热次数。若仅在 `actual` 有中心、位移或配对计数，则它们与 `actual.hessianParallelism` 一样属于整次运行。采用同一平衡态副本时，正负位移各用独立副本。
-- GFN2 普通优化末帧的 WBO 来源见 `actual.finalBondOrders`。原稀疏键级格式沿用 `sourceField:"wbo"`。由常驻结果内存读取时，回执另给 `providerSourceField:"libxtb:xtb_getBondOrders"`。静默 SCC 以真实原生状态及有限的能量和梯度为依据。仅原生报告迭代数时，`actual.lastEvaluation.sccIterations` 才有数值。
+- 普通优化启用 `rebuildBonds` 时，周期模型按结束帧坐标、工作晶胞和实际周期轴更新几何连接。读取已有科学结果时，仍按原帧和实际来源核对键级。例如有限分子 GFN2 普通优化末帧回执中的 `actual.finalBondOrders` 可提供 WBO，原稀疏键级格式沿用 `sourceField:"wbo"`。由常驻结果内存读取时，回执另给 `providerSourceField:"libxtb:xtb_getBondOrders"`。静默 SCC 以真实原生状态及有限的能量和梯度为依据。仅原生报告迭代数时，`actual.lastEvaluation.sccIterations` 才有数值。
 
 CI-NEB 可用 `es_pes_parameters({algorithm:"ci-neb"})` 查看原生参数和默认值。`es_ci_neb_batch` 每个成员用 `parameters.beads` 指定包括两端在内的总珠数，`nebIterations` 和 `recordInterval` 分别控制步数与记录。成员输入错误附原索引和原因，其余成员按实际条件独立执行。`acceptedRuns` 计已正式接收的运行，`observedNativeStarts` 仅计当时已有真实启动证据的运行。
+
+新建 CI-NEB 默认 24 珠和 `pathInitializer:"cfb-enm"`，也可显式用 `sidpp` 或 `fsm`。默认启用能量加权弹簧与 `zoomNeb`。`ociNeb` 和 `asneb` 默认关闭。打开 `ociNeb` 时，`ociFinalFrequency` 默认开启。已有草稿沿用已存的路径设置。终态 `es_run_read.neb` 返回最终路径记录、缩窗范围、驻点、分段正逆能垒和实际验频状态。
 
 ## 查看运行和恢复
 
@@ -322,7 +340,7 @@ CI-NEB 可用 `es_pes_parameters({algorithm:"ci-neb"})` 查看原生参数和默
 - 现役目录有十个入口、八份 NET 权重。六份权重可通过 ES 按需下载，MACE-POLAR-1-M 与 MACE-MH-1 经发布方渠道取得后导入。AnySolv Compact 是独立溶剂组件。程序、运行环境和权重分别管理。`settings_show({page:"tools",section:"net",assetId})` 打开原生详情，省略 `assetId` 则打开列表。安装、权重下载和临时下载清理由用户在桌面确认。`settings_show({page:"update"})` 打开软件更新，由用户确认应用更新。
 - `es_singlepoint_start`、`es_opt_start`、`es_md_start` 及构象 MD 卡和优化级接受现役模型 ID 和适用配方。实时 MD 使用可编辑模型，NET 用 ASE。构象先用 `es_conformer_read({discover:true})` 查所属结构可用方法、积分器及设备。PES 在 `es_pes_configure` 或 `es_ci_neb_batch` 的 `method:{method,device,dispersion,solvation}` 中按需设置。固定晶胞 PET 支持 SCAN、CI-NEB、FSM、DE-GSM、RS-P-RFO、Improved Dimer、数值 Hessian/Freq 及 IRC。指尖建模和受控形变沿所属工程计算级别。
 - 从 `es_run_read` 核对提交方法和原生 `actual`。运行记录有 NET 证据时，回执给实际权重身份、头、设备和已记录的运行细节。Hessian 保留其帧、导数口径和活动空间。速度按 CPU／GPU、首调／热态、E/G／活动或完整 Hessian／端到端任务分开引用。选模型时也应核对实际体系及训练参考，具体用途见随包 Skill 的「神经网络势」。
-- `net_dispersion({action:"read"})` 查看工程外加色散。`net_dispersion({action:"set",dispersion:{enabled:false}})` 关闭外加色散。可单独修改 `pairCutoffAngstrom` 或 `coordinationCutoffAngstrom`，单位均为 Å。`action:"reset"` 恢复开启及 20/20 Å。任务级 `dispersion` 同时填写这两项，可加 `enabled`。以下四项在新任务中默认开启外加色散，两体与配位数半径均默认 20 Å。ORB-v3 OMat 和 MACE-MH-1 `omat_pbe` 使用 PBE-D3(BJ)，PET-MAD-1.6 XS 使用 r²SCAN-D3(BJ)，MACE-MH-1 `oc20_usemppbe` 使用 RPBE-D3(0)。保留工程设置、只关闭本次请求时可传 `dispersion:{enabled:false,pairCutoffAngstrom:20,coordinationCutoffAngstrom:20}`。选择 GPU 的 OC20 由 GPU 求模型能量与梯度，CPU 求 RPBE-D3(0)。原生运行决定 D3 的实际设备，回执取 `effective.netDispersion.device`（单点）或 `actual.netDispersion.device`（PES）。SevenNet Nano 等退役模型的历史运行仍按原配方读取。
+- `net_dispersion({action:"read"})` 查看工程外加色散。`net_dispersion({action:"set",dispersion:{enabled:false}})` 关闭外加色散。可单独修改 `pairCutoffAngstrom` 或 `coordinationCutoffAngstrom`，单位均为 Å。`action:"reset"` 恢复开启及 20/20 Å。任务级 `dispersion` 同时填写这两项，可加 `enabled`。以下五项在新任务中默认开启外加色散，两体与配位数半径均默认 20 Å。ORB-v3 OMat 和 MACE-MH-1 `omat_pbe` 使用 PBE-D3(BJ)，PET-MAD-1.6 XS 和 S 使用 r²SCAN-D3(BJ)，MACE-MH-1 `oc20_usemppbe` 使用 RPBE-D3(0)。保留工程设置、只关闭本次请求时可传 `dispersion:{enabled:false,pairCutoffAngstrom:20,coordinationCutoffAngstrom:20}`。选择 GPU 的 OC20 由 GPU 求模型能量与梯度，CPU 求 RPBE-D3(0)。原生运行决定 D3 的实际设备，回执取 `effective.netDispersion.device`（单点）或 `actual.netDispersion.device`（PES）。SevenNet Nano 等退役模型的历史运行仍按原配方读取。
 - `net_models({includeSolvation:true})` 可同时读 AnySolv 的原始 SMD 模板和 Δ-ALPB 溶剂 ID。提交分子 NET 时可用 `solvation:{model:"anysolv",solvent:"water"}`。自定义 ε 时复制模板的七项原值到 `descriptors` 并仅修改第五项。例如水模板改用 ε=30 为 `[1.3328,0.82,0.35,103.62,30,0,0]`。Δ-ALPB 用 `solvation:{model:"delta-alpb",solvent:"water"}`，`device` 为底座 NET 选 CPU 或可用的 GPU，两个 GFN2-xTB 修正在 CPU 求值。目录中 `modelDevices` 为模型设备范围，`correctionDevice` 为修正设备。显式 `solvation:{model:"none"}` 用气相。固定晶胞用气相。单点和 PES 的既有 `netSolvation` 参数仍可接收，与 `solvation` 二选一。
 - `net_solvation({})` 读取工程溶剂。`net_solvation({action:"set",solvation:{model:"anysolv",solvent:"water"}})` 更新同一套工程设置，供采用工程级别的后续任务使用，包括指尖建模。设置工具只修改配置。
 - 用原提交的 `runId` 和回执参数调用 `es_run_wait`、`es_run_read` 及 `es_run_control`。模型实际运行设备取 `netRuntime.device`，色散设备取 `netDispersion.device`，溶剂修正设备取 `netSolvation.correctionDevice`。字段实际存在时再报告模型头、运行模式、描述符及能量分项。旧结果保原有来源和引用。

@@ -1,4 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
+import { EsRangeSlider } from '../SliderNumberInput';
 import { useProjectState } from '../../projects/ui-state';
 import SurfaceAppearanceControls from '../results/SurfaceAppearanceControls';
 import { matchVestaPresetId, vestaPresetCardsFor, vestaSurfacePreset, type VestaSurfacePresetId } from '../results/vesta-surface-presets';
@@ -575,7 +576,7 @@ function GridSurfaceNumber({ label, value, unit, opacity = false, stableDragRang
   const range = matchingSliderRange(value,opacity ? 0 : .001,opacity ? 1 : .2,step);
   const endDrag = () => setDragRange(undefined);
   return <InputSettingsField label={label} unit={unit || undefined} className="grid-view-number">
-    <input type="range" aria-label={label+'滑杆'} {...(dragRange ?? range)} value={value}
+    <EsRangeSlider aria-label={label+'滑杆'} {...(dragRange ?? range)} value={value}
       onPointerDown={event=>{if(stableDragRange && event.button===0)setDragRange(range);}}
       onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag} onBlur={endDrag}
       onChange={event=>change(event.currentTarget.valueAsNumber)}/>

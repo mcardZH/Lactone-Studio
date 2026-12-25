@@ -11,9 +11,16 @@
 .workspace-tab.analysis-tab .workspace-tab-actions>button{width:28px;height:28px;padding:4px}
 /* The detached model uses the same title/actions inside its existing drag root. */
 .shared-model-heading>.shared-model-tab{flex:0 0 auto;min-inline-size:0;max-inline-size:min(18em,45vw)}
-.workspace-tab-close-icon{flex:none;inline-size:calc(12px * var(--ui-font-scale,1));block-size:calc(12px * var(--ui-font-scale,1))}
-:is(.workspace-document-tabs,.shared-model-heading) .workspace-tab-close{display:inline-flex;align-items:center;justify-content:center;align-self:center;flex:0 0 auto;box-sizing:border-box;inline-size:max(22px,calc(22px * var(--ui-font-scale,1)));block-size:max(22px,calc(22px * var(--ui-font-scale,1)));min-inline-size:max(22px,calc(22px * var(--ui-font-scale,1)));margin-inline-start:auto;margin-inline-end:3px;border-radius:4px;color:var(--ui-control-muted);line-height:1;transition:var(--ui-transition)}
-:is(.workspace-document-tabs,.shared-model-heading) .workspace-tab-close:hover{background:color-mix(in srgb,var(--ui-control-ink) 9%,transparent);color:var(--ui-control-ink)}
+.workspace-tab-close-icon,.workspace-tab-detach-icon{flex:none;inline-size:calc(12px * var(--ui-font-scale,1));block-size:calc(12px * var(--ui-font-scale,1))}
+:is(.workspace-document-tabs,.shared-model-heading) :is(.workspace-tab-close,.workspace-tab-detach){display:inline-flex;align-items:center;justify-content:center;align-self:center;flex:0 0 auto;box-sizing:border-box;inline-size:max(20px,calc(20px * var(--ui-font-scale,1)));block-size:max(20px,calc(20px * var(--ui-font-scale,1)));min-inline-size:max(20px,calc(20px * var(--ui-font-scale,1)));border:0;background:transparent;border-radius:4px;color:var(--ui-control-muted);line-height:1;cursor:pointer;transition:var(--ui-transition)}
+:is(.workspace-document-tabs,.shared-model-heading) .workspace-tab-close{margin-inline-end:3px}
+:is(.workspace-document-tabs,.shared-model-heading) .workspace-tab-detach{opacity:.48}
+:is(.workspace-document-tabs,.shared-model-heading) .workspace-tab:is(:hover,.active,.is-active,:focus-within) .workspace-tab-detach{opacity:.86}
+:is(.workspace-document-tabs,.shared-model-heading) :is(.workspace-tab-close,.workspace-tab-detach):hover{opacity:1;background:color-mix(in srgb,var(--ui-control-ink) 9%,transparent);color:var(--ui-control-ink)}
+:is(.workspace-document-tabs,.shared-model-heading) .workspace-tab-detach:hover{color:var(--opus-accent,var(--ui-action-primary-bg))}
+.workspace-tab.analysis-tab .workspace-tab-detach{opacity:.64;border-radius:4px;color:var(--ui-control-muted)}
+.workspace-tab.analysis-tab:is(:hover,.active,.is-active,:focus-within) .workspace-tab-detach{opacity:.92}
+.workspace-tab.analysis-tab .workspace-tab-detach:hover{opacity:1;background:color-mix(in srgb,var(--ui-control-ink) 9%,transparent);color:var(--opus-accent,var(--ui-action-primary-bg))}
 .workspace-tab-group>.workspace-tab-close{margin-inline-end:4px}
 .workspace-tab-name-editor{inline-size:12em;min-inline-size:4em;max-inline-size:40vw;border:1px solid var(--ui-control-accent);border-radius:var(--ui-control-radius);padding:3px 8px;color:var(--ui-control-ink);background:var(--ui-control-bg);font:inherit}
 .workspace-tab-group>.workspace-tab-name-editor{width:12em;color:var(--ui-control-ink);border-color:var(--ui-control-accent)}

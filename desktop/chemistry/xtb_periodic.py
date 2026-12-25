@@ -4,6 +4,12 @@ The owned host supplies all executable/workspace paths. Native calls are isolate
 energy+gradient evaluations, never native geometry optimization or atom fixing.
 """
 from __future__ import annotations
+import sys
+
+# CPython 3.12 platform queries can wait indefinitely on Windows WMI.
+if sys.platform == 'win32':
+    sys.modules.setdefault('_wmi', None)
+
 import copy
 import hashlib
 import json
@@ -12,7 +18,6 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 import threading
 import time
 
@@ -494,12 +499,11 @@ def main():
         # or any possible first point, without depending on thread scheduling.
         pending_control=consume_control(pending_control)
         if cancelled.is_set(): raise Cancelled('Periodic optimization cancelled')
-        phase('construct-start')
         if payload['request'].get('calculation') == 'singlepoint':
-            from xtb_periodic_bonds import PeriodicBondEvaluator
-            evaluator=PeriodicBondEvaluator(payload['request'],payload['runtime'],payload['workspacePath'],cancelled)
-        else:
-            evaluator=PeriodicEvaluator(payload['request'],payload['runtime'],payload['workspacePath'],cancelled)
+            raise PeriodicError('周期结构使用经验距离判键，旧周期 GFN2 键级入口已停用。能量单点请使用势能面单点任务。',
+                                'XTB_PERIODIC_BOND_ORDER_UNAVAILABLE')
+        phase('construct-start')
+        evaluator=PeriodicEvaluator(payload['request'],payload['runtime'],payload['workspacePath'],cancelled)
         evaluator.observer=emit
         def control():
             # A daemon must never hold Python's buffered stdin lock during

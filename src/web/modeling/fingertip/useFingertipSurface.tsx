@@ -8,7 +8,8 @@ import { fingertipFrameRef, fingertipFrameRequest, fingertipRunLive, type Finger
 import { emptyFingertipState } from '../../../modeling/fingertip/controller';
 import { desktopBridge } from '../../../modeling/platform/desktop';
 import { defaultPesMethod } from '../../../modeling/pes/defaults';
-import type { PesMethodDraft } from '../../../modeling/pes/contracts';
+import { isPesNetMethod, type PesMethodDraft } from '../../../modeling/pes/contracts';
+import { useNetGpuPrewarmOptIn } from '../net-prewarm';
 import type { BaseElectronicStateFieldsProps } from '../../BaseElectronicStateFields';
 import { useModelElectronicDraft } from '../../useModelElectronicDraft';
 import { useAnalysisAtomCapture } from '../../results/useAnalysisAtomCapture';
@@ -172,17 +173,32 @@ export function useFingertipSurface(options: Options) {
     baseStructure.atoms.map(atom => [atom.id,atom.element]), baseStructure.cell, baseStructure.charge, baseStructure.multiplicity]),
   [recipeLevel, baseStructure.id, baseStructure.atoms, baseStructure.cell, baseStructure.charge, baseStructure.multiplicity]);
   useEffect(() => { owner?.syncNativeRecipe(model.id, documentEpoch, recipeKey); }, [owner, model.id, documentEpoch, recipeKey]);
+  const [gpuPrewarmOptIn] = useNetGpuPrewarmOptIn();
+  const activePreparationRef = useRef<{ documentId: string; token: string } | null>(null);
   const canPrepare = showing && model.draft.structure.atoms.length > 0;
   useEffect(() => {
     const bridge = desktopBridge();
     if (!canPrepare || actions?.role === 'trajectory' || !visibleController || !bridge?.prepareFingertip || !preparationMultiplicity || !Number.isSafeInteger(preparationMultiplicity)) return;
-    const identity = { documentId: model.id, token: crypto.randomUUID() };
-    const request = { ...identity, method: level.method, device: level.device, periodic, multiplicity: preparationMultiplicity };
+    const netGpu = isPesNetMethod(level.method) && (level.device ?? 'gpu') === 'gpu';
     const controller = visibleController, prepare = bridge.prepareFingertip.bind(bridge);
     const fingerCard = (snapshot: FingertipState) => snapshot.activeTaskId === snapshot.finger.id;
     const warm = (snapshot: FingertipState) => {
-      if (fingerCard(snapshot) && !snapshot.fingerEnabled) return;
-      void prepare(fingerCard(snapshot) ? { ...request, purpose: 'finger' } : request).catch(() => {});
+      const isFinger = fingerCard(snapshot);
+      if (isFinger && !snapshot.fingerEnabled) return;
+      const token = crypto.randomUUID();
+      activePreparationRef.current = { documentId: model.id, token };
+      const allowGpuWake = netGpu && (gpuPrewarmOptIn || (isFinger && snapshot.fingerEnabled));
+      const payload = {
+        documentId: model.id,
+        token,
+        method: level.method,
+        device: level.device,
+        periodic,
+        multiplicity: preparationMultiplicity,
+        ...(isFinger ? { purpose: 'finger' as const } : {}),
+        ...(allowGpuWake ? { allowGpuWake: true } : {}),
+      };
+      void prepare(payload as Parameters<typeof prepare>[0]).catch(() => {});
     };
     const initial = controller.getState();
     let wasRunning = initial.runs.some(fingertipRunLive), wasEnabled = initial.fingerEnabled, wasFinger = fingerCard(initial);
@@ -194,8 +210,19 @@ export function useFingertipSurface(options: Options) {
       wasFinger = finger;
     });
     if (!wasRunning) warm(initial);
-    return () => { unsubscribe(); void prepare({ ...identity, cancel: true }).catch(() => {}); };
-  }, [canPrepare, actions?.role, visibleController, model.id, documentEpoch, level.method, level.device, periodic, preparationMultiplicity, recipeKey]);
+    return () => { unsubscribe(); };
+  }, [canPrepare, actions?.role, visibleController, model.id, documentEpoch, level.method, level.device, periodic, preparationMultiplicity, gpuPrewarmOptIn]);
+  useEffect(() => {
+    const bridge = desktopBridge();
+    if (!canPrepare || actions?.role === 'trajectory' || !bridge?.prepareFingertip) return;
+    return () => {
+      const current = activePreparationRef.current;
+      activePreparationRef.current = null;
+      if (current) {
+        void bridge.prepareFingertip!({ documentId: current.documentId, token: current.token, cancel: true }).catch(() => {});
+      }
+    };
+  }, [canPrepare, actions?.role, model.id, documentEpoch]);
 
   const framePresentation = owner?.presentationFor(model.id,documentEpoch);
   const newestPrepared = useFingertipFrame(controller ?? null, state, showing, framePresentation,

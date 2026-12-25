@@ -1,4 +1,5 @@
 'use strict';
+const { readUtf8Chunks } = require('./utf8-stream.cjs');
 const { StringDecoder } = require('node:string_decoder');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -173,7 +174,7 @@ function createDynamicsHost({ spawn, sendToWindow, resolveRuntime, resolveXtbRun
         }
       } catch (error) { fail(session, 'DYNAMICS_PROTOCOL_ERROR', error.message); }
     });
-    child.stderr.on('data', chunk => { session.stderr = Buffer.concat([Buffer.from(session.stderr), Buffer.from(chunk)]).subarray(-8192).toString('utf8'); });
+    readUtf8Chunks(child.stderr, text => { session.stderr = (session.stderr + text).slice(-8192); });
     child.stdin.on('error', error => fail(session, 'DYNAMICS_INPUT_FAILED', error.message));
     child.on('error', error => fail(session, 'DYNAMICS_SPAWN_FAILED', error.message));
     child.on('close', code => {

@@ -8,6 +8,11 @@ from __future__ import annotations
 
 import sys
 
+# CPython 3.12 platform queries can wait indefinitely on Windows WMI.
+if sys.platform == 'win32':
+    sys.modules.setdefault('_wmi', None)
+
+
 
 def parse_openblas_configuration(configuration):
     import re

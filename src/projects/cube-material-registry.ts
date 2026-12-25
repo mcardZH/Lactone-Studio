@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../core/deep-equal';
 import { VibronicSha256 } from '../core/gaussian-vibronic/sha256-stream';
 import type { Structure } from '../core/types';
 import { molecularFormula } from '../core/elements';
@@ -420,7 +421,7 @@ export async function setProjectCubeMaterialReferences(ownerId: string, ids: rea
   await setProjectCubeFieldReferences('material:'+ownerId,cubes,() => {
     assertProject(generation);
     const library = readIndex(), previous = library.references.find(owner => owner.ownerId === ownerId)?.ids ?? [];
-    if (JSON.stringify(previous) === JSON.stringify(sources)) return additionalUpdates;
+    if (deepJsonEqual(previous, sources)) return additionalUpdates;
     const references = library.references.filter(owner => owner.ownerId !== ownerId);
     if (sources.length) references.push({ownerId,ids:sources});
     return [...additionalUpdates,[indexKey,{...library,references}]];

@@ -1,5 +1,11 @@
 """Model cache scoped to one ES application, library family and device."""
 
+import sys
+
+# CPython 3.12 platform queries can wait indefinitely on Windows WMI.
+if sys.platform == 'win32':
+    sys.modules.setdefault('_wmi', None)
+
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import nullcontext
@@ -12,19 +18,18 @@ import io
 import json
 import os
 from pathlib import Path
-import re
 import select
 import socket
 import socketserver
-import sys
 import threading
 import time
 
 # The host starts this script with Python's isolated flag.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from net_install import native_file, ordinary, plain_path, resolved_path
 from pes_net_batch import GradientBatches, MACE_MH, SAME_REQUEST_MODELS, out_of_memory, predictions, signature
 from pes_net_identity import encode_identity
-from pes_net_cuda_failure import is_cuda_context_lost, raise_if_cuda_context_lost
+from pes_net_cuda_failure import classify_net_gpu_error, is_cuda_context_lost, raise_if_cuda_context_lost
 from pes_net_dispersion import (BOHR_ANGSTROM, COLD_SINGLEPOINT_CUDA_KERNEL, CUDA_D3_MAX_ELEMENT, HARTREE_EV,
                                 RATIONAL_PARAMETERS, DispersionWork, recipe, supports_cold_singlepoint)
 from pes_net_protocol import (BATCH_EG, ERROR, LANE_ENTERED, MAX_BATCH_EG, REQUEST, RESULT,
@@ -34,13 +39,13 @@ from pes_net_protocol import (BATCH_EG, ERROR, LANE_ENTERED, MAX_BATCH_EG, REQUE
 _ACCELERATOR_PENDING = object()
 _WEIGHT_FIELDS = ('assetId', 'family', 'sha256', 'weightPath', 'bytes', 'distribution', 'backend', 'backendVersion')
 _PET = 'pet-mad-1.6-xs'
+_PET_MAD = frozenset((_PET, 'pet-mad-1.6-s'))
+_PET_OMOL = 'pet-omol-s'
 _MACE_RECOMPUTE = MACE_MH | {'mace-polar-1-m'}
 _ONE_GIB = 2 ** 30
 _THREE_GIB = 3 * _ONE_GIB
 _FIVE_GIB = 5 * 2 ** 30
-_CUDA_FAILURE = re.compile(
-    r'\b(?:CUDA (?:error:|out of memory\b|driver\b|initialization\b|illegal memory access\b|(?:is )?unavailable\b)'
-    r'|CUBLAS_STATUS_\w+|CUDNN_STATUS_\w+|(?:found )?no (?:NVIDIA driver|CUDA (?:GPUs?|devices?))\b)', re.I)
+_BROKER_CANCEL_GRACE_SECONDS = 1.5
 
 
 class Cancelled(Exception):
@@ -54,16 +59,14 @@ class PredictionError(ValueError):
 
 
 def net_failure(error, device, torch):
-    if is_cuda_context_lost(error, device):
-        code = 'PES_NET_DEVICE_LOST'
-    elif isinstance(error, PredictionError):
+    classified = classify_net_gpu_error(error, device, torch)
+    if classified is not None:
+        code, message = classified
+        return dict(error=message, code=code)
+    if isinstance(error, PredictionError):
         code = error.code
     elif isinstance(error, FloatingPointError):
         code = 'PES_NET_GEOMETRY'
-    elif device == 'cuda' and out_of_memory(error, torch):
-        return dict(error=f'GPU 显存不足，当前求值无法完成。{error}', code='PES_NET_DEVICE')
-    elif device == 'cuda' and isinstance(error, RuntimeError) and _CUDA_FAILURE.search(str(error)):
-        code = 'PES_NET_DEVICE'
     elif device == 'mps' and isinstance(error, (RuntimeError, NotImplementedError, TypeError)) and 'mps' in str(error).lower():
         return dict(error=f'Apple Silicon MPS 不支持当前计算操作，请手动切换设备为 CPU。{error}', code='PES_NET_DEVICE')
     elif isinstance(error, ImportError):
@@ -102,11 +105,19 @@ class Broker:
         self.local_python = os.environ.get('ES_NET_LOCAL_PYTHON') == '1'
         self.requested_device = device
         self.device = ('mps' if sys.platform == 'darwin' else 'cuda') if device == 'gpu' else 'cpu'
+        self.emulated = os.environ.get('SCIYUE_WINDOWS_X64_ON_ARM64') == '1'
+        if sys.platform == 'win32' and not (os.environ.get('PROCESSOR_ARCHITEW6432') or os.environ.get('PROCESSOR_ARCHITECTURE')):
+            # Job-launched Python may lack the Windows fallback used by platform.machine().
+            from sysconfig import get_platform
+            architecture = {'win-amd64':'AMD64', 'win-arm64':'ARM64', 'win32':'x86'}.get(get_platform())
+            if architecture is not None:
+                os.environ['PROCESSOR_ARCHITECTURE'] = architecture
         self.token = os.environ.pop('ES_NET_TOKEN')
         self.owned_model = os.environ.pop('ES_NET_MODEL', None)
         self.owned_weight = os.environ.pop('ES_NET_WEIGHT_SHA256', None)
         self.weight_path = os.environ.pop('ES_NET_WEIGHT_PATH', None) or None
         self.d3_table_path = os.environ.pop('ES_NET_D3_TABLE', None) or None
+        self.warp_archive_sha256 = os.environ.pop('ES_NET_WARP_ARCHIVE_SHA256', None) or None
         self.chemistry_root = os.environ.pop('ES_NET_CHEMISTRY_ROOT', None)
         if self.owned_model == 'orbmol-v2' and self.device == 'cuda':
             # This private worker sets CUDA workspace policy before Torch loads.
@@ -115,12 +126,13 @@ class Broker:
         models_env = os.environ.pop('ES_NET_MODELS', '')
         manifest_file = root / 'runtime.json'
         if manifest_file.is_file():
-            self.manifest = json.loads(manifest_file.read_text(encoding='utf-8'))
+            self.manifest = json.loads(native_file(manifest_file).read_text(encoding='utf-8'))
         elif self.local_python:
             self.manifest = {'models': json.loads(models_env or '{}')}
         else:
             raise FileNotFoundError(f'Missing NET runtime manifest: {manifest_file}')
         self.calculators = {}
+        self.stress_calculators = {}
         self.retained_aimnet_graph = None
         self.mace_networks = {}
         self.mace_energy_forces = {}
@@ -138,14 +150,14 @@ class Broker:
         self.net_parity = set()
         self.gradient_batches = GradientBatches(self)
         families = [family, 'aimnet'] if family == 'pet' else [family]
-        self.solvent_root = Path(os.environ.pop('ES_NET_SOLVENT_ROOT', None) or root / 'solvent')
+        self.solvent_root = plain_path(os.environ.pop('ES_NET_SOLVENT_ROOT', None) or root / 'solvent')
         shared_paths = os.environ.pop('ES_NET_PYTHON_PATHS', '')
         if shared_paths:
-            self.python_paths = json.loads(shared_paths)
+            self.python_paths = [str(plain_path(folder)) for folder in json.loads(shared_paths)]
         elif self.local_python:
             self.python_paths = []
         else:
-            self.python_paths = [str(p) for p in (root / name for name in (*families, 'common')) if p.is_dir()]
+            self.python_paths = [str(plain_path(root / name)) for name in (*families, 'common') if (root / name).is_dir()]
         self.solvent_paths = [str(self.solvent_root)] if self.solvent_root.is_dir() else []
         sys.path[:0] = [*self.python_paths, *self.solvent_paths]
         aimnet_cache = root / 'weights' / 'aimnet'
@@ -170,9 +182,12 @@ class Broker:
         return (asset is not None and asset['sha256'] == sha256
                 and (model in self.calculators or self.mace_network_key(model) in self.mace_networks))
 
-    def ensure_device(self):
+    def ensure_device(self, timing=None):
+        started = time.perf_counter()
         import torch
 
+        if timing is not None:
+            timing['torchImportMs'] = (time.perf_counter() - started) * 1000
         self.torch = torch
         if self.device_budget is None:
             requested = getattr(self, 'requested_device', 'gpu' if self.device in ('gpu', 'cuda', 'mps') else 'cpu')
@@ -191,22 +206,23 @@ class Broker:
             else:
                 self.device = 'cpu'
             from pes_net_device_budget import prepare_net_device
-            self.device_budget = prepare_net_device(torch, self.device)
+            self.device_budget = prepare_net_device(torch, self.device, warp_archive_sha256=self.warp_archive_sha256)
 
-    def calculator(self, model, sha256):
-        key = self.mace_network_key(model)
-        sibling = key is not None and key == self.mace_network_key(self.owned_model)
+    def calculator(self, model, sha256, *, stress=False, timing=None):
+        key = None if stress else self.mace_network_key(model)
+        cache = self.stress_calculators if stress else self.calculators
+        sibling = self.mace_network_key(model) is not None and self.mace_network_key(model) == self.mace_network_key(self.owned_model)
         if self.owned_model is not None and (sha256 != self.owned_weight or model != self.owned_model and not sibling):
             raise PredictionError('该进程仅服务其已登记的 NET 模型和权重。', 'PES_NET_ASSET')
         periodic = model in self.periodic_assets
         asset = self.periodic_assets[model] if periodic else self.manifest['models'].get(model)
         if asset is None or asset['family'] != self.family or sha256 != asset['sha256']:
             raise PredictionError('NET 模型或权重身份不匹配。', 'PES_NET_ASSET')
-        if model in self.calculators:
-            return self.calculators[model]
+        if model in cache:
+            return cache[model]
         resident_network = self.mace_networks.get(key)
         if periodic:
-            weights = Path(asset['weightPath'])
+            weights = native_file(asset['weightPath'])
             try:
                 installed_version = importlib.metadata.version(asset['backend'])
             except importlib.metadata.PackageNotFoundError as error:
@@ -214,8 +230,9 @@ class Broker:
             if not self.local_python and installed_version != asset['backendVersion']:
                 raise PredictionError('NET 运行库版本与权重配置不符。', 'PES_NET_RUNTIME')
         else:
-            weights = Path(self.weight_path) if self.weight_path else self.root / 'weights' / asset['file']
+            weights = native_file(self.weight_path or self.root / 'weights' / asset['file'])
         if resident_network is None:
+            verification_started = time.perf_counter()
             try:
                 with weights.open('rb') as stream:
                     if periodic and self.family == 'aimnet':
@@ -225,12 +242,19 @@ class Broker:
                             raise PredictionError('NET 权重文件校验失败。', 'PES_NET_ASSET')
                         weights = io.BytesIO(data)
                         del data
-                    elif hashlib.file_digest(stream, 'sha256').hexdigest() != sha256:
+                    elif (asset.get('bytes') is not None and os.fstat(stream.fileno()).st_size != asset['bytes']
+                          or hashlib.file_digest(stream, 'sha256').hexdigest() != sha256):
                         raise PredictionError('NET 权重文件校验失败。', 'PES_NET_ASSET')
             except OSError as error:
                 raise PredictionError(f'无法读取 {asset.get("label", model)} 权重。{error}', 'PES_NET_ASSET') from error
-        self.ensure_device()
-        if model == _PET:
+            if timing is not None:
+                timing['weightVerificationMs'] = (time.perf_counter() - verification_started) * 1000
+        device_started = time.perf_counter()
+        self.ensure_device(timing)
+        load_started = time.perf_counter()
+        if timing is not None:
+            timing['deviceSetupMs'] = (load_started - device_started) * 1000 - timing['torchImportMs']
+        if model in _PET_MAD or model == _PET_OMOL:
             from pes_net_pet import load_pet
 
             calculator = load_pet(weights, self.device, memory_budget=self.device_budget)
@@ -242,7 +266,9 @@ class Broker:
                 spec.loader.exec_module(adapter)
                 self.periodic_adapter = adapter
             calculator = self.periodic_adapter.load_calculator(
-                model, weights if resident_network is None else None, self.device, asset.get('head'), resident_network)
+                model, weights if resident_network is None else None, self.device, asset.get('head'), resident_network,
+                **({'emulated': True} if getattr(self, 'emulated', False) else {}),
+                **({'stress': True} if stress else {}))
             if key is not None and resident_network is None:
                 self.mace_networks[key] = calculator.models[0]
         elif self.family == 'aimnet':
@@ -251,14 +277,20 @@ class Broker:
             derivatives.calculate_hessian = self.aim_hessian
             calculator = AIMNet2Calculator(str(weights), device=self.device, compile_model=False)
         else:
-            if self.device == 'cuda':
-                from pes_net_cuda_failure import require_warp_cuda
-                require_warp_cuda(self.device)
             from orb_models.forcefield import pretrained
             from orb_models.forcefield.inference.calculator import ORBCalculator
-            module, adapter = pretrained.orbmol_v2(weights_path=str(weights), device=self.device, compile=False)
-            calculator = ORBCalculator(module, atoms_adapter=adapter, device=self.device)
-        self.calculators[model] = calculator
+            # TF32 amplifies tiny first-call differences in the message-passing
+            # layers. Use full FP32 products in the model's private CUDA worker.
+            module, adapter = pretrained.orbmol_v2(
+                weights_path=str(weights), device=self.device, compile=False,
+                precision='float32-highest' if self.device == 'cuda' else 'float32-high')
+            # This adapter is molecular. Direct distances keep zero-cell inputs
+            # out of periodic image enumeration, including on the GPU.
+            calculator = ORBCalculator(module, atoms_adapter=adapter, device=self.device,
+                                       edge_method='knn_brute_force')
+        if timing is not None:
+            timing['providerLoadMs'] = (time.perf_counter() - load_started) * 1000
+        cache[model] = calculator
         return calculator
 
     def aim_hessian(self, forces, coord, real_atom_mask=None):
@@ -293,9 +325,10 @@ class Broker:
         check()
         model, sha256 = packet['model'], packet['weightSha256']
         weight_cached = self.weights_cached(model, sha256)
-        self.calculator(model, sha256)
+        timing = {}
+        self.calculator(model, sha256, timing=timing)
         check()
-        return dict(ready=True, weightCached=weight_cached)
+        return dict(ready=True, weightCached=weight_cached, timing=timing)
 
     def prewarm_weights(self, packet, check):
         """Speculative GPU loads require both CUDA and WDDM memory headroom."""
@@ -327,15 +360,24 @@ class Broker:
         value = packet.get('solventRoot')
         if not isinstance(value, str) or not Path(value).is_absolute():
             raise PredictionError('AnySolv 安装目录无效。', 'PES_NET_SOLVATION')
-        root = Path(value).resolve()
-        if not (root / 'anysolv' / 'models' / 'model_compact.pt').is_file():
-            raise PredictionError('AnySolv 安装缺少 Compact 权重。', 'PES_NET_SOLVATION')
+        try:
+            root = resolved_path(value)
+            ordinary(root / 'anysolv' / 'models' / 'model_compact.pt')
+        except (OSError, ValueError) as error:
+            raise PredictionError('AnySolv 安装缺少可用的 Compact 权重。', 'PES_NET_SOLVATION') from error
         if self.anysolv is None and root != self.solvent_root:
             paths = packet.get('solventPaths') or [str(root)]
-            if (not isinstance(paths, list) or str(root) not in paths or
-                    any(not isinstance(folder, str) or not Path(folder).is_absolute() or
-                        Path(folder).resolve(strict=True) != Path(folder) for folder in paths)):
-                raise PredictionError('AnySolv 共享层路径无效。', 'PES_NET_SOLVATION')
+            try:
+                if not isinstance(paths, list) or any(not isinstance(folder, str) or not Path(folder).is_absolute() for folder in paths):
+                    raise ValueError('Invalid AnySolv search paths')
+                normalized = [plain_path(folder) for folder in paths]
+                if root not in normalized:
+                    raise ValueError('Missing AnySolv source root')
+                for folder in normalized:
+                    ordinary(folder, directory=True)
+                paths = list(map(str, normalized))
+            except (OSError, ValueError) as error:
+                raise PredictionError('AnySolv 共享层路径无效。', 'PES_NET_SOLVATION') from error
             old = self.solvent_paths if hasattr(self, 'solvent_paths') else []
             additions = [folder for folder in paths if folder not in sys.path or folder in old]
             if old and old[0] in sys.path:
@@ -351,13 +393,14 @@ class Broker:
         model = packet['model']
         elements = packet['elements']
         cell = packet.get('cell')
-        periodic = model in self.periodic_assets and (model != _PET or cell is not None)
-        if model == _PET:
+        periodic = model in self.periodic_assets and model != _PET_OMOL and (model not in _PET_MAD or cell is not None)
+        if model in _PET_MAD or model == _PET_OMOL:
             from ase.data import atomic_numbers
 
-            if any(not 1 <= atomic_numbers.get(symbol, 0) <= 102 for symbol in elements):
-                raise PredictionError('PET-MAD-1.6 的元素范围为 H–No。', 'PES_NET_INPUT')
-            if not periodic and (packet['charge'] != 0 or packet['multiplicity'] != 1
+            maximum = 83 if model == _PET_OMOL else 102
+            if any(not 1 <= atomic_numbers.get(symbol, 0) <= maximum for symbol in elements):
+                raise PredictionError('输入元素超出该 PET 权重的拟合范围。', 'PES_NET_INPUT')
+            if model in _PET_MAD and not periodic and (packet['charge'] != 0 or packet['multiplicity'] != 1
                                  or sum(atomic_numbers[symbol] for symbol in elements) % 2):
                 raise PredictionError('PET-MAD-1.6 的孤立分子入口使用中性闭壳层训练态。', 'PES_NET_INPUT')
         if model == 'aimnet2-rxn' and (set(elements) - {'H', 'C', 'N', 'O'} or
@@ -369,16 +412,27 @@ class Broker:
         if not len(positions):
             raise PredictionError('无效的 NET 构型。', 'PES_NET_INPUT')
         if periodic:
-            if not isinstance(cell, dict) or cell.get('pbc') != [True, True, True]:
-                raise PredictionError('固定晶胞 NET 需要完整三维工作晶胞。', 'PES_NET_INPUT')
+            pbc = cell.get('pbc') if isinstance(cell, dict) else None
+            valid = isinstance(pbc,list) and len(pbc)==3 and all(type(v) is bool for v in pbc)
+            if not valid or not any(pbc) or (cell.get('pbcProvenance') or {}).get('kind') == 'unconfirmed':
+                raise PredictionError('周期 NET 需要已确认的周期方向。', 'PES_NET_INPUT')
             vectors = np.asarray(cell['vectors'], dtype=float)
             if vectors.shape != (3, 3) or not np.isfinite(vectors).all() or np.linalg.slogdet(vectors)[0] == 0:
                 raise PredictionError('固定晶胞 NET 的晶胞矢量无效。', 'PES_NET_INPUT')
+            if packet.get('cellStress') and not all(pbc):
+                from pes_net_protocol import valid_slab_cell
+                if not valid_slab_cell(model, cell, packet.get('slabCellOpt')):
+                    raise PredictionError('二维变晶需固定垂直真空轴且外压为零。', 'PES_NET_INPUT')
         elif cell is not None:
             raise PredictionError('当前分子 NET 模型不采用周期晶胞。', 'PES_NET_INPUT')
         from ase import Atoms
+        # Only the private evaluation geometry uses XYZ. Both the NET and its
+        # dispersion read these same Atoms. Keep packet.cell for source identity,
+        # batch isolation, path images and all user-facing geometry.
         atoms = Atoms(elements, positions=positions, **(dict(cell=vectors, pbc=True) if periodic else {}))
         atoms.info.update(charge=packet['charge'], spin=packet['multiplicity'])
+        if model == _PET_OMOL:
+            atoms.info['spin_multiplicity'] = packet['multiplicity']
         return atoms
 
     def accelerated_eg(self, session, calc, aimnet_inputs=None, *, order=1):
@@ -387,6 +441,7 @@ class Broker:
         packet = session.packet
         model = packet['model']
         if (self.device != 'cuda' or session.eg_accelerator is None
+                or (model != 'orbmol-v2' and getattr(calc, 'edge_method', None) == 'knn_brute_force')
                 or order == 1 and aimnet_inputs is not None and not session.eg_eager_complete
                 or order == 0 and model != 'orbmol-v2'):
             return None
@@ -573,7 +628,7 @@ class Broker:
             return 'cpu-overlap'
         if self.device != 'cuda':
             return 'cpu-overlap'
-        limit = (30 if model == _PET else 100) if any(pbc) else 800
+        limit = (30 if model in _PET_MAD else 100) if any(pbc) else 800
         if len(numbers) <= limit:
             return 'cpu-overlap'
         if self.cuda_d3_available is None:
@@ -719,9 +774,10 @@ class Broker:
         self.dispersion_lane.shutdown(cancel_futures=True)
         self.retire_aimnet_graph()
         self.release_windows_graph_pool()
-        pet = getattr(self.calculators.get(_PET), '_es_fast_pet', None)
-        if pet is not None:
-            pet.release_graph()
+        for model in _PET_MAD:
+            pet = getattr(self.calculators.get(model), '_es_fast_pet', None)
+            if pet is not None:
+                pet.release_graph()
         for runtime in self.dispersion_runtimes.values():
             runtime.close()
         if self.device_budget is not None:
@@ -751,6 +807,9 @@ class Broker:
         else:
             session.atoms.positions[:] = xyz
         check()
+        if packet.get('cellStress') is True:
+            from pes_net_cell_stress import evaluate_cell_stress
+            return evaluate_cell_stress(self, session, order, cutoffs, check, mark_start)
         work = self.make_dispersion_work(session, session, cutoffs, [xyz], order == 1, pure_energy=order == 0)
         try:
             result = self.evaluate_prediction(session, order, check, mark_start, work)
@@ -768,7 +827,7 @@ class Broker:
         threads, model = packet['threads'], packet['model']
         xyz = session.positions
         medium = packet.get('solvation')
-        periodic = model in self.periodic_assets and (model != _PET or packet.get('cell') is not None)
+        periodic = model in self.periodic_assets and model != _PET_OMOL and (model not in _PET_MAD or packet.get('cell') is not None)
         if medium is not None and (periodic or not isinstance(medium, dict) or medium.get('model') != 'anysolv'):
             raise PredictionError('此 NET 构型不支持所选隐式溶剂。', 'PES_NET_SOLVATION')
         if session.observe_timing:
@@ -793,7 +852,20 @@ class Broker:
                         ticket = self.solvent_call(session.anysolv_layout.launch_async, xyz, gradient=order == 1,
                                                    stream=self.solvent_stream)
                 model_at = time.perf_counter()
-                energy, g, h, details = self.model_prediction(session, calc, order, check, mark_start)
+                if model in ('orbmol-v2', 'orb-v3-omat'):
+                    from pes_net_accelerator_orb import with_orb_neighbor_fallback
+
+                    def orb_prediction():
+                        return self.model_prediction(session, calc, order, check, mark_start)
+
+                    energy, g, h, details = with_orb_neighbor_fallback(calc, orb_prediction)
+                    if calc.edge_method == 'knn_brute_force':
+                        details['netNeighborMode'] = calc.edge_method
+                        # OrbMol deliberately uses the native molecular neighbor builder.
+                        if model != 'orbmol-v2':
+                            session.release_accelerator()
+                else:
+                    energy, g, h, details = self.model_prediction(session, calc, order, check, mark_start)
                 model_seconds = time.perf_counter() - model_at
                 if dispersion_work is not None:
                     values, timing = dispersion_work.result(check)
@@ -871,7 +943,7 @@ class Broker:
 
         packet = session.packet
         model = packet['model']
-        periodic = model in self.periodic_assets and (model != _PET or packet.get('cell') is not None)
+        periodic = model in self.periodic_assets and model != _PET_OMOL and (model not in _PET_MAD or packet.get('cell') is not None)
         xyz, atoms = session.positions, session.atoms
         axes = packet.get('hessianActiveDofs') if order == 2 else None
         if axes is not None:
@@ -887,11 +959,15 @@ class Broker:
         g = h = None
         details = {'energyGradientMode': 'eager'} if order == 1 else {}
 
-        if model == _PET:
+        if model in _PET_MAD or model == _PET_OMOL:
             from pes_net_pet import PetLayout
 
             if session.pet_layout is None:
-                session.pet_layout = PetLayout(atoms)
+                if model == _PET_OMOL:
+                    from pes_net_pet_omol_fast import PetOmolLayout
+                    session.pet_layout = PetOmolLayout(atoms)
+                else:
+                    session.pet_layout = PetLayout(atoms)
             mark_start()
             energy, g, model_details = session.pet_layout.evaluate(calc, xyz, order == 1)
             details.update(model_details)
@@ -935,15 +1011,22 @@ class Broker:
             atoms.calc = calc
             try:
                 mark_start()
-                accelerated = self.accelerated_eg(session, calc, order=order) if order < 2 else None
-                if accelerated is not None:
-                    energy, g, details['energyGradientMode' if order else 'energyPredictionMode'] = accelerated
-                else:
-                    energy = atoms.get_potential_energy()
-                    if order:
-                        g = -atoms.get_forces()
-                    if order == 2:
-                        h = self.orb_hessian(calc, atoms, check, axes)
+                # Keep the first vendor E/G, graph parity, replay and full Hessian
+                # on one reduction order, including after optional acceleration fails.
+                scope = nullcontext()
+                if model == 'orbmol-v2' and self.device == 'cuda':
+                    from pes_net_accelerator_orb import deterministic_reductions
+                    scope = deterministic_reductions(self.torch)
+                with scope:
+                    accelerated = self.accelerated_eg(session, calc, order=order) if order < 2 else None
+                    if accelerated is not None:
+                        energy, g, details['energyGradientMode' if order else 'energyPredictionMode'] = accelerated
+                    else:
+                        energy = atoms.get_potential_energy()
+                        if order:
+                            g = -atoms.get_forces()
+                        if order == 2:
+                            h = self.orb_hessian(calc, atoms, check, axes)
             finally:
                 calc.reset()
         check()
@@ -982,9 +1065,12 @@ class Broker:
         identity = {**details, 'model': model, 'device': self.device, 'weightSha256': packet['weightSha256'],
                     'backend': package, 'backendVersion': self.backend_versions[package],
                     'torchVersion': self.torch.__version__, 'torchThreads': self.torch.get_num_threads()}
+        if packet.get('cell') is not None:
+            identity.update(sourcePeriodicBoundaryFlags=list(packet['cell']['pbc']),
+                            periodicBoundaryFlags=[True, True, True])
         # OrbMol's adapter consumes charge/spin from each geometry's Atoms.info.
         # Use the individual result packet even when the forward was batched.
-        if model == 'orbmol-v2':
+        if model in ('orbmol-v2', _PET_OMOL):
             identity.update(electronicStateMode='charge-multiplicity',
                             charge=packet['charge'], multiplicity=packet['multiplicity'])
         if gradient is not None:
@@ -1137,6 +1223,8 @@ class EvaluationSession:
         self.packet = packet
         self.positions = np.empty((len(packet['elements']), 3), dtype='<f8')
         self.atoms = None
+        self.cell_stress = np.empty((3, 3), dtype='<f8') if packet.get('cellStress') is True else None
+        self.cell_stress_layout = None
         self.pet_layout = None
         self.anysolv_layout = None
         self.static_tensors = None
@@ -1182,6 +1270,9 @@ class EvaluationSession:
             row.release()
         self.batch_rows = []
         self.release_dispersion()
+        if self.cell_stress_layout is not None:
+            self.cell_stress_layout.close()
+            self.cell_stress_layout = None
         self.dispersion_geometry = None
         self.release_accelerator(offer_reuse=True)
         if self.pet_layout is not None:
@@ -1209,7 +1300,7 @@ class RequestHandler(socketserver.StreamRequestHandler):
     def check(self):
         try:
             closed = select.select([self.request], [], [], 0)[0] and not self.request.recv(1, socket.MSG_PEEK)
-        except OSError as error:
+        except (OSError, ValueError) as error:
             raise Cancelled() from error
         if closed:
             raise Cancelled()
@@ -1236,6 +1327,10 @@ class RequestHandler(socketserver.StreamRequestHandler):
                 except TimeoutError:
                     self.check()
             return future.result()
+        except Cancelled:
+            if not future.cancel() and future.running():
+                self.server.guard_cancelled_evaluation(future)
+            raise
         finally:
             future.cancel()
 
@@ -1270,6 +1365,8 @@ class RequestHandler(socketserver.StreamRequestHandler):
             if len(header) != REQUEST.size:
                 return
             order, timing = REQUEST.unpack(header)
+            if session.cell_stress is not None and order != 1:
+                return
             if order == BATCH_EG:
                 raw_count = self.rfile.read(1)
                 if not raw_count or not 2 <= raw_count[0] <= MAX_BATCH_EG:
@@ -1300,6 +1397,10 @@ class RequestHandler(socketserver.StreamRequestHandler):
                 continue
             if self.rfile.readinto(coordinates) != len(coordinates):
                 return
+            if session.cell_stress is not None:
+                cell_bytes = memoryview(session.cell_stress).cast('B')
+                if self.rfile.readinto(cell_bytes) != len(cell_bytes):
+                    return
             session.observe_timing = timing == TIMING_OPT
             session.model_timing = {}
             queued_at = time.perf_counter() if session.observe_timing else None
@@ -1340,7 +1441,7 @@ class RequestHandler(socketserver.StreamRequestHandler):
                 finally:
                     seconds = time.perf_counter() - lane_started
 
-            if order == 1 and timing != TIMING_OPT and self.server.gradient_key(session) is not None:
+            if session.cell_stress is None and order == 1 and timing != TIMING_OPT and self.server.gradient_key(session) is not None:
                 [(outcome, seconds)] = list(self.batch_results([GradientCall(session, self.check, mark_start)]))
                 identity = self.send_gradients(outcome, seconds, identity)
                 self.server.notify_retirement(self)
@@ -1437,6 +1538,7 @@ class BrokerServer(socketserver.ThreadingTCPServer):
         self.fault_lock = threading.Lock()
         self.device_loss = None
         self.fault_notified = False
+        self.cancel_watchdog_fired = False
         super().__init__(('127.0.0.1', 0), RequestHandler)
 
     def check_device(self):
@@ -1461,6 +1563,30 @@ class BrokerServer(socketserver.ThreadingTCPServer):
 
     def submit_evaluation(self, evaluate):
         return self.evaluation_lane.submit(evaluate)
+
+    def guard_cancelled_evaluation(self, future):
+        # Normal solver calls exit cooperatively; a blocked native import or
+        # driver cannot check the stop flag. Coalesced rows keep the lane while
+        # any consumer of that same native call is still connected.
+        timer = threading.Timer(_BROKER_CANCEL_GRACE_SECONDS, self.retire_if_cancelled, (future,))
+        timer.daemon = True
+        timer.start()
+
+    def retire_if_cancelled(self, future):
+        if not future.running():
+            return
+        for check in getattr(future, 'coalesced_checks', ()):
+            try:
+                check()
+            except Cancelled:
+                continue
+            return
+        with self.fault_lock:
+            if self.cancel_watchdog_fired or not future.running():
+                return
+            self.cancel_watchdog_fired = True
+            print(json.dumps(dict(event='fatal', code='PES_NET_BROKER_STALLED',
+                                  token=self.broker.token)), flush=True)
 
     def create_session(self, packet):
         session = EvaluationSession(packet)
@@ -1558,6 +1684,9 @@ class BrokerServer(socketserver.ThreadingTCPServer):
             else:
                 live.append((row, future))
         if live:
+            checks = tuple(row.check for row, _ in live)
+            for _, future in live:
+                future.coalesced_checks = checks
             try:
                 self.check_device()
                 if key is None:

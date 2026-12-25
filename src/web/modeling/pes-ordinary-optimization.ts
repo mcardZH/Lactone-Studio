@@ -1,6 +1,8 @@
 import type {BondOrderObservation,ChemistryPort,DocumentStamp,ModelDocument,ModelStore} from '../../modeling/contracts';
+import {supportsCellOpt,surfaceCellOptError,validCellOpt} from '../../modeling/pes/cell-opt';
 import type {Structure} from '../../core/types';
 import {builderCoordinateValue} from '../../core/builder-geometry';
+import * as periodicCore from '../../core/periodic';
 import {isPeriodic,perceivePeriodicConnections,requireConfirmedPeriodicity} from '../../core/periodic';
 import {isXtbMethod,supportsXtbAlpb,usesXtbSccIterations} from '../../core/xtb-capabilities';
 import type {XtbBondOrders} from '../../modeling/xtb/contracts';
@@ -19,7 +21,7 @@ import {effectiveModelCoordinates} from '../../modeling/constraints';
 import {getMovableAtomIds} from '../../core/modeling/graph';
 import {createModelStore} from '../../core/modeling/model-store';
 import {XtbController} from '../../modeling/xtb/controller';
-import {availableOrdinaryOptimizer,ORDINARY_OPTIMIZATION_DEFAULT_MAX_STEPS,resolveOrdinaryOptimizer,selectWorkspaceOptimizationMethod,workspaceNetSettings,workspaceOptimizationKind,workspaceOptimizationMethodAvailable,workspaceXtbSettings,type WorkspaceOptimizationPreferences} from './tool-session';
+import {availableOrdinaryOptimizer,isAutomaticOrdinaryOptimizer,ORDINARY_OPTIMIZATION_DEFAULT_MAX_STEPS,resolveOrdinaryOptimizer,selectWorkspaceOptimizationMethod,workspaceNetSettings,workspaceOptimizationKind,workspaceOptimizationMethodAvailable,workspaceXtbSettings,type WorkspaceOptimizationPreferences} from './tool-session';
 import {ordinaryRunSettingsValid,validConvergence,xtbPanelSubmission,type XtbPanelOptions} from './XtbOptimizationPanel';
 import {electronicStateParameterError} from '../../core/elements';
 import type {ScienceOptOptions} from '../mcp/science-runtime';
@@ -39,16 +41,19 @@ export function prepareOrdinaryOptimization(preferences:WorkspaceOptimizationPre
   if(preferences.calculationLevel&&!workspaceOptimizationMethodAvailable(preferences.calculationLevel.method,periodic))
     throw Error('本工程的计算级别暂不支持当前体系的普通优化，请修改工程计算级别。');
   if(options.scope!==undefined)preferences={...preferences,scope:options.scope};
-  const {optimizer,convergencePreset,convergenceLimits,maxSteps,rebuildBonds}=options;
-  const overrides={...(optimizer===undefined?{}:{optimizer}),...(convergencePreset===undefined?{}:{convergencePreset}),
+  const {optimizer,convergencePreset,convergenceLimits,maxSteps,rebuildBonds,cellOpt}=options;
+  const overrides={...(cellOpt===undefined?{}:{cellOpt}),...(optimizer===undefined?{}:{optimizer}),...(convergencePreset===undefined?{}:{convergencePreset}),
     ...(convergenceLimits===undefined?{}:{convergenceLimits}),...(maxSteps===undefined?{}:{maxSteps}),...(rebuildBonds===undefined?{}:{rebuildBonds})};
   const net=workspaceOptimizationKind(preferences,periodic)==='net';
-  const settings=net?workspaceNetSettings(preferences,periodic):workspaceXtbSettings(preferences,periodic);
+  const settings=net?workspaceNetSettings(preferences,periodic):workspaceXtbSettings(preferences,periodic,structure);
   const method=settings.method;
+  if (cellOpt?.enabled && (!periodic || !supportsCellOpt(method))) throw Error('仅支持解析应力的周期模型可用于变晶优化。');
+  const surfaceError = surfaceCellOptError(structure, method, cellOpt);
+  if (surfaceError) throw Error(surfaceError);
   const xtbSingleTaskThreads=options.resourceOverrides?.xtbSingleTaskThreads;
   if(!validXtbResourceOverride(xtbSingleTaskThreads)||net&&xtbSingleTaskThreads!==undefined)
     throw toolError('INVALID_ARGUMENT','仅 xTB 可覆盖单任务线程数，须填写正整数。');
-  if(convergenceLimits&&(convergencePreset??settings.convergencePreset??'loose')!=='custom')throw Error('自定义收敛限度需配合自定义预设。');
+  if(convergenceLimits&&(convergencePreset??settings.convergencePreset??'medium')!=='custom')throw Error('自定义收敛限度需配合自定义预设。');
   if(options.maxSccIterations!==undefined&&!usesXtbSccIterations(method))throw Error('所选优化方法不使用 SCC 迭代上限。');
   if(optimizer&&!availableOrdinaryOptimizer(method,periodic,optimizer))throw Error('所选优化器不适用于本次优化方法。');
   if(!ordinaryRunSettingsValid(method,{...settings,...overrides,...(options.maxSccIterations===undefined?{}:{maxSccIterations:options.maxSccIterations})}))
@@ -71,11 +76,11 @@ export function prepareOrdinaryOptimization(preferences:WorkspaceOptimizationPre
   if(options.netSolvation||options.dispersion!==undefined)throw Error('仅 NET 优化支持 AnySolv、Δ-ALPB 或外加 NET 色散设置。');
   if(options.device==='gpu')throw toolError('INVALID_ARGUMENT','所选 xTB 优化使用 CPU。可填写 cpu 或省略 device。',
     {field:'device',method,effectiveDevice:'cpu',supportedDevices:['cpu'],submitted:false});
-  const current=workspaceXtbSettings(preferences,periodic);
+  const current=workspaceXtbSettings(preferences,periodic,structure);
   const solvation=options.solvation===undefined?current.solvation:options.solvation??undefined;
   if(solvation&&(solvation.model!=='alpb'||!supportsXtbAlpb(method,solvation.solvent,periodic)))throw Error('所选优化方法或周期条件不支持该溶剂。');
   const {charge,multiplicity}=options.electronic??structure;
-  const xtbOptions=xtbPanelSubmission({...current,...overrides,charge:charge??NaN,multiplicity:multiplicity??NaN,
+  const xtbOptions=xtbPanelSubmission({...current,...overrides,automaticOptimizer:!optimizer && current.automaticOptimizer,charge:charge??NaN,multiplicity:multiplicity??NaN,
     ...(xtbSingleTaskThreads===undefined?{}:{resourceOverrides:{xtbSingleTaskThreads}}),
     solvation:solvation?{model:'alpb',solvent:solvation.solvent}:undefined,maxSccIterations:options.maxSccIterations??current.maxSccIterations},periodic);
   if(!xtbOptions)throw Error('请先核对当前模型的电荷、多重度和优化参数。');
@@ -103,14 +108,22 @@ export function ordinaryOptimizationInput(document:ModelDocument,preferences:Wor
   const selected=new Set(document.selection.atomIds);
   const {scope}=preferences;
   const movable=new Set(getMovableAtomIds(document,'all').filter(id=>scope==='all'||(scope==='selection'?selected.has(id):!selected.has(id))));
-  if(!movable.size)throw Error('本次范围没有可动原子。');
+  const cellOpt=periodic&&supportsCellOpt(method)?settings.cellOpt:undefined;
+  if(!movable.size&&!cellOpt?.enabled)throw Error('本次范围没有可动原子。');
   const solvation=xtbOptions?.solvation;
   if(!net&&solvation&&solvation.model!=='alpb')throw Error('共用优化器使用 ALPB。请选择 ALPB 溶剂或气相。');
   const device='device' in settings?settings.device:undefined;
   const rebuildBonds=settings.rebuildBonds===true;
-  const algorithm=resolveOrdinaryOptimizer(method,periodic,settings.optimizer);
+  const algorithm=cellOpt?.enabled?'lbfgs':resolveOrdinaryOptimizer(method,periodic,settings.optimizer,structure,movable.size);
+  const adaptiveRelay=!cellOpt?.enabled&&isAutomaticOrdinaryOptimizer(settings.optimizer)&&(periodic?algorithm==='bfgs':algorithm==='tric-rfo');
+  if(algorithm==='sella-ric' && structure.atoms.length>500)throw Error('Sella-RIC 最多支持 500 个原子。');
+  if(algorithm==='bfgs' && 3*movable.size>1500)throw Error('Full BFGS 最多支持 1500 个可动笛卡尔分量。');
   if(periodic){
-    if(!requireConfirmedPeriodicity(structure).pbc.every(Boolean))throw Error('固定晶胞优化需要完整的 XYZ 周期。');
+    if(!requireConfirmedPeriodicity(structure).pbc.every(Boolean)){
+      if(!net)throw Error('固定晶胞 xTB 优化需要完整的 XYZ 周期。可改用周期 NET。');
+      const surfaceError = surfaceCellOptError(structure, method, settings.cellOpt);
+      if (surfaceError) throw Error(surfaceError);
+    }
     if(!periodicPesOperationAvailable(method,'opt',algorithm))throw Error('当前方法或算法暂不可用于固定晶胞优化。');
   }
   const {sharedConstraints,internalCoordinates}=document;
@@ -121,14 +134,17 @@ export function ordinaryOptimizationInput(document:ModelDocument,preferences:Wor
   const dispersion=dispersionForNewNetRun(method,preferences.calculationLevel?.dispersion??(net?workspaceNetSettings(preferences,periodic).dispersion:undefined));
   const netSolvation=netMethodSupportsSolvation(method,periodic)
     ?appliedNetSolvation(preferences.calculationLevel?.netSolvation):undefined;
-  return { method,algorithm,charge,multiplicity:confirmedMultiplicity,...(dispersion&&{dispersion}),
+  if(cellOpt?.enabled&&!validCellOpt(cellOpt)) throw Error('请核对变晶优化设置与周期求解方法。');
+  if(cellOpt?.enabled&&freezes.length) throw Error('请先解除内部坐标约束，变晶优化支持原子分数坐标冻结。');
+  return { method,algorithm,charge,multiplicity:confirmedMultiplicity,...(cellOpt?.enabled&&{cellOpt}),...(dispersion&&{dispersion}),
     ...(!net&&xtbOptions?.resourceOverrides?{resourceOverrides:xtbOptions.resourceOverrides}:{}),
     ...(device?{device}:{}),...(netSolvation?{solvation:netSolvation}:
       !net&&solvation?.model==='alpb'?{solvation:{model:'alpb',solvent:solvation.solvent}}:{}),
     frozenAtomIds:structure.atoms.flatMap(atom=>movable.has(atom.id!)?[]:[atom.id!]),
     coordinates:freezes.map((row,index)=>({id:row.id??`constraint-${index}`,type:row.type,atomIds:row.atomIds,
       value:row.value??builderCoordinateValue(structure,row.type,row.atomIds,row.images),...(row.images?{images:row.images}:{})})),
-    parameters:{maxSteps:settings.maxSteps??ORDINARY_OPTIMIZATION_DEFAULT_MAX_STEPS,maxStepAngstrom:0.1,convergencePreset:settings.convergencePreset??'loose',
+    parameters:{maxSteps:settings.maxSteps??Math.max(ORDINARY_OPTIMIZATION_DEFAULT_MAX_STEPS,2*structure.atoms.length),maxStepAngstrom:0.1,convergencePreset:settings.convergencePreset??'medium',
+      ...(adaptiveRelay?{adaptiveRelay}:{}),
       ...(settings.convergencePreset==='custom'?settings.convergenceLimits:{}),
       ...(usesXtbSccIterations(method)?{maxSccIterations:xtbOptions?.maxSccIterations??250}:{}),...(!net||rebuildBonds?{rebuildBonds}:{}),
       ...(rebuildBonds&&empiricalBondParameters?{empiricalBondParameters:validateEmpiricalBondParameters(empiricalBondParameters)}:{})},
@@ -137,10 +153,13 @@ export function ordinaryOptimizationInput(document:ModelDocument,preferences:Wor
 
 export function standaloneOptimizationRequest(document:ModelDocument,input:PesOptimizationInput,runId:string):PesRequest {
   const structure=structuredClone(document.draft.structure);
+  const surfaceError = surfaceCellOptError(structure, input.method, input.cellOpt);
+  if (surfaceError) throw Error(surfaceError);
   const ffModel=input.method==='gfnff'?createPesFfModel(runId,structure,input.charge,input.multiplicity,
     input.solvation?.model==='alpb'?input.solvation:undefined):undefined;
   return {schema:PES_SCHEMA,id:runId,operation:'opt',runIdentity:{groupId:`model-${runId}`,taskId:runId,runId},sourceDocumentId:document.id,
     method:input.method,algorithm:input.algorithm,structure,charge:input.charge,uhf:input.multiplicity-1,
+    ...(input.cellOpt?{cellOpt:structuredClone(input.cellOpt)}:{}),
     ...(input.dispersion?{dispersion:input.dispersion}:{}),
     ...(input.resourceOverrides?{resourceOverrides:structuredClone(input.resourceOverrides)}:{}),
     ...(ffModel?{ffModel}:{}),
@@ -249,15 +268,13 @@ export async function prepareOrdinaryOptimizationBonds(
     const parameters=validateEmpiricalBondParameters(
       (request.parameters.empiricalBondParameters as EmpiricalBondPerceptionParameters|undefined)??DEFAULT_EMPIRICAL_BOND_PARAMETERS);
     let observation:BondOrderObservation|undefined, warning:string|undefined;
-    if(request.method==='gfn2'){
+    if(request.method==='gfn2'&&!isPeriodic(structure)){
       try{
         const recorded=result?.finalObservation as {id?:string;bondOrderObservation?:BondOrderObservation}|undefined;
         if(recorded?.id===frame.id&&recorded.bondOrderObservation){
           validateOptimizationBondOrderObservation(recorded.bondOrderObservation,structure);
           observation=recorded.bondOrderObservation;
-        }else if(isPeriodic(structure)&&owner){
-          observation=await periodicOptimizationBondOrders(structure,request,port,signal);
-        }else if(!isPeriodic(structure)&&result){
+        }else if(result){
           observation=nativeOptimizationBondOrders(structure,frame,request,result);
         }
       }catch(error){
@@ -336,7 +353,19 @@ async function perceiveOptimizationBonds(
   parameters:EmpiricalBondPerceptionParameters,evidence?:XtbBondOrders,signal?:AbortSignal,
 ):Promise<Structure>{
   if(isPeriodic(structure)){
-    const {bonds,issues}=evidence?periodicBondOrderConnections(structure,evidence,parameters):perceivePeriodicConnections(structure,{parameters,preserveExisting:false});
+    const rebuildPeriodic=(periodicCore as {
+      rebuildPeriodicGeometryBonds?: (
+        target:Structure,
+        bondParameters?:EmpiricalBondPerceptionParameters,
+        options?:{preserveExplicit?:boolean},
+      )=>ReturnType<typeof perceivePeriodicConnections>;
+    }).rebuildPeriodicGeometryBonds;
+    const {bonds,issues}=rebuildPeriodic
+      ? rebuildPeriodic(structure,parameters,{preserveExplicit:true})
+      : (()=>{
+          const explicit=structure.bonds?.filter(bond=>bond.perception===undefined&&bond.mbo===undefined);
+          return perceivePeriodicConnections({...structure,bonds:explicit},{parameters,allowUnconfirmedPreview:true,preserveExisting:!!explicit});
+        })();
     signal?.throwIfAborted();
     return {...structure,bonds,bondSource:'inferred',bondPerceptionIssues:issues.length?issues:undefined,molfile:undefined};
   }
@@ -361,7 +390,7 @@ async function perceiveOptimizationBonds(
 
 export async function finalizeStandaloneOrdinaryOptimization(args:{event:Extract<PesEvent,{event:'terminal'}>;request:PesRequest;
   source:ModelDocument;store:ModelStore;preview?:PesFrame;signal:AbortSignal;releaseRuntime():void;chemistry():ChemistryPort;spaceKeydownAtMs?:number}) {
-  return adoptOrdinaryOptimizationGeometry({...args,status:args.event.status,result:args.event.result,error:args.event.error});
+  return adoptOrdinaryOptimizationGeometry({...args,retainFrames:args.request.cellOpt?.enabled,status:args.event.status,result:args.event.result,error:args.event.error});
 }
 
 /** Shared terminal adoption only. Retained PES runs keep their actual complete
@@ -373,10 +402,10 @@ export async function adoptOrdinaryOptimizationGeometry(args:{status:Extract<Pes
   const final=lastOrdinaryOptimizationFrame(args.result?.frames??[],request.structure.atoms.length,args.preview);
   if(!final)return args.result;
   let result=args.result??{frames:[final],status:args.status==='failed'?'partial':args.status,provenance:{}};
-  let structure=projectOrdinaryOptimizationStructure(request,final);
   let bondOrderObservation:BondOrderObservation|undefined;
   try{
     args.assertCurrent?.();
+    let structure=projectOrdinaryOptimizationStructure(request,final);
     const current=store.getSnapshot();
     if(current.id!==source.id||current.revision!==source.revision)throw Error('优化所属模型已变化，未覆盖现有结构。');
     if(ordinaryOptimizationCanRebuild(args.status,result,request)&&!signal.aborted){
@@ -392,7 +421,8 @@ export async function adoptOrdinaryOptimizationGeometry(args:{status:Extract<Pes
     args.assertCurrent?.();
     args.releaseRuntime();
     store.execute({type:'apply-optimization-geometry',structure:{...structure,preparation:ordinaryOptimizationPreparation(args.status,result,final)},
-      documentId:source.id,expectedRevision:source.revision,bondOrderObservation});
+      documentId:source.id,expectedRevision:source.revision,bondOrderObservation,
+      ...(request.cellOpt?.enabled&&final.cell?{variableCell:true as const}:{})});
     markOrdinaryOptimizationPhase(request,{phase:'geometry-adopted',step:final.step},args.spaceKeydownAtMs);
   }catch(error){result={...result,provenance:{...result.provenance,geometryAdoptionError:error instanceof Error?error.message:String(error)}};}
   const {positions:_positions,...finalObservation}=final;

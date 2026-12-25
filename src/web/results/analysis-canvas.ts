@@ -73,6 +73,8 @@ export interface AnalysisCanvas {
   /** Observation animation must be paused explicitly before scientific edits. */
   modelEditingBlocked?: boolean;
   vibrationPlaying?: boolean;
+  /** True only when vibration is stopped and the user explicitly shifted the geometry via manual displacement (1A). */
+  vibrationManualDisplaced?: boolean;
   /** PES exact group constraints projected onto this scientific view only. */
   pesConstraints?: SharedModelConstraints;
   /** Display-only hard freezes from the frame's owning conformer initial page. */
@@ -86,7 +88,7 @@ export interface AnalysisCanvas {
   measurementOwnerKey?: string;
   /** Source-owned display annotations, never committed as editable model coordinates. */
   coordinateAnnotations?:readonly import('../../modeling/contracts').MeasurementRecord[];
-  viewport: Pick<ModelViewportProps, 'cipStructure' | 'displayAtoms' | 'displayFrozenAtomIds' | 'cameraView' | 'hiddenAtomIds' | 'viewTransform' | 'fixedCellView' | 'multiframeDisplay' | 'gridScene' | 'gridSceneChannel' | 'samplingSphere' | 'calculationRanges' | 'vibrationVectors' | 'atomScalarValues' | 'atomScalarColor' | 'atomScalarLabels' | 'orbitalLayer' | 'ntoLayer' | 'dipoleVector' | 'resultBondValues' | 'resultBondLabels' | 'resultBondColor' | 'resultHighlights' | 'resultColorbar' | 'resultColorbarOwnerKey' | 'onResultColorbarLayoutChange' | 'resultAtomLabels' | 'surfaceLayer' | 'surfaceLayers' | 'surfaceExtrema' | 'onSurfaceExtremumHover' | 'onSurfaceExtremumPick' | 'analysisAtomCapture' | 'renderIdentity' | 'onRenderComplete' | 'onSceneSubmitted' | 'onSurfaceMeshState' | 'onSurfaceMeshStates' | 'onNtoMeshState'>;
+  viewport: Pick<ModelViewportProps, 'cipStructure' | 'displayAtoms' | 'displayFrozenAtomIds' | 'cameraView' | 'hiddenAtomIds' | 'viewTransform' | 'fixedCellView' | 'multiframeDisplay' | 'dynamicPeriodicBonds' | 'gridScene' | 'gridSceneChannel' | 'samplingSphere' | 'calculationRanges' | 'vibrationVectors' | 'atomScalarValues' | 'atomScalarColor' | 'atomScalarLabels' | 'orbitalLayer' | 'ntoLayer' | 'dipoleVector' | 'resultBondValues' | 'resultBondLabels' | 'resultBondColor' | 'resultHighlights' | 'resultColorbar' | 'resultColorbarOwnerKey' | 'onResultColorbarLayoutChange' | 'resultAtomLabels' | 'surfaceLayer' | 'surfaceLayers' | 'surfaceExtrema' | 'onSurfaceExtremumHover' | 'onSurfaceExtremumPick' | 'analysisAtomCapture' | 'renderIdentity' | 'onRenderComplete' | 'onSceneSubmitted' | 'onSurfaceMeshState' | 'onSurfaceMeshStates' | 'onNtoMeshState'>;
   onViewReady(getter: (() => number[]) | null): void;
   onCameraControls?(controls:import('../modeling/render/adapter').ViewportCameraControls|null):void;
   onExport(): void;

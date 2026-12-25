@@ -16,6 +16,7 @@ import { presentationMode, toolError, type McCall, type McpPresentationMode } fr
 import { pesFrameNetEvidence } from './pes-evidence';
 
 export interface ScienceOptOptions {
+  cellOpt?: import('../../modeling/pes/cell-opt').CellOptSettings;
   method?: string;
   electronic?: BaseElectronicStateValues;
   scope?: OptimizationScope;
@@ -151,9 +152,8 @@ export function captureScienceRuntimeSource(owner:ModelDocument,source:AdvancedF
 export function pesRequestEvidence({ structure, parameters, ...request }: PesRequest) {
   const { product, keyframes, ...numericalParameters } = parameters;
   const net=isPesNetMethod(request.method),preset=numericalParameters.convergencePreset;
-  const convergence=request.operation==='opt'?(preset==='custom'?{
-    energyDifferenceHartree:numericalParameters.energyDifferenceHartree,gradientNormHartreePerBohr:numericalParameters.gradientNormHartreePerBohr,
-  }:OPT_CONVERGENCE_PRESETS[preset==='medium'||preset==='tight'?preset:'loose']):undefined;
+  const convergence=request.cellOpt?.enabled?{fmaxEvAng:.02,smaxGpa:.05}:request.operation==='opt' ? Object.fromEntries(Object.entries(OPT_CONVERGENCE_PRESETS[preset==='loose'||preset==='tight'?preset:'medium'])
+    .map(([key,value])=>[key,preset==='custom'?numericalParameters[key]??value:value])) : undefined;
   return { ...request, atomCount: structure.atoms.length, cell: structure.cell,
     ...(request.operation==='opt'?{electronic:{charge:request.charge,multiplicity:request.uhf+1}}:{}),
     effective:{device:net?parameters.device??'gpu':'cpu',convergence,

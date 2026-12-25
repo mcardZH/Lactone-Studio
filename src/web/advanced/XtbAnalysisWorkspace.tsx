@@ -3,8 +3,9 @@ import {DismissibleNotice} from '../DismissibleNotice';
 import {useContext,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import type {AdvancedController} from '../../modeling/advanced/controller';
+import type {AdvancedTaskSpec} from '../../modeling/advanced/contracts';
 import type {AdvancedFrameSource} from '../../modeling/advanced/frame-source';
-import {assertAdvancedIsolated,captureAdvancedFrame} from '../../modeling/advanced/frame-source';
+import {assertAdvancedIsolated,captureAdvancedFrame,sameAdvancedFrame} from '../../modeling/advanced/frame-source';
 import type {ComputeResourceValues} from '../../modeling/resource-preferences';
 import type {DisplaySettings,ModelDocument} from '../../modeling/contracts';
 import type {Structure} from '../../core/types';
@@ -21,7 +22,7 @@ import {InputSettingsField,InputSettingsRow,InputSettingsStack} from '../InputSe
 import BaseElectronicStateFields from '../BaseElectronicStateFields';
 import ConformerSolventField from './ConformerSolventField';
 import {conformerSolvationDraftIssue} from './conformer-solvation-draft';
-import {XTB_METHOD_LABELS} from '../../core/xtb-capabilities';
+import {XTB_METHOD_LABELS,isXtbMethod} from '../../core/xtb-capabilities';
 import {electronicStateWarning} from '../../core/elements';
 import {advancedElectronicConfirmationMatches,advancedElectronicInputIdentity,advancedElectronicSourceConfirmationKey} from '../../modeling/advanced/electronic-confirmation';
 import {submitAdvancedElectronicText} from './electronic-state-sync';
@@ -29,16 +30,52 @@ import {assertConfirmedElectronicSnapshot,createElectronicStateDraft,electronicD
  type ElectronicStateDraft,type ElectronicStateSourceContext,type ConfirmedElectronicSnapshot,type ElectronicStateDraftField} from '../../modeling/application/electronic-state-draft';
 import {isPeriodic} from '../../core/periodic';
 import {isPesNetMethod} from '../../modeling/pes/contracts';
+import {isNetGpuFailure} from '../modeling/tool-session';
 import {NET_MOLECULAR_METHODS, NET_PERIODIC_METHODS, netMethodMatchesScope} from '../../modeling/pes/net-model-settings';
-import {DEFAULT_NET_DISPERSION} from '../../modeling/pes/dispersion';
+import {DEFAULT_NET_DISPERSION,dispersionForNewNetRun,sameNetDispersion} from '../../modeling/pes/dispersion';
+import {sameNetSolvation} from '../../modeling/pes/net-solvation';
+import {netModelChoiceLabel} from '../modeling/net-model-picker-data';
+import {NetPeriodicityNote} from '../modeling/NetPeriodicityNote';
 import {NetDispersionFields} from '../modeling/NetDispersionFields';
 import {NetSolvationFields} from '../modeling/NetSolvationFields';
 import {ProjectOptimizationContext} from '../modeling/project-calculation-level';
+import {workspaceSourceGeometryKey} from '../modeling/workspace-source-validity';
 import {ConformerDeviceField,ConformerMethodField} from './ConformerMethodFields';
-import {resolveSinglepointMethod, startAdvancedSinglepoint} from '../../modeling/advanced/singlepoint';
+import {resolveSinglepointMethod, startAdvancedSinglepoint,type AdvancedNetSinglepointOptions} from '../../modeling/advanced/singlepoint';
 import type {AdvancedOutputBridge} from '../../modeling/advanced/output-contracts';
 import {singlepointResultText,SinglepointResultCard} from './SinglepointResultCard';
 import {compileAdvancedSinglepointOptions,initialAdvancedMethod,type AdvancedMethodDraft} from './AdvancedMethodControls';
+
+/** The sealed run stays readable when editing a future submission. A fallback
+ * wavefunction and the visible energy may belong to different calculations. */
+function historyCue(spec:AdvancedTaskSpec|undefined,source:AdvancedFrameSource|undefined,
+ context:ElectronicStateSourceContext|undefined,values:ReturnType<typeof electronicDraftValues>,
+ xtb:AdvancedMethodDraft,net:AdvancedNetSinglepointOptions|undefined,periodic:boolean){
+ if(spec?.kind!=='singlepoint'||!source||!context)return;
+ const reasons:string[]=[];
+ const oldFrame=!sameAdvancedFrame({...context.ref,revision:source.ref.revision},source.ref)
+   ||workspaceSourceGeometryKey(context.structure)!==workspaceSourceGeometryKey(source.structure);
+ if(oldFrame)reasons.push('旧帧结果');
+ const {charge,multiplicity}=source.structure;
+ if(values&&(charge!==values.charge||multiplicity!==values.multiplicity))
+   reasons.push(`来源电荷 / 多重度 ${charge??'未知'} / ${multiplicity??'未知'}`);
+ const previous=spec.options.method;
+ if(previous!==(net?.method??xtb.method)){
+   reasons.push(`原方法 ${isXtbMethod(previous)?XTB_METHOD_LABELS[previous]:netModelChoiceLabel(previous)}`);
+ }else if(spec.backend==='net'&&net){
+   if(!sameNetSolvation(spec.options.netSolvation,periodic?undefined:net.netSolvation))reasons.push('溶剂设置不同');
+   try{
+     if(!sameNetDispersion(spec.options.dispersion,dispersionForNewNetRun(net.method,net.dispersion)))
+       reasons.push('色散设置不同');
+   }catch{reasons.push('当前色散设置待核对');}
+ }else if(spec.backend!=='net'&&!net){
+   const model=periodic?'none':xtb.solvationModel;
+   if((spec.options.solvation?.model??'none')!==model||model!=='none'&&spec.options.solvation?.solvent!==xtb.solvent)
+     reasons.push('溶剂设置不同');
+ }
+ if(!reasons.length)return;
+ return reasons.join(' · ');
+}
 
 /** A captured geometry preview is not a calculated result or saved wavefunction. */
 export function xtbAnalysisPreview(source:ElectronicStateSourceContext):PostprocessDocument{
@@ -232,6 +269,7 @@ export default function XtbAnalysisWorkspace(p:XtbAnalysisWorkspaceProps){
    ?task.spec.backend==='net'?task.spec.options:undefined:netMethod?{method:netMethod,device:projectLevel?.device??'gpu',
      dispersion:projectLevel?.dispersion,netSolvation:projectLevel?.netSolvation}:undefined;
  const isNet=!!activeNet;
+ const lowDimensionalXtb=!isNet&&periodic&&!context?.structure.cell?.pbc.every(Boolean);
  const netIssue=activeNet&&(p.netAvailable!==true?'当前运行环境尚未接入 NET 单点能。':
   !netMethodMatchesScope(activeNet.method,periodic)?'所选 NET 单点方法不支持当前体系。':undefined);
  const solvationIssue=!isNet&&!periodic&&conformerSolvationDraftIssue(xtbMethod,xtbDraft);
@@ -240,25 +278,29 @@ export default function XtbAnalysisWorkspace(p:XtbAnalysisWorkspaceProps){
   setConfirmations(previous=>{if(!previous[id])return previous;const next={...previous};delete next[id];return next;});
   setSavedConfirmations(previous=>{if(!previous[id])return previous;const next={...previous};delete next[id];return next;});
  }
- // Restore a lightweight receipt by reading the live frame again. No task or
- // model edit is replayed, and only a receipt for this exact source is usable.
+ // Restore a lightweight receipt by reading the live frame again, or inherit an
+ // explicitly confirmed model electronic state without inferring from bare 0/1.
+ const contextTrustedConfirmed=Boolean((context as {electronicStateConfirmed?:boolean}|undefined)?.electronicStateConfirmed===true);
  useEffect(()=>{
-  if(!p.active||!owner||!context||!frameIdentity||!frameReady||locked||!savedConfirmation)return;
+  if(!p.active||!owner||!context||!frameIdentity||!frameReady||locked)return;
+  if(!savedConfirmation&&!contextTrustedConfirmed)return;
   if(activeCapture.current?.target===owner&&activeCapture.current.epoch===captureEpoch.current)return;
   if(confirmed)return;
   if(!p.currentScientificFrameIdentity||!p.onCaptureElectronicSource||!p.assertConfirmedSourceCurrent)return;
-  if(!savedConfirmationMatches(savedConfirmation,context)||!values||draftError||values.charge!==context.structure.charge||values.multiplicity!==context.structure.multiplicity){revokeConfirmation(owner);return;}
+  const matchesSaved=savedConfirmation?savedConfirmationMatches(savedConfirmation,context):false;
+  if((!matchesSaved&&!contextTrustedConfirmed)||!values||draftError||values.charge!==context.structure.charge||values.multiplicity!==context.structure.multiplicity){if(savedConfirmation)revokeConfirmation(owner);return;}
   let stopped=false;
   void p.onCaptureElectronicSource().then(actual=>{
    const current=latest.current;
-   if(stopped||!alive.current||!current.active||current.displayTargetId!==owner||current.scientificFrameReady===false||current.currentScientificFrameIdentity?.(owner)!==frameIdentity||!savedConfirmationMatches(savedConfirmation,actual))return;
+   const actualTrusted=Boolean((actual as {electronicStateConfirmed?:boolean}).electronicStateConfirmed===true);
+   if(stopped||!alive.current||!current.active||current.displayTargetId!==owner||current.scientificFrameReady===false||current.currentScientificFrameIdentity?.(owner)!==frameIdentity||!(matchesSaved?savedConfirmationMatches(savedConfirmation!,actual):actualTrusted))return;
    const source=captureAdvancedFrame(actual.structure,actual.ref,actual.stamp,actual.label,actual.constraints);
    current.assertConfirmedSourceCurrent?.(source);
    const snapshot={source,...values,uhf:values.multiplicity-1,confirmationKey:advancedElectronicSourceConfirmationKey(source,values)};
    setConfirmations(previous=>({...previous,[owner]:{snapshot,frameIdentity}}));
-  }).catch(()=>{if(!stopped&&alive.current&&latest.current.scientificFrameReady!==false)revokeConfirmation(owner);});
+  }).catch(()=>{if(!stopped&&alive.current&&latest.current.scientificFrameReady!==false&&savedConfirmation)revokeConfirmation(owner);});
   return()=>{stopped=true;};
- },[p.active,owner,frameIdentity,frameReady,locked,savedConfirmation,confirmed,confirmedCurrent,currentConfirmationIdentity,draftError]);
+ },[p.active,owner,frameIdentity,frameReady,locked,savedConfirmation,contextTrustedConfirmed,confirmed,confirmedCurrent,currentConfirmationIdentity,draftError]);
  function publishDraft(next:ElectronicStateDraft){
   immediateDraft.current=next;
   electronicDraftEchoes.current.set(next.sourceKey,externalDraft);
@@ -353,7 +395,6 @@ export default function XtbAnalysisWorkspace(p:XtbAnalysisWorkspaceProps){
  const displayedMethod:AdvancedMethodDraft=busy&&task?.spec.kind==='singlepoint'&&task.spec.backend!=='net'?{...initialAdvancedMethod,...method,
   method:task.spec.options.method,sccIterationLimitText:undefined,threads:task.spec.options.threads,sccIterationLimit:task.spec.options.maxSccIterations??initialAdvancedMethod.sccIterationLimit,
   solvationModel:task.spec.options.solvation?.model??'none',solvent:task.spec.options.solvation?.solvent??initialAdvancedMethod.solvent}:xtbDraft;
- const resultFrameStale=Boolean(result&&resultTask&&context&&confirmationSourceIdentity(context)!==confirmationSourceIdentity(resultTask.spec.source));
  const energyEntry=(()=>{
   if(task&&run){
    const hit=run.results.find(row=>row.status==='completed'&&Number.isFinite(row.energyHartree));
@@ -370,6 +411,11 @@ export default function XtbAnalysisWorkspace(p:XtbAnalysisWorkspaceProps){
   }
   return undefined;
  })();
+ const sameResult=!!energyEntry&&!!result&&resultTask?.id===energyEntry.task.id&&resultRun?.id===energyEntry.run.id;
+ const energyCue=useMemo(()=>historyCue(energyEntry?.task.spec,energyEntry?.result.input,context,values,displayedMethod,activeNet,periodic),
+   [energyEntry?.task.spec,energyEntry?.result.input,context,values?.charge,values?.multiplicity,displayedMethod.method,displayedMethod.solvationModel,displayedMethod.solvent,activeNet?.method,activeNet?.dispersion,activeNet?.netSolvation,periodic]);
+ const waveCue=useMemo(()=>result&&!sameResult?historyCue(resultTask?.spec,resultTask?.spec.source,context,values,displayedMethod,activeNet,periodic):undefined,
+   [result,sameResult,resultTask?.spec,context,values?.charge,values?.multiplicity,displayedMethod.method,displayedMethod.solvationModel,displayedMethod.solvent,activeNet?.method,activeNet?.dispersion,activeNet?.netSolvation,periodic]);
  async function exportEnergy(){
   if(!p.outputBridge||!energyEntry||saving)return;
   const data=singlepointResultText(energyEntry.task,energyEntry.run,energyEntry.result);
@@ -405,7 +451,9 @@ export default function XtbAnalysisWorkspace(p:XtbAnalysisWorkspaceProps){
       rawInvalid={{charge:!!visibleDraft&&(!/^[+-]?\d+$/.test(visibleDraft.chargeText)||!Number.isSafeInteger(Number(visibleDraft.chargeText))||!!values&&!!draftError),multiplicity:!!visibleDraft&&(!/^\+?\d+$/.test(visibleDraft.multiplicityText)||!Number.isSafeInteger(Number(visibleDraft.multiplicityText))||Number(visibleDraft.multiplicityText)<1||!!values&&!!draftError)}}
       onConfirm={()=>act(confirmCurrent)} confirmationLabel="确认" confirmButtonText="确认" confirmed={confirmedCurrent}
       error={!busy&&draft&&(draft.touched.charge||draft.touched.multiplicity)?draftError:null}/>
-     <InputSettingsRow variant="actions"><InputSettingsAction variant="primary" disabled={(!isNet&&!periodic&&gxtbRunBlocked(gxtbBackend,xtbMethod))||!confirmedCurrent||locked||!frameReady||!!solvationIssue||!!netIssue||(!isNet&&sccInvalid)||!p.computeResources} onClick={()=>act(generate)}>{isNet||periodic?'计算单点能':'生成波函数'}</InputSettingsAction>
+     {isNet&&periodic&&context&&<NetPeriodicityNote structure={context.structure}/>}
+     {lowDimensionalXtb&&<p className="postprocess-note">固定晶胞 xTB 单点需要 XYZ 周期。当前可改用周期 NET。</p>}
+     <InputSettingsRow variant="actions"><InputSettingsAction variant="primary" disabled={lowDimensionalXtb||(!isNet&&!periodic&&gxtbRunBlocked(gxtbBackend,xtbMethod))||!confirmedCurrent||locked||!frameReady||!!solvationIssue||!!netIssue||(!isNet&&sccInvalid)||!p.computeResources} onClick={()=>act(generate)}>{isNet||periodic?'计算单点能':'生成波函数'}</InputSettingsAction>
       {busy&&task&&run&&<InputSettingsAction onClick={()=>act(()=>p.controller.stop(task.id,run.id))}>停止单点</InputSettingsAction>}
      </InputSettingsRow>
      {!busy&&netIssue&&<DismissibleNotice identity={netIssue}>{netIssue}</DismissibleNotice>}
@@ -422,11 +470,12 @@ export default function XtbAnalysisWorkspace(p:XtbAnalysisWorkspaceProps){
      </InputSettingsSection>}
      </InputSettingsSection>
     </InputSettingsStack></InputSettingsLayout>
-    {run&&<><p role="status" className="postprocess-note">{statusLabels[run.status]}</p>{run.error&&<DismissibleNotice identity={run.id}>{run.error}</DismissibleNotice>}</>}
+    {run&&<><p role="status" className="postprocess-note">{statusLabels[run.status]}</p>{run.error&&<DismissibleNotice identity={run.id}>{run.error}</DismissibleNotice>}{run.error&&task?.spec.kind==='singlepoint'&&task.spec.backend==='net'&&isNetGpuFailure(task.spec.options.method,task.spec.options.device,run.error)&&<DismissibleNotice role="alert" className="postprocess-warning" identity={`${run.id}:gpu`}>当前 GPU 不可用或驱动/CUDA 版本不匹配，可切换至 CPU 运行，或在「设置 → 神经网络势」中检查运行环境。</DismissibleNotice>}</>}
     {p.resourceError&&<DismissibleNotice role="alert" className="postprocess-warning">{p.resourceError}</DismissibleNotice>}
     {selected?.error&&<DismissibleNotice role="alert">{selected.error}</DismissibleNotice>}
+    {energyCue&&<p role="status" className="postprocess-note opus-xtb-stale-frame-cue" data-testid="energy-history-cue">{sameResult?'历史单点能与波函数':'历史单点能'} · {energyCue}</p>}
     {energyEntry&&<SinglepointResultCard task={energyEntry.task} run={energyEntry.run} result={energyEntry.result} saving={saving} onExport={p.outputBridge?()=>act(exportEnergy):undefined}/>}
-    {!busy&&resultFrameStale&&<p role="status" className="postprocess-note opus-xtb-stale-frame-cue">当前为旧帧结果，点击「生成波函数」以计算本帧。</p>}
+    {waveCue&&<p role="status" className="postprocess-note opus-xtb-stale-frame-cue" data-testid="wavefunction-history-cue">历史波函数 · {waveCue}</p>}
     {resultId&&!result&&<p role="status">{p.documents[resultId]?'来源结构已修改，撤销后可恢复此分析。':'后处理来源已关闭，任务记录保留。'}</p>}
    {result&&<div className="postprocess-generated-result"><PostprocessSourceCard title="Molden 波函数文件" status="ready"><p className="postprocess-source-name">{result.wavefunction?.source.metadata?.name??result.result.source.name}</p></PostprocessSourceCard>
     <PostprocessSourceInformation result={result.result} currentIndex={0} busy={busy} onExtract={()=>p.onExtract(structuredClone(result.result.initialStructure))} onPrepareInput={()=>p.onPrepareInput(structuredClone(result.result.initialStructure))}/></div>}

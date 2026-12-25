@@ -45,7 +45,7 @@ function embeddedVersionLines(bytes) {
 		...new Set(
 			[
 				...text.matchAll(
-					/\b(?:G\d{2}Rev[A-Z]\.\d+|Gaussian\s+(?:09|16)W?(?:\s*,?\s*Revision\s+[A-Z]\.\d+)?|ORCA\s+(?:[Vv]ersion\s*)?\d+(?:\.\d+)+|Program\s+Version\s+\d+(?:\.\d+)+)\b/g
+					/\b(?:[A-Za-z0-9_-]*G\d{2}Rev[A-Z]\.\d+|Gaussian\s+(?:09|16)W?(?:\s*,?\s*Revision\s+[A-Z]\.\d+)?|ORCA\s+(?:[Vv]ersion\s*)?\d+(?:\.\d+)+|Program\s+Version\s+\d+(?:\.\d+)+)\b/g
 				)
 			].map((match) => match[0])
 		)

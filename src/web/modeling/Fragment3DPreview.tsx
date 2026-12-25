@@ -9,6 +9,7 @@ import { bondDisplayRadius } from './structure-display';
 import PhysicalAxesOverlay from './PhysicalAxesOverlay';
 import type { PhysicalAxisProjection } from './render/camera';
 import { observeCanvasBackground, workspaceDefaultBackgroundColor } from './render/viewport-background';
+import { getOpusCellAccent, useOpusVisualEdition } from '../opus-review-edition';
 import { createLatestMoveScheduler } from './viewport-move-scheduler';
 import './fragment-preview.css';
 
@@ -88,12 +89,18 @@ export default function Fragment3DPreview(props: Fragment3DPreviewProps) {
   const framed = useRef<{snapshot:Structure;sourceKey?:string;sizeKey:string}|null>(null),lastSize=useRef({width:0,height:0});
   const drag = useRef<{ pointerId: number; x: number; y: number; view: number[]; moved: boolean; snapshot: Structure; sourceKey?: string; mode:'rotate'|'pan' } | null>(null);
   const [ready, setReady] = useState(false), [failure, setFailure] = useState('');
+  const [generation,setGeneration]=useState(0);
+  const redrawFailure=useRef<(error:unknown)=>void>(()=>{});
+  const recoveryUsed=useRef(false);
   const [axes,setAxes]=useState<PhysicalAxisProjection[]>([]);
   const [activated,setActivated]=useState(props.active!==false);
   const savedCamera=useRef<{sourceKey?:string;snapshot:Structure;view:number[]}|null>(null);
   const [darkCanvasBg, setDarkCanvasBg] = useState<string | undefined>(undefined);
+  const opusEdition = useOpusVisualEdition();
   const darkCanvasBgRef = useRef<string | undefined>(undefined);
   darkCanvasBgRef.current = darkCanvasBg;
+  const opusEditionRef = useRef(opusEdition);
+  opusEditionRef.current = opusEdition;
   const [moveScheduler] = useState(() => createLatestMoveScheduler<
     | { kind: 'drag'; view: number[]; dx: number; dy: number; mode: 'rotate' | 'pan' }
     | { kind: 'hover'; x: number; y: number }
@@ -167,11 +174,16 @@ export default function Fragment3DPreview(props: Fragment3DPreviewProps) {
     framed.current={snapshot:p.snapshot,sourceKey:p.sourceKey,sizeKey};
     updateAxes();
     };
-    if(instance.drawAsync&&(drawing.current||instance.cooperativeDisplay?.()||requiresCooperativeDisplay(renderDocument,settings))){
+    const themeCellColor = p.kind === 'crystal' && !p.display?.cellStyle ? getOpusCellAccent(opusEditionRef.current, Boolean(darkCanvasBgRef.current)) : undefined;
+    const renderSettings: DisplaySettings = themeCellColor ? { ...settings, cellStyle: { color: themeCellColor, lineStyle: 'solid', width: 1, ...settings.cellStyle } } : settings;
+    if(instance.drawAsync&&(drawing.current||instance.cooperativeDisplay?.()||requiresCooperativeDisplay(renderDocument,renderSettings))){
       drawing.current?.abort();const own=new AbortController();drawing.current=own;
       const isCurrent=()=>!own.signal.aborted&&drawing.current===own&&adapter.current===instance&&latest.current.snapshot===p.snapshot&&latest.current.sourceKey===p.sourceKey&&latest.current.display===p.display;
-      void instance.drawAsync(renderDocument,settings,undefined,undefined,undefined,undefined,{cellPresentation:p.cellPresentation,isCurrent},own.signal).then(()=>{if(isCurrent())fit();}).catch(error=>{if(!own.signal.aborted&&isCurrent())setFailure(error instanceof Error?error.message:String(error));}).finally(()=>{if(drawing.current===own)drawing.current=null;});
-    }else{instance.draw(renderDocument,settings,undefined,undefined,undefined,undefined,{cellPresentation:p.cellPresentation});fit();}
+      void instance.drawAsync(renderDocument,renderSettings,undefined,undefined,undefined,undefined,{cellPresentation:p.cellPresentation,isCurrent},own.signal).then(()=>{if(isCurrent())fit();}).catch(error=>{if(isCurrent())redrawFailure.current(error);}).finally(()=>{if(drawing.current===own)drawing.current=null;});
+    }else{
+      try{instance.draw(renderDocument,renderSettings,undefined,undefined,undefined,undefined,{cellPresentation:p.cellPresentation});fit();}
+      catch(error){redrawFailure.current(error);}
+    }
   }
   useEffect(() => {
     if (!current.current.document || !activated) return;
@@ -179,14 +191,32 @@ export default function Fragment3DPreview(props: Fragment3DPreviewProps) {
     const node = canvas.current!, win = node.ownerDocument.defaultView!;
     const cancel = () => clearDrag();
     setReady(false);setFailure('');
-    void createRenderAdapter(node, FRAGMENT_PREVIEW_CAMERA).then(instance => {
-      if (cancelled) { instance.dispose(); return; }
-      adapter.current = instance; draw(); setReady(true);
+    // A lost thumbnail context must never unmount the model workspace.
+    let retry:number|undefined,failed=false;
+    const fail=(error:unknown,lost=false)=>{
+      if(cancelled||failed)return;
+      failed=true;
+      setReady(false);
+      const instance=adapter.current;
+      const contextLost=lost||instance?.presentationContextAvailable?.()===false;
+      clearDrag();drawing.current?.abort();resize?.disconnect();
+      adapter.current=null;framed.current=null;
+      instance?.dispose();
+      if(contextLost&&!recoveryUsed.current){
+        recoveryUsed.current=true;
+        retry=win.setTimeout(()=>{if(!cancelled)setGeneration(n=>n+1);},250);
+      }else setFailure(error instanceof Error?error.message:String(error));
+    };
+    redrawFailure.current=fail;
+    void createRenderAdapter(node, {...FRAGMENT_PREVIEW_CAMERA,onContextLost:()=>queueMicrotask(()=>fail('三维预览的绘图环境已失活，请重新打开预览。',true))}).then(instance => {
+      if (cancelled||failed) { instance.dispose(); return; }
+      adapter.current = instance; draw(); if(failed)return; setReady(true);
       resize = new ResizeObserver(() => {
         const {width,height}=node.getBoundingClientRect(), prior=lastSize.current;
         if(width<=0||height<=0)return;
         clearDrag();
-        instance.resize();
+        try{instance.resize();}catch(error){fail(error);return;}
+        if(failed)return;
         if(width===prior.width&&height===prior.height)return;
         lastSize.current={width,height};
         const p=latest.current, currentFrame=framed.current;
@@ -200,7 +230,7 @@ export default function Fragment3DPreview(props: Fragment3DPreviewProps) {
         }
       });
       resize.observe(node);
-    }).catch(error => { if (!cancelled) setFailure(error instanceof Error ? error.message : String(error)); });
+    }).catch(error=>fail(error));
     win.addEventListener('blur', cancel);
     const wheel = (event: WheelEvent) => {
       if(latest.current.kind==='appearance'&&!event.altKey)return;
@@ -209,9 +239,9 @@ export default function Fragment3DPreview(props: Fragment3DPreviewProps) {
     };
     surface.current!.addEventListener('wheel', wheel, { passive: false });
     const target = surface.current!;
-    return () => { cancelled = true;drawing.current?.abort();drawing.current=null; clearDrag(); win.removeEventListener('blur', cancel); target.removeEventListener('wheel', wheel); resize?.disconnect(); adapter.current?.dispose(); adapter.current = null;framed.current=null; };
-  }, [Boolean(preview.document),activated]);
-  useEffect(() => { clearDrag(); if (ready) draw(); }, [ready, preview, props.sourceKey, props.activeAtomIndex, props.display, props.cellPresentation, props.active, props.showAxes, darkCanvasBg]);
+    return () => { cancelled = true;if(retry!==undefined)win.clearTimeout(retry);drawing.current?.abort();drawing.current=null; clearDrag(); win.removeEventListener('blur', cancel); target.removeEventListener('wheel', wheel); resize?.disconnect(); adapter.current?.dispose(); adapter.current = null;framed.current=null; };
+  }, [Boolean(preview.document),activated,generation]);
+  useEffect(() => { clearDrag(); if (ready) draw(); }, [ready, preview, props.sourceKey, props.activeAtomIndex, props.display, props.cellPresentation, props.active, props.showAxes, darkCanvasBg, opusEdition]);
   useEffect(()=>{
     if(!ready)return;
     const reset=(retainRotation:boolean)=>{const instance=adapter.current,p=latest.current;if(!instance||!current.current.document||p.active===false)return;clearDrag();const previous=instance.getView();instance.resetView();const view=instance.getView();view.splice(4,4,...(retainRotation?previous.slice(4,8):p.kind==='drawing'?[0,0,0,1]:view.slice(4,8)));instance.setView(view);const bounds=canvas.current!.getBoundingClientRect();fitFragmentPreview(instance,p.snapshot,bounds.width,bounds.height,fragmentPreviewDisplay(p.display,p.kind),p.cellPresentation);updateAxes();};

@@ -6,6 +6,8 @@ import type {SharedModelConstraints} from '../../core/modeling/contracts';
 import {projectPesConstraintDefinitions} from '../../modeling/pes/request';
 import type {WorkspaceDocumentEntry} from '../../modeling/workspace-registry';
 import {currentWorkbenchPartialTs,currentWorkbenchResult,editableNodeActiveRun,editableNodeDisplayRun,workbenchPartialTsFrame,type PesController} from '../../modeling/pes/controller';
+import {nebResultEvidence,nebTerminalLanding,retainedOciVibrations} from '../../modeling/pes/neb-result';
+import {successfulWorkbenchFrame} from '../../modeling/pes/input-state';
 import {projectOrdinaryOptimizationStructure} from '../../modeling/pes/ordinary-optimization-geometry';
 import type {PesFrame,PesGeometry,PesNode,PesRun} from '../../modeling/pes/contracts';
 import {pesSourceFfModel} from '../../modeling/pes/ff-model';
@@ -13,6 +15,7 @@ import {pesPathRecords} from '../../modeling/pes/path-records';
 import {pesFramesForPlot,pesPathTrajectory,pesResultSeries,pesSeriesForFrame,pesTrajectory,pesScanPlotGaps} from '../../modeling/pes/result-adapter';
 import type {PostprocessPlotSnapshot} from '../results/PostprocessPresentation';
 import PostprocessResultView,{type PostprocessResultViewProps} from '../results/PostprocessResultView';
+import {AnalysisCardDeck} from '../results/PostprocessDisplayPanel';
 import type {AnalysisCanvas,WorkspaceSpaceOptimizationRequest} from '../results/analysis-canvas';
 import {useAnalysisAtomCapture,type AnalysisCaptureTarget} from '../results/useAnalysisAtomCapture';
 import PesWorkspace from '../advanced/PesWorkspace';
@@ -33,8 +36,6 @@ import {pesNodeObserving,type PesCanvasProjection} from './pes-canvas-publicatio
 import {initialPesPathEnergyDisplay,offerPesPathEnergyMilestones,pesPathEnergyMilestones,usesPathEnergyMilestones} from './pes-path-energy-display';
 import './pes-workspace-shell.css';
 
-const trajectoryPages=['trajectory'] as const;
-const vibrationPages=['vibrations'] as const;
 const trajectoryAndVibrationPages=['trajectory','vibrations'] as const;
 const emptyControls=()=>{};
 export type PesWorkspaceProjection = PesCanvasProjection;
@@ -107,7 +108,9 @@ export default function PesWorkspaceDock(p:Props){
   const explicitPathChoice=pathChoice&&pathChoice.runId===runId?pathChoice:undefined;
   const defaultRecord=useRef<{runId:string;recordId:string}|null>(null);
   if(runId&&records.length&&defaultRecord.current?.runId!==runId){const retained=records.find(record=>node?.selection?.recordId?record.id===node.selection.recordId:record.frames.some(frame=>frame.id===node?.selection?.frameId));defaultRecord.current={runId,recordId:(retained??records[0]).id};}
-  const selectedRecord=records.find(record=>record.id===(explicitPathChoice?.recordId??(defaultRecord.current?.runId===runId?defaultRecord.current?.recordId:undefined)))??records[0];
+  const finalPath=records.find(record=>record.id===terminal?.lastPathRecordId&&record.phase==='ci-neb-v2-final');
+  const selectedRecord=records.find(record=>record.id===(explicitPathChoice?.recordId??finalPath?.id??
+    (defaultRecord.current?.runId===runId?defaultRecord.current?.recordId:undefined)))??records[0];
   const recordRevision=useMemo(()=>selectedRecord?JSON.stringify([selectedRecord.frames,selectedRecord.connections??null]):'',[selectedRecord?.frames,selectedRecord?.connections]);
   const pathKey=runId&&selectedRecord?`${runId}:${selectedRecord.id}`:'';
   const [pathAxis,setPathAxis]=useProjectState<'bead'|'arc'>('pes.path.axis','bead',runId);
@@ -137,7 +140,7 @@ export default function PesWorkspaceDock(p:Props){
     [node?.geometry,node?.name,node?.id,link.groupId,p.entry,model,raw,observed]);
   const [postprocess,setPostprocess]=useState<{key:string;canvas:AnalysisCanvas}|null>(null);
   const sourceKey=view?.result.id??'';
-  const [completionLanding,setCompletionLanding]=useState<{runId:string;epoch:number;frameId:string;page:'trajectory'|'vibrations';seekPending?:boolean}|null>(null);
+  const [completionLanding,setCompletionLanding]=useState<{runId:string;epoch:number;frameId:string;page:'trajectory'|'vibrations';seekPending?:boolean;intent?:number}|null>(null);
   const previousRun=useRef<{runId:string;live:boolean;active:boolean;epoch:number}|null>(null);
   useEffect(()=>{
     if(!run){previousRun.current=null;return;}
@@ -145,13 +148,26 @@ export default function PesWorkspaceDock(p:Props){
     previousRun.current={runId:run.request.id,live,active:p.active,epoch:p.activationEpoch};
     if(!p.active||completionLanding&&completionLanding.epoch!==p.activationEpoch){setCompletionLanding(null);return;}
     if(!before||before.runId!==run.request.id||!before.live||live||!before.active||before.epoch!==p.activationEpoch||!run.result)return;
-    if(run.request.operation==='path'&&!dedicatedPathEnergy||run.request.operation==='explore'&&run.request.algorithm==='se-gsm'){
-      const last=records.find(record=>record.id===run.result?.lastPathRecordId)??[...records].reverse().find(record=>record.kind==='final');
-      const target=last?.frames.find(frame=>frame.id===node?.selection?.frameId)??last?.frames[0];
-      if(last&&target){setPathChoice({runId:run.request.id,recordId:last.id,frameId:target.id,epoch:p.activationEpoch});setCompletionLanding({runId:run.request.id,epoch:p.activationEpoch,frameId:target.id,page:'trajectory'});}
+    const last=records.find(record=>record.id===run.result?.lastPathRecordId)??[...records].reverse().find(record=>record.kind==='final');
+    const nebFinal=last?.phase==='ci-neb-v2-final';
+    if(run.request.operation==='path'&&(!dedicatedPathEnergy||nebFinal)||run.request.operation==='explore'&&run.request.algorithm==='se-gsm'){
+      if(nebFinal&&explicitPathChoice&&explicitPathChoice.recordId!==last?.id)return;
+      const target=(last?nebTerminalLanding(last,run.result.provenance):undefined)
+        ??last?.frames.find(frame=>frame.id===node?.selection?.frameId)??last?.frames[0];
+      if(last&&target){
+        if(nebFinal)setPathEnergy(current=>({...current,recordId:last.id}));
+        setPathChoice({runId:run.request.id,recordId:last.id,frameId:target.id,epoch:p.activationEpoch});
+        setCompletionLanding({runId:run.request.id,epoch:p.activationEpoch,frameId:target.id,page:'trajectory'});
+      }
     }else if(run.request.operation==='ts'&&following){
-      const target=(run.result.hessian as {frameId?:string}|undefined)?.frameId;
-      if(target&&Array.isArray(run.result.frequencies)&&run.result.frequencies.length){const selected=pesSeriesForFrame(run,target);if(selected)setSeriesChoice({runId:run.request.id,seriesId:selected});setCompletionLanding({runId:run.request.id,epoch:p.activationEpoch,frameId:target,page:'vibrations',seekPending:true});}
+      const target=successfulWorkbenchFrame(run);
+      if(target){
+        const selected=pesSeriesForFrame(run,target.id);
+        if(selected)setSeriesChoice({runId:run.request.id,seriesId:selected});
+        const hasFrequencies=Array.isArray(run.result.frequencies)&&run.result.frequencies.length>0;
+        setCompletionLanding({runId:run.request.id,epoch:p.activationEpoch,frameId:target.id,
+          page:hasFrequencies?'vibrations':'trajectory',seekPending:true});
+      }
     }
   },[run?.request.id,run?.status,run?.result,p.active,p.activationEpoch]);
   const onPostprocess=useCallback((canvas:AnalysisCanvas|null)=>{
@@ -225,7 +241,7 @@ export default function PesWorkspaceDock(p:Props){
     consume();
   },[p.active,p.activationEpoch,runId,selectedRecord?.id,pathFrames,explicitPathChoice,view,visibleFrame,seekSurfaceFrame]);
   useEffect(()=>{
-    if(!completionLanding?.seekPending||completionLanding.page!=='vibrations'||completionLanding.runId!==runId||!p.active||completionLanding.epoch!==p.activationEpoch||!view)return;
+    if(!completionLanding?.seekPending||completionLanding.runId!==runId||!p.active||completionLanding.epoch!==p.activationEpoch||!view)return;
     if(visibleFrame!==completionLanding.frameId)setPendingSurfaceSeek(seekSurfaceFrame(completionLanding.frameId)?null:{sourceKey,frameId:completionLanding.frameId,activationEpoch:p.activationEpoch});
     setCompletionLanding(current=>current===completionLanding?{...current,seekPending:false}:current);
   },[completionLanding,p.active,p.activationEpoch,runId,view,visibleFrame,seekSurfaceFrame]);
@@ -305,7 +321,8 @@ export default function PesWorkspaceDock(p:Props){
         return dispatchOptimize(source,request);
       }}:{}),
       coordinateAnnotations:mergeCoordinateAnnotations(sourceCanvas?.coordinateAnnotations??[],
-        annotationGeometry?pesCoordinateAnnotations(group,annotationGeometry,annotationSourceKey):[]),
+        annotationGeometry?pesCoordinateAnnotations(group,annotationGeometry,annotationSourceKey,
+          ordinaryOptimizationRunning?null:requiresResultFrame?submittedGeometry??null:geometry):[]),
       // The result remains a protected geometry source, while a paused ready
       // frame may own display-only bond edits even during a background run.
       bondEditingBlocked:!!capture.target || (sourceCanvas?.bondEditingBlocked ?? sourceCanvas?.modelEditingBlocked ?? observation),
@@ -368,10 +385,13 @@ export default function PesWorkspaceDock(p:Props){
   const otherScan=!!view?.seriesId.startsWith('scan-other:');
   const history=useMemo(()=>panelActive&&run&&records.length>0?<PesPathHistory run={run} recordId={selectedRecord?.id} onView={viewPathRecord} overlays={overlays} onOverlaysChange={setOverlays}/>:undefined,[panelActive,run,records.length,selectedRecord?.id,viewPathRecord,overlays,setOverlays]);
   const energyRecord=dedicatedPathEnergy?(records.find(record=>record.id===pathEnergy.recordId)??selectedRecord):undefined;
+  const provenance=run?.result?.provenance;
+  const nebEvidence=useMemo(()=>provenance?nebResultEvidence(provenance):undefined,[provenance]);
   const energyPlot=panelActive&&run&&energyRecord
     ? <PesPathEnergyPlot request={run.request} record={energyRecord} records={records} overlays={overlays}
       axis={pathAxis} onAxisChange={setPathAxis} currentFrameId={visibleFrame}
       currentConvergence={submittedIndex===undefined?undefined:activeCanvas?.readSubmittedScientificFrame?.()?.result.frames[submittedIndex]?.convergence}
+      evidence={energyRecord.id===run.result?.lastPathRecordId?nebEvidence:undefined}
       projectUi={projectUi} onView={viewPathRecord} onDraw={p.active?notePathEnergyDrawn:undefined}/>
     : undefined;
   const plot=useMemo<OptimizationPlotExtension|undefined>(()=>{
@@ -402,14 +422,15 @@ export default function PesWorkspaceDock(p:Props){
   },[panelActive,energyRecord,run,view,selectedRecord,pathAxis,otherScan,setPathAxis,records,overlays,viewPathRecord]);
   if(!group||!node||!geometry||!sourceGeometry)return null;
   const selectSeries=(id:string)=>{setCompletionLanding(null);if(runId)setSeriesChoice({runId,seriesId:id});};
-  // The IRC starting Hessian supplies vibration modes without replacing the path.
-  const pathWithVibrations=run?.request.operation==='ts'||run?.request.operation==='irc';
-  const tabs=view?.result.scientific?.vibrations?.modes.length
-    ?(pathWithVibrations?trajectoryAndVibrationPages:vibrationPages)
-    :trajectoryPages;
-  const landingFrame=explicitPathChoice?.frameId??(node.selection?.runId===runId?node.selection?.frameId:undefined)??workbenchPartialTsFrame(run)?.id;
+  const pathVibrationAvailable=run?.request.operation==='path'
+    ? Boolean(selectedRecord&&visibleFrame&&retainedOciVibrations(run,selectedRecord.id,visibleFrame))
+    : undefined;
+  const landingFrame=explicitPathChoice?.frameId??(node.selection?.runId===runId&&
+    (!selectedRecord||node.selection?.recordId===selectedRecord.id)?node.selection?.frameId:undefined)
+    ??(finalPath===selectedRecord&&finalPath?nebTerminalLanding(finalPath,terminal?.provenance??{})?.id:undefined)
+    ??workbenchPartialTsFrame(run)?.id;
   const initialFrame=landingFrame&&view?view.frameIds.indexOf(landingFrame):undefined;
-  const initialPage=tabs!==trajectoryPages&&(run?.request.operation==='hessian'||run?.request.operation==='ts'&&!!run.result&&following)?'vibrations':'trajectory';
+  const initialPage=(run?.request.operation==='hessian'||run?.request.operation==='ts'&&!!run.result&&following)&&!!view?.result.scientific?.vibrations?.modes.length?'vibrations':'trajectory';
   const ready=requiresResultFrame?Boolean(submittedGeometry):!!geometry;
   const resultChoice=workbenchSuccess&&workbenchPartial&&run&&<InputSettingsLayout variant="standard" className="pes-result-controls">
       <PesSelect label="计算结果" value={run.request.id}
@@ -417,8 +438,7 @@ export default function PesWorkspaceDock(p:Props){
           [workbenchPartial.request.id]:'TS 几何已收敛 · 频率未完成'}}
         onChange={id=>{
           const target=id===workbenchPartial.request.id?workbenchPartial:workbenchSuccess;
-          const finalId=(target.result?.hessian as {frameId?:string}|undefined)?.frameId;
-          const frame=workbenchPartialTsFrame(target)??target.result?.frames.find(item=>item.id===finalId);
+          const frame=workbenchPartialTsFrame(target)??successfulWorkbenchFrame(target);
           if(!frame)return;
           activeCanvas?.trajectoryPlayback?.dispatch({action:'pause'});
           setCompletionLanding(null);setPendingSurfaceSeek(null);
@@ -427,14 +447,15 @@ export default function PesWorkspaceDock(p:Props){
     </InputSettingsLayout>;
   const controls=<InputSettingsLayout variant="standard" className="pes-result-controls">
       {workbenchPartial&&run===workbenchPartial&&<p className="postprocess-note">TS 几何已收敛，频率分析未完成。可选中所需帧，再点「计算 Hessian」。</p>}
+      {run?.result?.provenance.ociSource!==undefined&&<p className="postprocess-note">已承接离弦 TS 和完整验频。可直接查看振动，或从当前鞍点计算 IRC。</p>}
       {run&&(run.request.operation==='ts'||run.request.operation==='scan')&&<InputSettingsCheckbox label="跟随最新" ariaLabel="跟随最新" checked={following} onChange={enabled=>{
         setFollowChoice({runId:run.request.id,enabled});setCompletionLanding(null);setPendingSurfaceSeek(null);
         if(enabled&&newest){const target=pesSeriesForFrame(run,newest.id);if(target)setSeriesChoice({runId:run.request.id,seriesId:target});}
       }}/>}
       {!selectedRecord&&run?.request.operation!=='irc'&&series.length>1&&<PesSelect label="结果集合" value={view?.seriesId??''} options={Object.fromEntries(series.map(row=>[row.id,row.label]))} onChange={selectSeries}/>}
     </InputSettingsLayout>;
-  const navigation=completionLanding&&p.active&&completionLanding.runId===runId&&completionLanding.epoch===p.activationEpoch&&ready&&visibleFrame===completionLanding.frameId&&(completionLanding.page==='trajectory'||tabs!==trajectoryPages)
-    ?{id:`${completionLanding.runId}:terminal:${completionLanding.page}`,kind:completionLanding.page}:undefined;
+  const navigation=completionLanding&&p.active&&completionLanding.runId===runId&&completionLanding.epoch===p.activationEpoch&&ready&&visibleFrame===completionLanding.frameId&&(completionLanding.page==='trajectory'||!!view?.result.scientific?.vibrations?.modes.length)
+    ?{id:`${completionLanding.runId}:${completionLanding.frameId}:${completionLanding.page}:${completionLanding.intent??0}`,kind:completionLanding.page}:undefined;
   return <>
     {p.configurationHost&&panelActive&&createPortal(<PesWorkspace controller={p.controller} groupId={group.id} activeNodeId={node.id} geometry={sourceGeometry}
       sourceReady={ready} readCurrentGeometry={readSourceGeometry} readCurrentSnapshot={readCurrentSnapshot} readCurrentScanGeometry={readScanGeometry} captureActive={Boolean(capture.target)} additionalSources={p.additionalSources}
@@ -442,13 +463,15 @@ export default function PesWorkspaceDock(p:Props){
       onSelectionHighlight={(target,ids)=>setHovered(current=>ids.length?{target,ids}:current?.target.contextKey===target.contextKey?null:current)} onConstraintsChange={p.onConstraintsChange}/>,p.configurationHost)}
     {p.resultHost&&createPortal(<section className="pes-result-workspace" hidden={!panelActive||ordinaryOptimizationRunning} aria-label="势能面结果" data-testid="pes-result-workspace">
       {panelActive&&resultChoice}
+      {!resultDocument&&<AnalysisCardDeck allowedPages={trajectoryAndVibrationPages} fixedPesPages activeId="trajectory"
+        unavailableReason={page=>page==='vibrations'?'当前帧无振动数据':undefined} onSelect={emptyControls}/>}
       {!resultDocument&&controls}
       {!resultDocument&&panelActive&&run&&<PesResultDetails run={run} plots={false} frameId={node.selection?.frameId??run.preview?.id} seek={seekFrame}/>}
       {pathLoading&&<div className="pes-path-preparation" role="status">{pathPrepared?.error?<DismissibleNotice identity={pathPrepared.error}><p>{pathPrepared.error}</p><button type="button" onClick={()=>setPathRetry(value=>value+1)}>重新准备</button></DismissibleNotice>:'正在准备路径记录…'}</div>}
       {!resultDocument&&history}
       {!resultDocument&&energyPlot}
       {resultDocument&&<PesSeriesPlayer key={resultDocument.id} document={resultDocument} modelDocument={model}
-        active={p.active} selected={p.active} observationOnly allowedPages={tabs} initialPage={initialPage} requestedAnalysisPage={navigation} collectionFixed releasePreparedSource={!run?.retainTrajectory}
+        active={p.active} selected={p.active} observationOnly allowedPages={trajectoryAndVibrationPages} fixedPesAnalysisPages pathVibrationAvailable={pathVibrationAvailable} initialPage={initialPage} requestedAnalysisPage={navigation} collectionFixed releasePreparedSource={!run?.retainTrajectory}
         presentationOwnerId={`${p.entry.id}:${resultDocument.id}`} playbackContinuity={view?{ownerId:p.entry.id,collectionId:view.result.id,sourceGeneration:0,revision:view.revision,baseRevision:view.baseRevision,incremental:view.incremental}:undefined}
         onTrajectoryBrowseIntent={run&&(run.request.operation==='ts'||run.request.operation==='scan')?stopFollowing:undefined}
         livePreviewSourceFrameIndex={livePreviewSourceFrameIndex<0?undefined:livePreviewSourceFrameIndex}

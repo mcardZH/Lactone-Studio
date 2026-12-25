@@ -1,4 +1,5 @@
 'use strict';
+const { isDeepStrictEqual } = require('node:util');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { createWindowsAssociationRegistry } = require('./windows-association-registry.cjs');
@@ -11,7 +12,7 @@ const JOURNAL = { key: 'HKCU\\Software\\SciYue\\SY-Studio\\FileAssociationState'
 // scientific format, source role and any analysis/structure choice.
 const SUPPORTED_EXTENSIONS = Object.freeze(['.es', '.sciyue', '.gjf', '.com', '.inp', '.restart', '.log', '.out', '.fch', '.fchk', '.xyz', '.extxyz', '.mol', '.sdf', '.pdb', '.cif', '.vasp', '.poscar', '.hess', '.molden', '.input']);
 const value = data => ({ type: 'String', data });
-const same = (a, b) => a == null || b == null ? a == null && b == null : a.type === b.type && JSON.stringify(a.data) === JSON.stringify(b.data);
+const same = (a, b) => a == null || b == null ? a == null && b == null : a.type === b.type && isDeepStrictEqual(a.data, b.data);
 const failure = (code, message) => Object.assign(new Error(message), { code });
 const idFor = (key, name = '') => `${key.toLowerCase()}|${name.toLowerCase()}`;
 function associationEntries(executablePath) {

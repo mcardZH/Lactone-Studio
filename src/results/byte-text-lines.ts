@@ -1,11 +1,13 @@
-export type ResultTextEncoding = 'utf-8' | 'utf-16le';
+import { chemistryTextEncoding, decodeChemistryBytes, decodeChemistryLine, type ChemistryTextEncoding } from '../core/chemistry-text';
+
+export type ResultTextEncoding = ChemistryTextEncoding;
 export type DamagedText = 'NUL' | '非法UTF-8' | '非法UTF-16LE';
 
 export function resultTextEncoding(prefix: Uint8Array): ResultTextEncoding {
-  return prefix[0] === 0xff && prefix[1] === 0xfe ? 'utf-16le' : 'utf-8';
+  return chemistryTextEncoding(prefix);
 }
 export function decodeResultText(bytes: Uint8Array, encoding: ResultTextEncoding = 'utf-8'): string {
-  return new TextDecoder(encoding, { fatal: true, ignoreBOM: true }).decode(bytes);
+  return decodeChemistryBytes(bytes, { encoding, preserveBOM: true });
 }
 export async function readFileTextEncoding(
   file: {size: number; readRange(start: number, end: number, signal?: AbortSignal): Promise<Uint8Array>}, signal?: AbortSignal,
@@ -22,7 +24,6 @@ type Consume = (line: ByteLine) => void;
 /** Delimit physical source bytes before decoding. Carry only a partial code
  * unit, a possible CRLF boundary and the current line across reads. */
 export class CompleteByteLines {
-  private decoder?: TextDecoder;
   private encoding?: ResultTextEncoding;
   private remainder = new Uint8Array(0);
   private parts: Uint8Array[] = [];
@@ -58,7 +59,7 @@ export class CompleteByteLines {
       this.parts = []; this.length = 0;
     }
     let text: string;
-    try { text = this.decoder!.decode(row); }
+    try { text = decodeChemistryLine(row, this.encoding); }
     catch {
       this.fail(this.offset, this.encoding === 'utf-16le' ? '非法UTF-16LE' : '非法UTF-8');
       return false;
@@ -79,7 +80,6 @@ export class CompleteByteLines {
     }
     if (!this.encoding && bytes.length < 2) { this.remainder = Uint8Array.from(bytes); return; }
     this.encoding ??= resultTextEncoding(bytes);
-    this.decoder ??= new TextDecoder(this.encoding, { fatal: true, ignoreBOM: true });
     const width = this.encoding === 'utf-16le' ? 2 : 1;
     const end = bytes.length - bytes.length % width;
     if (!end) { this.remainder = Uint8Array.from(bytes); return; }

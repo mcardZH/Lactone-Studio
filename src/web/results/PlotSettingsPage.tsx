@@ -53,9 +53,13 @@ function scatterSample(fingerprint: boolean): ScientificScatterPlotProps {
     initialViewport:fingerprint ? {x:[1,2.7],y:[1,2.7]} : {x:[-.06,.04],y:[0,2]},
   };
 }
-const iriSample = scatterSample(false);
-const fingerprintSample = scatterSample(true);
-const heatmapSample:GridMapSampleResult={
+let cachedIriSample: ScientificScatterPlotProps | undefined;
+let cachedFingerprintSample: ScientificScatterPlotProps | undefined;
+const getIriSample = () => (cachedIriSample ??= scatterSample(false));
+const getFingerprintSample = () => (cachedFingerprintSample ??= scatterSample(true));
+// lazy fingerprintSample handled above
+let cachedHeatmapSample: GridMapSampleResult | undefined;
+const getHeatmapSample = (): GridMapSampleResult => (cachedHeatmapSample ??= {
   kind:'map',mode:'slice',fieldId:'example',fieldLabel:'Field',sourceId:'example',sourceRevision:'example',
   coordinateUnit:'angstrom',valueUnit:null,nx:29,ny:23,width:5,height:4,
   values:Array.from({length:29*23},(_,index)=>{
@@ -63,7 +67,7 @@ const heatmapSample:GridMapSampleResult={
     return .87*Math.exp(-((x-.65)**2+y*y)*3)+.61*Math.exp(-((x+.9)**2+(y-.4)**2)*2);
   }),
   coverage:Array(29*23).fill(1),outside:Array(29*23).fill(0),
-};
+  });
 
 function sampleFor(id: string, family: PlotFamily): {
   title:string; x:string; y:string; series:ScientificPlotSeries[]; sticks?:ScientificPlotSeries; reverseX?:boolean; reverseY?:boolean;
@@ -118,13 +122,13 @@ export function PlotSettingsPage({ownerDocument,model,category,editing,slot,conn
 function PresetSample({id,family}:{id:string;family:PlotFamily}) {
   const [store]=useState(()=>new ProjectUiStore());
   if (family==='scatter'||family==='fingerprint') return <ProjectUiScope store={store} scope={['plot-preset-sample',id]}>
-    <ScientificScatterPlot {...(family==='scatter'?iriSample:fingerprintSample)} appearanceKey={id} embeddedPresetEditor/>
+    <ScientificScatterPlot {...(family==='scatter'?getIriSample():getFingerprintSample())} appearanceKey={id} embeddedPresetEditor/>
   </ProjectUiScope>;
   if (family==='contact') return <ProjectUiScope store={store} scope={['plot-preset-sample',id]}>
     <HirshfeldContactContribution rows={contactRows} merged decimals={1} appearanceKey={id} embeddedPresetEditor/>
   </ProjectUiScope>;
   if (family==='heatmap') return <ProjectUiScope store={store} scope={['plot-preset-sample',id]}>
-    <GridPlot data={heatmapSample} plotId={id} embeddedPresetEditor/>
+    <GridPlot data={getHeatmapSample()} plotId={id} embeddedPresetEditor/>
   </ProjectUiScope>;
   return <CartesianPresetSample id={id} family={family}/>;
 }

@@ -1,0 +1,26 @@
+{
+  "schema": "ester-release-material-preparation/v1",
+  "version": "2.2.7",
+  "sourceCommit": "53280a52653db7f6c906b86c4d15496ea2ae6d33",
+  "scope": "Windows Stable installer, update and corresponding source",
+  "publicDistributionApproved": true,
+  "sourceArchive": "Ester-Studio-v2.2.7-source-code.zip",
+  "authorLicence": {
+    "path": "LICENSE.txt",
+    "bytes": 16131,
+    "sha256": "33956bf480ad12162f7ed08c585ca6f09e382bfa0ffa0c79f8d1e5b3add97b1f"
+  },
+  "nativeBridgeNode": {
+    "version": "24.16.0",
+    "path": "nodejs/nodejs-v24.16.0-LICENSE.txt",
+    "bytes": 156926,
+    "sha256": "4573185d56580da2b890ba34a85a409257640f1c5632eade4300137266194d18"
+  },
+  "installerInno": {
+    "version": "7.1.1",
+    "path": "inno/INNO-SETUP-7.1.1-LICENSE.txt",
+    "bytes": 1521,
+    "sha256": "2e5346868c2a18434489824e11d65c3031620f792fefc415d05f19cd441abf5c"
+  },
+  "freeSansCompanionSourceIndex": "third-party/corresponding-sources/fonts/freefont-20060501cvs-12/INDEX.json"
+}

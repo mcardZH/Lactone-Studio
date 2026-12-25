@@ -18,7 +18,7 @@ export function xtbMethodCapability(method:string) { return isXtbMethod(method)?
 export function supportsXtbOperation(method:string,operation:XtbNativeOperation,periodic=false):boolean {
   const row=xtbMethodCapability(method);if(!row||periodic&&!row.periodic)return false;
   if(operation==='wavefunction')return !periodic&&row.wavefunction;
-  if(operation==='bond-perception')return method==='gfn2';
+  if(operation==='bond-perception')return method==='gfn2'&&!periodic;
   if(operation==='singlepoint')return method==='gfn2'||method==='gxtb'&&!periodic;
   if(operation==='metadynamics')return !periodic;
   return true;

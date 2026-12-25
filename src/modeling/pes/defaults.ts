@@ -1,13 +1,18 @@
+import {FOUR_KEYS,OPT_CONVERGENCE_PRESETS} from './convergence';
+export {FOUR_KEYS,OPT_CONVERGENCE_PRESETS} from './convergence';
 import { PES_EXECUTION_PROFILE, type PesAxis, type PesCard, type PesCardKind, type PesEventDraft, type PesExpressionDraft, type PesMethodDraft, type PesParameters, type PesTsDraft, type PesConvergencePreset, type PesSellaCoordinateSystem } from './contracts';
+
+import {defaultGeometryOptimizer} from './optimizer-routing';
+import type {Structure} from '../../core/types';
 
 export function pesId(prefix: string): string { return `${prefix}_${crypto.randomUUID().replaceAll('-', '')}`; }
 
 export const PES_CARD_LABELS = { scan: '内坐标扫描', path: '两端链接', explore: '单端反应探索' } satisfies Record<PesCardKind, string>;
 export const PES_ALGORITHMS = {
-  scan: { 'sella-scan': 'Sella', 'lbfgs-scan': 'L-BFGS', 'fire2-scan': 'FIRE2', 'tric-scan': 'TRIC' },
+  scan: { 'auto-scan':'自动（按体系）', 'tric-rfo-scan':'TRIC-RFO','sqnm-scan':'SQNM','bfgs-scan':'BFGS / Exp','precon-exp-scan':'Exp L-BFGS',  'lbfgs-scan': 'L-BFGS', 'fire2-scan': 'FIRE2', 'tric-scan': 'TRIC' },
   path: { 'ci-neb': 'CI-NEB', 'de-gsm': '双端GSM', fsm: 'FSM' },
   explore: { 'se-gsm': 'SE-GSM', afir: 'AFIR' },
-  ts: { prfo: 'RS-P-RFO', rfo: 'RFO 鞍点步', qn: '最低模跟随＋准牛顿步', dimer: 'Improved Dimer', climb: '指定内坐标爬坡' },
+  ts: { 'auto-ts':'自动（按体系）','tric-prfo':'TRIC-P-RFO','exp-prfo':'Exp-P-RFO','lanczos-minmode':'Lanczos 最低模',prfo: 'Sella RS-P-RFO', rfo: 'RFO 鞍点步', qn: '最低模跟随＋准牛顿步', dimer: 'Improved Dimer', climb: '指定内坐标爬坡' },
 };
 
 export interface PesParameterField {
@@ -22,11 +27,6 @@ export interface PesParameterField {
   exclusiveMinimum?: boolean;
 }
 export interface PesParameterSection { title?: string; fields: PesParameterField[] }
-export const OPT_CONVERGENCE_PRESETS = {
-  loose: { energyDifferenceHartree: 5e-5, gradientNormHartreePerBohr: 4e-3 },
-  medium: { energyDifferenceHartree: 5e-6, gradientNormHartreePerBohr: 1e-3 },
-  tight: { energyDifferenceHartree: 1e-6, gradientNormHartreePerBohr: 8e-4 },
-} as const;
 export const SELLA_CONVERGENCE_PRESETS = {
   loose: { fmaxHartreePerBohr: '0.002500' },
   medium: { fmaxHartreePerBohr: '0.000450' },
@@ -49,7 +49,7 @@ export function projectedForcePreset(values: PesParameters, fallback: PesConverg
   return values.maxForceHartreePerBohr !== undefined ? 'custom' : fallback;
 }
 export const isPesScanOptimizer = (algorithm: string) => Object.hasOwn(PES_ALGORITHMS.scan, algorithm);
-export const PES_DEFAULT_SCAN_ALGORITHM = 'tric-scan';
+export const PES_DEFAULT_SCAN_ALGORITHM = 'auto-scan';
 export const PES_CI_NEB_MINIMUM_BEADS = 3;
 export const PES_DEFAULT_HESSIAN_STEP_BOHR = .002;
 export const PES_IRC_NUMBER_FIELDS = {
@@ -59,9 +59,11 @@ export const PES_IRC_NUMBER_FIELDS = {
   correctorForce: { initial: .01, label: '点内校正力', unit: 'eV/Å', exclusiveMinimum: 0 },
   recalcInterval: { initial: 0, label: 'Hessian 重算间隔', unit: '有效路径点', integer: true, minimum: 0 },
 } as const;
-export function effectivePesScanAlgorithm(algorithm: string, periodic: boolean): string {
-  if (periodic && algorithm !== 'fire2-scan') return 'lbfgs-scan';
-  return isPesScanOptimizer(algorithm) ? algorithm : 'sella-scan';
+export function effectivePesScanAlgorithm(algorithm: string, periodic: boolean, structure?:Structure, mobile?:number): string {
+  if (algorithm === 'sella-scan' || algorithm === 'slsqp') return algorithm;
+  if (algorithm === 'auto-scan') return defaultGeometryOptimizer(periodic,structure,mobile)+'-scan';
+  if (periodic && !['fire2-scan','lbfgs-scan','sqnm-scan','bfgs-scan','precon-exp-scan'].includes(algorithm)) return 'lbfgs-scan';
+  return isPesScanOptimizer(algorithm) ? algorithm : 'slsqp';
 }
 export const isSellaTsAlgorithm = (algorithm: string) => ['prfo', 'rfo', 'qn'].includes(algorithm);
 const number = (key: string, label: string, initial: number | '', unit?: string, integer = false, minimum = 0): PesParameterField =>
@@ -95,7 +97,9 @@ const orientation = { current: '使用当前摆放构型', random: '自动生成
 export const LEGACY_PES_PARAMETERS: Record<string, PesParameterSection[]> = {
   slsqp: [{ title: '每点优化设置', fields: [count('maxSteps', '每点最大优化步数', 200), positive('maxForceHartreePerBohr', '最大投影力阈值', .00045, 'Eh/Bohr'),
     positive('rmsForceHartreePerBohr', 'RMS投影力阈值', .0003, 'Eh/Bohr')] }],
-  'ci-neb': [ciNebBase, { title: '路径优化设置 · FIRE', fields: [count('nebIterations', '最大路径迭代（含爬坡）', 1000),
+  'ci-neb': [ciNebBase, { title: '路径优化设置 · FIRE', fields: [select('endpointConvergencePreset','端点收敛标准','medium',PES_CONVERGENCE_OPTIONS),
+      ...FOUR_KEYS.map((key,i)=>positive('endpoint'+key[0].toUpperCase()+key.slice(1),['端点最大力','端点 RMS 力','端点最大位移','端点 RMS 位移'][i],OPT_CONVERGENCE_PRESETS.medium[key],i<2?'Eh/Bohr':'Bohr')),
+      count('nebIterations', '最大路径迭代（含爬坡）', 1000),
     positive('nebMaxForce', '普通NEB最大垂直力', .001, 'Eh/Bohr'), positive('nebRmsForce', '普通NEB RMS垂直力', .0005, 'Eh/Bohr'),
     positive('ciMaxForce', 'CI最大力', .0005, 'Eh/Bohr'), positive('ciRmsForce', 'CI RMS力', .00025, 'Eh/Bohr'),
     positive('ciToleranceScale', 'CI阶段普通节点容差倍率', 10), positive('ciTriggerForce', '启用CI的最大力阈值', .2, 'Eh/Bohr')] },
@@ -117,31 +121,42 @@ export const LEGACY_PES_PARAMETERS: Record<string, PesParameterSection[]> = {
   prfo: sellaTs, rfo: sellaTs, qn: sellaTs, dimer: aseTs, climb: aseTs,
 };
 
-const projectedForce = positive('fmaxHartreePerBohr', '最大投影力阈值', .00045, 'Eh/Bohr');
-const pointOptimization = [{ title: '每点优化设置', fields: [count('maxSteps', '每点最大优化步数', 500), { ...projectedForce, initial: SELLA_CONVERGENCE_PRESETS.loose.fmaxHartreePerBohr }] }];
-const tsConvergence = { title: '收敛设置', fields: [projectedForce] };
+const fourFields=(preset:'loose'|'medium')=>FOUR_KEYS.map((key,i)=>positive(key,['最大力','RMS 力','最大位移','RMS 位移'][i],OPT_CONVERGENCE_PRESETS[preset][key],i<2?'Eh/Bohr':'Bohr'));
+const pointOptimization = [{ title:'每点优化设置',fields:[count('maxSteps','每点最大优化步数',500),...fourFields('loose')]}];
+const tsConvergence = {title:'收敛设置',fields:fourFields('medium')};
 const nativeTsOptimization = { ...optimizeTs[0], fields: [count('maxSteps', '最大优化步数', 500), optimizeTs[0].fields[1]] };
 const nativeSellaTs = [sellaTs[0], nativeTsOptimization, tsConvergence, optimizeTs[2]];
+const nativeSearchTs = [{fields:[select('hessianStrategy','初始曲率','auto',{auto:'按耗时自动选择',lanczos:'Lanczos',calcfc:'CalcFC',recalcfc:'RecalcFC'}),count('recalcInterval','曲率重算间隔',5), toggle('bondAware','部分键引导',true),toggle('fullFrequencyVerification','终态完整验频（Freq）',true)]},nativeTsOptimization,tsConvergence,optimizeTs[2]];
 const nativeAseTs = [aseTs[0], nativeTsOptimization, tsConvergence, optimizeTs[2]];
 export const PES_PARAMETERS: Record<string, PesParameterSection[]> = {
   ...LEGACY_PES_PARAMETERS,
-  'sella-scan': pointOptimization, 'lbfgs-scan': pointOptimization, 'fire2-scan': pointOptimization, 'tric-scan': pointOptimization,
+  'auto-scan':pointOptimization,'tric-rfo-scan':pointOptimization,'sqnm-scan':pointOptimization,'bfgs-scan':pointOptimization,'precon-exp-scan':pointOptimization,'sella-scan': pointOptimization, 'lbfgs-scan': pointOptimization, 'fire2-scan': pointOptimization, 'tric-scan': pointOptimization,
   'ci-neb': [{ fields: [count('beads', '总珠子数（含两端）', 24, PES_CI_NEB_MINIMUM_BEADS), count('recordInterval', '记录间隔（每 N 轮）', 10)] },
-    { title: '路径优化设置', fields: [count('nebIterations', '最大路径迭代（含爬坡）', 1000),
+    { title: '路径优化设置', fields: [toggle('preoptimizeEndpoints','先精修两端点',false),select('endpointOptimizer','端点优化器','auto',{auto:'按体系', 'tric-rfo':'TRIC-RFO',tric:'TRIC',sqnm:'SQNM',lbfgs:'L-BFGS',fire2:'FIRE2',bfgs:'Exp-BFGS','precon-exp':'Exp L-BFGS'}),select('endpointConvergencePreset','端点收敛标准','medium',PES_CONVERGENCE_OPTIONS),
+      ...FOUR_KEYS.map((key,i)=>positive('endpoint'+key[0].toUpperCase()+key.slice(1),['端点最大力','端点 RMS 力','端点最大位移','端点 RMS 位移'][i],OPT_CONVERGENCE_PRESETS.medium[key],i<2?'Eh/Bohr':'Bohr')),
+      count('nebIterations', '最大路径迭代（含爬坡）', 1000),
     positive('ciMaxForce', '攀爬珠子最大力', .002, 'Eh/Bohr'), positive('ciRmsForce', '攀爬珠子RMS力', .001, 'Eh/Bohr'),
     positive('nebMaxForce', '普通珠子最大垂直力', .020, 'Eh/Bohr'), positive('nebRmsForce', '普通珠子RMS垂直力', .010, 'Eh/Bohr'),
     positive('ciTriggerForce', '启用CI的最大垂直力', .2, 'Eh/Bohr')] },
+    { title: 'CI-NEB 2.0 加速与精修', fields: [
+      toggle('zoomNeb', '峰顶缩窗加密（ZOOM-NEB）', true),
+      toggle('ociNeb', '鞍点离弦精修（OCI-NEB）', false),
+      toggle('ociFinalFrequency', '精修后自动跑完整验频（Freq）', true),
+      toggle('asneb', '自动识别隐式中间体（ASNEB）', false),
+    ] },
     { title: 'FSM 初始路径', fields: fsmLocalFields }, LEGACY_PES_PARAMETERS['ci-neb'][2]],
   'de-gsm': [pathRecordedBase, ...LEGACY_PES_PARAMETERS['de-gsm'].slice(1)],
   fsm: [{ fields: [count('beads', '总珠子数（含两端）', 12, 2), count('recordInterval', '记录间隔（每 N 轮）', 10)] }, ...LEGACY_PES_PARAMETERS.fsm.slice(1)],
-  prfo: nativeSellaTs, rfo: nativeSellaTs, qn: nativeSellaTs, dimer: nativeAseTs, climb: nativeAseTs,
+  'auto-ts':nativeSearchTs,'tric-prfo':nativeSearchTs,'exp-prfo':nativeSearchTs,'lanczos-minmode':nativeSearchTs,prfo: nativeSellaTs, rfo: nativeSellaTs, qn: nativeSellaTs, dimer: nativeAseTs, climb: nativeAseTs,
 };
 
 export const usesPesExecutionProfile = (values: PesParameters) => values.executionProfile === PES_EXECUTION_PROFILE;
+export const CI_NEB_PATH_INITIALIZERS = { 'cfb-enm':'弹性网络（CFB-ENM，推荐）', sidpp:'S-IDPP', fsm:'FSM（原生两端生长）' } as const;
+const CI_NEB_V2_SWITCHES = ['zoomNeb','ociNeb','ociFinalFrequency','asneb'] as const;
 /** New cards store their choices explicitly. Missing values on older drafts
  * retain the original initializer, optimizer and execution profile. */
 export function effectivePesPathParameters(algorithm: string, values: PesParameters): PesParameters {
-  if (algorithm === 'ci-neb') return { pathInitializer: 'sidpp', beads: '12', recordInterval: '5', ...values,
+  if (algorithm === 'ci-neb') return { pathInitializer: values.nebV2 === true?'cfb-enm':'sidpp', beads: values.nebV2===true?'24':'12', recordInterval: '5', ...values,
     nebOptimizer: values.nebOptimizer ?? (usesPesExecutionProfile(values) ? 'fire2' : 'fire') };
   if (algorithm === 'fsm') return { fsmGrowth: 'sidpp', recordInterval: '5', ...values };
   return values;
@@ -162,7 +177,7 @@ export function defaultParameters(algorithm: string): PesParameters {
   if (Object.hasOwn(PES_ALGORITHMS.ts, algorithm)) Object.assign(values, { executionProfile: PES_EXECUTION_PROFILE, coordinateSystem: 'xyz', convergencePreset: 'medium', ...SELLA_CONVERGENCE_PRESETS.medium });
   if (isPesScanOptimizer(algorithm)) Object.assign(values, { executionProfile: PES_EXECUTION_PROFILE,
     coordinateSystem: algorithm === 'sella-scan' ? 'ric' : 'xyz', convergencePreset: 'loose', ...SELLA_CONVERGENCE_PRESETS.loose });
-  if (algorithm === 'ci-neb') Object.assign(values, { executionProfile: PES_EXECUTION_PROFILE, coordinateSystem: 'xyz', nebOptimizer: 'lbfgs', nebConvergencePreset: 'loose', pathInitializer: 'fsm', ...NEB_CONVERGENCE_PRESETS.loose });
+  if (algorithm === 'ci-neb') Object.assign(values, { executionProfile: PES_EXECUTION_PROFILE, coordinateSystem: 'xyz', nebOptimizer: 'lbfgs', nebConvergencePreset: 'loose', pathInitializer: 'cfb-enm', nebV2:true, energyWeightedSprings:true, ...NEB_CONVERGENCE_PRESETS.loose });
   if (algorithm === 'de-gsm') Object.assign(values, { executionProfile: PES_EXECUTION_PROFILE, gsmGrowth: 'native', gsmConvergencePreset: 'loose', ...GSM_CONVERGENCE_PRESETS.loose });
   // The profile also selects the validated GFN1/2 electronic provider for
   // non-Sella TS and per-node SE-GSM. Their geometry algorithms stay unchanged.
@@ -175,13 +190,15 @@ export function defaultParameters(algorithm: string): PesParameters {
 /** Selecting a new native criterion is an explicit edit, never restore-time
  * migration. Custom starts with the actual visible threshold. */
 export function sellaPresetParameters(algorithm: string, values: PesParameters, preset: PesConvergencePreset): PesParameters {
-  const { maxForceHartreePerBohr, rmsForceHartreePerBohr: _rms, maxDisplacementBohr: _maxStep, rmsDisplacementBohr: _rmsStep, ...active } = values;
+  const base = isPesScanOptimizer(algorithm) ? 'loose' : 'medium';
   const defaults = defaultParameters(algorithm);
-  return { ...defaults, maxSteps: '200', ...active, executionProfile: PES_EXECUTION_PROFILE, convergencePreset: preset,
-    ...(preset === 'custom' ? { fmaxHartreePerBohr: maxForceHartreePerBohr ?? active.fmaxHartreePerBohr ?? defaults.fmaxHartreePerBohr } : SELLA_CONVERGENCE_PRESETS[preset]) };
+  const limits = OPT_CONVERGENCE_PRESETS[preset==='custom'?base:preset];
+  const thresholds=Object.fromEntries(FOUR_KEYS.map(key=>[key,preset==='custom' ? values[key]??(key==='maxForceHartreePerBohr'?values.fmaxHartreePerBohr:undefined)??limits[key] : limits[key]]));
+  return {...defaults,...values,...thresholds,executionProfile:PES_EXECUTION_PROFILE,convergencePreset:preset};
 }
 export function nebPresetParameters(values: PesParameters, preset: PesConvergencePreset): PesParameters {
-  const { pathSemantics: _pathSemantics, ...defaults } = defaultParameters('ci-neb');
+  const { pathSemantics: _pathSemantics, nebV2: _nebV2, energyWeightedSprings: _ews, ...defaults } = defaultParameters('ci-neb');
+  if(values.nebV2!==true)for(const key of CI_NEB_V2_SWITCHES)delete defaults[key];
   return { ...defaults, ...effectivePesPathParameters('ci-neb', values), executionProfile: PES_EXECUTION_PROFILE, nebConvergencePreset: preset,
     ...(preset === 'custom' ? {} : NEB_CONVERGENCE_PRESETS[preset]) };
 }
@@ -208,13 +225,16 @@ export function defaultPesCard(kind: PesCardKind, name: string): PesCard {
     ...(kind === 'scan' ? { scanCoordinates: [], scanCoordinateDrafts: [], scanCoordinateOrder: [], scanConvergencePreset: 'loose' as const } : {}) };
 }
 export function defaultPesTs(): PesTsDraft {
-  return { algorithm: 'prfo', method: defaultPesMethod(), reaction: defaultPesExpression(),
+  return { algorithm: 'auto-ts', method: defaultPesMethod(), reaction: defaultPesExpression(),
     sellaCoordinateSystem: 'xyz', parametersByAlgorithm: Object.fromEntries(Object.keys(PES_ALGORITHMS.ts).map(key => [key, defaultParameters(key)])) };
 }
 
 export function parameterVisible(key: string, values: PesParameters): boolean {
+  if (CI_NEB_V2_SWITCHES.some(field=>field===key)) return values.nebV2===true&&(key!=='ociFinalFrequency'||values.ociNeb===true);
+  if (/^endpoint(Max|Rms)/.test(key)) return values.preoptimizeEndpoints===true && values.endpointConvergencePreset==='custom';
+  if (key === 'endpointOptimizer' || key === 'endpointConvergencePreset') return values.preoptimizeEndpoints === true;
   if (key.startsWith('sidpp') && usesPesExecutionProfile(values)) {
-    if (values.pathInitializer !== undefined) return values.pathInitializer !== 'fsm';
+    if (values.pathInitializer !== undefined) return values.pathInitializer === 'sidpp';
     if (values.fsmGrowth !== undefined) return values.fsmGrowth !== 'native';
     if (values.gsmGrowth !== undefined) return values.gsmGrowth !== 'native';
   }

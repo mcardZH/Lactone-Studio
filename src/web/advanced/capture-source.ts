@@ -10,19 +10,46 @@ import type {AnalysisCanvas,SubmittedScientificFrame} from '../results/analysis-
 import {readScientificTrajectoryFrame,scientificFrameForModel} from '../modeling/scientific-frame-source';
 import {graphFingerprint} from '../../core/modeling/graph';
 import {baseElectronicStateParameterError as baseElectronicStateError} from '../../core/base-electronic-state';
+import {canInheritConfirmedElectronicState} from './electronic-state-sync';
 import {advancedDisplayDocument} from './advanced-display';
 import type {ElectronicStateSourceContext} from '../../modeling/application/electronic-state-draft';
 import {automaticStem} from '../../core/naming';
 
+type CaptureAdvancedFrameCompat = (
+  structure: AdvancedFrameSource['structure'],
+  ref: AdvancedFrameSource['ref'],
+  stamp: AdvancedFrameSource['stamp'],
+  label: string,
+  constraints?: AdvancedFrameSource['constraints'],
+  electronicStateConfirmed?: boolean,
+) => AdvancedFrameSource & { electronicStateConfirmed?: boolean };
+
+export function captureAdvancedFrameWithConfirmation(
+  structure: AdvancedFrameSource['structure'],
+  ref: AdvancedFrameSource['ref'],
+  stamp: AdvancedFrameSource['stamp'],
+  label: string,
+  constraints?: AdvancedFrameSource['constraints'],
+  electronicStateConfirmed?: boolean,
+): AdvancedFrameSource {
+  const result = (captureAdvancedFrame as CaptureAdvancedFrameCompat)(structure, ref, stamp, label, constraints, electronicStateConfirmed);
+  if (electronicStateConfirmed === true && !result.electronicStateConfirmed) {
+    return { ...result, electronicStateConfirmed: true } as AdvancedFrameSource;
+  }
+  return result;
+}
+
 /** Local task overrides retain source identity and exact coordinates. Running
  * tasks continue owning the earlier immutable source object. */
-export function overrideAdvancedTaskSource(source:AdvancedFrameSource,patch:{charge?:number;multiplicity?:number;protectionAtomIds?:readonly string[]}):AdvancedFrameSource{
+export function overrideAdvancedTaskSource(source:AdvancedFrameSource,patch:{charge?:number;multiplicity?:number;protectionAtomIds?:readonly string[];electronicStateConfirmed?:boolean}):AdvancedFrameSource{
  const structure={...source.structure,charge:patch.charge??source.structure.charge,multiplicity:patch.multiplicity??source.structure.multiplicity};
  const error=baseElectronicStateError(structure,{charge:structure.charge!,multiplicity:structure.multiplicity!});if(error)throw Error(error);
  const constraints=patch.protectionAtomIds===undefined?source.constraints:{...source.constraints,frozenAtomIds:[...patch.protectionAtomIds]};
  const next={...source,structure,constraints};
  const stamp=patch.protectionAtomIds===undefined?{...source.stamp,graphFingerprint:graphFingerprint(structure)}:makeDocumentStamp(advancedDisplayDocument({id:source.ref.documentId,revision:source.ref.revision},next));
- return captureAdvancedFrame(structure,source.ref,stamp,source.label,constraints);
+ const qmUnchanged=structure.charge===source.structure.charge&&structure.multiplicity===source.structure.multiplicity;
+ const confirmed=patch.electronicStateConfirmed!==undefined?patch.electronicStateConfirmed:(qmUnchanged&&(source as {electronicStateConfirmed?:boolean}).electronicStateConfirmed===true);
+ return captureAdvancedFrameWithConfirmation(structure,source.ref,stamp,source.label,constraints,confirmed);
 }
 
 /** Stage projections have their own result ID but retain a bound source/job. */
@@ -76,15 +103,20 @@ async function captureWorkspaceFrame<T>(p:WorkspaceFrameCapture,consume:(source:
   ||new Set(structure.atoms.map(atom=>atom.id)).size!==structure.atoms.length)throw Error('当前帧需要完整有限坐标和唯一原子身份。');
  const constraints=p.document.sharedConstraints??{frozenAtomIds:[],coordinates:[]},ids=new Set(structure.atoms.map(atom=>atom.id));
  if(constraints.frozenAtomIds.some(id=>!ids.has(id))||constraints.coordinates.some(row=>row.atomIds.some(id=>!ids.has(id))))throw Error('当前帧的冻结定义不匹配原子身份。');
+ const trustedConfirmed=canInheritConfirmedElectronicState(
+  {structure:p.document.draft.structure,confirmed:p.document.electronicStateConfirmed===true},
+  structure,
+ );
  return consume({structure:structuredClone(structure),ref:{documentId:p.document.id,documentEpoch:p.documentEpoch,revision:p.document.revision,
-  ...(p.result?{sourceId:p.result.source.id,sourceRevision:p.result.source.sha256,collectionId:p.result.id,frameId:p.submitted?.frameId??`${p.result.id}:${frame?.sourceFrameIndex??p.frameIndex}`,stageId:frame?.stageId,sourceFrameIndex:frame?.sourceFrameIndex??p.frameIndex,...(frame?.pesOrigin?{pesOrigin:frame.pesOrigin}:{})}: {})},
-  stamp:makeDocumentStamp(scientific),label:p.frameIndex===undefined?p.label:`${automaticStem(p.label)}-frame-${p.frameIndex+1}`,constraints:structuredClone(constraints),coordinateUnit:'angstrom'});
+  ...(p.result?{sourceId:p.result.source.id,sourceRevision:p.result.source.sha256,collectionId:p.result.id,frameId:p.submitted?.frameId??`${p.result.id}:${frame?.sourceFrameIndex??p.frameIndex}`,stageId:frame?.stageId,sourceFrameIndex:frame?.sourceFrameIndex??p.frameIndex,...(p.result.jobIndex!==undefined?{outputJob:p.result.jobIndex}:{}),...(frame?.pesOrigin?{pesOrigin:frame.pesOrigin}:{})}: {})} as ElectronicStateSourceContext['ref'],
+  stamp:makeDocumentStamp(scientific),label:p.frameIndex===undefined?p.label:`${automaticStem(p.label)}-frame-${p.frameIndex+1}`,constraints:structuredClone(constraints),coordinateUnit:'angstrom',
+  ...(trustedConfirmed?{electronicStateConfirmed:true}:{})} as ElectronicStateSourceContext);
 }
 export function captureWorkspaceElectronicSourceContext(p:WorkspaceFrameCapture):Promise<ElectronicStateSourceContext>{
  return captureWorkspaceFrame(p,source=>source);
 }
 export function captureWorkspaceAdvancedSource(p:WorkspaceFrameCapture):Promise<AdvancedFrameSource>{
- return captureWorkspaceFrame(p,source=>captureAdvancedFrame(source.structure,source.ref,source.stamp,source.label,source.constraints));
+ return captureWorkspaceFrame(p,source=>captureAdvancedFrameWithConfirmation(source.structure,source.ref,source.stamp,source.label,source.constraints,(source as {electronicStateConfirmed?:boolean}).electronicStateConfirmed===true));
 }
 
 /** Model-copy bookkeeping for an editing context, not a calculation capture.

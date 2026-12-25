@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../core/deep-equal';
 import { assertResultNotAborted, type ResultDiagnostic, type ResultDiagnosticSnapshot } from '../results/contracts';
 import type { ProjectAssetReader, ProjectAssetWriter } from './result-snapshot';
 
@@ -47,7 +48,7 @@ export async function encodeDiagnostic(value: ResultDiagnostic, writer: ProjectA
     if (bytes.byteLength !== end - start) throw new Error('诊断原始来源长度发生变化。');
     chunks.push({ ...(await writer.write('sources', data.source.name, bytes)), bytes: bytes.byteLength });
   }
-  if (JSON.stringify(value.source) !== JSON.stringify(data.source)) throw new Error('保存期间诊断来源身份已变化。');
+  if (!deepJsonEqual(value.source, data.source)) throw new Error('保存期间诊断来源身份已变化。');
   return { schema: 1, data, raw: { size: data.source.size, chunks } };
 }
 /** Restoring metadata never re-parses the source or starts scientific work. */

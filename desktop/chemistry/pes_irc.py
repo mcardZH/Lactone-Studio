@@ -68,13 +68,23 @@ def matching_curvature_source(ctx, source):
         return False
     if request['method'] not in NET_METHODS:
         current = xtb_curvature_recipe(ctx)
-        if prefers_native_hessian(ctx):
+        # An OCI transfer already owns the derivative of the resident
+        # surface. Compare that exact receipt before considering a fresh
+        # native auxiliary Hessian for ordinary IRC starts.
+        if source.get('ociRefined') is not True and prefers_native_hessian(ctx):
             current = xtb_curvature_recipe(ctx, native_hessian=True, prospective=True) or current
         saved = source.get('xtbCurvature')
         if current is None or not isinstance(saved, dict) or type(saved.get('accuracy')) not in (int, float):
             return False
         temperature = saved.get('electronicTemperatureK')
         return (temperature is None or type(temperature) in (int, float)) and saved == current
+    # A saved low-dimensional MH-1 Hessian may have used native open
+    # boundaries. Recompute on XYZ unless the original evaluation proves XYZ.
+    axes = (request['structure'].get('cell') or {}).get('pbc', ())
+    if any(axes) and not all(axes):
+        evaluated = source.get('periodicBoundaryFlags')
+        if not isinstance(evaluated, list) or len(evaluated) != 3 or not all(flag is True for flag in evaluated):
+            return False
     if ((request.get('solvation') or {}).get('model') == 'anysolv'
             and not matching_anysolv_neighbors(source.get('netSolvation'), len(request['structure']['atoms']))):
         return False

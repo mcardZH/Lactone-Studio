@@ -7,15 +7,58 @@ import './analysis-environment.css';
 
 const changed='sciyue-gxtb-configuration-changed';
 const dismissedDetections=new Map<string,string>();
+const UNCONFIGURED_GXTB:GxtbBackendInfo={configured:false,status:'unconfigured'};
+
+interface GxtbStore {
+ getSnapshot():GxtbBackendInfo;
+ subscribe(listener:()=>void):()=>void;
+}
+const gxtbStores=new WeakMap<object,GxtbStore>();
+let fallbackNoDesktopKey={};
+function getGxtbStore():GxtbStore{
+ if(typeof window==='undefined')return{getSnapshot:()=>UNCONFIGURED_GXTB,subscribe:()=>()=>{}};
+ const key=(window.sciyueDesktop as object|undefined)??fallbackNoDesktopKey;
+ const existing=gxtbStores.get(key);
+ if(existing)return existing;
+ let current:GxtbBackendInfo=UNCONFIGURED_GXTB;
+ let epoch=0;
+ let offNative:(()=>void)|undefined;
+ const listeners=new Set<()=>void>();
+ const emit=()=>{for(const fn of listeners)fn();};
+ const publish=(value:GxtbBackendInfo)=>{epoch++;current=value;emit();};
+ const refresh=()=>{const serial=++epoch;void window.sciyueDesktop?.gxtbBackendInfo?.().then(value=>{if(serial===epoch){current=value;emit();}}).catch(()=>{});};
+ const onChanged=(event:Event)=>{const value=(event as CustomEvent<GxtbBackendInfo>).detail;if(value)publish(value);else refresh();};
+ const store:GxtbStore={
+  getSnapshot:()=>current,
+  subscribe(listener){
+   const wasEmpty=listeners.size===0;
+   listeners.add(listener);
+   if(wasEmpty){
+    refresh();
+    window.addEventListener(changed,onChanged);
+    offNative=window.sciyueDesktop?.onGxtbConfigurationChanged?.(publish);
+   }
+   return()=>{
+    listeners.delete(listener);
+    if(listeners.size===0){
+     epoch++;
+     window.removeEventListener(changed,onChanged);
+     offNative?.();
+     offNative=undefined;
+    }
+   };
+  },
+ };
+ gxtbStores.set(key,store);
+ return store;
+}
 export function useGxtbBackend(){
- const [info,setInfo]=useState<GxtbBackendInfo>({configured:false,status:'unconfigured'});
- useEffect(()=>{if(typeof window==='undefined')return;let alive=true,epoch=0;
-  const publish=(value:GxtbBackendInfo)=>{epoch++;if(alive)setInfo(value);};
-  const refresh=()=>{const serial=++epoch;void window.sciyueDesktop?.gxtbBackendInfo?.().then(value=>{if(alive&&serial===epoch)setInfo(value);}).catch(()=>{});};
-  const onChanged=(event:Event)=>{const value=(event as CustomEvent<GxtbBackendInfo>).detail;if(value)publish(value);else refresh();};
-  refresh();window.addEventListener(changed,onChanged);
-  const off=window.sciyueDesktop?.onGxtbConfigurationChanged?.(publish);
-  return()=>{alive=false;epoch++;window.removeEventListener(changed,onChanged);off?.();};},[]);
+ const store=getGxtbStore();
+ const [info,setInfo]=useState<GxtbBackendInfo>(()=>store.getSnapshot());
+ useEffect(()=>{
+  setInfo(store.getSnapshot());
+  return store.subscribe(()=>setInfo(store.getSnapshot()));
+ },[store]);
  return info;
 }
 export const gxtbMethodLabel=(info:GxtbBackendInfo)=>info.configured?'g-xTB':'g-xTB（需配置）';

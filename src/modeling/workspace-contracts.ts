@@ -34,7 +34,7 @@ export interface WorkspaceTrajectoryBinding {
 export type WorkspaceConformerGroup = {taskId:string;role:'collection'} | {taskId:string;role:'initial';initialId?:string;initialIndex?:number};
 export interface WorkspaceDiscardDocument {
   id:string;epoch:string;revision:number;sourceEpoch:number;label:string;
-  hasData:boolean;readOnly:boolean;consumerIds:readonly string[];consumerReasons:readonly string[];
+  hasData:boolean;hasUnsavedChanges:boolean;readOnly:boolean;consumerIds:readonly string[];consumerReasons:readonly string[];
 }
 /** An immutable impact preview. Registry-issued plans carry an internal
  * identity lease; serialized/copied plans cannot authorize a later discard. */
@@ -100,7 +100,7 @@ export interface WorkspaceDesktopBridge {
   requestWorkspaceDocumentClose?(request:WorkspaceMemberAuth):Promise<{status:'closed'|'cancelled'}>;
   /** Owner-only confirmation; the host chooses the original requester's native
    * window from its pending close transaction, never from caller-supplied IDs. */
-  confirmWorkspaceDocumentClose?(request:WorkspaceMemberAuth&{requestId:string}):Promise<{decision:'cancel'|'discard'}>;
+  confirmWorkspaceDocumentClose?(request:WorkspaceMemberAuth&{requestId:string;impactLabels?:string[]}):Promise<{decision:'cancel'|'discard'}>;
   /** Owner-authenticated prompt shown on this document's actual floating window. */
   confirmWorkspaceScientificEdit?(request:WorkspaceMemberAuth&{expectedRevision:number;copyOnly?:boolean;purpose?:'file-import';problem?:string}):Promise<{decision:'current'|'copy'|'cancel'}>;
   replyWorkspaceDocumentClose?(request:WorkspaceMemberAuth&{requestId:string;status:'closed'|'cancelled';error?:string}):Promise<{status:'closed'|'cancelled'}>;

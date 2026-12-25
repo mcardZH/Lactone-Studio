@@ -15,7 +15,7 @@ import { periodicGlyphRequired, type createPeriodicBondGlyphExporter, type perio
 import { clippedCellCylinder, cellRenderPlanes, needsObliqueCellCap } from './cell-cylinder';
 import { createShapeLayer } from './shape-layer';
 import { includeRenderPoint, unionRenderBounds, type RenderBounds } from './depth-envelope';
-import { periodicDisplayConnectionsWork, periodicDisplayInstancesWork, periodicDisplaySettings, preparePeriodicDisplayConnectionsWork, type PeriodicDisplayInstance, type PeriodicDisplayConnectionContext } from './periodic-display';
+import { periodicDisplayConnectionsWork, periodicDisplayInstancesWork, periodicDisplaySettings, preparePeriodicDisplayConnectionsWork, projectPeriodicDisplay, type PeriodicDisplayInstance, type PeriodicDisplayConnectionContext } from './periodic-display';
 import {finishRenderWork,type RenderWork} from './render-work';
 import { fractionalToCartesian } from '../../../core/periodic';
 import { add } from './geometry';
@@ -144,18 +144,18 @@ export function createTrajectoryLayer(viewer: any, owner: { keepModel<T>(model: 
   };
   return {
     sync(plan: MultiframeDisplayPlan | undefined, display: DisplaySettings, outer: RigidTransform,hiddenIds?:readonly string[]) {finishRenderWork(this.syncWork(plan,display,outer,hiddenIds));},
-    *syncWork(plan: MultiframeDisplayPlan | undefined, display: DisplaySettings, outer: RigidTransform,hiddenIds?:readonly string[],cooperative=false,fixedCellView=false):RenderWork<void> {
+    *syncWork(plan: MultiframeDisplayPlan | undefined, display: DisplaySettings, outer: RigidTransform,hiddenIds?:readonly string[],cooperative=false,fixedCellView=false,suppressPeriodicWrap=false):RenderWork<void> {
       if (disposed) throw new Error('多帧显示图层已关闭。');
       if (!plan) { if (children.size || currentPlan) clear(); return; }
       if(!validated.has(plan.frames)){validateMultiframeDisplayPlan(plan);validated.add(plan.frames);}
-      const hidden=displayHiddenAtomIds(hiddenIds,plan.frames[0].structure),next = JSON.stringify([plan.key, (plan as MultiframeDisplayPlan&{generation?:number}).generation, display, outer,hiddenIds,fixedCellView]);
+      const hidden=displayHiddenAtomIds(hiddenIds,plan.frames[0].structure),next = JSON.stringify([plan.key, (plan as MultiframeDisplayPlan&{generation?:number}).generation, display, outer,hiddenIds,fixedCellView,suppressPeriodicWrap]);
       if(plan===currentPlan&&next===signature)return;
       const same=next===signature,staged=new Map<string,Child>();let committed=false;
       try {
-        for (const frame of plan.frames) {
+        for (const entry of plan.frames) {
           yield;
-          if (frame.key === plan.activeFrameKey) continue;
-          if(same&&children.has(frame.key))continue;
+          if (entry.key === plan.activeFrameKey || same && children.has(entry.key)) continue;
+          const frame = { ...entry, structure: projectPeriodicDisplay(entry.structure, display, { suppressPeriodicWrap, dynamicBonds: true }).structure };
           const shapes=createShapeLayer(viewer),painter=createFrameBondPainter(viewer,shape=>shapes.keep(shape),glyphs,()=>display.structureFinish,undefined,()=>display.structureLighting);
           let bounds:RenderBounds|null=null;
           const transform = fixedCellView?outer:composeTransforms(outer, frame.transform), positions = transformAtoms(frame.structure.atoms, transform);

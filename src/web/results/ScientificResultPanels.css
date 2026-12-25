@@ -3,18 +3,18 @@
 .scientific-tabs button { min-height:var(--ui-control-height);padding:var(--ui-control-padding);background:#fff;border:1px solid var(--ui-control-border);border-radius:var(--ui-control-radius);color:var(--ui-field-ink,#3c5763);font:inherit; }
 .scientific-tabs button[aria-selected=true] { background:var(--ui-control-selected-bg);color:var(--ui-action-primary-bg);border-color:var(--ui-action-primary-bg); }
 .scientific-panel { padding:10px; overflow:auto; min-height:0; flex:1; }
-.scientific-panel h3 { font-size:var(--ui-control-font);margin:10px 0 8px;color:var(--ui-section-ink,#13766e); }
+.scientific-panel h3 { font-size:var(--ui-control-font);margin:10px 0 8px;color:var(--ui-section-ink,#1e40af); }
 .scientific-panel p { line-height:1.5; margin:7px 0; }
 .scientific-panel select { width:100%;min-width:0;min-height:var(--ui-control-height);padding:var(--ui-control-padding);border:1px solid var(--ui-control-border);border-radius:var(--ui-control-radius);background:#fff;color:var(--ui-field-ink,#3c5763);font:inherit; }
 .scientific-panel pre { white-space:pre-wrap;overflow-wrap:anywhere;font:400 var(--ui-control-small-font)/var(--ui-control-line) Consolas,"Cascadia Mono",monospace; }
 .scientific-panel details { margin:8px 0; }
-.scientific-panel summary { cursor:pointer;color:var(--ui-section-ink,#13766e); }
+.scientific-panel summary { cursor:pointer;color:var(--ui-section-ink,#1e40af); }
 .scientific-table { border-collapse:collapse;width:100%;margin:7px 0;font-size:var(--ui-control-small-font);font-variant-numeric:tabular-nums; }
 .scientific-table td,.scientific-table th { border-bottom:1px solid var(--ui-table-line);text-align:center;padding:6px 4px;overflow-wrap:anywhere; }
 .scientific-table th { color:var(--ui-label-ink,#506b75);font-weight:500;background:var(--ui-table-header-bg); }
 .scientific-table tbody { background:var(--ui-table-body-bg); }
 .scientific-table td > span { display:block; }
-.scientific-frame-link { border:0;background:transparent;padding:2px 0;color:var(--ui-section-ink,#13766e);font-size:var(--ui-control-small-font)!important;text-align:left; }
+.scientific-frame-link { border:0;background:transparent;padding:2px 0;color:var(--ui-section-ink,#1e40af);font-size:var(--ui-control-small-font)!important;text-align:left; }
 .scientific-unbound,.scientific-note,.scientific-source,.scientific-empty { color:var(--ui-note-ink,#5a707a);font-size:var(--ui-control-small-font); }
 .scientific-unbound { display:block; }
 .scientific-quick-values { display:grid;grid-template-columns:1fr 2fr;gap:8px;padding:10px;background:#fff;border:1px solid var(--ui-surface-border);border-radius:var(--ui-subcard-radius); }

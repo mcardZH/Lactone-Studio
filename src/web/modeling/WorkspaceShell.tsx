@@ -5,7 +5,6 @@ import WorkspaceDayNightToggle from '../WorkspaceDayNightToggle';
 import {resolveInputSectionFromTarget,setActiveInputSection} from '../input-preview-linkage';
 import {resolveResultCamera} from '../mcp/result-camera';
 import {captureStructureExportDocument} from '../../modeling/application/structure-export-snapshot';
-import {presentedVibrationStructure} from '../results/vibration-animation';
 import {conformerRunCollectionId,conformerRunCollectionRef,createFrameShell,parseConformerRunCollectionRef,parseOptimizationCollectionRef,parsePesSeriesCollectionRef,pesRecordRef,retainedOptimizationCollection,retainedPesSeriesCollections,type FrameShellPorts} from '../mcp/frame-shell';
 import {pesPathRecords} from '../../modeling/pes/path-records';
 import {confirmFrameElectronicState,createFrameAccess,isFrameReference,viewTrajectoryCanvas} from '../mcp/frame-tools';
@@ -45,7 +44,7 @@ import {retainSnapshotPostprocessSources} from '../../task-system/integration/po
 import type {ManagedSourceOrigin,MonitorSnapshotTarget} from '../../task-system/application-contracts';
 import {useTaskWorkspace} from '../task-system/useTaskWorkspace';
 import {confirmSynchronousOperation} from '../confirmation';
-import {useProjectWorkspace} from '../../projects/use-project-workspace';
+import {projectDisplayRevision,useProjectWorkspace} from '../../projects/use-project-workspace';
 import {FingertipWorkspaceContext,FingertipWorkspaceOwner} from './fingertip/workspace-owner';
 import type {SavedFingertipFrameGraph} from './fingertip/frame-presentation';
 import {fingertipChildConfiguration,fingertipChildFragment,fingertipInitialObservation,fingertipSnapshotCard,type FingertipDocumentActions,type FingertipSnapshotSource} from './fingertip/workspace-source';
@@ -75,7 +74,7 @@ import AdvancedWorkspace,{buildConformerResultCollections,conformerCollectionRev
 import {restoreConformerStages} from '../advanced/conformer-draft-hydration';
 import {releaseMixedConformerPageCache} from '../advanced/MixedConformerWorkspace';
 import {conformerInitialHasInformation} from '../advanced/conformer-initial-state';
-import {advancedElectronicOwnerCurrent,validAdvancedElectronicDraft,type AdvancedElectronicState} from '../advanced/electronic-state-sync';
+import {advancedElectronicOwnerCurrent,canInheritConfirmedElectronicState,validAdvancedElectronicDraft,type AdvancedElectronicState} from '../advanced/electronic-state-sync';
 import GridWorkbench from '../grid-processing/GridWorkbench';
 import {gridGenerationFromProjectStructure,gridProjectAttachmentCandidate,gridProjectExtraSourceCandidate,gridProjectStructureCandidate,
  readGridSubmittedTrajectoryFrame,type GridSubmittedTrajectoryFrame} from '../grid-processing/grid-project-material-sources';
@@ -106,15 +105,17 @@ import type {StructureExportPort} from '../results/structure-export-source';
 import {captureAdvancedFrame,assertAdvancedIsolated} from '../../modeling/advanced/frame-source';
 import {makeDocumentStamp} from '../../core/modeling/model-store';
 import {createDesktopConformerBatchBridge} from '../../modeling/platform/conformer-batch';
-import {captureWorkspaceAdvancedSource,captureWorkspaceElectronicSourceContext,electronicSourceEditingFragment,captureWorkspaceAdvancedCollection,retainedAdvancedSource,boundAdvancedResult,boundAdvancedCanvasResult,matchesAdvancedSourceCollection} from '../advanced/capture-source';
+import {captureAdvancedFrameWithConfirmation,captureWorkspaceAdvancedSource,captureWorkspaceElectronicSourceContext,electronicSourceEditingFragment,captureWorkspaceAdvancedCollection,retainedAdvancedSource,boundAdvancedResult,boundAdvancedCanvasResult,matchesAdvancedSourceCollection} from '../advanced/capture-source';
 import {advancedFrameFragment,prepareAdvancedFrameInput} from '../advanced/advanced-frame-entry';
 import {sameDisplaySource,advancedDisplayDocument,createAdvancedPlaybackCollection,type AdvancedCanvasLayers} from '../advanced/advanced-display';
 import {identityTransform} from './render/alignment';
+import {periodicDisplaySettings} from './render/periodic-display';
 import type {AdvancedInputTemplate} from '../../modeling/application/advanced-frame-output';
 import {createBatchInputSession,batchInputRepresentative,batchInputInitialConstraints,writeBorrowedBatchInput,restoreBorrowedBatchInput,type BatchInputSession,type BorrowedBatchInput} from '../../modeling/application/batch-input-session';
 import {createDocumentRuntimeOwner,type DocumentRuntimeOwner} from '../../modeling/application/document-runtime-owner';
 import {createDynamicsPort} from '../../modeling/dynamics/port';
 import {desktopBridge} from '../../modeling/platform/desktop';
+import {flushWorkbenchFileState,reportWorkbenchCloseRevision} from './workbench-file-state';
 import {createWorkspaceRegistry,protectedFingertipDocument,protectedPesDocument,workspaceTrajectoryKey,type WorkspaceDocumentEntry,type WorkspaceFingertipGroup,type WorkspaceFingertipSourceFrame,type WorkspaceLabelOrigin} from '../../modeling/workspace-registry';
 import {editableImportedStructureElectronicState} from '../../core/base-electronic-state';
 import type {PesGeometry,PesNode,PesRun} from '../../modeling/pes/contracts';
@@ -131,7 +132,7 @@ import {pesFileSnapshotSources,pesTabSnapshotSources,publishPesFileObservation,t
 import {pesTabResultCursor,selectedPesTabResultCursor,type RetainedPesTabResultCursor} from './pes-tab-result-cursor';
 import {createPlaybackCollection,initialPlaybackFrame} from '../../results/playback-collection';
 import {initialScientificFrame} from '../results/scientific-presentation';
-import {assertPesWorkspaceCommandAllowed,matchesPesDocumentRemoval,pesReaderVisible,pesRunActive,pesWorkspaceBindings,settlePesWorkspaceRuns,usePesWorkspaceIntegration} from './usePesWorkspaceIntegration';
+import {assertPesWorkspaceCommandAllowed,matchesPesDocumentRemoval,pesReaderVisible,pesRunActive,pesWorkspaceBindings,settlePesWorkspaceRuns,shouldPreservePesModuleOnOrdinaryOptimization,usePesWorkspaceIntegration} from './usePesWorkspaceIntegration';
 import {createPesCanvasStore,pesNodeObserving} from './pes-canvas-publication';
 
 import {automaticStem} from '../../core/naming';
@@ -159,7 +160,7 @@ import {fileDisplayDocument,usePostprocessWorkspace} from '../results/usePostpro
 import {assertOrbitalSourcesIdle} from '../results/useOrbitalField';
 import DialogShell from '../DialogShell';
 import {workspaceTabDragMoved,workspaceTabTargetContains,resolveWorkspaceTabDropIntent} from './workspace-tab-drag';
-import WorkspaceTab,{WorkspaceTabCloseIcon,WorkspaceTabMenu,WorkspaceTabNameEditor,type WorkspaceTabMenuAnchor,type WorkspaceTabMenuItem} from './WorkspaceTab';
+import WorkspaceTab,{WorkspaceTabCloseIcon,WorkspaceTabDetachButton,WorkspaceTabMenu,WorkspaceTabNameEditor,type WorkspaceTabMenuAnchor,type WorkspaceTabMenuItem} from './WorkspaceTab';
 import {emptyTabGroupPresentation,moveWorkspaceTabItems,restoreTabGroupPresentation,scientificTabGroup,tabGroupId} from './workspace-tab-groups';
 import {isOrdinaryPesTabCandidate,pesTabAdmissionIssue} from '../../modeling/pes/tab-admission';
 import {useWorkspacePageValue} from './workspace-page-context';
@@ -171,7 +172,7 @@ import {createConformerPlaybackResolver,projectConformerPlaybackCollection} from
 import {captureConformerFrameOrder,conformerPlaybackOrder,restoreConformerFrameOrders,sameConformerFrameOrder,type ConformerFrameOrder} from './workspace-conformer-order';
 import {workspaceFreezeEditingAllowed,isConformerWorkspaceResult,commitConformerInitialFreezes,commitConformerInitialCoordinateFreeze,conformerFrameFreezeDisplay,type ConformerFreezeCoordinate} from './workspace-freeze-policy';
 import {createConformerDisplayRestoration} from '../../modeling/conformers/playback-display';
-import {createConformerCollectionPublisher,conformerCollectionSourcesCurrent,conformerCollectionMatchesCurrent,conformerCollectionMatchesPublished,createAdvancedHydrationProjectionBaseline,conformerPlaybackFrameIndex,conformerTrajectoryObservedSource,prepareConformerPublication,restoredConformerPublicationResult,retirePreparedConformerPublication} from './workspace-conformer-publication';
+import {createConformerCollectionPublisher,conformerCollectionSourcesCurrent,conformerCollectionMatchesCurrent,conformerCollectionMatchesPublished,createAdvancedHydrationProjectionBaseline,conformerPlaybackFrameIndex,conformerTrajectoryObservedSource,resolveTrajectoryConfirmedSource,prepareConformerPublication,restoredConformerPublicationResult,retirePreparedConformerPublication} from './workspace-conformer-publication';
 import {previewImportDescription,postprocessDocumentEngine,postprocessDocumentTask} from '../results/postprocess-import-policy';
 import {postprocessDifferences,disposePostprocessFileDocument,postprocessWavefunctionFrame} from '../../results/postprocess-document';
 import type {PostprocessPlotSnapshot} from '../results/PostprocessPresentation';
@@ -214,6 +215,10 @@ import {createViewportDisplayOwner,openViewportDisplayPort,projectedCipStructure
 import type {ModelViewportProps} from './ModelViewport';
 import RuntimeDataPanel from '../portable/RuntimeDataPanel';
 import EnvironmentSettings from '../EnvironmentSettings';
+import {WorkspaceStorageProgressBadge} from './StorageMaintenanceCard';
+import {ApplicationCloseProgressDialog,WaveALifecyclePreviewBar} from './ApplicationCloseProgressDialog';
+import V221MigrationDialog, { WorkspaceMigrationProgressBadge, isMigrationProgressActive } from './V221MigrationDialog';
+import {createWaveAPreviewBridges,isWaveAPreviewEnabled,readWaveADesktop,type V221MigrationProgress} from './wave-a-contracts';
 import type {SettingsNavigation,SettingsPage,SettingsTarget} from './SettingsPanel';
 import WorkspaceRenderBoundary from './WorkspaceRenderBoundary';
 import {DismissibleNotice} from '../DismissibleNotice';
@@ -322,7 +327,8 @@ export async function prepareWorkspaceImportModels(items:WorkspaceImportItem[],o
   try{result=await provider.resolve(source,0,{signal:options.signal,guard});}finally{provider.dispose();}
   guard();
   if(result.status==='stale'||result.status==='cancelled')throw new Error('模型导入已取消或活动文档已变化，未提交新文档。');
-  if(result.warnings.length&&(result.status!=='inferred'||source.cell||source.periodicSource))warnings.push(source.name+'：'+result.warnings.join('；'));
+  // Candidate-axis feedback belongs to the live model's confirmation controls.
+  if(!result.preview&&result.warnings.length&&(result.status!=='inferred'||source.cell||source.periodicSource))warnings.push(source.name+'：'+result.warnings.join('；'));
   prepared.push({kind:'model',fragment:{...item.fragment,structure:editableImportedStructureElectronicState(empiricalFrameBondDisplayStructure(result))}});
  }
  guard();return {items:prepared,warnings};
@@ -358,8 +364,8 @@ export async function prepareWorkspaceElectronicSource(p:{registry:ReturnType<ty
  createCopy(source:ElectronicStateSourceContext):WorkspaceDocumentEntry;onCommitted?(entry:WorkspaceDocumentEntry):void}):Promise<ConfirmedElectronicSnapshot|null>{
  const error=validateElectronicStateDraft(p.context,p.draft);if(error)throw Error(error);
  if(isPeriodic(p.context.structure)){
-  if(p.context.structure.dimension===2||!requireConfirmedPeriodicity(p.context.structure).pbc.every(Boolean))
-   throw Error('固定晶胞单点需要已确认三轴周期性的三维结构。');
+  if(p.context.structure.dimension===2)throw Error('固定晶胞单点需要三维坐标。');
+  requireConfirmedPeriodicity(p.context.structure);
  }else assertAdvancedIsolated(p.context);
  const values=electronicDraftValues(p.draft)!;
  const guard=()=>{p.assertLifetimeCurrent?.();const entry=p.registry.assertCurrent(p.owner);if(entry.sourceEpoch!==p.sourceEpoch)throw Error('电子态来源已更换，请重新取用。');p.assertSourceCurrent();return entry;};
@@ -518,6 +524,83 @@ const MemoizedTrajectoryWorkspace = memo(TrajectoryWorkspace, (prev, next) => {
  return prev.result === next.result && prev.displaySettings === next.displaySettings;
 });
 
+function WorkspaceTopbarUpdateCluster({
+ ready,
+ setupOwner,
+ waveAPreview,
+ startupMigrationBridge,
+ migrationProgressBridge,
+ storageProgressBridge,
+ applicationCloseBridge,
+ previewControls,
+ ownerDocument,
+ onOpenUpdateSettings,
+ onOpenToolsSettings,
+}:{
+ ready:boolean;
+ setupOwner:boolean;
+ waveAPreview:boolean;
+ startupMigrationBridge?:import('./wave-a-contracts').V221MigrationBridge;
+ migrationProgressBridge?:import('./wave-a-contracts').V221MigrationBridge;
+ storageProgressBridge?:import('./wave-a-contracts').StorageMaintenanceBridge;
+ applicationCloseBridge?:import('./wave-a-contracts').ApplicationCloseBridge;
+ previewControls?:ReturnType<typeof createWaveAPreviewBridges>['previewControls'];
+ ownerDocument?:Document;
+ onOpenUpdateSettings():void;
+ onOpenToolsSettings():void;
+}){
+ const [startupMigrationOpen,setStartupMigrationOpen]=useState(false);
+ const [migrationProgress,setMigrationProgress]=useState<V221MigrationProgress|null>(null);
+ const [migrationBadgeDismissed,setMigrationBadgeDismissed]=useState(false);
+ const [storageProgress,setStorageProgress]=useState<import('./wave-a-contracts').StorageMaintenanceProgress|null>(null);
+ const startupMigrationChecked=useRef(false);
+ useEffect(()=>{
+  if(!ready||!setupOwner||startupMigrationChecked.current||!startupMigrationBridge)return;
+  startupMigrationChecked.current=true;
+  void startupMigrationBridge.readOnboardingState().then(state=>{if(state.shouldPrompt)setStartupMigrationOpen(true);}).catch(()=>{});
+ },[ready,setupOwner,startupMigrationBridge]);
+ useEffect(()=>{
+  if(!ready||!migrationProgressBridge)return;
+  let alive=true;
+  const receive=(next:V221MigrationProgress)=>{
+   if(!alive)return;
+   setMigrationProgress(next);
+   if(isMigrationProgressActive(next))setMigrationBadgeDismissed(false);
+   if(next.origin==='installer'&&next.phase==='failed'&&setupOwner)setStartupMigrationOpen(true);
+  };
+  const unsub=migrationProgressBridge.subscribeV221MigrationProgress?.(receive);
+  void migrationProgressBridge.readV221MigrationProgress?.().then(snapshot=>{if(snapshot)receive(snapshot);}).catch(()=>{});
+  return ()=>{alive=false;unsub?.();};
+ },[ready,setupOwner,migrationProgressBridge]);
+ useEffect(()=>{
+  if(!ready||!storageProgressBridge)return;
+  let alive=true;
+  const receive=(next:import('./wave-a-contracts').StorageMaintenanceProgress)=>{
+   if(alive)setStorageProgress(next);
+  };
+  const unsub=storageProgressBridge.subscribeStorageProgress?.(receive);
+  void storageProgressBridge.readStorageProgress?.().then(snapshot=>{if(snapshot)receive(snapshot);}).catch(()=>{});
+  return ()=>{alive=false;unsub?.();};
+ },[ready,storageProgressBridge]);
+ return <>
+  <WorkspaceStorageProgressBadge
+   progress={storageProgress}
+   onOpen={onOpenToolsSettings}/>
+  <WorkspaceMigrationProgressBadge
+   progress={migrationProgress}
+   dismissed={migrationBadgeDismissed}
+   onOpen={()=>{
+    if(startupMigrationBridge){setStartupMigrationOpen(true);}
+    else{onOpenUpdateSettings();}
+    if(migrationProgress?.phase==='completed'||migrationProgress?.phase==='partial')setMigrationBadgeDismissed(true);
+   }}/>
+  <ApplicationCloseProgressDialog bridge={applicationCloseBridge} ownerDocument={ownerDocument}/>
+  {waveAPreview&&<WaveALifecyclePreviewBar controls={previewControls} onOpenUpdateSettings={onOpenUpdateSettings} onOpenToolsSettings={onOpenToolsSettings}/>}
+  {startupMigrationBridge&&startupMigrationOpen&&<V221MigrationDialog open={startupMigrationOpen} bridge={startupMigrationBridge} externalProgress={migrationProgress} ownerDocument={ownerDocument}
+   onClose={()=>{setStartupMigrationOpen(false);void startupMigrationBridge.dismissOnboarding().catch(()=>{});}}/>}
+ </>;
+}
+
 export default function WorkspaceShell(props:{renderDocument(surface:DocumentWorkspaceSurface):ReactNode}) {
  const [projectUi]=useState(()=>new ProjectUiStore());
  return <ProjectUiScope store={projectUi} scope={['workspace']}><ResultsMcpProvider><ProjectWorkspaceShell {...props} projectUi={projectUi}/></ResultsMcpProvider></ProjectUiScope>;
@@ -642,6 +725,9 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  const removeSourceDiagnostic=useCallback((id:string)=>{const items=sourceDiagnosticsRef.current.filter(item=>item.id===id);const next=sourceDiagnosticsRef.current.filter(item=>item.id!==id);sourceDiagnosticsRef.current=next;setSourceDiagnostics(next);void Promise.all(items.map(item=>Promise.resolve(item.dispose()))).catch(cause=>setError(cause instanceof Error?cause.message:String(cause)));if(!next.length)setDiagnosticsOpen(false);},[]);
  useEffect(()=>()=>{for(const item of sourceDiagnosticsRef.current)void Promise.resolve(item.dispose()).catch(()=>{});sourceDiagnosticsRef.current=[];},[]);
  const [closing,setClosing]=useState<string|null>(null),[closingPendingIds,setClosingPendingIds]=useState<string[]>([]);
+ const [closeSealCount,setCloseSealCount]=useState(0);
+ const closeSealRequestsRef=useRef(new Map<string,{preparationRequestId?:string;scope?:string}>());
+ const closeSealedStoresRef=useRef(new Map<WorkspaceDocumentEntry['store'],Partial<Record<'execute'|'executeBatch'|'undo'|'redo'|'paste'|'setElectronicState',Function>>>());
  const [discardImpact,setDiscardImpact]=useState<WorkspaceDiscardImpact|null>(null);
  const discardImpactRef=useRef(discardImpact);discardImpactRef.current=discardImpact;
  const discardConfirmSerial=useRef(0);
@@ -662,7 +748,8 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   const offNative=desktop?.onMultiwfnProgress?.(snapshot=>{const key=JSON.stringify([snapshot.identity.sessionId,snapshot.identity.runId]);if(multiwfnProgressTerminal(snapshot.phase)||snapshot.settlement==='native-settled'&&snapshot.validated===true)activeNativeAnalyses.current.delete(key);else activeNativeAnalyses.current.set(key,snapshot);});
   return()=>{off();offNative?.();activeSourceOperations.current.clear();activeNativeAnalyses.current.clear();};
  },[desktop]);
- const closingPending=closingPendingIds.length>0;
+ const tabDiscardPending=closingPendingIds.length>0;
+ const closingPending=tabDiscardPending||closeSealCount>0;
  const [ownerHidden,setOwnerHidden]=useState(false),[runtimeDataOpen,setRuntimeDataOpen]=useState(false),[environmentOpen,setEnvironmentOpen]=useState(false);
  const [environmentPage,setEnvironmentPage]=useState<SettingsPage>('resources');
  const [settingsNavigation,setSettingsNavigation]=useState<SettingsNavigation>();
@@ -694,6 +781,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  const detachedPlacement=useRef(detached);detachedPlacement.current=detached;
  const [mainDocumentId,setMainDocumentId]=useState<string|null>(null),[closeConfirmIds,setCloseConfirmIds]=useState<string[]>([]);
  const {display:displaySettings,changeDisplay:changeDisplaySettings}=useRuntimeModelDisplay({initialDisplay:DEFAULT_DISPLAY,loadDefault:async()=>(await readModelDisplayPreferences()).display,onError:cause=>setError(cause instanceof Error?cause.message:String(cause))});
+ const displaySettingsRef=useRef(displaySettings);displaySettingsRef.current=displaySettings;
  const [sharedShowAxes,setSharedShowAxes]=useState(false),[toolIntent,setToolIntent]=useState(createDefaultWorkspaceToolIntent);
  const [toolHost,setToolHost]=useState<HTMLDivElement|null>(null),[toolbarHost,setToolbarHost]=useState<HTMLDivElement|null>(null);
  const [analysisToolHosts,setAnalysisToolHosts]=useState<Record<string,HTMLDivElement|null>>({});
@@ -929,7 +1017,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  const documentRuntimeOwners=useRef(new Map<string,{epoch:string;owner:DocumentRuntimeOwner}>());
  function documentRuntime(entry:WorkspaceDocumentEntry):DocumentRuntimeOwner{
   const retained=documentRuntimeOwners.current.get(entry.id);if(retained){if(retained.epoch!==entry.epoch)throw Error('运行文档身份发生冲突。');return retained.owner;}
-  const owner=createDocumentRuntimeOwner(entry.store,{xtbBridge:desktopBridge(),chemistry:createChemistryPort(),dynamicsPort:createDynamicsPort(),assertCurrent(){const current=registry.document(entry.id);if(current.epoch!==entry.epoch||current.store!==entry.store)throw Error('运行所属模型已关闭或替换。');}});
+  const owner=createDocumentRuntimeOwner(entry.store,{xtbBridge:desktopBridge(),chemistry:createChemistryPort(),dynamicsPort:createDynamicsPort(),getPeriodicWrapMode:()=>periodicDisplaySettings(displaySettingsRef.current).wrapMode,assertCurrent(){const current=registry.document(entry.id);if(current.epoch!==entry.epoch||current.store!==entry.store)throw Error('运行所属模型已关闭或替换。');}});
   documentRuntimeOwners.current.set(entry.id,{epoch:entry.epoch,owner});
   const update=()=>{const current=registry.getSnapshot().documents.find(value=>value.id===entry.id&&value.epoch===entry.epoch);if(!current)return;const xtb=owner.xtb.getSnapshot(),dynamic=owner.dynamics.getSnapshot(),phase=xtb.running?(xtb.phase==='stopping'?'stopping':'running'):dynamic.status;
    const operationId=xtb.running?xtb.sourceChain?.at(-1):['starting','running','pausing','paused','stopping'].includes(dynamic.status)?dynamic.sessionId:undefined;
@@ -967,6 +1055,20 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  useEffect(()=>desktop?.onCitationsOpen?.(request=>{void citationOpenAction.current(request.documentId).catch(cause=>setError(cause instanceof Error?cause.message:String(cause)));}),[desktop]);
  const computeResourceState=useComputeResources(desktop);
  const firstRunLicense=useFirstRunLicense(desktop);
+ const waveAPreviewRef=useRef<ReturnType<typeof createWaveAPreviewBridges>|null>(null);
+ const waveAPreview=isWaveAPreviewEnabled();
+ if(waveAPreview&&!waveAPreviewRef.current)waveAPreviewRef.current=createWaveAPreviewBridges();
+ const waveADesktop=readWaveADesktop();
+ const startupMigrationBridge=waveADesktop?.v221Migration;
+ const migrationProgressBridge=startupMigrationBridge??waveAPreviewRef.current?.migration;
+ const storageProgressBridge=waveADesktop?.storageMaintenance??waveAPreviewRef.current?.storage;
+ const applicationCloseBridge=waveADesktop?.applicationClose??waveAPreviewRef.current?.applicationClose;
+ const workbenchReadyReported=useRef(false);
+ useEffect(()=>{
+  if(!firstRunLicense.ready||workbenchReadyReported.current)return;
+  workbenchReadyReported.current=true;
+  void (desktop as (typeof desktop & { confirmWorkbenchReady?: () => Promise<unknown> }) | null)?.confirmWorkbenchReady?.().catch(()=>{});
+ },[firstRunLicense.ready,desktop]);
  const resourceSetupChecked=useRef(false);
  useEffect(()=>{
   const snapshot=computeResourceState.snapshot;
@@ -1523,7 +1625,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    if(!detachedPlacement.current[documentId])setMainDocumentId(documentId);
   });
  },[registry]);
- function activatePesNode(groupId:string,node:PesNode){
+ function activatePesNode(groupId:string,node:PesNode,options?:{preserveModule?:boolean}){
   const owningGroup=pes.controller?.getSnapshot().groups.find(row=>row.nodes.some(item=>item.id===node.id));
   if(owningGroup)groupId=owningGroup.id;
   const entry=pes.register(groupId,node);
@@ -1531,7 +1633,9 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   const key=JSON.stringify(['workspace','workspace-page.advancedSection']);
   projectUi.set(key,{...projectUi.get<Record<string,AdvancedSection|null>>(key,{}),[entry.id]:'path'});
   pes.controller?.setActiveNode(groupId,node.id);
-  activateDocument(entry.id);registry.setModule('advanced');
+  const currentModule=registry.getSnapshot().module;
+  activateDocument(entry.id,false,options?.preserveModule?currentModule:undefined);
+  if(!options?.preserveModule)registry.setModule('advanced');
  }
  async function changeAdvancedSection(section:AdvancedSection|null):Promise<void>{
   if(section==='grid'){openGridSection();return;}
@@ -1624,7 +1728,9 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    },
    onRunStarted:(identity,actual)=>{
     request.onRunStarted?.(identity,actual);
-    if(derived&&registry.stamp().documentId===entry.id)activatePesNode(group.id,derived);
+    if(derived&&registry.stamp().documentId===entry.id){
+     activatePesNode(group.id,derived,{preserveModule:shouldPreservePesModuleOnOrdinaryOptimization(registry.getSnapshot().module)});
+    }
    },empiricalBondParameters:request.empiricalBondParameters,spaceKeydownAtMs:request.spaceKeydownAtMs});
  }
  async function retainWorkspaceOptimization(request:RetainedOrdinaryOptimizationRequest,retainTrajectory=true){
@@ -1799,6 +1905,15 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   const owner=installAnalysisGuard(registry.openTrajectoryDocument(prepared.result,collection.identity,run.frames.map(frame=>frame.id),false));
   return {targetId:owner.id,collectionId};
  }
+ function inheritElectronicConfirmation(
+  target:WorkspaceDocumentEntry,
+  sources:readonly ({structure:Structure;confirmed:boolean}|null|undefined)[],
+ ){
+  const targetStructure=target.store.getSnapshot().draft.structure;
+  if(sources.some(src=>canInheritConfirmedElectronicState(src,targetStructure))){
+   target.store.setElectronicState(targetStructure.charge!,targetStructure.multiplicity!,true);
+  }
+ }
  function captureConformerInitial(taskId:string):AdvancedFrameSource{
   const task=advancedIntegration.current.controller?.getSnapshot().tasks.find(task=>task.id===taskId);
   const entry=conformerInitialDocument(task,registry.getSnapshot().documents);
@@ -1806,7 +1921,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   if(entry.store.hasTransaction?.())throw Error('请先确认或取消初始结构的几何预览。');
   const document=entry.store.getSnapshot();
   entry.store.bindAnalysisContext?.(document.analysisBindingId??`conformer:${taskId}:${entry.id}`,document.id,document.revision);
-  const source=captureAdvancedFrame(document.draft.structure,{documentId:entry.id,documentEpoch:entry.epoch,revision:document.revision},makeDocumentStamp(document),entry.label,document.sharedConstraints);
+  const source=captureAdvancedFrameWithConfirmation(document.draft.structure,{documentId:entry.id,documentEpoch:entry.epoch,revision:document.revision},makeDocumentStamp(document),entry.label,document.sharedConstraints,document.electronicStateConfirmed===true);
   const key=JSON.stringify(source.ref);capturedSourceOwners.current.set(key,{documentId:entry.id,epoch:entry.epoch});capturedSourceGeometry.current.set(key,workspaceSourceGeometryKey(document.draft.structure));return source;
  }
  async function commitConformerCoreChange(taskId:string,atomIds:readonly string[]):Promise<boolean>{
@@ -1830,7 +1945,13 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   let entry=registry.document(current);
   // A second task gets its own initial page; the first task's page stays put.
   if(entry.conformerGroup&&entry.conformerGroup.taskId!==taskId||sourceDocumentId&&(source.ref.frameId||entry.result||entry.analysisBinding)){
+   const parentSnap=!source.ref.sourceId&&!entry.result&&!entry.analysisBinding?entry.store.getSnapshot():undefined;
+   const sourceFlag=(source as {electronicStateConfirmed?:boolean}).electronicStateConfirmed===true;
    entry=registry.addFragmentDocument(advancedFrameFragment(source),'initial',activate);
+   inheritElectronicConfirmation(entry,[
+    parentSnap?{structure:parentSnap.draft.structure,confirmed:parentSnap.electronicStateConfirmed===true}:null,
+    {structure:source.structure,confirmed:sourceFlag},
+   ]);
    if(activate){registry.setModule('advanced');setMainDocumentId(entry.id);}
   }
   const initial=task?.mixedSampling?.initialGuesses.find(value=>value.id===task.mixedSampling?.selectedInitialGuessId);
@@ -1849,7 +1970,16 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   if(!initial)return;
   source=initial.source;
   let entry=conformerInitialDocument(task,registry.getSnapshot().documents,initialId);
-  if(!entry){entry=registry.addFragmentDocument(advancedFrameFragment(source),'initial');registry.bindConformerGroup(entry.id,taskId,'initial',initialId,initialIndex||undefined);}
+  if(!entry){
+   const sourceFlag=(source as {electronicStateConfirmed?:boolean}).electronicStateConfirmed===true;
+   const taskConfirmed=Boolean(task?.mixedSampling?.electronicConfirmation)&&Boolean(task?.spec.source);
+   entry=registry.addFragmentDocument(advancedFrameFragment(source),'initial');
+   inheritElectronicConfirmation(entry,[
+    {structure:source.structure,confirmed:sourceFlag},
+    taskConfirmed&&task?{structure:task.spec.source.structure,confirmed:true}:null,
+   ]);
+   registry.bindConformerGroup(entry.id,taskId,'initial',initialId,initialIndex||undefined);
+  }
   installAnalysisGuard(entry);
   const view=registry.getSnapshot().views.find(value=>value.documentId===entry.id);if(view)registry.activate(view.id);
   registry.setModule('advanced');setMainDocumentId(entry.id);
@@ -1859,8 +1989,11 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   const entry=assertConformerInitialElectronicOwner(task,registry.getSnapshot().documents,initialId,source);
   if(closingTransactions.current.has(entry.id))throw Error('本任务初始结构页正在关闭，请重新操作。');
   if(!validAdvancedElectronicDraft(electronic))throw Error('搜索电荷或多重度无效。');
-  const model=entry.store.getSnapshot().draft.structure;
-  if(model.charge!==electronic.charge||model.multiplicity!==electronic.multiplicity)entry.store.setElectronicState(electronic.charge,electronic.multiplicity,false);
+  const snapshot=entry.store.getSnapshot(),model=snapshot.draft.structure;
+  const nextConfirmed=electronic.confirmed===true;
+  if(model.charge!==electronic.charge||model.multiplicity!==electronic.multiplicity||(nextConfirmed&&!snapshot.electronicStateConfirmed)){
+   entry.store.setElectronicState(electronic.charge,electronic.multiplicity,nextConfirmed);
+  }
  }
  const changeSourceElectronicState=useMemo(()=>{
   const owner=activeId?registry.stamp():null,displayed=activeId?advancedObservations[activeId]:undefined;
@@ -1868,12 +2001,14 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    if(!owner||!advancedElectronicOwnerCurrent(owner,registry.stamp(),source,displayed)
     ||!sameDisplaySource(displayed,advancedObservationsRef.current[owner.documentId])
     ||advancedDisplayOwner.current!==owner.documentId)throw Error('电子态所属结构或显示帧已变化，请重新操作。');
-   const entry=registry.assertCurrent(owner),model=entry.store.getSnapshot().draft.structure;
+   const entry=registry.assertCurrent(owner),snapshot=entry.store.getSnapshot(),model=snapshot.draft.structure;
    if(source.ref.taskId?!advancedController||!retainedAdvancedGeometrySource(advancedController,source):!advancedSourceGeometryCurrent(source))throw Error('电子态来源已变化，请重新取用。');
    if(!validAdvancedElectronicDraft(electronic)||source.structure.atoms.length!==model.atoms.length||source.structure.atoms.some((atom,index)=>atom.id!==model.atoms[index]?.id||atom.element!==model.atoms[index]?.element))throw Error('电子态与当前结构身份不一致。');
-   // Confirmation belongs to each entry point, while shared numeric edits revoke
-   // the modeling confirmation. Retained task/run sources are never rewritten.
-   if(model.charge!==electronic.charge||model.multiplicity!==electronic.multiplicity)entry.store.setElectronicState(electronic.charge,electronic.multiplicity,false);
+   // Explicit confirmation syncs back to the owning model; unconfirmed numeric edits revoke confirmation.
+   const nextConfirmed=electronic.confirmed===true;
+   if(model.charge!==electronic.charge||model.multiplicity!==electronic.multiplicity||(nextConfirmed&&!snapshot.electronicStateConfirmed)){
+    entry.store.setElectronicState(electronic.charge,electronic.multiplicity,nextConfirmed);
+   }
   };
  },[activeId,state.activeViewId,state.activationEpoch,state.version,advancedObservations,registry,advancedController]);
  function changeSourceProtection(source:AdvancedFrameSource,atomIds:readonly string[]){
@@ -2142,7 +2277,16 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   if(!copy)return null;
   registry.assertCurrent(stamp);if(parent.sourceEpoch!==sourceEpoch||scientificFrameKey(parent.id)!==frameKey)throw Error('当前帧已切换，未复制过期的构象帧。');
   let child!:WorkspaceDocumentEntry;
-  flushSync(()=>{child=registry.addFragmentDocument(advancedFrameFragment(actual),`${automaticStem(actual.label)}-model`);inheritedViews.current.set(child.id,pose);inheritedNavigation.current.set(child.id,{section,sampling});setMainDocumentId(child.id);registry.setModule(module);});
+  flushSync(()=>{
+   const parentSnap=!actual.ref.sourceId&&actual.ref.documentId===parent.id?parent.store.getSnapshot():undefined;
+   const actualFlag=(actual as {electronicStateConfirmed?:boolean}).electronicStateConfirmed===true;
+   child=registry.addFragmentDocument(advancedFrameFragment(actual),`${automaticStem(actual.label)}-model`);
+   inheritElectronicConfirmation(child,[
+    parentSnap?{structure:parentSnap.draft.structure,confirmed:parentSnap.electronicStateConfirmed===true}:null,
+    {structure:actual.structure,confirmed:actualFlag},
+   ]);
+   inheritedViews.current.set(child.id,pose);inheritedNavigation.current.set(child.id,{section,sampling});setMainDocumentId(child.id);registry.setModule(module);
+  });
   return await captureCurrentAdvancedSource(false);
   }finally{sourceCopyBusy.current=false;}
  }
@@ -2161,7 +2305,8 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    return lease?.sourceEpoch===active.sourceEpoch&&lease.frameKey===xtbScientificFrameKey(active.id)?context:undefined;
   }
   return {ref:{documentId:document.id,documentEpoch:active.epoch,revision:document.revision},stamp:makeDocumentStamp(document),structure:structuredClone(document.draft.structure),
-   constraints:structuredClone(document.sharedConstraints??{frozenAtomIds:[],coordinates:[]}),coordinateUnit:'angstrom',label:active.label};
+   constraints:structuredClone(document.sharedConstraints??{frozenAtomIds:[],coordinates:[]}),coordinateUnit:'angstrom',label:active.label,
+   ...(document.electronicStateConfirmed===true?{electronicStateConfirmed:true}:{})} as ElectronicStateSourceContext;
  },[activeId,state.version,xtbAnalysisLayout,xtbVisibleScientificIdentity,xtbElectronicContexts]);
  if(xtbLiveElectronicContext&&xtbRenderedOwner&&!xtbLiveElectronicContext.ref.sourceId&&!xtbLiveElectronicContext.ref.taskId)rememberXtbContext(xtbLiveElectronicContext,xtbRenderedOwner);
  async function prepareXtbElectronicSource(context:ElectronicStateSourceContext,draft:ElectronicStateDraft):Promise<ConfirmedElectronicSnapshot|null>{
@@ -2256,7 +2401,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
     currentRevision:()=>entry.store.getSnapshot().revision,
     subscribe:entry.store.subscribe,
     onCommand:async(command,revision,requesterWindowId)=>{
-     if(closingTransactions.current.has(entry.id))throw new Error('文档正在关闭。');
+     if(closingTransactions.current.has(entry.id)||closeSealRequestsRef.current.size>0)throw new Error('文档正在关闭。');
      const currentViewport=viewportStates.current.get(entry.id),projectionSerial=displaySources.current.get(entry.id)?.descriptor.projectionSerial;
      assertPesWorkspaceCommandAllowed(entry,command,{frameBondEditing:currentViewport?.frameBondEditing,projectionSerial,selection:currentViewport?.editingDocument?.selection??entry.store.getSnapshot().selection});
      if(command.type==='workspace.viewport-event'){
@@ -2322,6 +2467,32 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   for(const value of registry.getSnapshot().documents)ensureOwnerAdapter(registry.document(value.id));
  },[registry,documentSignature,hostBridge,activateDocument,restoringDocumentViews]);
  function authFor(id:string){const membership=ownerAdapters.current.get(id)?.getState().membership;if(!membership)throw new Error('文档尚未连接，请稍后重试。');return {documentId:id,membershipNonce:membership.membershipNonce};}
+ function resolveCopyForModelingConfirmedSource(entry:WorkspaceDocumentEntry):AdvancedFrameSource|undefined{
+  if(entry.trajectory){
+   const trajectory=entry.trajectory;
+   const task=advancedIntegration.current.controller?.getSnapshot().tasks.find(row=>row.id===trajectory.identity.taskId);
+   const collections=task?conformerCollectionsFor(task):undefined;
+   const collection=collections?.find(value=>workspaceTrajectoryKey(value.identity)===workspaceTrajectoryKey(trajectory.identity));
+   const submitted=currentSourceCanvas(entry)?.readSubmittedScientificFrame?.();
+   return resolveTrajectoryConfirmedSource({
+    trajectory,
+    task,
+    collections,
+    collectionMatchesPublished:collection?conformerCollectionMatchesPublished(collection,entry):undefined,
+    submittedFrame:submitted,
+    legacyResult:entry.legacyResult,
+    analysisAvailable:registry.analysisAvailable(entry.id),
+   });
+  }
+  const observed=advancedObservationsRef.current[entry.id];
+  if(observed?.ref.taskId&&advancedController&&retainedAdvancedSource(advancedController.getSnapshot(),observed)){
+   const binding=advancedObservationBindings.current.get(entry.id);
+   if(!binding||entry.store.getSnapshot().analysisBindingId===binding.bindingId){
+    return (observed as {electronicStateConfirmed?:boolean}).electronicStateConfirmed===true?observed:undefined;
+   }
+  }
+  return undefined;
+ }
  async function resolveScientificEdit(choice:'current'|'copy'|'cancel'){
   const intent=pendingEditRef.current;if(!intent||editChoiceInFlight.current)return;
   const entry=registry.getSnapshot().documents.find(value=>value.id===intent.request.documentId);
@@ -2342,7 +2513,12 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
       target=>{entry.store.resolvePendingScientificEdit?.('copy',target);});});
     }else{
      const pose=currentViewPose(entry.id);
-     flushSync(()=>{child=registry.copyForModeling(intent.stamp,{acceptPendingEdit:true});inheritedViews.current.set(child.id,pose);});
+     const confirmedSource=resolveCopyForModelingConfirmedSource(entry);
+     registry.assertCurrent(intent.stamp);
+     if(!intent.request.resultSource&&scientificFrameKey(entry.id)!==intent.frameKey)throw Error('当前观察帧已切换，未执行旧的编辑。');
+     if(!entry.store.getPendingScientificEdit?.())throw Error('本次编辑尚未形成有效操作，请重新操作。');
+     const copyOptions={acceptPendingEdit:true,...(confirmedSource?{confirmedSource}:{})};
+     flushSync(()=>{child=registry.copyForModeling(intent.stamp,copyOptions as Parameters<typeof registry.copyForModeling>[1]);inheritedViews.current.set(child.id,pose);});
      activateDocument(child!.id);registry.setModule('modeling');
     }
     opened=true;
@@ -2539,7 +2715,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
     removed:impact.documents.filter(row=>!live.some(entry=>entry.id===row.id&&entry.epoch===row.epoch)).map(row=>row.id),error,
     ...(phase==='cleanup-pending'?{cleanupKey:key}:{})};
   }
-  finally{for(const row of impact.documents)closingTransactions.current.delete(row.id);setClosingPendingIds(previous=>previous.filter(id=>!impact.registryPlan.documentIds.includes(id)));}
+  finally{for(const row of impact.documents)closingTransactions.current.delete(row.id);setClosingPendingIds(previous=>previous.filter(id=>!impact.registryPlan.documentIds.includes(id)));setCloseConfirmIds(previous=>previous.filter(id=>!impact.registryPlan.documentIds.includes(id)));}
  }
  async function executeMcpDiscard(impact:WorkspaceDiscardImpact):Promise<TabCloseReceipt>{
   if(impact.documents.some(row=>closeRequests.current.has(row.id)||mcpCloseStaging.current.has(row.id)))throw Error('关闭范围内已有尚未完成的原生关闭请求。');
@@ -2577,8 +2753,9 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   if(!discard&&fingertips.hasLive(id))throw Error('指尖建模仍在运行，请先停止或确认丢弃。');
   if(!discard&&(entry.store.getSnapshot().draft.dirty||entry.inputDirty.gaussian||entry.inputDirty.orca))throw new Error('模型或输入草稿有未保存修改。');
  }
- async function cancelClose(id:string){
-  const currentImpact=discardImpactRef.current,affected=currentImpact?.documents.some(row=>row.id===id)?currentImpact.registryPlan.documentIds:[id];
+ async function cancelClose(id:string,extraAffectedIds?:readonly string[]){
+  const currentImpact=discardImpactRef.current;
+  const affected=extraAffectedIds?.length?extraAffectedIds:currentImpact?.documents.some(row=>row.id===id)?currentImpact.registryPlan.documentIds:[id];
   discardConfirmSerial.current++;if(currentImpact?.documents.some(row=>row.id===id)){discardImpactRef.current=null;setDiscardImpact(null);}
   const requestId=closeRequests.current.get(id)?.requestId;
   try{if(requestId&&hostBridge?.replyWorkspaceDocumentClose)await hostBridge.replyWorkspaceDocumentClose({...authFor(id),requestId,status:'cancelled'});}
@@ -2616,10 +2793,35 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  async function askClose(id:string,wholeTask=false){
   if(registry.document(id).pesGroup){requestClose(id);return;}
   if(closingTransactions.current.has(id))return;const serial=++discardConfirmSerial.current;
-  try{const impact=await buildDiscardImpact(id,wholeTask);if(serial!==discardConfirmSerial.current)return;
-   if(impact.requiresConfirmation){discardImpactRef.current=impact;setDiscardImpact(impact);setClosing(id);setCloseConfirmIds([...impact.registryPlan.documentIds]);}
+  let remoteAffectedIds:readonly string[]|undefined;
+  try{const impact=await buildDiscardImpact(id,wholeTask);
+   if(serial!==discardConfirmSerial.current){
+    if(closeRequests.current.has(id))await cancelClose(id,impact.registryPlan.documentIds);
+    return;
+   }
+   if(impact.requiresConfirmation){
+    const remoteReq=closeRequests.current.get(id);
+    if(remoteReq&&(ownerHidden||Boolean(detachedPlacement.current[id]))&&hostBridge?.confirmWorkspaceDocumentClose){
+     const affectedIds=[...impact.registryPlan.documentIds];
+     remoteAffectedIds=affectedIds;
+     setCloseConfirmIds(prev=>[...new Set([...prev,...affectedIds])]);
+     const closePayload = { ...authFor(id), requestId: remoteReq.requestId, impactLabels: [...impact.impactLabels] } as Parameters<typeof hostBridge.confirmWorkspaceDocumentClose>[0];
+     const choice=await hostBridge.confirmWorkspaceDocumentClose(closePayload);
+     if(serial!==discardConfirmSerial.current){
+      await cancelClose(id,affectedIds);
+      return;
+     }
+     if(choice.decision==='discard')await executeDiscard(impact);
+     else await cancelClose(id,affectedIds);
+     return;
+    }
+    discardImpactRef.current=impact;setDiscardImpact(impact);setClosing(id);setCloseConfirmIds(prev=>[...new Set([...prev,...impact.registryPlan.documentIds])]);
+   }
    else await executeDiscard(impact);
-  }catch(cause){if(serial!==discardConfirmSerial.current)return;setError(cause instanceof Error?cause.message:String(cause));await cancelClose(id);}
+  }catch(cause){
+   if(serial===discardConfirmSerial.current)setError(cause instanceof Error?cause.message:String(cause));
+   await cancelClose(id,remoteAffectedIds);
+  }
  }
  useEffect(()=>{
   if(!advancedController)return;
@@ -2642,7 +2844,13 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  function requestClose(id:string){
   if(id===gridTabIdentity.current){closeGridSection();return;}
   const entry=registry.document(id);
-  if(entry.pesGroup){setPesClosing({groupId:entry.pesGroup.groupId,nodeId:entry.pesGroup.kind==='initial'?undefined:entry.pesGroup.nodeId,label:entry.label,requesterDocumentId:closeRequests.current.has(id)?id:undefined});return;}
+  if(entry.pesGroup){
+   if(ownerHidden&&hostBridge?.restoreWorkspaceOwner){
+    void hostBridge.restoreWorkspaceOwner(authFor(id)).then(()=>{setOwnerHidden(false);}).catch(()=>{});
+   }
+   setPesClosing({groupId:entry.pesGroup.groupId,nodeId:entry.pesGroup.kind==='initial'?undefined:entry.pesGroup.nodeId,label:entry.label,requesterDocumentId:closeRequests.current.has(id)?id:undefined});
+   return;
+  }
   if(borrowedBatchRef.current?.documentId===id){setCancelBatchConfirm(true);return;}
   if(hostBridge?.requestWorkspaceDocumentClose&&!registry.document(id).result){void hostBridge.requestWorkspaceDocumentClose(authFor(id)).catch(cause=>setError(String(cause instanceof Error?cause.message:cause)));}
   else askClose(id);
@@ -2700,42 +2908,298 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  useEffect(()=>{
   if(!hostBridge?.workspaceWindowGeometry||!Object.keys(detached).length){setDockTarget(undefined);return;}
   let alive=true,busy=false;
-  const update=async()=>{if(busy)return;busy=true;try{const bounds=await hostBridge.workspaceWindowGeometry!(),rect=tabs.current?.getBoundingClientRect();if(!alive||!rect)return;const next={x:bounds.x+rect.left,y:bounds.y+rect.top,width:rect.width,height:rect.height};setDockTarget(previous=>JSON.stringify(previous)===JSON.stringify(next)?previous:next);}catch{}finally{busy=false;}};
-  void update();const timer=setInterval(()=>void update(),350);return()=>{alive=false;clearInterval(timer);};
+  const update=async()=>{if(!alive||busy||(typeof document!=='undefined'&&document.hidden))return;busy=true;try{const bounds=await hostBridge.workspaceWindowGeometry!(),rect=tabs.current?.getBoundingClientRect();if(!alive||!rect)return;const next={x:bounds.x+rect.left,y:bounds.y+rect.top,width:rect.width,height:rect.height};setDockTarget(previous=>JSON.stringify(previous)===JSON.stringify(next)?previous:next);}catch{}finally{busy=false;}};
+  void update();
+  const win=tabs.current?.ownerDocument.defaultView??window;
+  const onSync=()=>{void update();};
+  win.addEventListener('resize',onSync,{passive:true});
+  win.addEventListener('focus',onSync,{passive:true});
+  const timer=setInterval(()=>void update(),1500);
+  return()=>{alive=false;win.removeEventListener('resize',onSync);win.removeEventListener('focus',onSync);clearInterval(timer);};
  },[hostBridge,JSON.stringify(detached)]);
+ const preparedCloseSnapshotRef=useRef<{
+  preparationRequestId:string;
+  projectCloseRev:string;
+  liveStoresStamp:string;
+  monotonicCloseRev:number;
+  projectHandled:boolean;
+ }|null>(null);
+ const readLiveStoresCloseStamp=useCallback(()=>registry.getSnapshot().documents
+  .map(entry=>{
+   const snap=entry.store.getSnapshot();
+   return `${entry.id}:${entry.epoch}:${snap.revision}:${snap.draft.dirty?1:0}:${entry.inputDirty.gaussian?1:0}:${entry.inputDirty.orca?1:0}`;
+  })
+  .join('|'),[registry]);
+ const fallbackCloseRevisionRef=useRef('');
+ const monotonicCloseRevRef=useRef(0);
+ const lastCountedCloseSignatureRef=useRef<string|null>(null);
+ const readProjectCloseRevision=useCallback(()=>{
+  const proj=projectInfo.current as typeof projectInfo.current & { closeRevision?:()=>string };
+  if(typeof proj?.closeRevision==='function')return proj.closeRevision();
+  return `${readLiveStoresCloseStamp()}::${fallbackCloseRevisionRef.current}`;
+ },[readLiveStoresCloseStamp]);
+ const readMonotonicCloseRevision=useCallback(()=>{
+  const sig=`${readProjectCloseRevision()}||${readLiveStoresCloseStamp()}`;
+  if(lastCountedCloseSignatureRef.current===null){
+   lastCountedCloseSignatureRef.current=sig;
+  }else if(lastCountedCloseSignatureRef.current!==sig){
+   lastCountedCloseSignatureRef.current=sig;
+   monotonicCloseRevRef.current+=1;
+  }
+  return monotonicCloseRevRef.current;
+ },[readProjectCloseRevision,readLiveStoresCloseStamp]);
+ const syncCloseSealState=useCallback((immediate=false)=>{
+  const count=closeSealRequestsRef.current.size;
+  const mutatorKeys=['execute','executeBatch','undo','redo','paste','setElectronicState'] as const;
+  if(count>0){
+   for(const entry of registry.getSnapshot().documents){
+    if(!closeSealedStoresRef.current.has(entry.store)){
+     const saved:Partial<Record<(typeof mutatorKeys)[number],Function>>={};
+     const target=entry.store as unknown as Record<string,unknown>;
+     for(const key of mutatorKeys){
+      const fn=target[key];
+      if(typeof fn==='function'){
+       saved[key]=fn as Function;
+       const bound=(fn as Function).bind(entry.store);
+       target[key]=(...args:unknown[])=>{
+        if(closeSealRequestsRef.current.size>0)throw new Error('当前工作台正在关闭，已暂停编辑。');
+        return bound(...args);
+       };
+      }
+     }
+     closeSealedStoresRef.current.set(entry.store,saved);
+    }
+   }
+  }else{
+   for(const [store,saved] of closeSealedStoresRef.current.entries()){
+    const target=store as unknown as Record<string,unknown>;
+    for(const key of mutatorKeys){
+     if(saved[key])target[key]=saved[key];
+    }
+   }
+   closeSealedStoresRef.current.clear();
+  }
+  if(immediate){
+   try{flushSync(()=>setCloseSealCount(count));return;}catch{}
+  }
+  setCloseSealCount(count);
+ },[registry]);
  useEffect(()=>{
   if(!desktop?.onApplicationClosePreparation||!desktop.completeApplicationClosePreparation)return;
   let alive=true;
-  const unsubscribe=desktop.onApplicationClosePreparation(request=>{
+  type ClosePreparationPayload={
+   requestId:string;
+   scope?:'window'|'application';
+   phase?:'prepare'|'seal';
+   preparationRequestId?:string;
+  };
+  const activePreparations=new Map<string,AbortController>();
+  const releaseSeal=(id?:string,scope?:string)=>{
+   if(!id){
+    closeSealRequestsRef.current.clear();
+   }else{
+    closeSealRequestsRef.current.delete(id);
+    for(const [sealId,meta] of closeSealRequestsRef.current.entries()){
+     if(meta.preparationRequestId===id)closeSealRequestsRef.current.delete(sealId);
+    }
+   }
+   if(closeSealRequestsRef.current.size===0&&(scope==='window'||![...activePreparations.values()].length)){
+    projectWindowClosePending.current=false;
+   }
+   syncCloseSealState(false);
+  };
+  const unsubscribeCancelled=(desktop as typeof desktop & {
+   onApplicationClosePreparationCancelled?:(listener:(event:{requestId:string;scope?:string})=>void)=>
+    ()=>void;
+  }).onApplicationClosePreparationCancelled?.(event=>{
+   const controller=activePreparations.get(event.requestId);
+   if(controller){
+    controller.abort();
+    activePreparations.delete(event.requestId);
+   }
+   if(preparedCloseSnapshotRef.current?.preparationRequestId===event.requestId){
+    preparedCloseSnapshotRef.current=null;
+   }
+   releaseSeal(event.requestId,event.scope);
+   if(event.scope==='window'&&closeSealRequestsRef.current.size===0)projectWindowClosePending.current=false;
+  });
+  const unsubscribe=desktop.onApplicationClosePreparation((rawRequest)=>{
+   const request=rawRequest as ClosePreparationPayload;
+   if(request.phase==='seal'){
+    // Phase 2 (seal): MUST synchronously lock edits & verify revision BEFORE the first await!
+    closeSealRequestsRef.current.set(request.requestId,{
+     preparationRequestId:request.preparationRequestId,
+     scope:request.scope,
+    });
+    if(request.scope==='window')projectWindowClosePending.current=true;
+    registry.invalidateActivation();
+    for(const c of viewportControllers.current.values())c.cancelInteraction?.();
+    syncCloseSealState(true);
+
+    const prepared=preparedCloseSnapshotRef.current;
+    const currentProjectRev=readProjectCloseRevision();
+    const currentStoresStamp=readLiveStoresCloseStamp();
+    const currentMonotonicRev=readMonotonicCloseRevision();
+    const runningChanged=fingertips.hasLive()||(request.scope==='window'&&projectRunning.current());
+    const matched=Boolean(
+     prepared
+     &&Boolean(request.preparationRequestId)
+     &&prepared.preparationRequestId===request.preparationRequestId
+     &&prepared.projectCloseRev===currentProjectRev
+     &&prepared.liveStoresStamp===currentStoresStamp
+     &&prepared.monotonicCloseRev===currentMonotonicRev
+     &&!runningChanged
+    );
+
+    const sealAbort=new AbortController();
+    activePreparations.set(request.requestId,sealAbort);
+
+    void (async()=>{
+     try{
+      if(!matched){
+       releaseSeal(request.requestId,request.scope);
+       if(!alive||sealAbort.signal.aborted)return;
+       await desktop.completeApplicationClosePreparation!({requestId:request.requestId,status:'cancelled'});
+       return;
+      }
+      await Promise.all([
+       ...[...ownerAdapters.current.values()].map(adapter=>adapter.flush()),
+       flushWorkbenchFileState(desktop,currentMonotonicRev),
+      ]);
+      if(!alive||sealAbort.signal.aborted)return;
+      if(
+       readProjectCloseRevision()!==prepared!.projectCloseRev
+       ||readLiveStoresCloseStamp()!==prepared!.liveStoresStamp
+       ||readMonotonicCloseRevision()!==prepared!.monotonicCloseRev
+      ){
+       releaseSeal(request.requestId,request.scope);
+       await desktop.completeApplicationClosePreparation!({requestId:request.requestId,status:'cancelled'});
+       return;
+      }
+      await (desktop.completeApplicationClosePreparation as (res:{
+       requestId:string;
+       status:'waiting'|'ready'|'cancelled'|'failed';
+       error?:string;
+       projectHandled?:boolean;
+       sealedPreparationRequestId?:string;
+      })=>Promise<{accepted:boolean}>)({
+       requestId:request.requestId,
+       status:'ready',
+       projectHandled:prepared!.projectHandled,
+       sealedPreparationRequestId:request.preparationRequestId,
+      });
+     }catch(cause){
+      releaseSeal(request.requestId,request.scope);
+      if(!alive||sealAbort.signal.aborted)return;
+      const error=cause instanceof Error?cause.message:String(cause);
+      setError(error);
+      await desktop.completeApplicationClosePreparation!({requestId:request.requestId,status:'failed',error}).catch(()=>{});
+     }finally{
+      activePreparations.delete(request.requestId);
+     }
+    })();
+    return;
+   }
+
    void (async()=>{
+    const abortController=new AbortController();
+    activePreparations.set(request.requestId,abortController);
     if(request.scope==='window')projectWindowClosePending.current=true;
     try {
      const waiting=await desktop.completeApplicationClosePreparation!({requestId:request.requestId,status:'waiting'});
-     if(!alive||!waiting.accepted)return;
+     if(!alive||!waiting.accepted||abortController.signal.aborted)return;
      const meaningful=registry.getSnapshot().documents.some(entry=>entry.store.getSnapshot().draft.dirty||entry.inputDirty.gaussian||entry.inputDirty.orca||Boolean(entry.conformerGroup)||Boolean(entry.pesGroup)||Boolean(entry.legacyResult))||Object.keys(advancedPorts.current.postprocess.documents).length>0||Object.keys(advancedPorts.current.postprocess.fileDocuments).length>0||projectInfo.current.dirty;
      const twoDNotice=twoDRuntime.current?.hasContent()?'关闭窗口会清除本次二维会话草稿和编辑历史；保存.es只保存正式项目，不保存此临时画板。已生成的三维和正式来源按项目保存。':undefined;
      const running=projectRunning.current();
      const stopOwnedWork=request.scope==='window'&&running?prepareOwnedProjectStop.current():fingertips.hasLive()?()=>fingertips.stop():undefined;
-     if((meaningful||running||twoDNotice)&&!await projectClose.current(running,twoDNotice,stopOwnedWork)){await desktop.completeApplicationClosePreparation!({requestId:request.requestId,status:'cancelled'});return;}
+     const needsPrompt=Boolean(meaningful||running||twoDNotice);
+     type CloseDecision='clean'|'saved'|'discard'|'cancel';
+     type ProjectCloseDecisionResult={kind:'clean'|'saved'|'discard';revision:string}|{kind:'cancel'};
+     let decision:CloseDecision='clean';
+     let explicitProjectRev:string|undefined;
+     if(needsPrompt){
+      let stoppedByDecision=false;
+      const wrappedStop=stopOwnedWork?async()=>{stoppedByDecision=true;await stopOwnedWork();}:undefined;
+      const prepareDecision=(projectInfo.current as typeof projectInfo.current & {
+       prepareCloseDecision?:(
+        options?:{force?:boolean;notice?:string;hasOwnedWork?:boolean;signal?:AbortSignal},
+        stopWork?:()=>Promise<void>,
+       )=>Promise<ProjectCloseDecisionResult>;
+      }).prepareCloseDecision;
+      // Only use prepareCloseDecision with stopOwnedWork when backend accepts the 2nd stopWork parameter (>=2 args);
+      // otherwise delegate to projectClose.current which runs stopOwnedWork BEFORE save() and shows stopping UI.
+      if(prepareDecision&&(!wrappedStop||prepareDecision.length>=2)){
+       const res=await prepareDecision(
+        {force:running,notice:twoDNotice,hasOwnedWork:Boolean(wrappedStop),signal:abortController.signal},
+        wrappedStop,
+       );
+       decision=res.kind;
+       if(res.kind!=='cancel'&&!stoppedByDecision)explicitProjectRev=res.revision;
+       if(decision!=='cancel'&&wrappedStop&&!stoppedByDecision&&!abortController.signal.aborted){
+        await wrappedStop();
+        explicitProjectRev=undefined;
+       }
+      }else{
+       decision=(await projectClose.current(running,twoDNotice,wrappedStop))?'discard':'cancel';
+      }
+      if(!alive||abortController.signal.aborted)return;
+      if(decision==='cancel'){
+       preparedCloseSnapshotRef.current=null;
+       await desktop.completeApplicationClosePreparation!({requestId:request.requestId,status:'cancelled'});
+       return;
+      }
+     }
+     if(!alive||abortController.signal.aborted)return;
      // The owner may accept new work after a close choice became visible.
      if(fingertips.hasLive()||request.scope==='window'&&projectRunning.current())throw Error('本项目仍有活动任务或已有新的计算，请重新确认关闭。');
      await twoDRuntime.current?.stop();
-     for(const entry of registry.getSnapshot().documents){entry.store.markApplied();for(const engine of ['gaussian','orca'] as const)if(entry.drafts[engine]!==undefined)registry.setDraft(entry.id,engine,entry.drafts[engine]!,false);}
-     await Promise.all([...ownerAdapters.current.values()].map(adapter=>adapter.flush()));
-     if(!alive)return;
-     await desktop.completeApplicationClosePreparation!({requestId:request.requestId,status:'ready',projectHandled:true});
+     const projectCloseRev=explicitProjectRev??readProjectCloseRevision();
+     const liveStoresStamp=readLiveStoresCloseStamp();
+     const monotonicCloseRev=readMonotonicCloseRevision();
+     await Promise.all([
+      ...[...ownerAdapters.current.values()].map(adapter=>adapter.flush()),
+      flushWorkbenchFileState(desktop,monotonicCloseRev),
+     ]);
+     if(!alive||abortController.signal.aborted)return;
+     if(readProjectCloseRevision()!==projectCloseRev||readLiveStoresCloseStamp()!==liveStoresStamp){
+      preparedCloseSnapshotRef.current=null;
+      await desktop.completeApplicationClosePreparation!({requestId:request.requestId,status:'cancelled'});
+      return;
+     }
+     const projectHandled=needsPrompt&&(decision==='saved'||decision==='discard');
+     preparedCloseSnapshotRef.current={
+      preparationRequestId:request.requestId,
+      projectCloseRev,
+      liveStoresStamp,
+      monotonicCloseRev,
+      projectHandled,
+     };
+     await desktop.completeApplicationClosePreparation!({
+      requestId:request.requestId,
+      status:'ready',
+      projectHandled,
+     });
     } catch(cause) {
-     if(!alive)return;
+     preparedCloseSnapshotRef.current=null;
+     if(!alive||abortController.signal.aborted)return;
      const error=cause instanceof Error?cause.message:String(cause);
      setError(error);
      await desktop.completeApplicationClosePreparation!({requestId:request.requestId,status:'failed',error}).catch(()=>{});
     } finally {
-     if(request.scope==='window')projectWindowClosePending.current=false;
+     activePreparations.delete(request.requestId);
+     if(request.scope==='window'&&closeSealRequestsRef.current.size===0)projectWindowClosePending.current=false;
     }
    })();
   });
-  return()=>{alive=false;unsubscribe();};
- },[desktop]);
+  return()=>{
+   alive=false;
+   for(const controller of activePreparations.values())controller.abort();
+   activePreparations.clear();
+   releaseSeal();
+   unsubscribeCancelled?.();
+   unsubscribe();
+  };
+ },[desktop,readMonotonicCloseRevision,readProjectCloseRevision,readLiveStoresCloseStamp,registry,syncCloseSealState]);
  const sourceSignature=JSON.stringify(state.documents.map(entry=>[entry.id,entry.epoch,entry.sourceEpoch,entry.label,entry.electronicStateConfirmed,entry.pesGroup?.kind]));
  const ordinaryInputSources=useMemo(()=>{
   return state.documents.filter(entry=>!entry.result&&!entry.trajectory&&!protectedPesDocument(entry)&&!protectedFingertipDocument(entry)&&
@@ -2915,7 +3379,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
    guard();
    if(resultChoice==='structure'){
     const ordinary:ScientificSourceFile[]=[];
-    for(const file of files){const input=resultFile(file,desktop?.registerSelectedOutputSource&&desktop.closeLaunchSource?{register:desktop.registerSelectedOutputSource.bind(desktop),close:desktop.closeLaunchSource.bind(desktop),describe:desktop.describeLaunchSource?.bind(desktop)}:undefined);
+    for(const file of files){const input=resultFile(file,desktop?.registerSelectedOutputSource&&desktop.closeLaunchSource?{register:async selected=>{try{return await desktop.registerSelectedOutputSource!(selected);}catch(cause){if(cause instanceof Error&&/selected output File is required/i.test(cause.message))throw new Error('该文件来自内存或暂未绑定本机路径，请从本地磁盘重新选择文件。');throw cause;}},close:desktop.closeLaunchSource.bind(desktop),describe:desktop.describeLaunchSource?.bind(desktop)}:undefined);
      importResourceClosures.current.register(input.id,async()=>{await input.close?.();});
      try{const identity=await identifyPostprocessSource(input,{signal:controller.signal});guard();
       if(identity.kind==='unsupported'){ordinary.push(file);continue;}
@@ -3013,6 +3477,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   flushSync(()=>{
    advancedPorts.current.postprocess.selectFile(null);
    created=registry.addFragmentDocument(fragment,`${automaticStem(source.label)}-opt`);
+   inheritElectronicConfirmation(created,[{structure:source.structure,confirmed:(source as {electronicStateConfirmed?:boolean}).electronicStateConfirmed===true}]);
    if(selection)created.store.select(selection);
    inheritedViews.current.set(created.id,pose);
    setMainDocumentId(created.id);registry.setModule('modeling');setError('');
@@ -3053,14 +3518,26 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   return projected;
  }
  function extractFrame(structure:Structure){
+  const fromExternalFile=Boolean(fileCurrent);
   advancedPorts.current.postprocess.selectFile(null);
+  const currentActive=!fromExternalFile?active?.store.getSnapshot():undefined;
   const view=currentViewPose(),entry=registry.addDocument(scientificFrameForModel(structure),`${automaticStem(structure.name)}-frame`);
+  inheritElectronicConfirmation(entry,[
+   currentActive?{structure:currentActive.draft.structure,confirmed:currentActive.electronicStateConfirmed===true}:null,
+  ]);
   inheritedViews.current.set(entry.id,view);registry.setModule('modeling');setError('');
  }
  function extractAdvancedFrame(source:AdvancedFrameSource){
   const view=currentViewPose(),fragment=advancedFrameFragment(source);
   fragment.structure=scientificFrameForModel(fragment.structure);
+  const sourceFlag=(source as {electronicStateConfirmed?:boolean}).electronicStateConfirmed===true;
+  const ownerEntry=!source.ref.sourceId?registry.getSnapshot().documents.find(row=>row.id===source.ref.documentId&&row.epoch===source.ref.documentEpoch):undefined;
+  const ownerSnap=ownerEntry?.store.getSnapshot();
   const entry=registry.addFragmentDocument(fragment,`${automaticStem(source.label)}-model`);
+  inheritElectronicConfirmation(entry,[
+   {structure:source.structure,confirmed:sourceFlag},
+   ownerSnap?{structure:ownerSnap.draft.structure,confirmed:ownerSnap.electronicStateConfirmed===true}:null,
+  ]);
   inheritedViews.current.set(entry.id,view);registry.setModule('modeling');setError('');
  }
  function prepareBatchInput(sources:readonly AdvancedFrameSource[],coreIds:readonly string[],activeFrameId?:string){
@@ -3524,7 +4001,8 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  const [projectDetachRevision,setProjectDetachRevision]=useState(0);
  const restoringProject=useRef(false);
  const [detachedProjectSaveEpoch,setDetachedProjectSaveEpoch]=useState(0);
- const projectRevision=JSON.stringify([state.documents.map(entry=>[entry.id,entry.label,entry.labelOrigin,entry.store.getSnapshot().revision,entry.drafts,entry.retiredInputDrafts,entry.inputDraftCopyIssues,entry.trajectory?.currentFrameId]),state.module,borrowedBatch?.session.id,borrowedBatch?.input.taskId,order,conformerGroups,displaySettings,workbench.layout,uiVersion,advancedHydrationProjection.current.project(advancedStatusProjection),Object.keys(postprocess.documents),postprocess.wizardDrafts,Object.values(postprocess.fileDocuments).map(value=>[value.id,postprocessFileDocumentVersion(value)]),postprocess.fileOwnerId,fileSidebarCollapsed,sourceDiagnostics.map(item=>item.id),citationState,plots.map(plot=>[plot.id,plot.kind]),taskSnapshotPages,detachedProjectSaveEpoch,xtbElectronicDrafts,xtbTaskSelections,xtbMethodDrafts,pes.revision,collapsedPesGroups,tabGroups,optimization.calculationLevel]);
+ const displayRevision=useMemo(()=>projectDisplayRevision(displaySettings),[displaySettings]);
+ const projectRevision=JSON.stringify([state.documents.map(entry=>[entry.id,entry.label,entry.labelOrigin,entry.store.getSnapshot().revision,entry.drafts,entry.retiredInputDrafts,entry.inputDraftCopyIssues,entry.trajectory?.currentFrameId]),state.module,borrowedBatch?.session.id,borrowedBatch?.input.taskId,order,conformerGroups,displayRevision,workbench.layout,uiVersion,advancedHydrationProjection.current.project(advancedStatusProjection),Object.keys(postprocess.documents),postprocess.wizardDrafts,Object.values(postprocess.fileDocuments).map(value=>[value.id,postprocessFileDocumentVersion(value)]),postprocess.fileOwnerId,fileSidebarCollapsed,sourceDiagnostics.map(item=>item.id),citationState,plots.map(plot=>[plot.id,plot.kind]),taskSnapshotPages,detachedProjectSaveEpoch,xtbElectronicDrafts,xtbTaskSelections,xtbMethodDrafts,pes.revision,collapsedPesGroups,tabGroups,optimization.calculationLevel]);
  const capturedProjectRevisions=useRef(new Map<string,number>());
  const capturedProjectModels=useRef(new Map<string,WorkspaceModelSnapshot>());
  const projectMDSnapshotSources=useRef<unknown>(undefined),capturedProjectMDSnapshotSources=useRef<unknown>(undefined);
@@ -3713,6 +4191,11 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
  const projectClose=useRef(project.prepareClose);projectClose.current=project.prepareClose;
  projectActivity.current.busy=project.busy;
  const projectInfo=useRef(project);projectInfo.current=project;
+ fallbackCloseRevisionRef.current=`${analysisProjectRevisionSource.read()}:${projectRevision}:${fingertipVersion}`;
+ const activeCloseRevisionNumber=readMonotonicCloseRevision();
+ useEffect(()=>{
+  reportWorkbenchCloseRevision(desktop,activeCloseRevisionNumber);
+ },[desktop,activeCloseRevisionNumber]);
  const liveDocumentPhase=(phase:string)=>['starting','running','pausing','paused','stopping'].includes(phase);
  const activeAdvanced=(status:string)=>['queued','running','stopping'].includes(status);
  const standaloneOptimizationActive=(status:string)=>liveDocumentPhase(status)||status==='finalizing';
@@ -3983,10 +4466,17 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   extract(source,label){
    const view=currentViewPose(source.ref.documentId);
    const fragment=electronicSourceEditingFragment(source);
+   const sourceFlag=(source as {electronicStateConfirmed?:boolean}).electronicStateConfirmed===true;
+   const ownerEntry=!source.ref.sourceId?registry.getSnapshot().documents.find(row=>row.id===source.ref.documentId&&row.epoch===source.ref.documentEpoch):undefined;
+   const ownerSnap=ownerEntry?.store.getSnapshot();
    let entry!:WorkspaceDocumentEntry;
    flushSync(()=>{
     taskWorkspace.leave();advancedPorts.current.postprocess.selectFile(null);
     entry=registry.addFragmentDocument(fragment,label??automaticStem(source.label));
+    inheritElectronicConfirmation(entry,[
+     {structure:source.structure,confirmed:sourceFlag},
+     ownerSnap?{structure:ownerSnap.draft.structure,confirmed:ownerSnap.electronicStateConfirmed===true}:null,
+    ]);
     inheritedViews.current.set(entry.id,view);setMainDocumentId(entry.id);
     registry.setModule('modeling');setError('');
    });
@@ -4307,11 +4797,17 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
      throw Error('来源模型内容已变化，请重新取用。');
     if(document.electronicStateConfirmed&&document.draft.structure.charge===source.structure.charge&&document.draft.structure.multiplicity===source.structure.multiplicity)return source;
    }
+   const entrySnap=!source.ref.sourceId?entry?.store.getSnapshot():undefined;
+   const sourceFlag=(source as {electronicStateConfirmed?:boolean}).electronicStateConfirmed===true;
    const fragment=advancedFrameFragment(source);
    const target=registry.addFragmentDocument(fragment,automaticStem(source.label)+'-model',false);
+   inheritElectronicConfirmation(target,[
+    {structure:source.structure,confirmed:sourceFlag},
+    entrySnap?{structure:entrySnap.draft.structure,confirmed:entrySnap.electronicStateConfirmed===true}:null,
+   ]);
    const document=target.store.getSnapshot();
-   const prepared=captureAdvancedFrame(document.draft.structure,{documentId:target.id,documentEpoch:target.epoch,revision:document.revision},
-    makeDocumentStamp(document),target.label,document.sharedConstraints);
+   const prepared=captureAdvancedFrameWithConfirmation(document.draft.structure,{documentId:target.id,documentEpoch:target.epoch,revision:document.revision},
+    makeDocumentStamp(document),target.label,document.sharedConstraints,document.electronicStateConfirmed===true);
    const key=JSON.stringify(prepared.ref);
    capturedSourceGeometry.current.set(key,workspaceSourceGeometryKey(document.draft.structure));
    capturedSourceOwners.current.set(key,{documentId:target.id,epoch:target.epoch});
@@ -4889,7 +5385,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
     };
     if(projection?.documentId===id&&projection.revision===model.revision&&projection.exportDocument){
      const shown=projection.exportDocument;
-     return {document:captureStructureExportDocument(shown,presentedVibrationStructure(shown.draft.structure)),source:{
+     return {document:captureStructureExportDocument(shown),source:{
       targetId:id,documentEpoch:entry.epoch,revision:model.revision,sourceId:projection.sourceId,sourceRevision:projection.sourceRevision,displayedSource:projection.exportSourceIdentity,
      },assertCurrent};
     }
@@ -5484,6 +5980,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   const isDragSource=tabDragPreview?.sourceKind==='tab'&&tabDragPreview.sourceId===entry.id;
   const dropEdge=tabDragPreview?.targetType==='tab'&&tabDragPreview.targetId===entry.id&&tabDragPreview.allowed?tabDragPreview.position:undefined;
   const dropReject=tabDragPreview?.targetType==='tab'&&tabDragPreview.targetId===entry.id&&!tabDragPreview.allowed?'true':undefined;
+  const canDetachTab = Boolean(hostBridge?.detachWorkspaceDocument && !entry.result && !detached[entry.id]);
   return <WorkspaceTab key={entry.id} className={group?'workspace-tab-group-member':''} active={active} label={label} dirty={snapshot.draft.dirty}
    containerProps={{'data-tab-document-id':entry.id,'data-dragging':isDragSource?'true':undefined,'data-drop-edge':dropEdge,'data-drop-reject':dropReject,...group?{'data-task-id':group.id,'data-group-tone':group.tone,'data-group-last':last}:{},style:{...group?.style,...(group?.collapsed?{display:'none'}:{})},onContextMenu:event=>openTabMenu(event,'tab',entry.id)}}
    editor={tabRename?.kind==='tab'&&tabRename.id===entry.id?<WorkspaceTabNameEditor label="标签名称" name={label} onFinish={name=>{setTabRename(null);if(name&&name!==label)renameModelTab(entry.id,name);}}/>:undefined}
@@ -5494,7 +5991,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
     else if(active&&event.detail>0)setTabRename({kind:'tab',id:entry.id});
     else activateDocument(entry.id);
    }}
-   actions={<button className="workspace-tab-close" aria-label={'关闭文档 '+entry.label} title="关闭当前文档" onClick={()=>requestClose(entry.id)}><WorkspaceTabCloseIcon/></button>}
+   actions={<>{canDetachTab&&<WorkspaceTabDetachButton ariaLabel={'浮出文档 '+entry.label+' 独立窗口'} onClick={event=>{const x=Number.isFinite(event.screenX)&&event.screenX>0?event.screenX+80:window.screenX+160;const y=Number.isFinite(event.screenY)&&event.screenY>0?event.screenY+40:window.screenY+100;void detachDocument(entry.id,x,y);}}/>}<button className="workspace-tab-close" aria-label={'关闭文档 '+entry.label} title="关闭当前文档" onClick={()=>requestClose(entry.id)}><WorkspaceTabCloseIcon/></button></>}
    buttonProps={{'aria-controls':'doc-'+entry.id,'data-link-selected':linkedControls.selected.includes(entry.id),...tabPointerHandlers('tab',entry.id)}}/>;
  }
  function renderTabGroup(id:string,members:readonly WorkspaceDocumentEntry[],index:number){
@@ -5584,6 +6081,22 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   }
   return [];
  },[advancedGroupStatuses,availablePesGroups,collapsedPesGroups,conformerGroups,documents,tabEntries,tabGroups,tabMenu]);
+ const [visitedAdvanced,setVisitedAdvanced]=useState(false);
+ const [visitedXtbAnalysis,setVisitedXtbAnalysis]=useState(false);
+ useEffect(()=>{if(advancedLayout&&!pesLayout&&advancedSection&&advancedSection!=='xtb2')setVisitedAdvanced(true);},[advancedLayout,pesLayout,advancedSection]);
+ useEffect(()=>{if(xtbAnalysisLayout)setVisitedXtbAnalysis(true);},[xtbAnalysisLayout]);
+ const generatedPostprocessDocs=useMemo(()=>Object.fromEntries(Object.entries(postprocess.generated).map(([key,row])=>[key,row.document])),[postprocess.generated]);
+ const readModelDocumentSnapshot=useCallback((id:string)=>registry.getSnapshot().documents.find(entry=>entry.id===id)?.store.getSnapshot(),[registry]);
+ const openUpdateSettingsFromTopbar=useCallback(()=>{void showSettings({page:'about'});},[]);
+ const openToolsSettingsFromTopbar=useCallback(()=>{
+  void showSettings({page:'tools'});
+  window.requestAnimationFrame(()=>{
+   window.setTimeout(()=>{
+    const target=document.querySelector('.wave-a-storage-auto-banner, .wave-a-storage-card');
+    target?.scrollIntoView?.({block:'center'});
+   },40);
+  });
+ },[]);
  const gridProjectCandidates=useMemo(()=>gridLayout?readGridProjectMaterials():[],
   [gridLayout,gridEpoch,state.version,postprocess.documents,postprocess.fileDocuments,analysisCanvases,xtbAnalysisCanvases]);
  const livePrototype=useEsLivePrototypeExtension();
@@ -5608,6 +6121,18 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
     {tabMenu&&<WorkspaceTabMenu anchor={tabMenu.anchor} onClose={()=>setTabMenu(null)} onRename={()=>{setTabRename({kind:tabMenu.kind,id:tabMenu.id});setTabMenu(null);}} extraItems={tabMenuExtraItems}/>}
     <div className="workspace-layout-actions">
      {livePrototype&&livePrototypeCtx&&livePrototype.renderTopbarActions?.(livePrototypeCtx)}
+     <WorkspaceTopbarUpdateCluster
+      ready={firstRunLicense.ready}
+      setupOwner={firstRunLicense.setupOwner}
+      waveAPreview={waveAPreview}
+      startupMigrationBridge={startupMigrationBridge}
+      migrationProgressBridge={migrationProgressBridge}
+      storageProgressBridge={storageProgressBridge}
+      applicationCloseBridge={applicationCloseBridge}
+      previewControls={waveAPreviewRef.current?.previewControls}
+      ownerDocument={tabs.current?.ownerDocument}
+      onOpenUpdateSettings={openUpdateSettingsFromTopbar}
+      onOpenToolsSettings={openToolsSettingsFromTopbar}/>
      <WorkspaceDayNightToggle/>
      {modelToolsFloat.floating?<button type="button" onClick={()=>modelToolsFloat.dock()}>贴回建模工具</button>:modelToolsAvailable&&
       <button type="button" aria-pressed={modelToolsOpen} onClick={()=>setModelToolsOpen(!modelToolsOpen)}>建模工具</button>}
@@ -5742,7 +6267,7 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
     desktop={desktop??undefined} document={gridProjection.source} sourceContext={gridProjection.sourceContext}
     projectMaterialCandidates={gridProjectCandidates}
     incomingFiles={gridFileQueue.files} onIncomingFilesTaken={gridFileQueue.take} onSceneChange={gridProjection.publish} displayMaterial={gridProjection.displayMaterial}/>}
-  {advancedController&&!gridLayout&&!pendingAdvancedProject.current&&!activeAdvancedTaskUnavailable&&<AdvancedWorkspace controller={advancedController} contextKey={activeConformerGroup?.taskId??activeId} contextTaskId={activeConformerGroup?.taskId} onTaskCreated={bindConformerTask} onPrepareNewTaskSource={writableConformerSource} onElectronicStateChange={changeSourceElectronicState} onConformerElectronicStateChange={changeConformerElectronicState} sourceElectronicState={active?{documentId:active.id,charge:active.store.getSnapshot().draft.structure.charge??0,multiplicity:active.store.getSnapshot().draft.structure.multiplicity??1}:undefined} onProtectionChange={changeSourceProtection} onCommitConformerCoreChange={commitConformerCoreChange} onConformerFreezeChange={changeConformerInitialFreeze} onConformerCoordinateFreezeChange={changeConformerInitialCoordinateFreeze} conformerFreezeEditable={Boolean(active&&activeConformerGroup?.role==='initial'&&!active.trajectory&&!closingTransactions.current.has(active.id)&&!ownerHidden&&!taskWorkspace.opened&&!closingPending)} onReadConformerInitialSource={captureConformerInitial} currentSourceFreezeAtomIds={workspaceCurrentSharedFrozenAtomIds(activeConformerGroup?conformerInitialDocument(advancedController.getSnapshot().tasks.find(task=>task.id===activeConformerGroup.taskId),state.documents)?.store.getSnapshot():active?.store.getSnapshot())} sourceProtectionAtomIds={activeConformerGroup?advancedController.getSnapshot().tasks.find(task=>task.id===activeConformerGroup.taskId)?.mixedSampling?.draft.protectedAtomIds:active?.store.getSnapshot().sharedConstraints?.frozenAtomIds??[]} active={advancedLayout&&!pesLayout&&!!advancedSection&&advancedSection!=='xtb2'&&!ownerHidden&&!taskWorkspace.opened&&!closingPending} activeSection={advancedSection} onSectionChange={setAdvancedSection} navigationInShell samplingOperation={conformerSamplingChoice} onSamplingOperationChange={setConformerSamplingChoice} onOpenConformerCollection={openConformerCollection} onConformerFrameOrder={conformerFrameOrder} onConformerViewControls={publishConformerViewControls} activeConformerFrame={active?.trajectory?{taskId:active.trajectory.identity.taskId,collectionId:active.trajectory.identity.collectionId,frameId:active.trajectory.currentFrameId}:undefined} onSphereDraft={setSamplingSphereDraft} sphereRadiusChange={samplingSphereRadiusChange} computeResources={computeResources} displayTargetId={activeId} displayedSource={advancedDisplayedSource} onTaskHighlights={publishTaskHighlights} onCaptureProjection={setAdvancedCapture} onDisplayLayers={publishAdvancedLayers} sourceCollectionInfo={source=>{const current=advancedSourceResult(source);return current?{id:current.result.id,count:current.result.frames.length,label:current.result.label}:undefined;}} onReadSourceCollection={readAdvancedSourceCollection} onCaptureInputTemplate={()=>{const task=registry.getSnapshot().inputTask;return task?inputControllers.current.get(task.documentId)?.getAdvancedInputTemplate?.():undefined;}} outputBridge={advancedOutputBridge} configurationHost={advancedLayout&&!pesLayout&&advancedSection&&advancedSection!=='xtb2'?advancedConfigurationHost:null} resultHost={advancedLayout&&!pesLayout&&advancedSection&&advancedSection!=='xtb2'?advancedResultHost:null} onCaptureSource={captureCurrentAdvancedSource} onCaptureInitialSource={()=>captureCurrentAdvancedSource(false)}
+  {advancedController&&(visitedAdvanced||(advancedLayout&&!pesLayout&&Boolean(advancedSection)&&advancedSection!=='xtb2')||Object.keys(conformerGroups).length>0||advancedStatusProjection!=='[]')&&!gridLayout&&!pendingAdvancedProject.current&&!activeAdvancedTaskUnavailable&&<AdvancedWorkspace controller={advancedController} contextKey={activeConformerGroup?.taskId??activeId} contextTaskId={activeConformerGroup?.taskId} onTaskCreated={bindConformerTask} onPrepareNewTaskSource={writableConformerSource} onElectronicStateChange={changeSourceElectronicState} onConformerElectronicStateChange={changeConformerElectronicState} sourceElectronicState={active?{documentId:active.id,charge:active.store.getSnapshot().draft.structure.charge??0,multiplicity:active.store.getSnapshot().draft.structure.multiplicity??1,confirmed:active.store.getSnapshot().electronicStateConfirmed===true,structure:active.store.getSnapshot().draft.structure}:undefined} onProtectionChange={changeSourceProtection} onCommitConformerCoreChange={commitConformerCoreChange} onConformerFreezeChange={changeConformerInitialFreeze} onConformerCoordinateFreezeChange={changeConformerInitialCoordinateFreeze} conformerFreezeEditable={Boolean(active&&activeConformerGroup?.role==='initial'&&!active.trajectory&&!closingTransactions.current.has(active.id)&&!ownerHidden&&!taskWorkspace.opened&&!closingPending)} onReadConformerInitialSource={captureConformerInitial} currentSourceFreezeAtomIds={workspaceCurrentSharedFrozenAtomIds(activeConformerGroup?conformerInitialDocument(advancedController.getSnapshot().tasks.find(task=>task.id===activeConformerGroup.taskId),state.documents)?.store.getSnapshot():active?.store.getSnapshot())} sourceProtectionAtomIds={activeConformerGroup?advancedController.getSnapshot().tasks.find(task=>task.id===activeConformerGroup.taskId)?.mixedSampling?.draft.protectedAtomIds:active?.store.getSnapshot().sharedConstraints?.frozenAtomIds??[]} active={advancedLayout&&!pesLayout&&!!advancedSection&&advancedSection!=='xtb2'&&!ownerHidden&&!taskWorkspace.opened&&!closingPending} activeSection={advancedSection} onSectionChange={setAdvancedSection} navigationInShell samplingOperation={conformerSamplingChoice} onSamplingOperationChange={setConformerSamplingChoice} onOpenConformerCollection={openConformerCollection} onConformerFrameOrder={conformerFrameOrder} onConformerViewControls={publishConformerViewControls} activeConformerFrame={active?.trajectory?{taskId:active.trajectory.identity.taskId,collectionId:active.trajectory.identity.collectionId,frameId:active.trajectory.currentFrameId}:undefined} onSphereDraft={setSamplingSphereDraft} sphereRadiusChange={samplingSphereRadiusChange} computeResources={computeResources} displayTargetId={activeId} displayedSource={advancedDisplayedSource} onTaskHighlights={publishTaskHighlights} onCaptureProjection={setAdvancedCapture} onDisplayLayers={publishAdvancedLayers} sourceCollectionInfo={source=>{const current=advancedSourceResult(source);return current?{id:current.result.id,count:current.result.frames.length,label:current.result.label}:undefined;}} onReadSourceCollection={readAdvancedSourceCollection} onCaptureInputTemplate={()=>{const task=registry.getSnapshot().inputTask;return task?inputControllers.current.get(task.documentId)?.getAdvancedInputTemplate?.():undefined;}} outputBridge={advancedOutputBridge} configurationHost={advancedLayout&&!pesLayout&&advancedSection&&advancedSection!=='xtb2'?advancedConfigurationHost:null} resultHost={advancedLayout&&!pesLayout&&advancedSection&&advancedSection!=='xtb2'?advancedResultHost:null} onCaptureSource={captureCurrentAdvancedSource} onCaptureInitialSource={()=>captureCurrentAdvancedSource(false)}
    onConformerInitialFrame={openConformerInitialFrame} activeConformerInitial={activeConformerGroup?.role==='initial'&&activeConformerGroup.initialId?{taskId:activeConformerGroup.taskId,initialId:activeConformerGroup.initialId}:undefined}
    onObserve={source=>observeAdvancedSource(registry.stamp().documentId,source)}
    onExtract={extractAdvancedFrame} onPrepareInput={prepareAdvancedInput} onPrepareBatchInput={prepareBatchInput}
@@ -5759,8 +6284,8 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
         onConstraintsChange={changePesConstraints} onOpenPlot={openPlot} additionalSources={panelActive?additionalPesSources:undefined} onError={setError}/>
     </ProjectUiScope>;
   })}
-  {advancedController&&<XtbAnalysisWorkspace controller={advancedController} outputBridge={advancedOutputBridge} netAvailable={Boolean(desktop?.startNetSinglepoint&&desktop?.readNetModels)} active={xtbAnalysisLayout&&!ownerHidden&&!taskWorkspace.opened&&!closingPending} displayTargetId={activeId} configurationHost={xtbAnalysisLayout?advancedConfigurationHost:null} resultHost={xtbAnalysisLayout?advancedResultHost:null} computeResources={computeResources} resourceError={computeResourceState.error} analysisBindings={advancedAnalysisBindings} documents={Object.fromEntries(Object.entries(postprocess.generated).map(([key,row])=>[key,row.document]))} modelDocumentFor={id=>registry.getSnapshot().documents.find(entry=>entry.id===id)?.store.getSnapshot()} isAnalysisAvailable={xtbAnalysisSourceAvailable} display={displaySettings} onDisplay={changeDisplaySettings} onCaptureSource={()=>captureCurrentAdvancedSource(true)} onCaptureElectronicSource={captureCurrentElectronicSource} electronicSourceContext={xtbLiveElectronicContext} scientificFrameReady={xtbVisibleScientificFrameReady} scientificFrameIdentity={xtbVisibleScientificIdentity} currentScientificFrameIdentity={currentXtbScientificFrameIdentity} assertConfirmedSourceCurrent={assertConfirmedXtbSourceCurrent} electronicDrafts={xtbElectronicDrafts} onElectronicDraftChange={changeXtbElectronicDraft} prepareElectronicSource={prepareXtbElectronicSource} taskSelections={xtbTaskSelections} onTaskSelectionChange={changeXtbTaskSelection} methodDrafts={xtbMethodDrafts} onMethodDraftChange={changeXtbMethodDraft} assertTargetCurrent={assertXtbTargetCurrent} onObserve={source=>{if(!activeId)return;assertXtbTargetCurrent(activeId);observeAdvancedSource(activeId,source);}} onCanvas={publishXtbCanvas} onAnalysisSelection={publishXtbAnalysisSelection} renderManagedTaskControls={({documentId,document,running})=>managedTaskControls(documentId,document,running)} onOpenPlot={openPlot} onExtract={extractFrame} onPrepareInput={structure=>{extractFrame(structure);requestNewInputTask();}} onError={setAdvancedControllerError}/>}
-  {pesClosing&&<DialogShell aria-label="关闭势能面内容" className="modal" backdropClassName="modal-backdrop" ownerDocument={tabs.current?.ownerDocument} onCancel={cancelPesClose}><h2>{pesClosing.nodeId?'关闭势能面标签':'删除势能面任务组'}</h2><p>{pesClosing.label}的相关计算结束后，将关闭对应页面和其中的结果记录。</p><div className="modal-buttons"><button disabled={pesDeleting} onClick={cancelPesClose}>取消</button><button className="button-primary" disabled={pesDeleting} onClick={()=>void confirmPesClose()}>{pesDeleting?'正在收尾':'确认'}</button></div></DialogShell>}
+  {advancedController&&(visitedXtbAnalysis||xtbAnalysisLayout||Object.keys(advancedAnalysisBindings).length>0||Object.keys(postprocess.generated).length>0)&&<XtbAnalysisWorkspace controller={advancedController} outputBridge={advancedOutputBridge} netAvailable={Boolean(desktop?.startNetSinglepoint&&desktop?.readNetModels)} active={xtbAnalysisLayout&&!ownerHidden&&!taskWorkspace.opened&&!closingPending} displayTargetId={activeId} configurationHost={xtbAnalysisLayout?advancedConfigurationHost:null} resultHost={xtbAnalysisLayout?advancedResultHost:null} computeResources={computeResources} resourceError={computeResourceState.error} analysisBindings={advancedAnalysisBindings} documents={generatedPostprocessDocs} modelDocumentFor={readModelDocumentSnapshot} isAnalysisAvailable={xtbAnalysisSourceAvailable} display={displaySettings} onDisplay={changeDisplaySettings} onCaptureSource={()=>captureCurrentAdvancedSource(true)} onCaptureElectronicSource={captureCurrentElectronicSource} electronicSourceContext={xtbLiveElectronicContext} scientificFrameReady={xtbVisibleScientificFrameReady} scientificFrameIdentity={xtbVisibleScientificIdentity} currentScientificFrameIdentity={currentXtbScientificFrameIdentity} assertConfirmedSourceCurrent={assertConfirmedXtbSourceCurrent} electronicDrafts={xtbElectronicDrafts} onElectronicDraftChange={changeXtbElectronicDraft} prepareElectronicSource={prepareXtbElectronicSource} taskSelections={xtbTaskSelections} onTaskSelectionChange={changeXtbTaskSelection} methodDrafts={xtbMethodDrafts} onMethodDraftChange={changeXtbMethodDraft} assertTargetCurrent={assertXtbTargetCurrent} onObserve={source=>{if(!activeId)return;assertXtbTargetCurrent(activeId);observeAdvancedSource(activeId,source);}} onCanvas={publishXtbCanvas} onAnalysisSelection={publishXtbAnalysisSelection} renderManagedTaskControls={({documentId,document,running})=>managedTaskControls(documentId,document,running)} onOpenPlot={openPlot} onExtract={extractFrame} onPrepareInput={structure=>{extractFrame(structure);requestNewInputTask();}} onError={setAdvancedControllerError}/>}
+  {pesClosing&&<DialogShell aria-label="关闭势能面内容" className="modal" backdropClassName="modal-backdrop" ownerDocument={tabs.current?.ownerDocument} onCancel={cancelPesClose}><h2>{pesClosing.nodeId?'关闭势能面标签':'删除势能面任务组'}</h2><p>{pesClosing.label}的相关计算结束后，将关闭对应页面和其中的结果记录。</p>{!pesClosing.nodeId&&<p className="warning-note" role="alert">将连同移除该势能面组内全部相关页面与下游结果（外部原始与导出文件保留），确认前请核对。</p>}<div className="modal-buttons"><button disabled={pesDeleting} onClick={cancelPesClose}>取消</button><button className="button-primary" disabled={pesDeleting} onClick={()=>void confirmPesClose()}>{pesDeleting?'正在收尾':'确认'}</button></div></DialogShell>}
   {postprocess.dialog}
   {diagnosticsOpen&&sourceDiagnostics.length>0&&<SourceDiagnostics items={sourceDiagnostics} onClose={()=>setDiagnosticsOpen(false)} onRemove={removeSourceDiagnostic}/>}
   {pendingSourceCopy&&<DialogShell aria-label="在新标签页继续" className="modal workspace-scientific-edit-choice" backdropClassName="modal-backdrop" onCancel={()=>pendingSourceCopy.resolve(false)}><h2>在新标签页继续</h2><p>{pendingSourceCopy.purpose==='fingertip-frame'?'从当前指尖轨迹帧创建快照，并在新标签页继续建模。':pendingSourceCopy.purpose==='file-import'?'在新标签页载入文件，原构象帧保留。':pendingSourceCopy.purpose==='xtb-electronic-state'?'当前计算来源和旧波函数将保留原始电子态。复制当前完整帧，在新标签页设置本次单点。':<>当前帧属于构象搜索，原始帧将保留。<br/>将复制当前帧，在新标签页继续本次操作。</>}</p><div className="modal-buttons"><button onClick={()=>pendingSourceCopy.resolve(false)}>取消</button><button className="button-primary" onClick={()=>pendingSourceCopy.resolve(true)}>{pendingSourceCopy.purpose==='file-import'?'在新标签页载入文件':'在新标签页继续'}</button></div></DialogShell>}
@@ -5775,8 +6300,8 @@ function ProjectWorkspaceShell({renderDocument,projectUi}:{renderDocument(surfac
   {!project.dialog&&!firstRunLicense.ready&&<FirstRunLicense snapshot={firstRunLicense.snapshot} loading={firstRunLicense.loading} saving={firstRunLicense.saving} error={firstRunLicense.error} onContinue={()=>void firstRunLicense.acknowledge()} onRetry={firstRunLicense.retry}/>}
   {!project.dialog&&firstRunLicense.ready&&environmentOpen&&<EnvironmentSettings onClose={closeEnvironmentSettings} initialPage={environmentPage} onPageChange={setEnvironmentPage} navigation={settingsNavigation} display={settingsModel?displaySettings:undefined} onDisplayChange={settingsModel?changeDisplaySettings:undefined} atoms={settingsModel?.draft.structure.atoms} hasCell={!!settingsModel?.draft.structure.cell} targetLabel={settingsEntry?.label} showAxes={sharedShowAxes} onShowAxesChange={setSharedShowAxes}/>}
   {project.busy&&<span className="workspace-project-status" role="status">{project.status}</span>}
-  {deleteGroup&&<DialogShell aria-label="删除整个构象搜索组" className="modal" backdropClassName="modal-backdrop" onCancel={()=>{if(!deletingGroup)setDeleteGroup(null);}}><h2>删除整个构象搜索组？</h2><p>将移除“{conformerGroups[deleteGroup]?.label??'构象搜索'}”的初猜、采样/优化页面和本次任务结果。</p><p>项目目录外的原始文件和导出文件保留。</p><div className="modal-buttons"><button disabled={deletingGroup} onClick={()=>setDeleteGroup(null)}>取消</button><button disabled={deletingGroup} className="button button-primary" onClick={()=>void confirmDeleteGroup()}>{deletingGroup?'正在删除…':'删除整个组'}</button></div></DialogShell>}
-  {closingPending?<DialogShell aria-label="正在丢弃内容" className="modal" backdropClassName="modal-backdrop" ownerDocument={tabs.current?.ownerDocument} onCancel={()=>{}}><span role="status">正在丢弃内容并释放关联资源…</span></DialogShell>:closing&&discardImpact&&<DialogShell aria-label="丢弃内容确认" className="modal" backdropClassName="modal-backdrop" ownerDocument={tabs.current?.ownerDocument} onCancel={()=>void cancelClose(closing)}><h2>丢弃这些内容？</h2><p>将从当前工作区永久移除以下内容及列出的下游结果，不能撤销。</p><ul>{discardImpact.impactLabels.map(label=><li key={label}>{label}</li>)}</ul><p>外部原始文件、已导出文件和此前手动保存的项目保留。</p><div className="modal-buttons"><button onClick={()=>void cancelClose(closing)}>取消</button><button className="button button-primary" onClick={()=>void executeDiscard(discardImpact)}>丢弃</button></div></DialogShell>}
+  {deleteGroup&&(()=>{const groupEntries=state.documents.filter(entry=>entry.conformerGroup?.taskId===deleteGroup||entry.trajectory?.identity.taskId===deleteGroup);return <DialogShell aria-label="删除整个构象搜索组" className="modal" backdropClassName="modal-backdrop" onCancel={()=>{if(!deletingGroup)setDeleteGroup(null);}}><h2>删除整个构象搜索组？</h2><p>将移除“{conformerGroups[deleteGroup]?.label??'构象搜索'}”的初猜、采样/优化页面和本次任务结果{groupEntries.length?`（共 ${groupEntries.length} 个标签页）`:''}：</p>{groupEntries.length>0&&<ul>{groupEntries.map(entry=><li key={entry.id}>{entry.label}</li>)}</ul>}<p>项目目录外的原始文件和导出文件保留。</p><div className="modal-buttons"><button disabled={deletingGroup} onClick={()=>setDeleteGroup(null)}>取消</button><button disabled={deletingGroup} className="button button-primary" onClick={()=>void confirmDeleteGroup()}>{deletingGroup?'正在删除…':'删除整个组'}</button></div></DialogShell>;})()}
+  {tabDiscardPending?<DialogShell aria-label="正在丢弃内容" className="modal" backdropClassName="modal-backdrop" ownerDocument={tabs.current?.ownerDocument} onCancel={()=>{}}><span role="status">正在丢弃内容并释放关联资源…</span></DialogShell>:closing&&discardImpact&&<DialogShell aria-label="丢弃内容确认" className="modal" backdropClassName="modal-backdrop" ownerDocument={tabs.current?.ownerDocument} onCancel={()=>void cancelClose(closing)}><h2>丢弃这些内容？</h2><p>将从当前工作区永久移除以下内容及列出的下游结果，不能撤销。</p><ul>{discardImpact.impactLabels.map(label=><li key={label}>{label}</li>)}</ul><p>外部原始文件、已导出文件和此前手动保存的项目保留。</p><div className="modal-buttons"><button onClick={()=>void cancelClose(closing)}>取消</button><button className="button button-primary" onClick={()=>void executeDiscard(discardImpact)}>丢弃</button></div></DialogShell>}
   <output hidden data-testid="workspace-document-state">{JSON.stringify({activeDocumentId:activeId,displayedDocumentId,toolTargetDocumentId:activeId,activeViewId:state.activeViewId,activationEpoch:state.activationEpoch,module:state.module,deckMode,detached,documents:state.documents.map(entry=>({id:entry.id,epoch:entry.epoch,revision:entry.store.getSnapshot().revision,sourceEpoch:entry.sourceEpoch,label:entry.label,runtime:entry.runtime,analysisAvailable:registry.analysisAvailable(entry.id),analysisBindingId:entry.store.getSnapshot().analysisBindingId??null}))})}</output>
    </>}
  </div></WorkspaceRenderBoundary>

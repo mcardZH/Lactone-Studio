@@ -18,6 +18,7 @@ const { createWslTransport } = require("./transports/wsl.cjs");
 const { createSshTransport } = require("./transports/ssh.cjs");
 const { createSubmission, executionRequest } = require("./submission.cjs");
 const { createManagement, base, mutation } = require("./management.cjs");
+const { operationIndex } = require("./stop-control.cjs");
 const { createMonitoring } = require("./monitoring.cjs");
 const { createPreviewService } = require("./preview.cjs");
 const { createSnapshotGateway } = require("./snapshots.cjs");
@@ -46,6 +47,7 @@ const COMMANDS = new Set([
 	"center.read",
 	"manager.acquire",
 	"task.details",
+	"task.status",
 	"task.submission-receipt",
 	"task.execution-evidence",
 	"task.rename",
@@ -424,8 +426,7 @@ function createTaskSystemHost(dependencies) {
 						queued.runId === run.runId &&
 						queued.submissionIntentId === run.executionIdentity.submissionIntentId &&
 						queued.inputSnapshotId === run.inputSnapshotId &&
-						JSON.stringify(queued.workLocation) ===
-							JSON.stringify(run.executionIdentity.workLocation)
+						isDeepStrictEqual(queued.workLocation, run.executionIdentity.workLocation)
 				);
 		context.drainQueuedStops = async () => {
 			if (!effective(context) || settings.read().value.freeze) return;
@@ -578,6 +579,7 @@ function createTaskSystemHost(dependencies) {
 			onChanged: notifyChanged
 		});
 		context.monitoring = createMonitoring({
+			isPreparingInput: runId => context.submission?.isPreparingInput(runId) ?? false,
 			taskOwned: taskId => context.resultAdoption?.pinned(taskId) || false,
 			finalPreparation: taskId => context.resultAdoption?.finalPreparation(taskId),
 			trackDisplayPreparation: (taskId, promise) => context.resultAdoption?.trackDisplay(taskId, promise),
@@ -858,30 +860,37 @@ function createTaskSystemHost(dependencies) {
 			...(active.instanceId && !managed ? { ownerLabel: active.instanceId } : {})
 		};
 	}
+	function projectTaskCards(store, tasks, stopOptions) {
+		const active = new Set(["running", "queued", "preparing", "submitting", "stop-requested"]);
+		return tasks
+			.filter(task => !task.deleted)
+			.map(task => taskCard(store, task, stopOptions))
+			.sort((a, b) => Number(active.has(b.executionState)) - Number(active.has(a.executionState)) ||
+				b.createdAt.localeCompare(a.createdAt));
+	}
 	function center(context) {
 		const records = (kind) =>
 			context.store ? require("./operation-guards.cjs").listAll(context.store, kind) : [];
-		const stopOptions = context.store ? context.stopOptions() : undefined;
+		const store = context.store, revision = store?.projectionRevision?.();
+		const operations = store ? operationIndex(store) : null;
+		const stopOptions = store ? { ...context.stopOptions(), operations } : undefined;
+		const saved = context.centerTasks;
+		const reuse = revision !== undefined && saved?.store === store && saved.revision === revision &&
+			isDeepStrictEqual(saved.queuedStops, stopOptions.queuedStops) &&
+			isDeepStrictEqual(saved.archiveObservations, stopOptions.archiveObservations);
+		const tasks = reuse ? saved.tasks : records("task");
+		const cards = reuse && !saved.hasLiveClock ? saved.cards : projectTaskCards(store, tasks, stopOptions);
+		if (revision !== undefined && !reuse) {
+			context.centerTasks = {
+				store, revision, tasks, cards, queuedStops: stopOptions.queuedStops,
+				archiveObservations: new Map(stopOptions.archiveObservations),
+				hasLiveClock: cards.some(card => card.connectionKind === "local" && card.startedAt && !card.endedAt)
+			};
+		}
 		return {
 			manager: managerView(context),
 			library: libraryView(context),
-			tasks:
-				records("task")
-					.filter((task) => !task.deleted)
-					.map((task) => taskCard(context.store, task, stopOptions))
-					.sort(
-						(a, b) =>
-							Number(
-								["running", "queued", "preparing", "submitting", "stop-requested"].includes(
-									b.executionState
-								)
-							) -
-								Number(
-									["running", "queued", "preparing", "submitting", "stop-requested"].includes(
-										a.executionState
-									)
-								) || b.createdAt.localeCompare(a.createdAt)
-					) || [],
+			tasks: cards,
 			groups:
 				records("group")
 					.filter((group) => !group.deleted)
@@ -893,19 +902,7 @@ function createTaskSystemHost(dependencies) {
 					})) || [],
 			siteProfiles: records("siteProfile").filter((site) => !site.deleted),
 			operations: [
-				...records("operation")
-					.filter(
-						(operation) =>
-							!["succeeded", "failed", "cancelled"].includes(operation.operationState) ||
-							operation.type.startsWith("batch-")
-					)
-					.slice(-100)
-					.map((operation) => ({
-						operationId: operation.operationId,
-						type: operation.type,
-						phase: operation.phase,
-						state: operation.operationState
-					})),
+				...(operations?.visible || []),
 				...Object.keys(settings.read().value.rebuildOperations || {})
 					.filter((id) => !context.store?.read("operation", id))
 					.map((id) => {
@@ -919,7 +916,7 @@ function createTaskSystemHost(dependencies) {
 						};
 					})
 			],
-			remoteReminders: records("task")
+			remoteReminders: tasks
 				.filter((task) => task.remoteUnprocessedReminder)
 				.map((task) => {
 					const run = task.latestRunId && context.store.read("run", task.latestRunId);
@@ -1042,6 +1039,7 @@ function createTaskSystemHost(dependencies) {
 							directory: current.root,
 							libraryId: current.libraryId,
 							protocol,
+							supportedCapabilities,
 							processIdentity: context.identity,
 							probeProcessIdentity: probe,
 							beforeWrite: (value) =>
@@ -1136,7 +1134,7 @@ function createTaskSystemHost(dependencies) {
 	async function observeTaskFiles(context, detail, { signal, force = false } = {}) {
 		if (signal?.aborted || context.fileObservationClosing || context.released) throw fail("TASK_SOURCE_IO_CANCELLED");
 		const taskId = detail.task.taskId, canonical = taskDetail(context.store, taskId, dependencies.readingRuntime?.SCIENTIFIC_READER_IMPLEMENTATION_VERSION ?? null, context.stopOptions()), key = fileObservationKey(context, canonical), cache = context.fileObservationCache;
-		if (detail.task.runId !== canonical.task.runId || detail.task.sourceSetId !== canonical.task.sourceSetId || detail.task.sourceVersion !== canonical.task.sourceVersion || JSON.stringify(detail.files.map(file => [file.artifactId, file.sourceIdentity?.revision])) !== JSON.stringify(canonical.files.map(file => [file.artifactId, file.sourceIdentity?.revision]))) throw fail("TASK_FILE_OBSERVATION_STALE");
+		if (detail.task.runId !== canonical.task.runId || detail.task.sourceSetId !== canonical.task.sourceSetId || detail.task.sourceVersion !== canonical.task.sourceVersion || !isDeepStrictEqual(detail.files.map(file => [file.artifactId, file.sourceIdentity?.revision]), canonical.files.map(file => [file.artifactId, file.sourceIdentity?.revision]))) throw fail("TASK_FILE_OBSERVATION_STALE");
 		let state = cache.get(taskId);
 		if (state?.key !== key) {
 			state?.flight?.controller.abort();
@@ -1270,6 +1268,7 @@ function createTaskSystemHost(dependencies) {
 				} catch {}
 			previous.store.close();
 			previous.store = null;
+			previous.centerTasks = null;
 			previous.claim = null;
 			previous.transportCache.clear();
 			previous.softwareCache.clear();
@@ -1582,6 +1581,14 @@ function createTaskSystemHost(dependencies) {
 			});
 		if (command === "manager.acquire") return acquire(context, input.entryId, true);
 		if(command==="task.submission-receipt")return context.submission.submissionReceipt(input);
+		if (command === "task.status") {
+			const task = context.store.read("task", input.taskId);
+			if (!task || task.deleted) throw fail("TASK_NOT_FOUND", "任务不存在");
+			const run = task.latestRunId && context.store.read("run", task.latestRunId);
+			return run?.taskId === task.taskId
+				? { runId: run.runId, executionState: run.state.executionState }
+				: { runId: null, executionState: "unknown" };
+		}
 		if (command === "task.details") {
 			const detail = taskDetail(
 				context.store,
@@ -1921,6 +1928,7 @@ function createTaskSystemHost(dependencies) {
 				settings,
 				dependencies,
 				protocol,
+				supportedCapabilities,
 				probe,
 				jobs: new Set(jobs),
 				targetOverride:input.target,
@@ -2154,6 +2162,7 @@ function createTaskSystemHost(dependencies) {
 					settings,
 					dependencies,
 					protocol,
+					supportedCapabilities,
 					probe,
 					owners,
 					jobs: existingJobs,
@@ -2324,6 +2333,7 @@ function createTaskSystemHost(dependencies) {
 			![
 				"center.read",
 				"task.details",
+				"task.status",
 				"monitor.read",
 				"monitor.frames",
 				"preview.read",

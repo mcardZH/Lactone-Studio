@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../deep-equal';
 import type { Structure } from '../types';
 import { createBuilderDraft, type BuilderDraft } from '../builder-draft';
 import { graphFingerprint, coordinatesFingerprint } from './graph';
@@ -8,8 +9,8 @@ import { graphFingerprint, coordinatesFingerprint } from './graph';
 export function analysisGeometryChanged(before: Structure, after: Structure): boolean {
   return graphFingerprint(before) !== graphFingerprint(after)
     || coordinatesFingerprint(before) !== coordinatesFingerprint(after)
-    || JSON.stringify(before.atoms.map(atom => [atom.id, atom.stereoParity ?? 0])) !== JSON.stringify(after.atoms.map(atom => [atom.id, atom.stereoParity ?? 0]))
-    || JSON.stringify((before.bonds ?? []).map(bond => [bond.a, bond.b, bond.stereo ?? 0])) !== JSON.stringify((after.bonds ?? []).map(bond => [bond.a, bond.b, bond.stereo ?? 0]));
+    || !deepJsonEqual(before.atoms.map(atom => [atom.id, atom.stereoParity ?? 0]), after.atoms.map(atom => [atom.id, atom.stereoParity ?? 0]))
+    || !deepJsonEqual((before.bonds ?? []).map(bond => [bond.a, bond.b, bond.stereo ?? 0]), (after.bonds ?? []).map(bond => [bond.a, bond.b, bond.stereo ?? 0]));
 }
 
 /** Validate using the existing model validator, but do not adopt the builder's

@@ -1,7 +1,6 @@
 import type { FingertipCard, FingertipFrame, FingertipRequest, FingertipRun, FingertipState } from '../modeling/fingertip/contracts';
 import { validatePeriodicEndpointImages } from '../core/periodic';
-import { FINGERTIP_DEFAULT_INTERACTIVE_BUDGET_MS, FINGERTIP_DEFAULT_INTERACTIVE_RELAX_STEPS,
-  FINGERTIP_LEGACY_STEP_LIMIT_FS, fingertipRunLive, isFingertipHydrogenTreatment, isPositiveFingertipTime } from '../modeling/fingertip/contracts';
+import { FINGERTIP_LEGACY_STEP_LIMIT_FS, fingertipRunLive, isFingertipHydrogenTreatment, isPositiveFingertipTime } from '../modeling/fingertip/contracts';
 import { appendFingertipFrames, fingertipFrameRange } from '../modeling/fingertip/frame-sequence';
 import { projectAssetSha256 } from './desktop-bridge';
 import type { ProjectAssetReader, ProjectAssetWriter } from './result-snapshot';
@@ -68,7 +67,8 @@ function card(value: unknown): boolean {
     optional(value.loadingSchedule, mode => mode === 'staged-v1') &&
     optional(value.thermostat, mode => oneOf(mode, 'v-rescale', 'off')) &&
     optional(value.thermostatTimeConstantFs, positive) && optional(value.seed, seed => ordinal(seed) && seed <= 0xffffffff) &&
-    optional(value.steps, steps => ordinal(steps) && steps > 0) && extras(value) &&
+    optional(value.steps, steps => ordinal(steps) && steps > 0) && optional(value.relax, steps=>ordinal(steps) && steps>0) &&
+    optional(value.optimizer, name=>oneOf(name,'lbfgs','fire2','tric-rfo','tric','sqnm','bfgs')) && extras(value) &&
     rows(value.groups, group => member(group) && record(group) && typeof group.name === 'string') &&
     rows(value.loads, load => idRow(load) && text(load.group) && vector(load.direction) &&
       oneOf(load.kind, 'constant', 'target', 'displacement', 'spring') && [load.force, load.target, load.ramp].every(number) &&
@@ -94,9 +94,8 @@ function settings(value: unknown): boolean {
     oneOf(value.guide, 'free', 'axis', 'plane') && oneOf(value.axis, 'x', 'y', 'z') && oneOf(value.coordinate, 'B', 'A', 'D') &&
     rows(value.grip, text) && rows(value.coordinateIds, text) && images(value.gripImages) && images(value.coordinateImages) &&
     [value.step, value.angle, value.relax, value.stiffness, value.target].every(number) && typeof value.ccd === 'boolean' &&
-    optional(value.interactiveBudgetMs, budget => value.relax === FINGERTIP_DEFAULT_INTERACTIVE_RELAX_STEPS &&
-      budget === FINGERTIP_DEFAULT_INTERACTIVE_BUDGET_MS) &&
-    optional(value.optimizer, optimizer => oneOf(optimizer, 'lbfgs', 'fire2')) &&
+    optional(value.interactiveBudgetMs, positive) && optional(value.adaptiveBudget, flag=>typeof flag==='boolean') &&
+    optional(value.optimizer, optimizer => oneOf(optimizer,'lbfgs','fire2','tric','tric-rfo','bfgs','sqnm')) &&
     optional(value.convergencePreset, preset => oneOf(preset, 'loose', 'medium', 'tight', 'custom')) &&
     (value.convergencePreset !== 'custom' || value.fmaxHartreePerBohr !== undefined) &&
     optional(value.fmaxHartreePerBohr, positive) &&

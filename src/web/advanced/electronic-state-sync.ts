@@ -3,10 +3,35 @@ import {sameAdvancedFrame} from '../../modeling/advanced/frame-source';
 import type {WorkspaceActivationStamp} from '../../modeling/workspace-contracts';
 import {advancedElectronicSourceConfirmationKey} from '../../modeling/advanced/electronic-confirmation';
 import type {Structure} from '../../core/types';
-import {pairEditedElectronicState,type ElectronicStateEditField} from '../../core/base-electronic-state';
+import {baseElectronicStateParameterError,pairEditedElectronicState,type ElectronicStateEditField} from '../../core/base-electronic-state';
+import * as electronicPolicy from '../../core/modeling/electronic-state-policy';
+import {electronicInventorySignature} from '../../core/modeling/electronic-state-policy';
 export {advancedElectronicConfirmationMatches} from '../../modeling/advanced/electronic-confirmation';
 
-export interface AdvancedElectronicState {charge:number;multiplicity:number;confirmed?:boolean;documentId?:string}
+export interface AdvancedElectronicState {charge:number;multiplicity:number;confirmed?:boolean;documentId?:string;structure?:Structure}
+
+/** Exact electronic inventory comparison (atom membership + elements; never just atoms.length).
+ * Seamless runtime bridge to Track B's sameElectronicInventory when present. */
+export function sameElectronicInventoryCompat(a:Structure|null|undefined,b:Structure|null|undefined):boolean {
+ const fn=(electronicPolicy as {sameElectronicInventory?:(x:Structure|null|undefined,y:Structure|null|undefined)=>boolean}).sameElectronicInventory;
+ if(fn)return fn(a,b);
+ return Boolean(a&&b&&electronicInventorySignature(a)===electronicInventorySignature(b));
+}
+
+/** True ONLY when an explicitly confirmed source structure shares the exact same
+ * electronic inventory and valid charge/multiplicity with the target structure.
+ * Rejects same-atom-count element swaps (e.g. H2 vs He2), unrelated sources, and bare 0/1. */
+export function canInheritConfirmedElectronicState(
+ source:{structure:Structure;confirmed:boolean}|null|undefined,
+ target:Structure|null|undefined,
+):boolean {
+ if(!source?.confirmed||!target)return false;
+ const q=target.charge,m=target.multiplicity;
+ if(!Number.isSafeInteger(q)||!Number.isSafeInteger(m)||(m??0)<1)return false;
+ if(source.structure.charge!==q||source.structure.multiplicity!==m)return false;
+ if(!sameElectronicInventoryCompat(source.structure,target))return false;
+ return baseElectronicStateParameterError(target,{charge:q!,multiplicity:m!})===null;
+}
 export interface AdvancedElectronicText {charge:string;multiplicity:string}
 export function advancedElectronicTextValues(raw:AdvancedElectronicText):AdvancedElectronicState|null{
  if(!/^[+-]?\d+$/.test(raw.charge)||!/^\+?\d+$/.test(raw.multiplicity))return null;
@@ -38,6 +63,22 @@ export function advancedElectronicConfirmationKey(source:AdvancedFrameSource|nul
 export function advancedElectronicDraftState(source:AdvancedFrameSource|null|undefined,shared:AdvancedElectronicState|undefined,displayed:AdvancedFrameSource|undefined,targetId:string|undefined,busy:boolean):AdvancedElectronicState {
  const current=source&&displayed&&(shared?.documentId??source.ref.documentId)===targetId&&sameAdvancedFrame(source.ref,displayed.ref)&&source.stamp.coordinatesFingerprint===displayed.stamp.coordinatesFingerprint;
  return shared&&current&&!busy?{charge:shared.charge,multiplicity:shared.multiplicity}:{charge:source?.structure.charge??0,multiplicity:source?.structure.multiplicity??1};
+}
+
+/** True when the owning document or trusted frame source already carries an
+ * explicit confirmation matching this exact q/M draft (never inferred from bare 0/1). */
+export function sharedElectronicConfirmationMatches(
+ source:AdvancedFrameSource|null|undefined,
+ shared:AdvancedElectronicState|undefined,
+ draft:{charge:number;multiplicity:number},
+):boolean {
+ if(!source||!validAdvancedElectronicDraft(draft))return false;
+ if(baseElectronicStateParameterError(source.structure,draft)!==null)return false;
+ const sourceConfirmed=(source as {electronicStateConfirmed?:boolean}).electronicStateConfirmed===true;
+ const sameOwner=!shared?.documentId||shared.documentId===source.ref.documentId;
+ const sameInventory=!shared?.structure||sameElectronicInventoryCompat(shared.structure,source.structure);
+ const sharedConfirmed=sameOwner&&sameInventory&&shared?.confirmed===true&&shared.charge===draft.charge&&shared.multiplicity===draft.multiplicity;
+ return Boolean((sharedConfirmed||sourceConfirmed)&&source.structure.charge===draft.charge&&source.structure.multiplicity===draft.multiplicity);
 }
 
 /** An incomplete numeric edit stays local until it can be stored losslessly. */

@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import { dispersionForNewNetRun } from '../pes/dispersion';
 import { appliedNetSolvation, checkedNetSolvation, netMethodSupportsSolvation } from '../pes/net-solvation';
 import type { Structure } from '../../core/types';
@@ -14,12 +15,12 @@ import { builderCoordinateValue } from '../../core/builder-geometry';
 import { assertBuilderStereoPreserved } from '../../core/builder-stereo';
 import { automaticStem } from '../../core/naming';
 import { coordinatesFingerprint, graphFingerprint } from '../../core/modeling/graph';
-import {baseElectronicStateParameterError as baseElectronicStateError} from '../../core/base-electronic-state';
+import {baseElectronicStateError as physicalElectronicStateError,baseElectronicStateParameterError as baseElectronicStateError} from '../../core/base-electronic-state';
 import { XTB_METHOD_LABELS, type XtbEvent, type XtbRequest, type XtbElectronicArtifactReceipt,
   type XtbElectronicArtifactBundle } from '../xtb/contracts';
 import { createConformerSnapshot, generateConformerGuesses, selectConformerRepresentatives,
   prepareSameFrameDocking, DEFAULT_CONFORMER_CLUSTERING_POLICY, type ConformerOptimizationResult } from '../conformers';
-import { captureAdvancedFrame, advancedFrameWorkingCopy, assertAdvancedIsolated, assertFixedCellConformerSource, isCapturedAdvancedStructure, type AdvancedFrameSource, type AdvancedFrameRef } from './frame-source';
+import { captureAdvancedFrame, advancedFrameWorkingCopy, assertAdvancedIsolated, assertFixedCellConformerSource, isCapturedAdvancedStructure, sameAdvancedFrame, type AdvancedFrameSource, type AdvancedFrameRef } from './frame-source';
 import { DEFAULT_ADVANCED_RUN_BUDGET, type AdvancedCalculationResult, type AdvancedControllerDependencies,
   type AdvancedControllerState, type AdvancedOptimizationMethod, type AdvancedOptimizationStageConfig,
   type AdvancedResultFrame, type AdvancedRunBudget, type AdvancedStageRun, type AdvancedTaskRecord,
@@ -44,7 +45,7 @@ import type { AissRequest, AissEvent } from './docking-contracts';
 import type { ComputeResourceEvidence } from '../resource-preferences';
 import {prepareSamplingOptimization,prepareFixedCellSamplingOptimization,SamplingCandidatePreparationError} from '../conformers/sampling-preparation';
 import { startSamplingWork, type SamplingWorkRequest, type SamplingDeduplicationResult } from './sampling-work';
-import { advancedElectronicConfirmationMatches,advancedElectronicInputIdentity,advancedElectronicSourceConfirmationKey } from './electronic-confirmation';
+import { advancedElectronicConfirmationMatches,advancedElectronicSourceConfirmationKey,inheritAdvancedElectronicConfirmation } from './electronic-confirmation';
 import {normalizeConformerStageConfigs,selectAdvancedClusterInputs,selectConformerInputsByStride,conformerSelectionDigest} from './conformer-cluster-collection';
 import {resolveConformerProtection,conformerProtectionKey,conformerSamplingProtectionOptions,sharedFreezeRunDefinition,type ConformerProtectionSnapshot} from './conformer-protection';
 import type {AdvancedStageInputSelection} from './contracts';
@@ -71,7 +72,7 @@ interface NativeJob {
   observedFrames: number;
   protocolError?: string; terminal: boolean; resolve(event: XtbEvent): void; reject(error: Error): void;
 }
-const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+const same = (a: unknown, b: unknown) => a === b || deepJsonEqual(a, b);
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const withoutDeadline = <T extends { maxWallTimeSeconds?: number }>(value: T): T => {
   const { maxWallTimeSeconds: _legacyDeadline, ...rest } = value; return rest as T;
@@ -208,7 +209,15 @@ export class AdvancedController {
     if (this.disposed || this.tasks.size || this.queue.length || this.activeRun || this.activeJobs.size || this.activeRoute) throw new Error('高级任务恢复要求空闲且未装载任务的控制器。');
     const tasks = restoreAdvancedProjectSnapshot(snapshot,options);
     for (const task of tasks) this.tasks.set(task.id, task);
-    for(const task of tasks)if(task.mixedSampling)this.ensureSamplingBatches(task);
+    for(const task of tasks)if(task.mixedSampling){
+      const state=task.mixedSampling,source=state.initialGuesses.find(row=>row.id===state.selectedInitialGuessId)?.source;
+      if(source&&state.electronicConfirmation){
+        const pair={charge:source.structure.charge!,multiplicity:source.structure.multiplicity!};
+        if(advancedElectronicConfirmationMatches(state.electronicConfirmation,source,pair,source))
+          state.electronicConfirmation=advancedElectronicSourceConfirmationKey(source,pair);
+      }
+      this.ensureSamplingBatches(task);
+    }
     // Frame IDs carry a serial suffix; fresh frames must not reuse saved IDs.
     this.frameSerial = tasks.reduce((maximum, task) => [...task.guessFrames, ...task.runs.flatMap(run => run.frames)]
       .reduce((serial, frame) => Math.max(serial, Number(frame.id.match(/-(\d+)$/)?.[1]) || 0), maximum), 0);
@@ -409,7 +418,8 @@ export class AdvancedController {
       || ['gfn0','gxtb'].includes(options.method) || options.method === 'gfnff' && options.solvation.model !== 'alpb')) throw new Error('所选xTB方法没有该隐式溶剂模型，未更换方法或回退气相。');
     if (options.solvation && !['none', 'gas', '', options.solvation.solvent, `${options.solvation.model}:${options.solvation.solvent}`].includes(options.solvent)) throw new Error('溶剂名称与显式模型配置冲突。');
   }
-  private validateMethod(method: AdvancedOptimizationMethod, conformer = false, periodic = false) {
+  private validateMethod(method: AdvancedOptimizationMethod, conformer = false, structure?: Structure) {
+    const periodic = isPeriodic(structure);
     if (method.backend === 'net') {
       const { method: selected, device, threads, maxSteps, internalConstraintsConfirmed, netSolvation } = method.options;
       if (!conformer || !isPesNetMethod(selected) || !netMethodOffered(selected) || !['cpu', 'gpu'].includes(device)
@@ -422,6 +432,7 @@ export class AdvancedController {
       return;
     }
     if (method.backend !== 'xtb') throw new Error('此优化方法已停用；可查看已有结果或另选计算级别。');
+    if (periodic && !structure?.cell?.pbc.every(Boolean)) throw new Error('固定晶胞 xTB 构象优化需要 XYZ 周期，请改用周期 NET。');
     if (method.optimizer && (!conformer || !validConformerOptimizer(method.optimizer)
       || !conformerOptimizerAvailable(method.options.method, periodic, method.optimizer.algorithm)
       || periodic && method.options.solvation || method.options.optimizationStepPolicy
@@ -430,9 +441,9 @@ export class AdvancedController {
   }
   createTask(spec: AdvancedTaskSpec): string {
     if(spec.kind==='sampling')spec={...spec,optimizationStages:normalizeConformerStageConfigs(spec.optimizationStages.map(stage=>
-      ({...stage,method:normalizeConformerOptimizationMethod(stage.method,undefined,isPeriodic(spec.source.structure))})))};
+      ({...stage,method:normalizeConformerOptimizationMethod(stage.method,undefined,isPeriodic(spec.source.structure),spec.source.structure,effectiveSharedFreezes(spec.source.constraints).frozenAtomIds)})))};
     else if(spec.kind==='conformer-search')spec={...spec,search:{...spec.search,stages:normalizeConformerStageConfigs(spec.search.stages.map(stage=>
-      ({...stage,method:normalizeConformerOptimizationMethod(stage.method)})))}};
+      ({...stage,method:normalizeConformerOptimizationMethod(stage.method,undefined,isPeriodic(spec.source.structure),spec.source.structure,effectiveSharedFreezes(spec.source.constraints).frozenAtomIds)})))}};
     if (this.disposed) throw new Error('高级任务控制器已关闭。');
     this.deps.currentSourceGuard?.(spec.source);
     const isSinglepoint = spec.kind === 'singlepoint';
@@ -444,7 +455,7 @@ export class AdvancedController {
     })) };
     if (spec.kind !== 'singlepoint' && effectiveSharedFreezes(normalizedConstraints).coordinates.some(row => row.action !== 'freeze')) throw new Error('高级优化不能将扫描定义当成冻结。');
     if (!isSinglepoint && !periodic && effectiveSharedFreezes(normalizedConstraints).coordinates.some(row => row.images?.some(image => image.some(Boolean)))) throw new Error('孤立高级任务不能解释带非零晶胞图像的冻结坐标。');
-    const source = captureAdvancedFrame(spec.source.structure, spec.source.ref, spec.source.stamp, spec.source.label, normalizedConstraints);
+    const source = captureAdvancedFrame(spec.source.structure, spec.source.ref, spec.source.stamp, spec.source.label, normalizedConstraints, spec.source.electronicStateConfirmed);
     const budget = this.workflowCapacity(spec, this.budget(spec.kind === 'path' ? { maxCandidates: 128, ...spec.budget } : spec.budget)), id = this.id('task');
     if (this.tasks.has(id)) throw new Error('高级任务身份重复。');
     if (spec.kind === 'singlepoint') {
@@ -452,6 +463,7 @@ export class AdvancedController {
         if (!isPesNetMethod(spec.options.method) || !netMethodMatchesScope(spec.options.method, periodic)
             || !['cpu', 'gpu'].includes(spec.options.device)) throw new Error('所选 NET 或设备不适用于当前结构。');
       } else {
+        if (periodic && !source.structure.cell?.pbc.every(Boolean)) throw new Error('固定晶胞 xTB 单点需要 XYZ 周期，请改用周期 NET。');
         this.validateOptions(spec.options, false, true);
         if (!['gfn2', 'gxtb'].includes(spec.options.method) || periodic && (spec.options.method !== 'gfn2' || spec.options.solvation))
           throw new Error('固定晶胞使用气相 GFN2-xTB，孤立体系支持 GFN2-xTB 与 g-xTB。');
@@ -488,7 +500,7 @@ export class AdvancedController {
       if (stages.length > budget.maxStages) throw new Error('构象优化级数超出本任务预算。');
       const ids = new Set<string>();
       for (const [index,stage] of stages.entries()) {
-        this.validateMethod(stage.method, spec.kind !== 'docking', periodic);
+        this.validateMethod(stage.method, spec.kind !== 'docking', source.structure);
         const count=spec.kind==='docking'?stage.advanceCount:index?stage.inputClusterCount:1;
         if (!stage.id || ids.has(stage.id) || !Number.isSafeInteger(count) || count! < 1) throw new Error('构象级次身份或输入簇数无效。');
         if(!Number.isSafeInteger(stage.inputStride??1)||(stage.inputStride??1)<1)throw Error('抽帧间隔须为正整数。');
@@ -497,7 +509,7 @@ export class AdvancedController {
       }
     } else throw new Error('未知高级任务类型。');
     const storedSpec: AdvancedTaskSpec = spec.kind === 'docking' ? { ...structuredClone(spec), source,
-      partnerSource: spec.partnerSource ? captureAdvancedFrame(spec.partnerSource.structure, spec.partnerSource.ref, spec.partnerSource.stamp, spec.partnerSource.label, spec.partnerSource.constraints) : undefined,
+      partnerSource: spec.partnerSource ? captureAdvancedFrame(spec.partnerSource.structure, spec.partnerSource.ref, spec.partnerSource.stamp, spec.partnerSource.label, spec.partnerSource.constraints, spec.partnerSource.electronicStateConfirmed) : undefined,
       docking: { ...dockingSettings(spec.docking), threads: spec.docking.threads } } : spec.kind === 'sampling'
       ? { ...structuredClone(spec), source, sampling: withoutDeadline(structuredClone(spec.sampling)) }
       : { ...structuredClone(spec), source };
@@ -509,7 +521,10 @@ export class AdvancedController {
       const task = this.task(id), initialId = `${id}-initial-1`;
       task.mixedSampling = { initialGuesses: [{ id: initialId, label: 'initial', source,
         atomMapping: source.structure.atoms.map(atom => ({ sourceAtomId: atom.id!, taskAtomId: atom.id! })) }],
-      selectedInitialGuessId: initialId, draft: structuredClone(spec.mixedSampling),batches:[] };
+      selectedInitialGuessId: initialId, draft: structuredClone(spec.mixedSampling),batches:[],
+      ...(source.electronicStateConfirmed ? { electronicConfirmation: advancedElectronicSourceConfirmationKey(source, {
+        charge: source.structure.charge!, multiplicity: source.structure.multiplicity!,
+      }) } : {}) };
     }
     this.publish(); return id;
   }
@@ -541,6 +556,8 @@ export class AdvancedController {
     for (const method of methods) {
       if (method.backend === 'forcefield') throw new Error('此优化方法已停用；可查看已有结果或另选计算级别。');
       if (method.backend === 'xtb' && !method.options.solvation && !['none', 'gas', ''].includes(method.options.solvent)) throw new Error('请显式提供含模型与规范名称的溶剂配置，未猜测溶剂。');
+      if (method.optimizer && ['native-rf','sella-ric','sella-xyz'].includes(method.optimizer.algorithm))
+        throw new Error('此历史优化级可查看。新计算请选择当前可用的优化器。');
       if (method.optimizer && (task.spec.kind !== 'sampling' && task.spec.kind !== 'conformer-search' || !this.deps.conformerBatchBridge))
         throw new Error('当前没有受管构象共用优化入口。');
       if (!method.optimizer && !this.deps.bridge) throw new Error('当前没有随包xTB执行入口。');
@@ -616,10 +633,12 @@ export class AdvancedController {
     (run.resourceRequests ??= []).push(record); return record;
   }
   confirmMixedElectronicState(taskId: string, source: AdvancedFrameSource, electronic: {charge:number;multiplicity:number}): void {
-    const task=this.conformerTask(taskId);
-    if(!task.mixedSampling || !Number.isSafeInteger(electronic.charge) || !Number.isSafeInteger(electronic.multiplicity) || electronic.multiplicity<1
-      || task.spec.source.structure.charge!==electronic.charge || task.spec.source.structure.multiplicity!==electronic.multiplicity) throw new Error('电子态确认与任务实际电荷/多重度不一致。');
-    task.mixedSampling.electronicConfirmation=advancedElectronicSourceConfirmationKey(source,electronic);this.publish();
+    const task=this.conformerTask(taskId), state=task.mixedSampling;
+    const selected=state?.initialGuesses.find(row=>row.id===state.selectedInitialGuessId)?.source;
+    if(!state || !selected || !sameAdvancedFrame(selected.ref, source.ref)
+      || !same(selected.structure.atoms, source.structure.atoms) || baseElectronicStateError(selected.structure,electronic)
+      || selected.structure.charge!==electronic.charge || selected.structure.multiplicity!==electronic.multiplicity) throw new Error('电子态确认与任务实际电荷/多重度不一致。');
+    state.electronicConfirmation=advancedElectronicSourceConfirmationKey(selected,electronic);this.publish();
   }
   clearMixedElectronicConfirmation(taskId:string):void {
     const task=this.conformerTask(taskId);if(task.mixedSampling?.electronicConfirmation){task.mixedSampling.electronicConfirmation=undefined;this.publish();}
@@ -640,8 +659,8 @@ export class AdvancedController {
       const proposed=structuredClone(config.method), previous=old.find(stage=>stage.id===config.id)?.method;
       const fallback=previous&&(previous.backend!=='forcefield'&&previous.optimizer?.convergencePreset!==undefined?previous.optimizer:
         {algorithm:'lbfgs' as const,convergencePreset:LEGACY_CONFORMER_CONVERGENCE});
-      const method = task.spec.kind === 'docking' ? proposed : normalizeConformerOptimizationMethod(proposed,fallback,isPeriodic(task.spec.source.structure));
-      this.validateMethod(method, task.spec.kind !== 'docking', isPeriodic(task.spec.source.structure));
+      const method = task.spec.kind === 'docking' ? proposed : normalizeConformerOptimizationMethod(proposed,fallback,isPeriodic(task.spec.source.structure),task.spec.source.structure,effectiveSharedFreezes(task.spec.source.constraints).frozenAtomIds);
+      this.validateMethod(method, task.spec.kind !== 'docking', task.spec.source.structure);
       const count=task.conformerWorkflow?.inputSemantics===2?index?config.inputClusterCount:1:config.advanceCount;
       if (!config.id || !Number.isSafeInteger(count) || count! < 1) throw new Error('选取上一级簇数须为正整数。');
       if(!Number.isSafeInteger(config.inputStride??1)||(config.inputStride??1)<1)throw Error('抽帧间隔须为正整数。');
@@ -686,7 +705,10 @@ export class AdvancedController {
   }
   private selectedMixedSource(task:AdvancedTaskRecord,definition=task.mixedSampling!.draft,baseSource?:AdvancedFrameSource) {
     const state=task.mixedSampling!,selected=state.initialGuesses.find(initial=>initial.id===state.selectedInitialGuessId)!;
-    const source=baseSource??selected.source;
+    let source=baseSource??selected.source;
+    const electronic={charge:source.structure.charge!,multiplicity:source.structure.multiplicity!};
+    if(!source.electronicStateConfirmed && state.electronicConfirmation && !physicalElectronicStateError(source.structure,electronic)
+      && advancedElectronicConfirmationMatches(state.electronicConfirmation,source,electronic)) source=Object.freeze({...source,electronicStateConfirmed:true as const});
     // F/shared constraints belong to the document. Soft-core definitions never
     // overwrite them; a run resolves their union in its own snapshot.
     resolveConformerProtection(source,definition);
@@ -806,10 +828,12 @@ export class AdvancedController {
     const parent=editableCanonical?{...task.spec.source,structure:{...task.spec.source.structure,charge:source.structure.charge,multiplicity:source.structure.multiplicity}}:task.spec.source;
     const captured=captureMixedInitial(source,parent,editableCanonical),initial=state.initialGuesses.find(row=>row.id===state.selectedInitialGuessId)!;
     if(same(initial.source,captured.source))return;
-    const previous=initial.source,qm={charge:previous.structure.charge!,multiplicity:previous.structure.multiplicity!};
-    const sameScience=source.structure.charge===previous.structure.charge&&source.structure.multiplicity===previous.structure.multiplicity
-      &&advancedElectronicInputIdentity(previous)===advancedElectronicInputIdentity(captured.source);
-    const confirmed=sameScience&&(advancedElectronicConfirmationMatches(state.electronicConfirmation,previous,qm)||advancedElectronicConfirmationMatches(state.electronicConfirmation,captured.source,qm));
+    const previous=initial.source,qm={charge:captured.source.structure.charge!,multiplicity:captured.source.structure.multiplicity!};
+    const previousPair={charge:previous.structure.charge!,multiplicity:previous.structure.multiplicity!};
+    const unchanged=source.structure.charge===previousPair.charge&&source.structure.multiplicity===previousPair.multiplicity;
+    const previousKey=advancedElectronicConfirmationMatches(state.electronicConfirmation,previous,previousPair,previous)
+      ? advancedElectronicSourceConfirmationKey(previous,previousPair) : undefined;
+    const confirmed=advancedElectronicConfirmationMatches(unchanged?previousKey:undefined,captured.source,qm);
     initial.source=captured.source;initial.atomMapping=captured.atomMapping;initial.revision=(initial.revision??1)+1;
     task.spec.source=captured.source;state.electronicConfirmation=confirmed?advancedElectronicSourceConfirmationKey(captured.source,qm):undefined;task.revision=(task.revision??0)+1;if(publish)this.publish();
   }
@@ -1149,7 +1173,19 @@ export class AdvancedController {
     const inputs = index === 0 ? task.spec.kind === 'docking' ? this.dockedInputs(task, previous) : task.spec.kind === 'sampling' ? this.sampledInputs(task, previous) : task.guessFrames.map(f => ({ candidateId: f.candidateId, source: f.source }))
       : this.promotedInputs(task, previous.stages.at(-1)!);
     const optimizationSource = this.optimizationSource(task);
-    if(task.conformerWorkflow?.inputSemantics===2){const selected=this.workflowStageInput(task,index,optimizationSource);return this.enqueue(task,'resume',{stageIndex:index,inputs:selected.inputs,inputSelection:selected.selection,inputCollectionId:selected.collectionId,inputCollectionRevision:selected.revision,optimizationSource},runId);}
+    if (task.conformerWorkflow?.inputSemantics === 2) {
+      const selected = this.workflowStageInput(task, index, optimizationSource);
+      // A receiving stage carries the selection and the original sampling receipt.
+      // The selection alone would enter the fresh sampling path on resume.
+      const producer = task.conformerWorkflow.candidateSet?.producerRunId;
+      if (task.spec.kind === 'sampling' && previous.checkpoint.kind === 'sampling' && producer && producer !== runId)
+        throw new Error('采样候选已变，旧停点不能继续。');
+      return this.enqueue(task, 'resume', {
+        stageIndex: index, inputs: selected.inputs, inputSelection: selected.selection,
+        inputCollectionId: selected.collectionId, inputCollectionRevision: selected.revision, optimizationSource,
+        ...(task.spec.kind === 'sampling' ? { samplingFromRunId: producer ?? runId } : {}),
+      }, runId);
+    }
     return this.enqueue(task, 'resume', { stageIndex: index, optimizationSource,
       inputs: optimizationSource ? inputs.map(input => this.nextOptimizationInput(task,input,optimizationSource)) : inputs,
       ...(task.spec.kind === 'sampling' ? { samplingFromRunId: runId } : task.spec.kind === 'docking' ? { dockingFromRunId: runId } : {}) }, runId);
@@ -2152,6 +2188,7 @@ export class AdvancedController {
     const capability = getConformerSamplingCapability({ ...options, periodic });
     const { method } = options;
     const net = isPesNetMethod(method);
+    if (periodic && !net && !source.structure.cell?.pbc.every(Boolean)) throw new Error('固定晶胞 xTB 构象采样需要 XYZ 周期，请改用周期 NET。');
     const netMethods: readonly string[] = periodic ? NET_PERIODIC_SAMPLING_METHODS : NET_SAMPLING_METHODS;
     if ((net ? !netMethods.includes(method) || options.operation !== 'md' || !['cpu', 'gpu'].includes(options.device ?? '')
       : options.device !== undefined)
@@ -2398,7 +2435,8 @@ export class AdvancedController {
             coordinates: structuredClone(effectiveSharedFreezes(initial.constraints).coordinates) };
           const changed = prepared.maxResidualAngstrom > 0;
           const source = captureAdvancedFrame(prepared.structure, frame.source.ref, { ...frame.source.stamp,
-            coordinatesFingerprint: coordinatesFingerprint(prepared.structure), constraintsFingerprint: JSON.stringify(constraints) }, frame.source.label, constraints);
+            coordinatesFingerprint: coordinatesFingerprint(prepared.structure), constraintsFingerprint: JSON.stringify(constraints) }, frame.source.label, constraints,
+            inheritAdvancedElectronicConfirmation(frame.source,prepared.structure));
           return { candidateId: frame.candidateId, source: frozen({ ...source, ...(protection ? { protection } : {}),
             ...(changed ? { samplingPreparation: { kind: 'fixed-cell-exact-core-restore' as const,
               rawFrame: frame.source.ref, referenceFrame: initial.ref, protectedAtomIds: [...protectedIds],
@@ -2411,7 +2449,7 @@ export class AdvancedController {
       if(!protectedIds.length){
         if(!protection)return{candidateId:frame.candidateId,source:frame.source};
         const constraints=liveConstraints??{...structuredClone(frame.source.constraints),frozenAtomIds:[],coordinates:structuredClone(effectiveSharedFreezes(frame.source.constraints).coordinates),enabled:true};
-        const source=captureAdvancedFrame(frame.source.structure,frame.source.ref,{...frame.source.stamp,constraintsFingerprint:JSON.stringify(constraints)},frame.source.label,constraints);
+        const source=captureAdvancedFrame(frame.source.structure,frame.source.ref,{...frame.source.stamp,constraintsFingerprint:JSON.stringify(constraints)},frame.source.label,constraints,frame.source.electronicStateConfirmed);
         return{candidateId:frame.candidateId,source:frozen({...source,protection})};
       }
       let prepared: ReturnType<typeof prepareSamplingOptimization>;
@@ -2423,7 +2461,7 @@ export class AdvancedController {
       const constraints=liveConstraints??{...structuredClone(frame.source.constraints),enabled:true,frozenAtomIds:protectedIds};
       const source=captureAdvancedFrame(prepared.structure,{...frame.source.ref,stageId:'sampling-initial-restored'},
         {...frame.source.stamp,coordinatesFingerprint:coordinatesFingerprint(prepared.structure),constraintsFingerprint:JSON.stringify(constraints)},
-        `${automaticStem(frame.source.label)}-initial`,constraints);
+        `${automaticStem(frame.source.label)}-initial`,constraints,inheritAdvancedElectronicConfirmation(frame.source,prepared.structure));
       return{candidateId:frame.candidateId,source:frozen({...source,...(protection?{protection}:{}),samplingPreparation:{kind:'rigid-fit-then-exact-core-restore' as const,...(protection?{protection}:{}),
         rawFrame:frame.source.ref,referenceFrame:initial.ref,protectedAtomIds:protectedIds,fitRmsdAngstrom:prepared.fitRmsdAngstrom,
         maxResidualAngstrom:prepared.maxResidualAngstrom,rotationAmbiguous:prepared.rotationAmbiguous}})};
@@ -2602,7 +2640,7 @@ export class AdvancedController {
     const id = `${task.id}-frame-${++this.frameSerial}`;
     const stamp: DocumentStamp = { ...structuredClone(parent.stamp), graphFingerprint: graphFingerprint(structure), coordinatesFingerprint: coordinatesFingerprint(structure) };
     const capturedSource = captureAdvancedFrame(structure, { ...parent.ref, taskId: task.id, runId: run?.id, stageId,
-      collectionId: `${run?.id ?? task.id}-${stageId}-${kind === 'intermediate' ? candidateId : 'results'}`, frameId: id, ...refPatch }, stamp, `${automaticStem(parent.label)}-frame-${this.frameSerial}`, parent.constraints);
+      collectionId: `${run?.id ?? task.id}-${stageId}-${kind === 'intermediate' ? candidateId : 'results'}`, frameId: id, ...refPatch }, stamp, `${automaticStem(parent.label)}-frame-${this.frameSerial}`, parent.constraints,inheritAdvancedElectronicConfirmation(parent,structure));
     const protection=['sampled-candidate','sampling-trajectory'].includes(kind)?run?.protection??parent.protection:parent.protection;
     const source=parent.samplingPreparation||protection?frozen({...capturedSource,...(parent.samplingPreparation?{samplingPreparation:parent.samplingPreparation}:{}),...(protection?{protection}:{})}):capturedSource;
     const frame: AdvancedResultFrame = { id, taskId: task.id, runId: run?.id, stageId, candidateId, kind, source,

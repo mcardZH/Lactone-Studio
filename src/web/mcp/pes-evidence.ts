@@ -1,3 +1,6 @@
+import { periodicEvidence } from '../../modeling/pes/net-boundaries';
+import { pesOriginRetry } from '../../modeling/pes/result-adapter';
+import { fragmentSeparation } from '../../modeling/pes/fragment-separation';
 import type { Vector3 } from '../../core/types';
 import type { PesFrame, PesRun } from '../../modeling/pes/contracts';
 import { netDispersionEvidence } from './net-dispersion-tools';
@@ -131,13 +134,16 @@ function vector3(value: unknown): value is Vector3 {
 }
 
 export function pesHessianMode(run: PesRun, modeId: number, requestedFrameId?: string) {
-  const result = run.result, hessian = object(result?.hessian);
+  const result = run.result;
+  const oci=result?.lastPathRecordId&&requestedFrameId?retainedOciVibrations(run,result.lastPathRecordId,requestedFrameId):undefined;
+  const hessian = object(oci?.hessian??result?.hessian);
+  const frequencies = oci?.frequencies??result?.frequencies;
   const frameId = hessian?.frameId;
-  if (!hessian || typeof frameId !== 'string' || !Array.isArray(result?.frequencies))
+  if (!result || !hessian || typeof frameId !== 'string' || !Array.isArray(frequencies))
     return { status: 'unavailable' as const, reason: 'native-hessian-modes-missing' };
   if (requestedFrameId !== undefined && requestedFrameId !== frameId)
     return { status: 'unavailable' as const, reason: 'hessian-belongs-to-another-frame', frameId };
-  const summaries = result.frequencies.map(object);
+  const summaries = frequencies.map(object);
   const matches = summaries.filter(mode => mode?.mode === modeId);
   if (matches.length !== 1 || !Number.isFinite(matches[0]?.wavenumberCm1) || typeof matches[0]?.imaginary !== 'boolean')
     return { status: 'unavailable' as const, reason: 'native-mode-missing', frameId,
@@ -174,6 +180,7 @@ export function netRunEvidence(provenance: Record<string, unknown>) {
     if (typeof provenance.source === 'string' && /^https?:\/\//i.test(provenance.source)) actual.source = provenance.source;
     const nativeRuntime = object(provenance.netRuntime) ?? {};
     const runtime = {
+      ...periodicEvidence(nativeRuntime),
       ...scalarFields(nativeRuntime, ['backend','backendVersion','torchVersion','torchThreads',
         'device','precision','head','charge','multiplicity','electronicStateMode',
         'energyGradientMode','energyPredictionMode','runtimeMode','netGraphPhase',
@@ -217,8 +224,10 @@ export function netMdEvidence(aseEvidence: unknown) {
   if (calculator?.engine === 'net' && typeof identity?.weightSha256 === 'string') return netRunEvidence(identity);
 }
 
-function pesProvenanceEvidence(provenance: Record<string, unknown>) {
+function pesProvenanceEvidence(provenance: Record<string, unknown>, result?: PesRun['result']) {
   const actual = netRunEvidence(provenance);
+  const separation = fragmentSeparation(provenance.fragmentSeparation);
+  const finalId = result?.frames.at(-1)?.id ?? object(result?.finalObservation)?.id;
   const bondOrders = object(provenance.finalBondOrders);
   if (bondOrders && typeof bondOrders.frameId === 'string' && bondOrders.sourceField === 'wbo') {
     actual.finalBondOrders = {
@@ -236,6 +245,7 @@ function pesProvenanceEvidence(provenance: Record<string, unknown>) {
   }
   return {
     ...actual,
+    ...(separation && (!result || finalId === separation.frameId) && {fragmentSeparation: separation}),
     ...scalarFields(provenance, displacementCounts),
     ...nestedScalars(provenance, 'hessianParallelism', ['lanes','actualLanes','threadsPerLane','transport','evaluationCountsComplete','transportHealthy']),
   };
@@ -263,7 +273,9 @@ export function pesRunScientificEvidence(run: PesRun) {
   const result = run.result;
   if (!result) return {};
   const hessian = object(result.hessian), irc = object(result.irc);
-  const actual = pesProvenanceEvidence(result.provenance ?? {});
+  const retry = pesOriginRetry(run);
+  const actual = { ...pesProvenanceEvidence(result.provenance ?? {}, result), ...(retry && {originRetry:retry}) };
+  const neb=run.request.algorithm==='ci-neb'?nebResultEvidence(result.provenance):undefined;
   const vjp = hessian && vjpEvidence(hessian);
   const hessianEvidence = hessian && {
     runId: run.request.runIdentity.runId, frameId: hessian.frameId,
@@ -298,8 +310,15 @@ export function pesRunScientificEvidence(run: PesRun) {
   };
   return {
     ...(Object.keys(actual).length && { actual }),
-    ...(run.request.operation === 'ts' && { stationaryPoint: result.stationaryPoint, converged: result.converged }),
+    ...(run.request.operation === 'ts' && { stationaryPoint: result.stationaryPoint, converged: result.converged, verificationMode:result.provenance.verificationMode, lowestModes:result.provenance.lowestModes }),
     ...(hessianEvidence && { hessian: hessianEvidence }),
     ...(ircEvidence && { irc: ircEvidence }),
+    ...(neb && { neb:{ ...neb, recordId:result.lastPathRecordId,
+      ...(result.lastPathRecordId&&result.ociVibrations?.length?{vibrations:result.ociVibrations.flatMap(entry=>{
+        const retained=retainedOciVibrations(run,result.lastPathRecordId!,entry.frameId);
+        return retained?[{bead:entry.bead,frameId:entry.frameId,
+          readMode:{tool:'es_pes_mode_read',arguments:{runId:run.request.id,frameId:entry.frameId},requiredArgument:'mode'}}]:[];
+      })}:{}) } }),
   };
 }
+import {nebResultEvidence,retainedOciVibrations} from '../../modeling/pes/neb-result';

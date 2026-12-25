@@ -21,18 +21,19 @@ function createLayerIntegrity(root, safeStorage) {
   let keyPromise;
   const observed = new Map();
 
-  async function getKey() {
+  async function getKey(create = true, decodeKey = value => safeStorage.decryptString(value)) {
     if (!safeStorage?.isEncryptionAvailable() || safeStorage.getSelectedStorageBackend?.() === 'basic_text') return null;
     requireOrdinary(receipts, true);
     const owner = createHash('sha256').update(hostname() + '\0' + userInfo().username).digest('hex').slice(0, 20);
     const keyFile = path.join(receipts, '.verified-v1-key-' + owner);
     async function readKey() {
       if (requireOrdinary(keyFile, false).size > 4096) return null;
-      const value = safeStorage.decryptString(await readFile(keyFile));
+      const value = decodeKey(await readFile(keyFile));
       return /^[a-f0-9]{64}$/.test(value) ? Buffer.from(value, 'hex') : null;
     }
     try { return await readKey(); }
     catch (error) { if (error.code !== 'ENOENT') return null; }
+    if (!create) return null;
     const temporary = keyFile + '-' + randomUUID();
     const key = randomBytes(32);
     await writeFile(temporary, safeStorage.encryptString(key.toString('hex')), { flag: 'wx', mode: 0o600 });
@@ -45,24 +46,36 @@ function createLayerIntegrity(root, safeStorage) {
     } finally { await unlink(temporary); }
   }
 
+  async function readReceipt(artifact, key) {
+    if (!key) return;
+    const receipt = path.join(receipts, '.verified-v1-' + artifact.key);
+    try {
+      if (requireOrdinary(receipt, false).size > 512 + artifact.members.length * 180) return;
+      const raw = await readFile(receipt, 'utf8');
+      const signature = Buffer.from(raw.slice(0, 64), 'hex');
+      const payload = raw.slice(65);
+      if (signature.length !== 32 || !timingSafeEqual(signature, authenticate(key, payload))) return;
+      const record = JSON.parse(payload);
+      if (record.artifact === artifact.key && record.root === root && Array.isArray(record.entries) &&
+          record.entries.length === artifact.members.length) return record.entries;
+    } catch { /* Missing or unusable evidence needs a full verification. */ }
+  }
+
+  // Migration donors are read-only. Never mint a key or receipt at their path.
+  let readOnlyKey;
+  async function readVerifiedMembers(artifact, decodeKey) {
+    const key = await (readOnlyKey ??= getKey(false, decodeKey).catch(() => null));
+    const entries = await readReceipt(artifact, key);
+    return entries && new Map(artifact.members.map(({ target, sha256 }, index) => [
+      path.join(root, target), { sha256, matches: stat => Boolean(entries[index] && stamp(stat) === entries[index]) },
+    ]));
+  }
+
   async function validate(artifact, signal) {
     signal.throwIfAborted();
     const key = await (keyPromise ??= getKey().catch(() => null));
     const receipt = path.join(receipts, '.verified-v1-' + artifact.key);
-    let prior = observed.get(artifact.key);
-    if (key && !prior) {
-      try {
-        if (requireOrdinary(receipt, false).size > 512 + artifact.members.length * 180) throw new Error();
-        const raw = await readFile(receipt, 'utf8');
-        const signature = Buffer.from(raw.slice(0, 64), 'hex');
-        const payload = raw.slice(65);
-        if (signature.length === 32 && timingSafeEqual(signature, authenticate(key, payload))) {
-          const record = JSON.parse(payload);
-          if (record.artifact === artifact.key && record.root === root && record.entries?.length === artifact.members.length)
-            prior = record.entries;
-        }
-      } catch { /* Regenerate from installed bytes if the receipt is unavailable. */ }
-    }
+    const prior = observed.get(artifact.key) ?? await readReceipt(artifact, key);
     const parents = new Set();
     const entries = [];
     let count = 0;
@@ -104,7 +117,7 @@ function createLayerIntegrity(root, safeStorage) {
     return true;
   }
 
-  return { validate, cacheEnabled: !!safeStorage };
+  return { validate, readVerifiedMembers, cacheEnabled: !!safeStorage };
 }
 
 module.exports = { createLayerIntegrity };

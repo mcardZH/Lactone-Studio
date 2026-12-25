@@ -64,7 +64,7 @@ export interface InteractionAnalysisInstanceProps {
   /** A modeling document owns this pool across shared-sidebar remounts. */
   contextPool?: InteractionContextPool;
   analysisId: string; context: SurfaceContext; document: PostprocessDocument | null; structure: Structure; modelDocument: ModelDocument;
-  wavefunctionAvailable: boolean; active: boolean; available?: boolean; capturePort?: AnalysisSelectionPort;
+  wavefunctionAvailable: boolean; active: boolean; computeActive?: boolean; available?: boolean; capturePort?: AnalysisSelectionPort;
   desktop?: InteractionDesktopApi | null;
   onProjection(value: InteractionViewportProjection | null): void;
   onInteractionReady?(port: InteractionInteractionPort | null): void;
@@ -127,14 +127,15 @@ export default function InteractionAnalysisInstance(p: InteractionAnalysisInstan
     const unsubscribe = created.subscribe(() => refresh(value => value + 1));
     return () => { unsubscribe(); if (!p.contextPool) void created.dispose().catch(error => latest.current.props.onError(String(error instanceof Error ? error.message : error))); };
   }, [desktop, lifetime, p.document?.wavefunction?.readSourceText, p.contextPool]);
+  const bridgeActive = (p.computeActive ?? p.active) && p.available !== false;
   useEffect(() => {
     if (!desktop || !pool) return; let alive = true; let activated: InteractionDesktopController | null = null;
     const value = latest.current.props;
     void pool.activate({ desktop, analysisId: value.analysisId, context: value.context, document: value.document, structure: value.structure,
-      coordinateRoundingAngstrom: rounding, active: value.active && value.available !== false, onCleanupError: message => latest.current.props.onError(message) })
+      coordinateRoundingAngstrom: rounding, active: bridgeActive, onCleanupError: message => latest.current.props.onError(message) })
       .then(controller => { activated = controller; if (alive && controller) setOwned({ key, controller }); else if (controller) void controller.setActive(false).catch(error => latest.current.props.onError(String(error instanceof Error ? error.message : error))); }, error => { if (alive) latest.current.props.onError(String(error instanceof Error ? error.message : error)); });
     return () => { alive = false; if (activated && p.contextPool) void activated.setActive(false).catch(error => latest.current.props.onError(String(error instanceof Error ? error.message : error))); };
-  }, [desktop, pool, key, p.active, p.available, rounding]);
+  }, [desktop, pool, key, bridgeActive, rounding]);
   const admit = useCallback((field: SurfaceScalarField): string | null => {
     try {
       const props = latest.current.props;

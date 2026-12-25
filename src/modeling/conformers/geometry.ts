@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import type { Structure, Vector3 } from '../../core/types';
 import { effectiveSharedFreezes } from '../constraints';
 import type { SharedModelConstraints } from '../../core/modeling/contracts';
@@ -121,7 +122,7 @@ export function assertConformerGeometryProtected(snapshot: ConformerSnapshot, ca
   const source = snapshot.structure;
   if (candidate.atoms.length !== source.atoms.length || candidate.atoms.some((a, i) => a.id !== source.atoms[i].id
     || a.element !== source.atoms[i].element || a.sourceIndex !== source.atoms[i].sourceIndex || ![a.x, a.y, a.z].every(Number.isFinite))
-    || JSON.stringify(candidate.bonds) !== JSON.stringify(source.bonds)
+    || !deepJsonEqual(candidate.bonds, source.bonds)
     || candidate.charge !== source.charge || candidate.multiplicity !== source.multiplicity) throw new Error('构象改变了来源身份、连接或电子态。');
   const indices = new Map(source.atoms.map((a, i) => [a.id!, i]));
   for (const id of effectiveSharedFreezes(snapshot.constraints).frozenAtomIds) {

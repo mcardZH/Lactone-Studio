@@ -1,3 +1,4 @@
+import {observedOptimizerMethods} from './geometry-optimizer-methods';
 import type { PesFrame, PesFrameIndex, PesProjectSnapshot, PesRun } from '../modeling/pes/contracts';
 import { validPesPathRecord } from '../modeling/pes/path-records';
 import { stableToken } from './identity';
@@ -17,9 +18,9 @@ const physicalFrame = (frame: PesFrame, atoms: number) =>
     Array.isArray(frame.positions) && atoms > 0 && frame.positions.length === atoms &&
     frame.positions.every(point => Array.isArray(point) && point.length === 3 && point.every(Number.isFinite)));
 const supported: Readonly<Partial<Record<PesRun['request']['operation'], readonly string[]>>> = {
-  scan: ['slsqp', 'sella-scan'], ts: ['prfo', 'rfo', 'qn', 'dimer', 'climb'], hessian: ['numeric'],
+  scan: ['slsqp', 'sella-scan','lbfgs-scan','tric-scan','fire2-scan','tric-rfo-scan','bfgs-scan','precon-exp-scan','sqnm-scan'], ts: ['auto-ts','prfo', 'rfo', 'qn', 'dimer', 'climb','tric-prfo','exp-prfo','lanczos-minmode'], hessian: ['numeric'],
   path: ['ci-neb', 'de-gsm', 'fsm'], explore: ['se-gsm', 'afir'],
-  opt: ['lbfgs', 'precon-exp', 'tric', 'fire2', 'sella-xyz', 'sella-ric'], irc: ['sella-irc'],
+  opt: ['lbfgs', 'precon-exp', 'tric', 'bfgs','sqnm','tric-rfo', 'fire2', 'sella-xyz', 'sella-ric'], irc: ['sella-irc'],
 };
 
 function retainedFinalFrame(run: PesRun): PesFrame | undefined {
@@ -160,8 +161,27 @@ function collectRun(run: PesRun, output: CitationFact[]) {
     const stepped=findFrame(frame=>frame.phase==='irc'&&positiveCount(frame.step));
     if(stepped)dependency('Sella',provenance.sellaVersion,stepped,{optimizer:provenance.optimizer},'由 Sella 追踪 IRC 或下坡路径');
   }
+  function acceptedOptimizer(optimizer:Record<string,unknown>|undefined,frame:EvidenceFrame|undefined,steps:unknown) {
+    if(frame)for(const used of observedOptimizerMethods(optimizer,steps))
+      method(used,frame,{optimizer},'保留结果中实际接受的优化步');
+  }
+  if(request.operation==='path' && request.algorithm==='ci-neb'){
+    for(const endpoint of rows(provenance.endpointOptimization)){
+      const entry=record(endpoint);
+      const witness=findFrame(f=>f.bead===entry?.bead && f.energyHartree===entry?.energyHartree);
+      acceptedOptimizer(record(entry?.optimizer),witness,entry?.acceptedSteps);
+    }
+  }
+  if(request.operation==='scan'){
+    for(const frame of evidenceFrames){
+      if(frame.phase!=='scan')continue;
+      const optimizer=record(frame.optimizer);
+      acceptedOptimizer(optimizer,frame,optimizer?.steps);
+    }
+  }
   if(request.operation==='opt'&&positiveCount(provenance.acceptedSteps)){
     const optimizer=record(provenance.optimizer),name=text(optimizer?.name);
+    acceptedOptimizer(optimizer,first,provenance.acceptedSteps);
     if(name==='sella-xyz'||name==='sella-ric')dependency('Sella',optimizer?.version??provenance.sellaVersion,first,{optimizer},'由 Sella 执行几何优化');
     if(name==='fire2')method('fire2',first,{optimizer},'用 FIRE2 更新几何');
     if (optimizer && (!Object.hasOwn(optimizer, 'fallbackStep') || positiveCount(optimizer.fallbackStep))) {
@@ -190,10 +210,16 @@ function collectRun(run: PesRun, output: CitationFact[]) {
     const optimized = findFrame(frame => frame.phase === 'ts' && positiveCount(frame.step));
     const curvature = rows(provenance.hessianEvents).find(event => record(event)?.use === 'sella-curvature-reset');
     const { optimizer, optimizerVersion } = provenance;
-    if (optimizer === 'sella' && ['prfo', 'rfo', 'qn'].includes(request.algorithm) && (optimized || curvature)) {
+    const relay=record(provenance.relay);
+    const winner=relay?.enabled===true?text(relay.winningAlgorithm):undefined;
+    const actual=request.algorithm==='auto-ts'?winner:request.algorithm;
+    if (optimizer === 'sella' && actual && ['prfo', 'rfo', 'qn'].includes(actual) && (optimized || curvature)) {
       const evidence = { optimizer, acceptedGeometryStep: Boolean(optimized), curvature };
       dependency('Sella', optimizerVersion, optimized ?? first, evidence,
-        optimized ? `Sella 的 ${request.algorithm} 过渡态优化` : '使用 Sella 接收数值曲率矩阵');
+        optimized ? `Sella 的 ${actual} 过渡态优化` : '使用 Sella 接收数值曲率矩阵');
+    } else if (optimized && actual && ['tric-prfo','exp-prfo','lanczos-minmode'].includes(actual)) {
+      const evidence={optimizer,actualAlgorithm:actual,winningStrategy:relay?.winningStrategy};
+      method(actual,optimized,evidence,'保留结果实际使用的过渡态优化方法');
     } else if (optimized && request.algorithm === 'dimer' && optimizer === 'ase-improved-dimer') {
       method('dimer', optimized, { optimizer }, '改进 Dimer 过渡态优化');
       dependency('ASE', optimizerVersion, optimized, { optimizer }, 'ASE Dimer 的模态旋转与几何步');
@@ -236,17 +262,33 @@ function collectRun(run: PesRun, output: CitationFact[]) {
     if (segment && [...result.frames, ...pathRecords.flatMap(path => path.frames)].some(frame => frame.phase === 's-idpp' && frame.initialAnchor === false)) {
       method('s-idpp', first, { segment }, 'S-IDPP 生成两端路径的初始几何');
     }
-    if (request.algorithm === 'ci-neb' && ['ASE NEB/FIRE', 'ASE NEB/FIRE2'].includes(String(driver)) && tangent === 'improvedtangent') {
-      const band = findFrame(frame => frame.phase === 'ci-neb-ordinary' || frame.phase === 'ci-neb-climb');
+    if (request.algorithm==='ci-neb' && provenance.nebV2===true) {
+      const elastic=record(provenance.elasticNetwork);
+      const seedRetained=pathRecords.some(path=>path.kind==='initial'&&path.phase===elastic?.method&&path.frames.some(frame=>frame.initialAnchor===false));
+      const seedObserved=rows(elastic?.segments).some(item=>typeof record(item)?.geometryIterations==='number');
+      const initial=findFrame(frame=>frame.phase===elastic?.method&&frame.initialAnchor===false)??(seedRetained||seedObserved?first:undefined);
+      if(initial&&(elastic?.method==='cfb-enm'||elastic?.method==='fb-enm'))
+        method(elastic.method,initial,{initializer:elastic.method},'弹性网络实际生成初始路径几何');
+      const physical=findFrame(frame=>['ci-neb-ordinary','ci-neb-climb','ci-neb-v2-final'].includes(frame.phase));
+      if(physical){
+        if(provenance.energyWeightedSprings===true)method('neb-ews',physical,{driver},'路径实际使用能量加权弹簧');
+        if(rows(provenance.zoomWindows).length)method('neb-zoom',physical,{driver},'路径实际启动峰顶缩窗加密');
+        if(rows(provenance.ociCalibrations).some(value=>typeof record(value)?.curvatureHartreePerBohr2==='number')||rows(provenance.ociHandoffs).length)
+          method('neb-oci',physical,{driver},'路径执行离弦曲率校准或过渡态精修');
+        if(provenance.asnebSurvey===true)method('neb-asneb',physical,{driver},'路径实际执行中间体扫描');
+      }
+    }
+    if (request.algorithm === 'ci-neb' && ['ASE NEB/FIRE', 'ASE NEB/FIRE2','ASE NEB/SQNM','ASE NEB/LBFGS','CI-NEB 2.0'].includes(String(driver)) && tangent === 'improvedtangent') {
+      const band = findFrame(frame => frame.phase === 'ci-neb-ordinary' || frame.phase === 'ci-neb-climb'||frame.phase==='ci-neb-v2-final');
       if (band) {
         dependency('ASE', aseVersion, band, { driver, tangent }, 'ASE NEB 评估路径力');
         method('neb-improved-tangent', band, { tangent }, 'NEB 使用改进切向量估计');
         if (positiveCount(provenance.totalIterations)) {
-          const optimizer = driver === 'ASE NEB/FIRE2' ? 'fire2' : 'fire';
-          method(optimizer, band, { totalIterations: provenance.totalIterations, optimizer: provenance.optimizer },
-            `${optimizer === 'fire2' ? 'FIRE2' : 'FIRE'} 更新 NEB 路径几何`);
+          const optimizer=String(provenance.optimizer??String(driver).split('/').at(-1)).toLowerCase();
+          if (['fire','fire2','sqnm'].includes(optimizer))
+            method(optimizer==='sqnm'?'band-sqnm':optimizer,band,{totalIterations:provenance.totalIterations,optimizer},'用 '+optimizer+' 更新 NEB 路径几何');
         }
-        const climb = findFrame(frame => frame.climbingImage === true);
+        const climb = findFrame(frame => frame.climbingImage === true||frame.offPathRefined===true);
         if (climb) method('ci-neb', climb, { climbActivation: provenance.climbActivation }, 'NEB 实际启用并评估爬坡珠子');
       }
     } else if (request.algorithm === 'de-gsm' && driver === 'pyGSM DE_GSM') {

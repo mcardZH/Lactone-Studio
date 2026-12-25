@@ -1,11 +1,12 @@
 import NumericInput from '../NumericInput';
+import { scheduleWhenPointerIdle } from './startup-idle-gate';
 import {useProjectState} from '../../projects/ui-state';
 import { DismissibleNotice } from '../DismissibleNotice';
 import { dispatchWorkspaceUndoPress } from './workspace-undo';
 import { isWorkspaceFreezeCommand,readOnlyFreezeHold } from './workspace-freeze-policy';
 import { createPortal } from 'react-dom';
 import { confirmSynchronousOperation, ANALYSIS_INVALIDATION_CONFIRMATION } from '../confirmation';
-import { DialogSurface } from '../DialogShell';
+import DialogShell, { DialogSurface } from '../DialogShell';
 import { Snowflake } from 'lucide-react';
 import AtomSelectionControls, { BondSelectionControls, useAtomSelectionTools } from './AtomSelectionControls';
 import type { InputFreezeDisplay } from '../../core/input-freezes';
@@ -18,7 +19,7 @@ import { editBuilderGeometryBalanced, editBuilderGeometryBalanced as editBuilder
 import { getBuilderTemplate } from '../../core/builder-templates';
 import { geometryGuide, coordinateSize } from '../../core/geometry-guides';
 import { emptyMeasurementSession, transientMeasurement, pickSessionMeasurement, pickSessionBondMeasurement, clearPendingMeasurement, clearSessionMeasurements, retainMeasurementSession, activateMeasurementRecord } from './measurement-state';
-import { applyToolSessionMeasurement, planToolSessionTransition, readWorkspaceOptimizationPreferences, writeWorkspaceOptimizationPreferences, parseWorkspaceOptimizationPreferences, OPTIMIZATION_PREFERENCE_EVENT, OPTIMIZATION_PREFERENCE_KEY, type WorkspaceOptimizationPreferences, type ToolSessionIntent, type ToolSessionState } from './tool-session';
+import { applyToolSessionMeasurement, planToolSessionTransition, readWorkspaceOptimizationPreferences, resolveOrdinaryOptimizer, writeWorkspaceOptimizationPreferences, parseWorkspaceOptimizationPreferences, OPTIMIZATION_PREFERENCE_EVENT, OPTIMIZATION_PREFERENCE_KEY, type WorkspaceOptimizationPreferences, type ToolSessionIntent, type ToolSessionState } from './tool-session';
 import { Suspense, lazy, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
 import { ProjectOptimizationContext } from './project-calculation-level';
 import type { ModelWorkspaceBaseProps } from './ModelWorkspaceProps';
@@ -38,6 +39,7 @@ import {useModelElectronicDraft} from '../useModelElectronicDraft';
 import {electronicStateIntegerInput} from '../BaseElectronicStateFields';
 import ElectronicStateWarning from '../ElectronicStateWarning';
 import {StructureSourceNotice} from './StructureSourceNotice';
+import PeriodicCellControls from './PeriodicCellControls';
 import type { JobRequest, Structure, Vector3 } from '../../core/types';
 import type { OrcaJobRequest, OrcaSettings } from '../../core/orca/types';
 import type { BondAggression, BondOrder, ChemistryJob, ClipboardPayload, DisplaySettings, FragmentSnapshot, InteractionAction, ModelCommand, ModelDocument, MeasurementState, MeasurementRecord, SelectionCaptureRequest, SelectionCaptureResult, ModelFormat, ModelSelection, ModelStore, PastePolicy, PickResult } from '../../modeling/contracts';
@@ -71,6 +73,8 @@ import ElementPresetPalette from './ElementPresetPalette';
 import { defaultElementPresetId, getElementPreset } from '../../core/modeling/element-presets';
 import DynamicsPanel, { displayedDynamicsFrame, useModelMdDraft } from './DynamicsPanel';
 import { emptyObservationView, updateObservationView } from './render/alignment';
+import { periodicDisplaySettings } from './render/periodic-display';
+import type { PeriodicWrapMode } from '../../core/modeling/periodic-wrap';
 import { preparationPortNotice } from './preparation-status';
 import {captureScientificModelDocument,captureDisplayedStructureDocument,scientificCanvasKey,scientificCanvasStructure} from './scientific-frame-source';
 import {projectStructureExportDocument} from '../../modeling/application/structure-export-snapshot';
@@ -79,6 +83,8 @@ import { createDynamicsPort } from '../../modeling/dynamics/port';
 import ElementTable from './ElementTable';
 import SaveStateDialog, { type SaveElectronicState } from './SaveStateDialog';
 import { blockingModelDialog, editableTarget, hoverCommand, viewportCommand, workspaceSpacePressAllowed,workspaceSpaceOptimizationAction } from './workspace-actions';
+import { hasNonEmptyTextSelection } from './shortcut-guard';
+import { useTransientLayer } from '../TransientLayer';
 import './workspace.css';
 import type {WorkspaceActivationStamp} from '../../modeling/workspace-contracts';
 import {createCopiedFragmentSeed} from '../../core/modeling/copied-fragment';
@@ -101,8 +107,8 @@ import { modelKeyEventDocument, modelTabEditingChord, modelTabShortcutOwner } fr
 import { createModelWorkspaceViewportDispatcher } from './model-workspace-viewport';
 import { assertModelWorkspaceRuntimeOwner, deactivateModelWorkspaceRuntime, modelWorkspaceRuntimeBusy, type WorkspaceRuntimeOwner } from './model-workspace-runtime';
 export { assertModelWorkspaceRuntimeOwner, deactivateModelWorkspaceRuntime, modelWorkspaceRuntimeBusy } from './model-workspace-runtime';
-import {dispersionForNewNetRun,netDispersionLabel,sameNetDispersion,type NetDispersionSettings} from '../../modeling/pes/dispersion';
-import {netMethodSupportsSolvation,netSolvationLabel,sameNetSolvation,type NetSolvation} from '../../modeling/pes/net-solvation';
+import {dispersionForNewNetRun,sameNetDispersion,type NetDispersionSettings} from '../../modeling/pes/dispersion';
+import {netMethodSupportsSolvation,sameNetSolvation,type NetSolvation} from '../../modeling/pes/net-solvation';
 import XtbOptimizationPanel, { OrdinaryConstraintDetails,ordinaryRunSettingsValid,xtbPanelSubmission,type OrdinaryRunSettings,type XtbPanelOptions } from './XtbOptimizationPanel';
 import { FragmentCategoryEmblem, ModelingActionIcon } from './ModelingToolIcons';
 import SimulationCurveMonitor from './SimulationCurveMonitor';
@@ -134,7 +140,7 @@ import {captureViewportLegend} from '../results/viewport-legend-export';
 import { exportViewportImage, exportBlob, viewportImageDisplay, type OffscreenCaptureSnapshot, type ViewportImageExportOptions } from '../results/export-image';
 import { snapshotGridViewportScene } from '../grid-processing/grid-view';
 import { useGridBoundsVisibility } from '../grid-processing/grid-view-settings';
-import { presentedVibrationAtoms, presentedVibrationStructure } from '../results/vibration-animation';
+import { presentedVibrationAtoms } from '../results/vibration-animation';
 import { useStructureInteractionAnalysis } from '../results/useStructureInteractionAnalysis';
 import {createTrustedViewportDisplayProjection,readonlyFingertipProjection,type ViewportDisplayProjection} from './viewport-display-channel';
 import {createLatestMoveScheduler} from './viewport-move-scheduler';
@@ -147,13 +153,16 @@ import { nextXtbDisplayObservation, projectXtbPreview, xtbOptimizationDisplaySta
 import { getMDProtectionInfo, supportsMDIntegrator } from '../../modeling/dynamics/md-methods';
 import type { DynamicsConfig } from '../../modeling/dynamics/controller';
 import type { DynamicsOperation } from '../../modeling/dynamics/contracts';
+import { reportWorkbenchFileCapabilities } from './workbench-file-state';
 import { desktopBridge } from '../../modeling/platform/desktop';
 import {adoptOrdinaryOptimizationGeometry,finalizeStandaloneOrdinaryOptimization,observeOrdinaryOptimizationTiming,ordinaryOptimizationInput,ordinaryOptimizationStartupText,prepareOrdinaryOptimization,standaloneOptimizationRequest} from './pes-ordinary-optimization';
-import {isNetGpuFailure,selectWorkspaceOptimizationMethod,workspaceNetSettings,workspaceOptimizationKind,workspaceXtbSettings,type NetOptimizationPreferences} from './tool-session';
+import {defaultNetDevice,isNetGpuFailure,selectWorkspaceOptimizationMethod,setDefaultNetDevice,workspaceNetSettings,workspaceOptimizationKind,workspaceXtbSettings,type NetOptimizationPreferences} from './tool-session';
 
 import {PES_SCHEMA,isPesNetMethod,type PesFrame,type PesRequest,type PesResult} from '../../modeling/pes/contracts';
+import {supportsCellOpt,surfaceCellOptError,surfaceVacuumAxis} from '../../modeling/pes/cell-opt';
+import {InputSettingsAccordionItem} from '../InputSettingsLayout';
 import {ordinaryOptimizationError,ordinaryOptimizationStatus,projectOrdinaryOptimizationStructure} from '../../modeling/pes/ordinary-optimization-geometry';
-import {validPesFrame} from '../../modeling/pes/frames';
+import {readPesFramePages,validPesFrame} from '../../modeling/pes/frames';
 import {trajectoryPlaybackEventCurrent,type FingertipViewportPlaybackState,type WorkspaceViewportState,type WorkspaceViewportEvent,type WorkspaceViewportController,type WorkspaceModelCommandPort,type ModelBondPerceptionRequest} from './workspace-viewport';
 import {bondPerceptionElectronicState,bondElectronicDraftCurrent,captureBondElectronicDraft,type BondElectronicDraft} from './bond-perception-electronic-state';
 import {captureScienceRuntimeSource,isScienceFrameReference,notifyScienceRuns,pesFrameEvidence,pesRequestEvidence,registerScienceModelRuntime,scienceModelReceipts,type ScienceModelRuntime,type ScienceRuntimeRun,type RetainedOrdinaryOptimization,type RetainedOrdinaryOptimizationRequest} from '../mcp/science-runtime';
@@ -294,6 +303,13 @@ export function readonlyPesStructureExportReady(canvas:ModelWorkspaceProps['anal
   return Boolean(active&&canvas?.pesConstraints&&!canvas.displayOnlySourcePreview&&canvas.document?.draft.structure.atoms.length&&
     (canvas.exportStructure||canvas.scientificFrameReady!==false&&(!canvas.result||canvas.scientificFrameReady===true)));
 }
+/** Read-only ordinary structure export on a prepared analysis canvas (e.g. during
+ * vibration animation playback) reads the equilibrium exportStructure without
+ * lifting edit locks, pausing playback, or exposing displaced display coordinates. */
+export function readonlyCanvasStructureExportReady(canvas:ModelWorkspaceProps['analysisCanvas'],active=true):boolean{
+  return Boolean(active&&canvas&&!canvas.displayOnlySourcePreview&&canvas.scientificFrameReady===true&&
+    canvas.exportStructure&&canvas.exportStructure.atoms.length>0);
+}
 export type PreoptimizationScope = 'all' | 'selection' | 'unselected';
 /** Range changes only the variable ID set. The complete molecular graph,
  * current engine activity/freeze context and constraints stay authoritative. */
@@ -377,7 +393,7 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
     const next=change(previous);transformPanelSessions.set(store,next);return next;
   });
   useEffect(()=>{setTransformSession(transformPanelSessions.get(store)??newTransformPanelSession());},[store]);
-  const dynamics = useMemo(()=>props.documentRuntime?.dynamics??new DynamicsController(createDynamicsPort(),createStoreDynamicsDependencies(store,{isolated:true,captureSource:()=>captureOperationSource()})),[store,props.documentRuntime]);
+  const dynamics = useMemo(()=>props.documentRuntime?.dynamics??new DynamicsController(createDynamicsPort(),createStoreDynamicsDependencies(store,{isolated:true,captureSource:()=>captureOperationSource(),getPeriodicWrapMode:()=>periodicDisplaySettings(displayRef.current).wrapMode})),[store,props.documentRuntime]);
   const dynamicState=useSyncExternalStore(dynamics.subscribe,dynamics.getSnapshot,dynamics.getSnapshot);
   useEffect(()=>{props.onDynamicsController?.(dynamics);return()=>{props.onDynamicsController?.(null);};},[dynamics,props.onDynamicsController]);
   useEffect(()=>{dynamics.connect();return()=>{if(!props.documentRuntime)dynamics.disconnect();};},[dynamics,props.documentRuntime]);
@@ -411,13 +427,15 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
   const [keyboardInteraction, setInteraction] = useState(keyboard.getSnapshot);
   const [localToolIntent,setLocalToolIntent]=useState(createDefaultWorkspaceToolIntent);
   const toolIntent=props.toolIntent??localToolIntent,toolIntentMirror=useRef(toolIntent);toolIntentMirror.current=toolIntent;
-  const interaction={...keyboardInteraction,element:toolIntent.element};
+  const interaction=useMemo(()=>({...keyboardInteraction,element:toolIntent.element}),[keyboardInteraction,toolIntent.element]);
   const {persistentTool,activeFragmentIndex,copiedTool,copyActiveIndex,personalFragmentsOpen,previewSource,previewActiveIndex,freezeTool,observationTool,presetId,template,bondOrder}=toolIntent;
   const periodicTable=toolIntent.periodicTableOpen;
   function publishToolIntent(next:WorkspaceToolIntent){const target=latest.current.props;if(target.toolIntent!==undefined){if(!target.onToolIntentChange)return;toolIntentMirror.current=next;target.onToolIntentChange(next);}else{toolIntentMirror.current=next;setLocalToolIntent(next);}}
   function patchToolIntent(patch:Partial<WorkspaceToolIntent>){publishToolIntent(mergeWorkspaceToolIntent(toolIntentMirror.current,patch));}
   const setPersonalFragmentsOpen=(value:boolean|((previous:boolean)=>boolean))=>patchToolIntent({personalFragmentsOpen:typeof value==='function'?value(toolIntentMirror.current.personalFragmentsOpen):value});
   const setPeriodicTable=(value:boolean|((previous:boolean)=>boolean))=>patchToolIntent({periodicTableOpen:typeof value==='function'?value(toolIntentMirror.current.periodicTableOpen):value});
+  const periodicTableTriggerRef=useRef<HTMLButtonElement>(null),periodicTablePopupRef=useRef<HTMLDivElement>(null);
+  useTransientLayer({open:periodicTable,triggerRef:periodicTableTriggerRef,contentRef:periodicTablePopupRef,peerGroup:'modeling-popover',onDismiss:()=>setPeriodicTable(false)});
   const setBondOrder=(value:BondOrder)=>patchToolIntent({bondOrder:value});
   useEffect(()=>{if(keyboard.getSnapshot().gesture==='none'&&keyboard.getSnapshot().element!==toolIntent.element){keyboard.setElement(toolIntent.element);setInteraction(keyboard.getSnapshot());}},[keyboard,toolIntent.element]);
   const advancedObservation=Boolean(props.observationOnly&&props.analysisCanvas?.useWorkspaceImageExport);
@@ -430,9 +448,16 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
   const readonlyObservationOwnership=useRef<{key?:string;current:ObservationCoordinateOwnership}>({current:{documentId:model.id,recordIds:new Set()}});
   if(readonlyObservationOwnership.current.key!==measurementOwnerKey)readonlyObservationOwnership.current={key:measurementOwnerKey,current:{documentId:model.id,recordIds:new Set()}};
   const observationOwnership=measurementOwnerKey?readonlyObservationOwnership.current:modelObservationOwnership;
-  function modelMeasurementSession(previous:Parameters<typeof sessionFromCoordinateObjects>[0],document=store.getSnapshot()){return sessionFromCoordinateObjects(previous,advancedObservation&&props.analysisCanvas?.document?props.analysisCanvas.document:document,observationOwnership.current);}
-  const visibleMeasurementSession=modelMeasurementSession(measurementSession,model);
-  const measurement:MeasurementState={...transientMeasurement(visibleMeasurementSession),records:mergeCoordinateAnnotations(visibleMeasurementSession.records,props.analysisCanvas?.coordinateAnnotations??[]),activeRecordId:visibleMeasurementSession.activeRecordId};
+  function measurementDocFor(document=store.getSnapshot()){
+    if(advancedObservation&&props.analysisCanvas?.document)return props.analysisCanvas.document;
+    if(props.observationOnly&&props.analysisCanvas?.document)return {...document,draft:{...document.draft,structure:props.analysisCanvas.document.draft.structure}};
+    return document;
+  }
+  function modelMeasurementSession(previous:Parameters<typeof sessionFromCoordinateObjects>[0],document=store.getSnapshot()){return sessionFromCoordinateObjects(previous,measurementDocFor(document),observationOwnership.current);}
+  const activeMeasurementDoc=measurementDocFor(model);
+  const visibleMeasurementSession=useMemo(()=>sessionFromCoordinateObjects(measurementSession,activeMeasurementDoc,observationOwnership.current),[measurementSession,activeMeasurementDoc.id,activeMeasurementDoc.coordinateObjects,activeMeasurementDoc.draft.structure.atoms,measurementOwnerKey]);
+  const coordinateAnnotations=props.analysisCanvas?.coordinateAnnotations;
+  const measurement=useMemo<MeasurementState>(()=>({...transientMeasurement(visibleMeasurementSession),records:mergeCoordinateAnnotations(visibleMeasurementSession.records,coordinateAnnotations??[]),activeRecordId:visibleMeasurementSession.activeRecordId}),[visibleMeasurementSession,coordinateAnnotations]);
   const [personalFragmentSaveRequest,setPersonalFragmentSaveRequest]=useState(0);
   const previewIntentEpoch=useRef(0);
   const activePreview=useMemo(()=>{try{return{model:workspaceToolPreview(previewSource),error:''};}catch(cause){return{model:null,error:message(cause)};}},[previewSource]);
@@ -479,6 +504,9 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
   const [fitAllGridRangesRequest,setFitAllGridRangesRequest]=useState(0);
   const [localDisplay, setLocalDisplay] = useState<DisplaySettings>(() => ({ ...DEFAULT_DISPLAY }));
   const display=props.displaySettings??localDisplay;
+  const displayRef=useRef(display);
+  const displayRevisionRef=useRef(0);
+  if(displayRef.current!==display){displayRef.current=display;displayRevisionRef.current++;}
   const displayEditEpoch = useRef(0), displayDefaultsAlive = useRef(true), displayDefaultsPending = useRef(false);
   const [displayDefaults, setDisplayDefaults] = useState<Awaited<ReturnType<typeof readModelDisplayPreferences>> | null>(null);
   const [displayDefaultsBusy, setDisplayDefaultsBusy] = useState(false), [displayDefaultsError, setDisplayDefaultsError] = useState(''), [displayDefaultsStatus, setDisplayDefaultsStatus] = useState('');
@@ -544,8 +572,8 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
     return result.error?{...pending,pairingIssue:result.error}:{...pending,charge:String(result.values.charge),multiplicity:String(result.values.multiplicity),lastEditedField:undefined,pairingIssue:null};
   }
   const [selectionInput, setSelectionInput] = useState('');
-  const [saveFormat, setSaveFormat] = useState<ModelFormat>('xyz'), [saveModal, setSaveModal] = useState(false),[saveModalWithCell,setSaveModalWithCell]=useState(false),[saveBusy,setSaveBusy]=useState(false);
-  const [saveState, setSaveState] = useState<{ format: ModelFormat; token?: string; snapshot: ModelDocument; request?: JobRequest | OrcaJobRequest; withCell:boolean; assertCurrent():void } | null>(null);
+  const [saveFormat, setSaveFormat] = useState<ModelFormat>('xyz'), [saveModal, setSaveModal] = useState(false),[saveModalWithCell,setSaveModalWithCell]=useState(false),[saveModalWrapMode,setSaveModalWrapMode]=useState<PeriodicWrapMode>('molecule'),[saveBusy,setSaveBusy]=useState(false);
+  const [saveState, setSaveState] = useState<{ format: ModelFormat; token?: string; snapshot: ModelDocument; request?: JobRequest | OrcaJobRequest; withCell:boolean; periodicWrapMode?: PeriodicWrapMode; assertCurrent():void } | null>(null);
   const saveModalSource=useRef<ModelDocument|undefined>(undefined);
   const preparedTransformSources=useRef(new WeakMap<StructureTransformCandidate,{source:ModelDocument;key:string;crystal?:CrystalResult}>());
   const saveModalGuard = useRef<(()=>void)|null>(null), saveBusyRef=useRef(false), asyncAlive = useRef(true);
@@ -560,7 +588,6 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
   }), [store,props.documentRuntime]);
   const xtbState = useSyncExternalStore(xtb.subscribe, xtb.getSnapshot, xtb.getSnapshot);
   const continuationBackendBlocked=gxtbRunBlocked(gxtbBackend,xtbState.continuationMethod??'');
-  useEffect(()=>{let alive=true;void desktopBridge()?.info().then(info=>{if(alive)setPeriodicGfn2Available(info.periodicGfn2BondOrders===true);}).catch(()=>{if(alive)setPeriodicGfn2Available(false);});return()=>{alive=false;};},[]);
   const xtbDisplayObservation=useRef<XtbDisplayObservation|undefined>(undefined);
   const previewVisible=runtimeViewportConsumesPreview(props);
   const xtbSourceDocument=xtb.getWorkingSourceDocument(),dynamicsSourceDocument=dynamics.getWorkingSourceDocument();
@@ -578,8 +605,12 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
   const sharedOptimizationPending=useRef(false);
   const retainedOptimizationAdoptions=useRef(new Set<AbortController>());
   const scienceRuns=scienceModelReceipts(store);
-  const [sharedOptimizationFrame,setSharedOptimizationFrame]=useState<{id:string;revision:number;structure:Structure;markCommitted?:()=>void}>();
-  const [sharedOptTelemetry,setSharedOptTelemetry]=useState<{runId:string;frames:Array<{step:number;energyHartree?:number|null}>}>();
+  const [sharedOptimizationFrame,setSharedOptimizationFrame]=useState<{id:string;revision:number;structure:Structure;markCommitted?:()=>void;
+    cellScene?:{runId:string;step:number}}>();
+  type OptTelemetry = Pick<PesFrame,'step'|'energyHartree'|'latticeParams'|'volumeAng3'|'pressureGpa'|'smaxGpa'|'enthalpyEv'|'fmaxEvAng'>;
+  const [sharedOptTelemetry,setSharedOptTelemetry]=useState<{runId:string;initial?:OptTelemetry;frames:OptTelemetry[]}>();
+  const [cellReplay,setCellReplay]=useState<{documentId:string;revision:number;runId:string;step:number;index:number;structure:Structure}>();
+  const cellReplayCurrent=cellReplay?.documentId===model.id&&cellReplay.revision===model.revision?cellReplay:undefined;
   const resumeSharedOptimizationPreview=useRef<(()=>void)|null>(null);
   useLayoutEffect(()=>{
     if(previewVisible)resumeSharedOptimizationPreview.current?.();
@@ -591,7 +622,18 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
   },[previewVisible,model.id,model.revision,sharedOptimizationFrame]);
   const [optimizationStatus,setSharedOptimizationStatus]=useState<{documentId:string;method:string;device?:unknown;dispersion?:NetDispersionSettings;netSolvation?:NetSolvation;identity?:string;text:string;error?:string;errorCode?:string}>();
   const sharedOptimizationStatus=optimizationStatus?.documentId===model.id?optimizationStatus:undefined;
-  const [sharedOptimizationEvidence,setSharedOptimizationEvidence]=useState<{request:PesRequest;result:PesResult}>();
+  const [sharedOptimizationEvidence,setSharedOptimizationEvidence]=useState<{request:PesRequest;result:PesResult;displayDocumentId?:string;displayRevision?:number}>();
+  const settledCellFrame=sharedOptimizationEvidence?.request.cellOpt?.enabled
+    &&sharedOptimizationEvidence.displayRevision===model.revision
+    &&(sharedOptimizationEvidence.displayDocumentId??sharedOptimizationEvidence.request.sourceDocumentId)===model.id
+    ?sharedOptimizationEvidence.result.frames.at(-1):undefined;
+  const cellScene=previewVisible?(cellReplayCurrent
+    ??(sharedOptimizationFrame?.id===model.id&&sharedOptimizationFrame.revision===model.revision?sharedOptimizationFrame.cellScene:undefined)
+    ??(settledCellFrame?.cell&&sharedOptimizationEvidence?{runId:sharedOptimizationEvidence.request.id,step:settledCellFrame.step}:undefined)):undefined;
+  const cellSceneId=cellScene?.runId,cellSceneStep=cellScene?.step;
+  const cellRenderIdentity=useMemo(()=>cellSceneId!==undefined&&cellSceneStep!==undefined?{
+    sourceId:cellSceneId,sourceRevision:String(model.revision),frameIndex:cellSceneStep,requestId:`${cellSceneId}:${cellSceneStep}`,
+  }:undefined,[cellSceneId,cellSceneStep,model.revision]);
 
   useEffect(()=>{setSharedOptimizationStatus(undefined);setSharedOptimizationEvidence(undefined);setSharedOptTelemetry(undefined);},[model.id]);
   const ordinaryRun=currentOrdinaryOptimization();
@@ -608,14 +650,15 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
     const xtbPreview=projectXtbPreview(model,shownXtbFrame,xtb.getWorkingOwnerDocument());
     return workspaceLiveViewportDocument({model:!props.analysisCanvas?bondDocument:model,observationOnly:props.observationOnly,canvasDocument:bondCanvasDocument?{...model,...bondCanvasDocument,selection:workingSelection}:undefined,useWorkspaceImageExport:props.analysisCanvas?.useWorkspaceImageExport,
       structurePreview:!referenceCapture.viewportCapture&&structurePreview&&structurePreview.documentId===model.id&&structurePreview.expectedRevision===model.revision?{...model,draft:{...model.draft,structure:validTransformPresentation?.displaySource?validTransformPresentation.source:structurePreview.structure}}:undefined,
-      runtimePreview:previewVisible&&sharedOptimizationFrame?.id===model.id&&sharedOptimizationFrame.revision===model.revision?{...model,draft:{...model.draft,structure:sharedOptimizationFrame.structure}}:dynamicsFrameCurrent&&shownDynamicsFrame?{...model,draft:{...model.draft,structure:shownDynamicsFrame.structure}}:xtbPreview!==model?xtbPreview:undefined});
-  },[model,bondDocument,bondCanvasDocument,shownXtbFrame,xtbSourceDocument,props.observationOnly,props.analysisCanvas?.document,props.analysisCanvas?.useWorkspaceImageExport,structurePreview,validTransformPresentation,referenceCapture.viewportCapture,dynamicsFrameCurrent,shownDynamicsFrame,workingSelection,sharedOptimizationFrame,previewVisible,fingertip.displayed]);
+      runtimePreview:previewVisible&&cellReplayCurrent?{...model,draft:{...model.draft,structure:cellReplayCurrent.structure}}:
+        previewVisible&&sharedOptimizationFrame?.id===model.id&&sharedOptimizationFrame.revision===model.revision?{...model,draft:{...model.draft,structure:sharedOptimizationFrame.structure}}:dynamicsFrameCurrent&&shownDynamicsFrame?{...model,draft:{...model.draft,structure:shownDynamicsFrame.structure}}:xtbPreview!==model?xtbPreview:undefined});
+  },[model,cellReplayCurrent,bondDocument,bondCanvasDocument,shownXtbFrame,xtbSourceDocument,props.observationOnly,props.analysisCanvas?.document,props.analysisCanvas?.useWorkspaceImageExport,structurePreview,validTransformPresentation,referenceCapture.viewportCapture,dynamicsFrameCurrent,shownDynamicsFrame,workingSelection,sharedOptimizationFrame,previewVisible,fingertip.displayed]);
   const bondOrderEntries=useMemo(()=>{
     if(advancedObservation||!model.bondOrderObservation)return undefined;
     const original=model.draft.structure,visible=viewportModel.draft.structure;
     return original===visible||bondOrderStructureKey(original)===bondOrderStructureKey(visible)?model.bondOrderObservation.entries:undefined;
   },[advancedObservation,model.bondOrderObservation,model.draft.structure,viewportModel.draft.structure]);
-  const viewportDisplay=props.advancedModelingRoute?.task==='cell-editor'&&structurePreview?{...display,cell:true}:display;
+  const viewportDisplay=(props.advancedModelingRoute?.task==='cell-editor'&&structurePreview)||cellScene?{...display,cell:true}:display;
   const mdObservation=useRef(emptyObservationView());
   const effectiveFrozenAtomIds=useMemo(()=>getFrozenAtomIds(model),[model.draft.assignments,model.draft.structure.atoms,model.sharedConstraints]);
   const viewportCipStructure=props.analysisCanvas?.viewport.cipStructure;
@@ -700,11 +743,26 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
   const optimizationPreferences=projectOptimization?.preferences??standalonePreferences;
   const [scienceMdDraft]=useModelMdDraft(model.id);
   const periodicModel=isPeriodic(model.draft.structure),partialPeriodicBox=model.draft.structure.periodicSource?.completeness==='partial';
+  const [hostDefaultNetDevice,setHostDefaultNetDevice]=useState<'gpu'|'cpu'>(defaultNetDevice);
+  useEffect(() => {
+    let active = true;
+    const cancel = scheduleWhenPointerIdle(() => {
+      void desktopBridge()?.info().then(info => {
+        if (!active) return;
+        if (periodicModel) setPeriodicGfn2Available(info.periodicGfn2BondOrders === true);
+        if ((info as { emulatedX64OnArm64?: boolean }).emulatedX64OnArm64 === true) {
+          setDefaultNetDevice('cpu');
+          setHostDefaultNetDevice('cpu');
+        }
+      }).catch(() => { if (active && periodicModel) setPeriodicGfn2Available(false); });
+    });
+    return () => { active = false; cancel(); };
+  }, [periodicModel]);
   const optimizationKind=workspaceOptimizationKind(optimizationPreferences,periodicModel);
   const optimizationNetKey=periodicModel?'periodicNet':'net';
   const optimizationKey=optimizationKind==='net'?optimizationNetKey:'xtb';
-  const xtbSettings=workspaceXtbSettings(optimizationPreferences,periodicModel);
-  const netSettings=workspaceNetSettings(optimizationPreferences,periodicModel);
+  const xtbSettings=workspaceXtbSettings(optimizationPreferences,periodicModel,model.draft.structure);
+  const netSettings=workspaceNetSettings(optimizationPreferences,periodicModel,hostDefaultNetDevice,model.draft.structure);
   const optimizationMethod=optimizationKind==='net'?netSettings.method:xtbSettings.method;
   const savedRuntimeSettings=optimizationKind==='net'?netSettings:xtbSettings;
   const [runtimeEdits,setRuntimeEdits]=useState<{documentId:string;drafts:Partial<Record<'xtb'|'net'|'periodicNet',OrdinaryRunSettings>>}>();
@@ -713,7 +771,9 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
   const optimizationResourceOverrides=xtbSingleTaskThreads===undefined?undefined:{xtbSingleTaskThreads};
   const drafts=runtimeEdits?.documentId===model.id?runtimeEdits.drafts:undefined;
   const runtimeSettings={...savedRuntimeSettings,...drafts?.[optimizationKey]};
-  const runtimeSettingsValid=ordinaryRunSettingsValid(optimizationMethod,runtimeSettings);
+  const surfaceAxis=periodicModel?surfaceVacuumAxis(model.draft.structure):undefined;
+  const surfaceIssue=periodicModel&&supportsCellOpt(optimizationMethod)?surfaceCellOptError(model.draft.structure,optimizationMethod,runtimeSettings.cellOpt):undefined;
+  const runtimeSettingsValid=!surfaceIssue&&ordinaryRunSettingsValid(optimizationMethod,runtimeSettings);
   function updateOptimizationPreferences(next:WorkspaceOptimizationPreferences,explicitSolvent=false){
     try{
       if(projectOptimization){
@@ -822,6 +882,17 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
   const applied = useRef<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const scope = useRef<HTMLElement>(null);
+  const fingerEnabled = fingertip.state.fingerEnabled;
+  const previousFingerOwner = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!fingerEnabled) { previousFingerOwner.current = null; return; }
+    if (props.active === false || !fingertip.showing || previousFingerOwner.current === model.id) return;
+    const surface = stageRef.current?.querySelector<HTMLElement>('.model-viewport-interaction');
+    if (surface) {
+      previousFingerOwner.current = model.id;
+      surface.focus({ preventScroll: true });
+    }
+  }, [fingerEnabled, fingertip.showing, model.id, props.active]);
   useEffect(()=>{if(props.store)return;store.setScientificEditGuard?.(()=>confirmSynchronousOperation(ANALYSIS_INVALIDATION_CONFIRMATION,scope.current?.ownerDocument));return()=>store.setScientificEditGuard?.(null);},[store,props.store]);
   const structureAnalysis=useStructureInteractionAnalysis({store,document:model,active:structureAnalysisOpen&&!structurePreview&&!structureRuntimeLocked,requestedPage:props.structureAnalysisRequestedPage,onError:setError,onExportImage:()=>{const owner=scope.current?.ownerDocument;if(owner)return exportCurrentViewport({format:'png',includeAnnotations:true},owner);}});
   const projectedViewport=props.observationOnly&&props.analysisCanvas?props.analysisCanvas.viewport:structureAnalysis.viewport;
@@ -833,9 +904,11 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
   const exportStructure=fingertipResultDocument?(fingertipExportRef?fingertip.displayed:undefined):
     fingertip.displayed??(props.observationOnly?props.analysisCanvas?.exportStructure:undefined);
   const exportSourceIdentity=fingertipResultDocument?fingertipExportRef&&JSON.stringify([model.id,props.fingertipDocumentEpoch,fingertipExportRef,fingertip.frameKey]):
-    JSON.stringify([model.id,props.analysisCanvas?.result?.id,props.analysisCanvas?.result?.source.id,props.analysisCanvas?.result?.source.sha256,props.analysisCanvas?.result?.jobIndex,props.analysisCanvas?.sourceRevision,props.analysisCanvas?.trajectoryPlayback?.state.collectionIdentity,fingertip.frameKey]);
-  const displayedExportSource=useRef({owner:model,document:viewportModel,structure:exportStructure,displayAtoms:exportStructure?undefined:projectedViewport.displayAtoms,sourceIdentity:exportSourceIdentity});
-  useLayoutEffect(()=>{displayedExportSource.current={owner:model,document:viewportModel,structure:exportStructure,displayAtoms:exportStructure?undefined:projectedViewport.displayAtoms,sourceIdentity:exportSourceIdentity};},[model,viewportModel,exportStructure,projectedViewport.displayAtoms,exportSourceIdentity]);
+    JSON.stringify([model.id,props.analysisCanvas?.result?.id,props.analysisCanvas?.result?.source.id,props.analysisCanvas?.result?.source.sha256,props.analysisCanvas?.result?.jobIndex,props.analysisCanvas?.sourceRevision,props.analysisCanvas?.trajectoryPlayback?.state.collectionIdentity,fingertip.frameKey,cellRenderIdentity?.requestId]);
+  const vibrationDisplayActive=Boolean(props.analysisCanvas?.vibrationPlaying||(!props.analysisCanvas?.vibrationManualDisplaced&&projectedViewport.vibrationVectors?.length));
+  const exportDisplayAtoms=exportStructure||vibrationDisplayActive?undefined:projectedViewport.displayAtoms;
+  const displayedExportSource=useRef({owner:model,document:viewportModel,structure:exportStructure,displayAtoms:exportDisplayAtoms,sourceIdentity:exportSourceIdentity});
+  useLayoutEffect(()=>{displayedExportSource.current={owner:model,document:viewportModel,structure:exportStructure,displayAtoms:exportDisplayAtoms,sourceIdentity:exportSourceIdentity};},[model,viewportModel,exportStructure,exportDisplayAtoms,exportSourceIdentity]);
   useEffect(()=>{
     if(!saveModal&&!saveState)return;
     try{(saveState?.assertCurrent??saveModalGuard.current)?.();}
@@ -844,8 +917,9 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
   const observedViewportModel=useMemo(()=>projectedViewport.displayAtoms?{...viewportModel,draft:{...viewportModel.draft,structure:{...viewportModel.draft.structure,atoms:projectedViewport.displayAtoms}}}:viewportModel,[viewportModel,projectedViewport.displayAtoms]);
   const canvasExportReady=fingertipResultDocument?Boolean(fingertipExportRef&&exportStructure):
     !props.analysisCanvas||Boolean(exportStructure)||props.analysisCanvas.scientificFrameReady!==false&&(!props.analysisCanvas.result||props.analysisCanvas.scientificFrameReady===true);
-  const structureExportDocument=useMemo(()=>props.onDisplayProjection&&canvasExportReady&&viewportModel.draft.structure.atoms.length?projectStructureExportDocument(model,exportStructure??observedViewportModel.draft.structure):undefined,[props.onDisplayProjection,canvasExportReady,model,viewportModel,exportStructure,observedViewportModel]);
-  const renderIdentity=fingertip.identity??props.analysisCanvas?.viewport.renderIdentity;
+  const exportSourceStructure=exportStructure??(exportDisplayAtoms?{...viewportModel.draft.structure,atoms:exportDisplayAtoms}:viewportModel.draft.structure);
+  const structureExportDocument=useMemo(()=>props.onDisplayProjection&&canvasExportReady&&viewportModel.draft.structure.atoms.length?projectStructureExportDocument(model,exportSourceStructure):undefined,[props.onDisplayProjection,canvasExportReady,model,viewportModel,exportSourceStructure]);
+  const renderIdentity=fingertip.identity??props.analysisCanvas?.viewport.renderIdentity??cellRenderIdentity;
   const onSceneSubmitted=fingertip.identity?fingertip.noteSubmission:props.analysisCanvas?.viewport.onSceneSubmitted;
   const displayProjection=useMemo(()=>props.onDisplayProjection?createTrustedViewportDisplayProjection(model,{
     ...projectedViewport,renderIdentity,onSceneSubmitted,
@@ -894,9 +968,11 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
     setSavedXtbElectronic(captureBondElectronicDraft(latest.current.store.getSnapshot(),value));
   }
   const runtimeElectronicInvalid=Boolean(electronicStateParameterError(xtbElectronic.charge,xtbElectronic.multiplicity));
+  const atomsElementSignature=useMemo(()=>atoms.map(atom=>atom.element).join(','),[atoms]);
+  const computedElectronicWarning=useMemo(()=>electronicStateWarning(atoms,xtbElectronic.charge,xtbElectronic.multiplicity),[atomsElementSignature,xtbElectronic.charge,xtbElectronic.multiplicity]);
   const electronicFieldProps={electronicRawText:sharedElectronicDraft.present?{charge:sharedElectronicDraft.draft.chargeText,multiplicity:sharedElectronicDraft.draft.multiplicityText}:{charge:Number.isFinite(xtbElectronic.charge)?String(xtbElectronic.charge):'',multiplicity:Number.isFinite(xtbElectronic.multiplicity)?String(xtbElectronic.multiplicity):''},
     onElectronicRawTextChange:(field:'charge'|'multiplicity',text:string)=>{try{sharedElectronicDraft.change(field,text);}catch(cause){setError(message(cause));}},
-    onElectronicRawTextCommit:(field:'charge'|'multiplicity',text:string)=>{try{sharedElectronicDraft.commit(field,text);}catch(cause){setError(message(cause));}},electronicDisabled:props.active===false||!atoms.length,electronicWarning:sharedElectronicDraft.draft.pairingError||electronicStateWarning(atoms,xtbElectronic.charge,xtbElectronic.multiplicity)};
+    onElectronicRawTextCommit:(field:'charge'|'multiplicity',text:string)=>{try{sharedElectronicDraft.commit(field,text);}catch(cause){setError(message(cause));}},electronicDisabled:props.active===false||!atoms.length,electronicWarning:sharedElectronicDraft.draft.pairingError||computedElectronicWarning};
   const indices = workingSelection.atomIds.map(id => atoms.findIndex(atom => atom.id === id)).filter(index => index >= 0);
   const selectionNumberSignature=indices.join(',');
   const selectionTools=useAtomSelectionTools({documentId:model.id,structure:editingStructure,atomIds:workingSelection.atomIds,disabled:props.active===false,onSelect:(ids,origin)=>select({...EMPTY_SELECTION,atomIds:ids},origin),onGestureBegin:()=>{if(!observationKey)store.beginSelectionTransaction?.();},onGestureEnd:()=>{if(!observationKey)store.endSelectionTransaction?.();}});
@@ -1001,9 +1077,12 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
     if(current.trajectoryClipboardSource&&!canvas?.readSubmittedScientificFrame)
       throw new Error('当前轨迹帧尚未显示，请等画布载入后再复制。');
     const frame=captureScientificModelDocument(snapshot,canvas,{purpose:'frame-snapshot',allowAnimation:true,selection});
+    const resolvedFrame=canvas?.vibrationManualDisplaced&&canvas.exportStructure
+      ? {...frame,draft:{...frame.draft,structure:structuredClone(canvas.exportStructure)}}
+      : frame;
     const submitted=canvas?.readSubmittedScientificFrame?.();
     const identity=(!submitted||canvas?.frameIndex===submitted.index)?canvas?.frameBondIdentity:undefined;
-    return identity?applyFrameBondOverride(snapshot,frame,identity):frame;
+    return identity?applyFrameBondOverride(snapshot,resolvedFrame,identity):resolvedFrame;
   }
   function captureRequestedScienceSource(source:AdvancedFrameSource,explicitElectronic=false){
     const current=latest.current;
@@ -1105,6 +1184,7 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
       const source=options?.source??(mcp?captureRequestedScienceSource(mcp.source):captureOperationSource('calculation-source'));
       const current=sourceStore.getSnapshot();
       if(source.id!==current.id||source.revision!==current.revision)throw Error('优化来源已变化，请重新选择。');
+      setCellReplay(undefined);
       cancelTask();setOptimizationBusy(true);setError('');setSharedOptimizationStatus({...owner,text:'正在启动…'});setSharedOptimizationEvidence(undefined);setSharedOptTelemetry(undefined);
       const retained=!!mcp?.retainTrajectory&&!canvasOptimizer;
       const optimize=canvasOptimizer??(retained?props.onRetainedOptimization:undefined);
@@ -1127,7 +1207,8 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
           if(result?.provenance.geometryAdoptionError)setError(String(result.provenance.geometryAdoptionError));
         }
         if(outcome&&(retained||outcome.request.sourceDocumentId===source.id)){
-          if(outcome.result)setSharedOptimizationEvidence({request:outcome.request,result:outcome.result});
+          if(outcome.result)setSharedOptimizationEvidence({request:outcome.request,result:outcome.result,
+            ...(outcome.request.cellOpt?.enabled&&retained?{displayDocumentId:source.id,displayRevision:sourceStore.getSnapshot().revision}:{})});
           const error=ordinaryOptimizationError(outcome.error,outcome.result);
           const text=ordinaryOptimizationStatus(outcome.status,outcome.result)??'';
           setSharedOptimizationStatus({...owner,identity:outcome.request.id,text,error,errorCode:outcome.error?.code});
@@ -1147,16 +1228,46 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
         scienceRuns.set(request.id,receipt);
         let terminal=false,closed=false,runtimeActive=true,stopPending=false;
         let lastFrame:PesFrame|undefined,lastSeq=-1;
+        const relayFrames:PesFrame[]=[];
         let statusText='正在启动…';
+        const isNetRun=isPesNetMethod(request.method);
+        let startupBaseLabel=isNetRun?'正在启动神经网络势':'正在启动…';
+        let startupOriginMs=Date.now();
+        const view=scope.current?.ownerDocument.defaultView??window;
+        let startupTicker:number|null=null;
+        const stopStartupTicker=()=>{if(startupTicker!==null){view.clearInterval(startupTicker);startupTicker=null;}};
         const reportProgress=(text:string)=>{
           statusText=text;
           if(!closed&&!terminal&&!stopPending&&asyncAlive.current&&latest.current.store===sourceStore)
             setSharedOptimizationStatus({...owner,text});
         };
+        if(isNetRun){
+          startupTicker=view.setInterval(()=>{
+            if(closed||terminal||stopPending||lastFrame){stopStartupTicker();return;}
+            const elapsedSec=Math.max(1,Math.floor((Date.now()-startupOriginMs)/1000));
+            reportProgress(`${startupBaseLabel} · ${elapsedSec} 秒`);
+          },1000);
+        }
         const committedPreviewPhases=new Set<string>();
         const finalize=new AbortController();
-        const view=scope.current?.ownerDocument.defaultView??window;
         const canPublishPreview=()=>!closed&&asyncAlive.current&&latest.current.store===sourceStore&&runtimeViewportConsumesPreview(latest.current.props);
+        const pendingTelemetry:OptTelemetry[]=[];
+        const flushTelemetry=()=>{
+          if(!pendingTelemetry.length||closed||!asyncAlive.current||latest.current.store!==sourceStore)return;
+          const batch=pendingTelemetry.splice(0,pendingTelemetry.length);
+          setSharedOptTelemetry(prev=>{
+            const base=prev&&prev.runId===request.id?[...prev.frames]:[];
+            let changed=false;
+            for(const item of batch){
+              if(base.length&&base[base.length-1].step===item.step)continue;
+              base.push(item);
+              changed=true;
+            }
+            if(!changed)return prev;
+            return {runId:request.id,frames:base.slice(-120),
+              initial:prev?.runId===request.id&&prev.frames.length?prev.initial:base[0]};
+          });
+        };
         const preview=createLatestMoveScheduler<PesFrame>(
           callback=>view.requestAnimationFrame(callback),id=>view.cancelAnimationFrame(id),frame=>{
             if(!canPublishPreview())return;
@@ -1167,7 +1278,9 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
               timing.mark({phase,step:frame.step});
               if(frame.step===0&&lastFrame?.step===0)reportProgress('首帧已显示，正在寻找第 1 个接受步…');
             };
-            setSharedOptimizationFrame({id:source.id,revision:source.revision,structure:projectOrdinaryOptimizationStructure(request,frame),markCommitted});
+            flushTelemetry();
+            setSharedOptimizationFrame({id:source.id,revision:source.revision,structure:projectOrdinaryOptimizationStructure(request,frame),markCommitted,
+              ...(frame.cell?{cellScene:{runId:request.id,step:frame.step}}:{})});
             if(frame.step>0)reportProgress(`优化中 · 第 ${frame.step} 步`);
           });
         const refreshPreview=()=>{
@@ -1183,6 +1296,7 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
         function clean(){
           if(closed)return;
           closed=true;
+          stopStartupTicker();
           preview.cancel();
           if(resumeSharedOptimizationPreview.current===refreshPreview)resumeSharedOptimizationPreview.current=null;
           sharedOptimization.current=null;unsubscribe();releaseRuntime();release?.();setSharedOptimizationFrame(undefined);
@@ -1194,8 +1308,14 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
           timing.observe(event);
           if(!lastFrame||event.event==='optimization-timing'&&event.timing.phase==='initial-frame'&&
             lastFrame.step===0&&!committedPreviewPhases.has('initial-preview-committed')){
-            const startup=ordinaryOptimizationStartupText(event,isPesNetMethod(request.method));
-            if(startup)reportProgress(startup);
+            const startup=ordinaryOptimizationStartupText(event,isNetRun);
+            if(startup){
+              startupBaseLabel=startup.replace(/\s*·\s*\d+(?:\.\d+)?\s*秒$/,'').replace(/…$/,'');
+              if(event.event==='optimization-timing'&&Number.isFinite(event.timing.hostElapsedMs)){
+                startupOriginMs=Date.now()-Math.max(0,event.timing.hostElapsedMs);
+              }
+              reportProgress(startup);
+            }
           }
           if(event.event==='started'||event.event==='evaluation-started'){
             receipt.nativeStarted=true;
@@ -1205,38 +1325,76 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
           if(event.event==='net-batch')receipt.actualGpuBatchWidth=event.size;
           if(event.event==='evaluation-started')receipt.nativeBackend=event.backend;
           if(event.event==='progress')receipt.progress={stage:event.stage,completed:event.completed,total:event.total,elapsedSeconds:event.elapsedSeconds};
+          if(event.event==='relay-reset'&&request.parameters.adaptiveRelay===true){
+            const end=event.keepThroughFrameId===null?-1:relayFrames.findIndex(frame=>frame.id===event.keepThroughFrameId);
+            relayFrames.length=end+1;
+            lastFrame=relayFrames.at(-1);
+            delete receipt.progress;
+            if(lastFrame)receipt.frame=pesFrameEvidence(lastFrame);
+            else delete receipt.frame;
+            const keptStep=lastFrame?.step??-1;
+            while(pendingTelemetry.length&&pendingTelemetry.at(-1)!.step>keptStep)pendingTelemetry.pop();
+            setSharedOptTelemetry(prev=>prev?.runId===request.id?{...prev,frames:prev.frames.filter(frame=>frame.step<=keptStep)}:prev);
+            preview.cancel();
+            reportProgress('正在优化…');
+            refreshPreview();
+          }
           if(event.event==='frame'&&validPesFrame(event.frame,source.draft.structure.atoms.length)){
+            stopStartupTicker();
             lastFrame=event.frame;
+            if(request.parameters.adaptiveRelay===true)relayFrames.push(lastFrame);
             if(!closed&&asyncAlive.current&&latest.current.store===sourceStore) {
-              const step=event.frame.step, energyHartree=event.frame.energyHartree;
-              setSharedOptTelemetry(prev=>{
-                const base=prev&&prev.runId===request.id?prev.frames:[];
-                if(base.length&&base[base.length-1].step===step)return prev;
-                return {runId:request.id,frames:[...base.slice(-119),{step,energyHartree}]};
-              });
+              const {step,energyHartree,latticeParams,volumeAng3,pressureGpa,smaxGpa,enthalpyEv,fmaxEvAng}=event.frame;
+              pendingTelemetry.push({step,energyHartree,latticeParams,volumeAng3,pressureGpa,smaxGpa,enthalpyEv,fmaxEvAng});
             }
             if(canPublishPreview())preview.schedule(lastFrame);
-            else if(lastFrame.step>0)reportProgress(`优化中 · 第 ${lastFrame.step} 步`);
+            else {
+              flushTelemetry();
+              if(lastFrame.step>0)reportProgress(`优化中 · 第 ${lastFrame.step} 步`);
+            }
             receipt.frame=pesFrameEvidence(lastFrame);
           }
-          if(event.event!=='terminal'||event.workerSettled!==true){notifyScienceRuns(sourceStore);return;}
+          if(event.event!=='terminal'||event.workerSettled!==true){
+            if(event.event!=='frame'&&event.event!=='optimization-timing')notifyScienceRuns(sourceStore);
+            return;
+          }
           terminal=true;
           receipt.workerSettled=true;
           receipt.status='finalizing';
+          flushTelemetry();
           notifyScienceRuns(sourceStore);
           preview.flush();
           if(stopPending)finalize.abort();
-          void finalizeStandaloneOrdinaryOptimization({event,source,store:sourceStore,request,preview:lastFrame,signal:finalize.signal,releaseRuntime,chemistry:createChemistryPort,spaceKeydownAtMs})
-            .then(result=>{
-              receipt.status=event.status;
+          const readTerminal=async()=>{
+            if(!event.result||!event.resultFrameIds)return event;
+            const available=new Map(lastFrame?[[lastFrame.id,lastFrame]]:[]);
+            try{
+              const frames=await readPesFramePages({ids:event.resultFrameIds,atoms:source.draft.structure.atoms.length,
+                identity:request.runIdentity,available,read:bridge.readPesTerminalFrames?.bind(bridge),
+                assertCurrent:()=>{if(closed||!asyncAlive.current||latest.current.store!==sourceStore)
+                  throw new DOMException('优化终态来源已改变。','AbortError');}});
+              return {...event,result:{...event.result,frames}};
+            }catch(error){
+              const warning=message(error);
+              return {...event,error:{message:'变晶轨迹读取不完整。',detail:warning},
+                result:{...event.result,frames:[...available.values()].sort((a,b)=>a.step-b.step),
+                  provenance:{...event.result.provenance,terminalFrameAdoption:'incomplete',terminalFrameAdoptionWarning:warning}}};
+            }finally{
+              await bridge.releasePesTerminalFrames?.(request.runIdentity).catch(()=>{});
+            }
+          };
+          void readTerminal().then(async settled=>({settled,result:await finalizeStandaloneOrdinaryOptimization({
+            event:settled,source,store:sourceStore,request,preview:lastFrame,signal:finalize.signal,releaseRuntime,chemistry:createChemistryPort,spaceKeydownAtMs})}))
+            .then(({settled,result})=>{
+              receipt.status=settled.status;
               receipt.scientificStatus=result?.status;
-              receipt.diagnostics={error:event.error,provenance:result?.provenance};
+              receipt.diagnostics={error:settled.error,provenance:result?.provenance};
               if(result?.frames.length){
                 receipt.frame=pesFrameEvidence(result.frames[result.frames.length-1]);
                 receipt.resultAdoption=result.provenance.geometryAdoptionError?'retained':'applied';
               }
-              if(result)setSharedOptimizationEvidence({request,result});
-              setSharedOptimizationStatus({...owner,text:ordinaryOptimizationStatus(event.status,result)??'',error:ordinaryOptimizationError(event.error,result),errorCode:event.error?.code});
+              if(result)setSharedOptimizationEvidence({request,result,displayRevision:sourceStore.getSnapshot().revision});
+              setSharedOptimizationStatus({...owner,text:ordinaryOptimizationStatus(settled.status,result)??'',error:ordinaryOptimizationError(settled.error,result),errorCode:settled.error?.code});
             }).finally(()=>{clean();notifyScienceRuns(sourceStore);}).then(resolve,reject);
         });
         const startFailed=(error:unknown)=>{if(!terminal){terminal=true;receipt.status='failed';receipt.diagnostics={error:message(error)};clean();notifyScienceRuns(sourceStore);reject(error);}};
@@ -1270,20 +1428,20 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
     const current=latest.current.props.analysisCanvas?captureOperationSource():latest.current.store.getSnapshot();
     if(current.id!==model.id){setError('模型文档已变化，请重新判断成键。');return;}
     if(electronicOverride&&!bondElectronicDraftCurrent(current,electronicOverride)){setError('电子态确认所属的模型或组成已变化，请重新判断成键。');return;}
+    const effectiveMethod: BondPerceptionMethod = periodicModel ? 'empirical' : bondPerceptionMethod;
     const {electronic,valid}=bondPerceptionElectronicState(current,{local:localXtbDraft,consent:bondElectronicConsent,override:electronicOverride});
-    if(periodicModel&&bondPerceptionMethod==='gfn2'&&!periodicGfn2Available){setError('当前运行环境尚未提供周期GFN2辅助。');return;}
-    if(bondPerceptionMethod==='gfn2'&&!valid){setBondElectronicPrompt({documentId:current.id,revision:current.revision,context:captureBondElectronicDraft(current,electronic),charge:Number.isSafeInteger(electronic.charge)?String(electronic.charge):'0',multiplicity:Number.isSafeInteger(electronic.multiplicity)?String(electronic.multiplicity):'1'});return;}
-    try{await runBondPerception(current,{method:bondPerceptionMethod,mode:'rebuild',parameters},valid?electronic:undefined);if(parameters)setEmpiricalParameters(structuredClone(parameters));}
+    if(effectiveMethod==='gfn2'&&!valid){setBondElectronicPrompt({documentId:current.id,revision:current.revision,context:captureBondElectronicDraft(current,electronic),charge:Number.isSafeInteger(electronic.charge)?String(electronic.charge):'0',multiplicity:Number.isSafeInteger(electronic.multiplicity)?String(electronic.multiplicity):'1'});return;}
+    try{await runBondPerception(current,{method:effectiveMethod,mode:'rebuild',parameters},valid?electronic:undefined);if(parameters)setEmpiricalParameters(structuredClone(parameters));}
     catch(cause){setError(message(cause));}
   }
   async function runBondPerception(current:ModelDocument,request:ModelBondPerceptionRequest,electronic?:{charge:number;multiplicity:number},signal?:AbortSignal){
-    const method=request.method??bondPerceptionMethod,params=validateEmpiricalBondParameters({...empiricalParameters,...request.parameters});
-    const periodic=isPeriodic(current.draft.structure),solvent=request.solvent??bondPerceptionSolvent;
+    const periodic=isPeriodic(current.draft.structure);
+    const method=request.method??(periodic?'empirical':bondPerceptionMethod),params=validateEmpiricalBondParameters({...empiricalParameters,...request.parameters});
+    const solvent=request.solvent??bondPerceptionSolvent;
     const maxSccIterations=request.maxSccIterations??optimizationPreferences.xtb.maxSccIterations??250;
+    if(method==='gfn2'&&periodic)throw Error('周期结构统一采用几何经验判键（按真实 PBC 查邻居并保留镜像），不支持 GFN2-xTB 辅助成键或周期 MBO 键级；几何判键结果不冒充 MBO。');
     if(method==='gfn2'&&!electronic)throw Error('请先确认此模型的电荷和多重度。');
-    if(method==='gfn2'&&periodic&&!periodicGfn2Available)throw Error('当前运行环境尚未提供周期GFN2辅助。');
     if(request.solvent!==undefined&&method!=='gfn2')throw Error('当前经验成键方法没有溶剂选项。');
-    if(request.solvent!==undefined&&periodic&&solvent!=='none')throw Error('周期GFN2成键暂不采用此溶剂设置。');
     signal?.throwIfAborted();cancelTask();const sourceStore=latest.current.store;
     xtbContext.current={store:sourceStore,documentId:sourceStore.getSnapshot().id,generation:generation.current,lease:latest.current.props.activationStamp?.()};
     const run=xtbContext.current,abort=()=>{if(xtbContext.current===run)void xtb.stop().catch(cause=>setError(message(cause)));};
@@ -1397,7 +1555,7 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
     if(record?.mode!=='distance'&&record?.images?.some(image=>image.some(Boolean)))throw new Error('该跨胞内坐标可测量与保存；当前手动A/D编辑未支持此镜像路径。');
     if(!structureEditAllowed(true))throw new ScientificEditCancelledError();store.beginTransaction('manual-geometry');
     try{
-      const pendingRecord=record&&isObservationCoordinateRecord(store,measurementSession,observationOwnership.current,record.id)?record:undefined;
+      const pendingRecord=record&&isObservationCoordinateRecord(store,measurementSession,observationOwnership.current,record.id,measurementDocFor())?record:undefined;
       const current=store.getSnapshot();manualGeometry.current={store,documentId:current.id,revision:current.revision,pendingRecord};setGeometryEditing(true);
     }catch(cause){store.cancelTransaction();throw cause;}
   }
@@ -1567,10 +1725,11 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
     acceptMeasurementPick(currentSession,pickSessionBondMeasurement(currentSession,pick));
   }
   function acceptMeasurementPick(currentSession:typeof measurementSession,next:typeof measurementSession){
-    const observation=structureLocked||fingertipResultDocument;
+    const observation=structureLocked||fingertipResultDocument||props.observationOnly===true;
+    const ownerDocument=measurementDocFor();
     if(next.records.length<currentSession.records.length){
       const removed=currentSession.records.find(record=>!next.records.some(item=>item.id===record.id));
-      if(removed&&isObservationCoordinateRecord(store,currentSession,observationOwnership.current,removed.id)){observationOwnership.current.recordIds.delete(removed.id);setMeasurementSession(next);return;}
+      if(removed&&isObservationCoordinateRecord(store,currentSession,observationOwnership.current,removed.id,ownerDocument)){observationOwnership.current.recordIds.delete(removed.id);setMeasurementSession(next);return;}
       setMeasurementSession({...currentSession,pendingAtomIds:[],pendingImages:undefined});
       if(observation){setStatus('当前画面只可调整观察标注。');return;}
       if(removed)deleteMeasurement(removed.id);return;
@@ -1580,7 +1739,7 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
       const stable={...added,id:`${observation?'observation-coordinate':'coordinate'}-${crypto.randomUUID()}`};
       next.records=next.records.map(record=>record===added?stable:record);next.activeRecordId=stable.id;
       if(observation){
-        if(observationOwnership.current.documentId!==store.getSnapshot().id)observationOwnership.current={documentId:store.getSnapshot().id,recordIds:new Set()};
+        if(observationOwnership.current.documentId!==ownerDocument.id)observationOwnership.current={documentId:ownerDocument.id,recordIds:new Set()};
         observationOwnership.current.recordIds.add(stable.id);
       }else if(!transactCommands('添加内坐标',[{type:'upsert-coordinate-object',object:recordObject(stable)}]))return;
     }
@@ -1588,7 +1747,7 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
   }
   function clearCoordinates(){
     const current=store.getSnapshot(),removable=(current.coordinateObjects??[]).filter(object=>!coordinateAssociations(store,object).length);
-    if(!fingertipResultDocument&&removable.length&&!transactCommands('清空未绑定内坐标',removable.map(object=>({type:'delete-coordinate-object',objectId:object.id}))))return;
+    if(!fingertipResultDocument&&!props.observationOnly&&removable.length&&!transactCommands('清空未绑定内坐标',removable.map(object=>({type:'delete-coordinate-object',objectId:object.id}))))return;
     observationOwnership.current.recordIds.clear();closeGeometryEditor();setMeasurementSession(previous=>({...modelMeasurementSession(previous,store.getSnapshot()),pendingAtomIds:[],autoAtomIds:[],pendingImages:undefined,autoImages:undefined,activeRecordId:null}));
   }
   function freezeCoordinate(record:MeasurementRecord){if(record.readOnly)return;transactCommands('冻结内坐标',[{type:'set-shared-coordinate-freeze',object:recordObject(record),frozen:true}]);}
@@ -1836,7 +1995,7 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
   function choosePreviewAtom(index:number){const preview=activePreview.model;if(!preview||!Number.isSafeInteger(index)||index<0||index>=preview.structure.atoms.length||!structureEditAllowed())return;if(preview.kind==='element'){const preset=getElementPreset((previewSource as Extract<ActiveStructurePreviewSource,{kind:'element'}>).presetId);applyToolIntent({type:'preview-atom',kind:'element',element:preset.element,index});}else applyToolIntent({type:'preview-atom',kind:preview.kind,index});}
   function deleteMeasurement(id:string){
     if(measurement.records?.find(record=>record.id===id)?.readOnly)return;
-    if(isObservationCoordinateRecord(store,measurementSession,observationOwnership.current,id)){
+    if(isObservationCoordinateRecord(store,measurementSession,observationOwnership.current,id,measurementDocFor())){
       observationOwnership.current.recordIds.delete(id);
       setMeasurementSession(previous=>({...previous,records:previous.records.filter(record=>record.id!==id),activeRecordId:previous.activeRecordId===id?null:previous.activeRecordId}));
       hoveredRecord.current=null;if(geometryEditorOwner.current?.recordId===id)closeGeometryEditor();return;
@@ -1885,7 +2044,7 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
         const canvas=current.props.analysisCanvas;
         if(canvas&&!canvas.exportStructure&&(canvas.scientificFrameReady===false||canvas.result&&canvas.scientificFrameReady!==true))throw new Error('当前科学帧尚未准备完整，请等待载入完成。');
         if(shown.owner.id!==owner.id||shown.owner.revision!==owner.revision)throw new Error('当前画布正在切换，请等待显示完成后导出。');
-        return captureDisplayedStructureDocument(owner,{document:shown.document,structure:shown.structure&&presentedVibrationStructure(shown.structure),displayAtoms:presentedVibrationAtoms(shown.displayAtoms)});
+        return captureDisplayedStructureDocument(owner,{document:shown.document,structure:shown.structure,displayAtoms:shown.displayAtoms});
       },
       pauseAndSnapshot:()=>dynamics.getSnapshot().mode==='md'?dynamics.captureSnapshot():dynamics.pauseAndSnapshot(),
       getFilePort:()=>window.sciyueDesktop??null,
@@ -1898,13 +2057,13 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
       },
     });
   }
-  function presentDocumentOperation(result:DocumentOperationResult,exportWithCell:boolean) {
+  function presentDocumentOperation(result:DocumentOperationResult,exportWithCell:boolean,exportWrapMode?:PeriodicWrapMode) {
     if(result.status==='cancelled'||result.status==='written-without-current-view')return;
     // Caller await adds a settlement gap. Validate this branch's guard next
     // to UI publication; suppress stale UI without relabeling completed I/O.
     try{result.assertPublishCurrent();}catch{return;}
-    if(result.status==='format-required'){saveModalSource.current=result.snapshot;saveModalGuard.current=result.assertCurrent;setSaveModalWithCell(exportWithCell);setSaveModal(true);return;}
-    if(result.status==='state-required'){setSaveState({format:result.format,token:result.token,snapshot:result.snapshot,request:result.request,withCell:exportWithCell,assertCurrent:result.assertCurrent});setError('');return;}
+    if(result.status==='format-required'){saveModalSource.current=result.snapshot;saveModalGuard.current=result.assertCurrent;setSaveModalWithCell(exportWithCell);setSaveModalWrapMode(exportWrapMode??periodicDisplaySettings(displayRef.current).wrapMode);setSaveModal(true);return;}
+    if(result.status==='state-required'){setSaveState({format:result.format,token:result.token,snapshot:result.snapshot,request:result.request,withCell:exportWithCell,periodicWrapMode:exportWrapMode,assertCurrent:result.assertCurrent});setError('');return;}
     if(result.status==='saved'){setStatus('已保存 '+result.path);if(result.purpose!=='structure')latest.current.props.onSavedName?.(result.name);}
     else if(result.status==='downloaded'){setStatus('已导出模型。');if(result.purpose!=='structure')latest.current.props.onSavedName?.(result.name);}
     else return;
@@ -1918,14 +2077,15 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
     try{
       const fromFinger=fingertipResultDocument||fingertip.frameKey;
       const sealed=fromFinger?captureFingertipModelFrame(await fingertip.captureExactDisplayed()):undefined;
-      presentDocumentOperation(await documentOperations(sealed).save({withCell,staleAssignments,purpose:'structure'}),withCell);
+      const periodicWrapMode=periodicDisplaySettings(displayRef.current).wrapMode;
+      presentDocumentOperation(await documentOperations(sealed).save({withCell,staleAssignments,purpose:'structure',periodicWrapMode}),withCell,periodicWrapMode);
     }
     catch(cause){if(asyncAlive.current)setError(message(cause));}
     finally{saveBusyRef.current=false;if(asyncAlive.current)setSaveBusy(false);}
   }
-  async function writeExport(format:ModelFormat,token?:string,state?:SaveElectronicState,inheritedGuard?:()=>void,capturedDocument?:ModelDocument,exportWithCell=saveModal?saveModalWithCell:withCell) {
+  async function writeExport(format:ModelFormat,token?:string,state?:SaveElectronicState,inheritedGuard?:()=>void,capturedDocument?:ModelDocument,exportWithCell=saveModal?saveModalWithCell:withCell,exportWrapMode=saveModal?saveModalWrapMode:periodicDisplaySettings(displayRef.current).wrapMode) {
     if(saveBusyRef.current)return;saveBusyRef.current=true;setSaveBusy(true);
-    try{presentDocumentOperation(await documentOperations().writeExport({format,token,state,inheritedGuard,withCell:exportWithCell,staleAssignments,purpose:'structure',capturedDocument:capturedDocument??saveModalSource.current}),exportWithCell);}
+    try{presentDocumentOperation(await documentOperations().writeExport({format,token,state,inheritedGuard,withCell:exportWithCell,periodicWrapMode:exportWrapMode,staleAssignments,purpose:'structure',capturedDocument:capturedDocument??saveModalSource.current}),exportWithCell,exportWrapMode);}
     catch(cause){if(asyncAlive.current)setError(message(cause));}
     finally{saveBusyRef.current=false;if(asyncAlive.current)setSaveBusy(false);}
   }
@@ -2222,7 +2382,11 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
         keyboard.reset('blur'); setInteraction(keyboard.getSnapshot()); return;
       }
       const editable = !remote&&(editableTarget(event.target) || editableTarget(focused));
-      const clipboardChord=(event.ctrlKey||event.metaKey)&&!event.altKey&&!event.shiftKey&&['c','v'].includes(event.key.toLowerCase());
+      const keyLower = event.key.toLowerCase();
+      if (!release && !editable && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && keyLower === 'c' && hasNonEmptyTextSelection(eventDocument)) {
+        return;
+      }
+      const clipboardChord=(event.ctrlKey||event.metaKey)&&!event.altKey&&!event.shiftKey&&['c','v'].includes(keyLower);
       const tabEdit=!remote&&!editable&&modelTabEditingChord(event)&&modelTabShortcutOwner(eventDocument,modelRoot,model.id);
       const pointerOwnsKeys=eventDocument===document&&pointerInCanvas.current&&(!focused||focused===document.body||focused===document.documentElement);
       const inScope = remote||pointerOwnsKeys||focusInsideModel(eventDocument)||tabEdit||clipboardChord&&!editable;
@@ -2270,7 +2434,7 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
       if(!release&&!editable&&!event.isComposing&&['Delete','Backspace'].includes(event.key)&&hoveredMarker.current){event.preventDefault();deleteStateMarker(hoveredMarker.current);return;}
       if(!release&&!editable&&['Delete','Backspace'].includes(event.key)&&hoveredRecord.current){event.preventDefault();deleteMeasurement(hoveredRecord.current.id);return;}
       if (event.code==='Space' || event.key===' ') {
-        if(workspaceSpacePressAllowed(event,release,remote?null:event.target,remote?null:document.activeElement)){
+        if(!fingertip.state.fingerEnabled && workspaceSpacePressAllowed(event,release,remote?null:event.target,remote?null:document.activeElement)){
           event.preventDefault();const runtime=xtb.getSnapshot(),dynamic=dynamics.getSnapshot(),action=currentOrdinaryOptimization()?'stop':workspaceSpaceOptimizationAction({xtbRunning:runtime.running,xtbPhase:runtime.phase,xtbOperation:runtime.operation,dynamicsStatus:dynamic.status,canStart:(!structureLocked||Boolean(props.analysisCanvas?.onOptimize))&&!busy&&!optimizationBusy&&!geometryEditing&&!partialPeriodicBox&&!!atoms.length});
           if(action==='stop')void stopActiveOptimization().catch(cause=>setError(message(cause)));
           else if(action==='start')void spaceOptimize(spaceKeydownAtMs,detachedFrame).catch(cause=>setError(message(cause)));
@@ -2416,8 +2580,9 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
     ['starting','running','pausing','paused','stopping'].includes(dynamicState.status);
   const ordinaryDisabled=props.active===false||ordinaryBlocked;
   const optimizationEditable=!structureLocked||Boolean(props.analysisCanvas?.onOptimize);
-  const emptyOptimizationRange=optimizationPreferences.scope==='selection'&&!indices.length||
-    optimizationPreferences.scope==='unselected'&&indices.length===atoms.length;
+  const variableCell=periodicModel&&runtimeSettings.cellOpt?.enabled&&supportsCellOpt(optimizationMethod);
+  const emptyOptimizationRange=!variableCell&&(optimizationPreferences.scope==='selection'&&!indices.length||
+    optimizationPreferences.scope==='unselected'&&indices.length===atoms.length);
   const selectedGxtbBlocked=gxtbRunBlocked(gxtbBackend,optimizationMethod);
   const optionsFor=(electronic:{charge:number;multiplicity:number})=>optimizationKind==='xtb'?
     xtbPanelSubmission({...xtbSettings,...electronic,resourceOverrides:optimizationResourceOverrides},periodicModel):undefined;
@@ -2580,7 +2745,7 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
     if(ordinaryBlocked||props.active===false&&!detachedFrame||!optimizationEditable||xtbState.running)return;
     if(emptyOptimizationRange){setError('本次范围没有可动原子。');return;}
     if(selectedGxtbBlocked){setError('请先在全局设置中配置可用的 g-xTB 程序。');return;}
-    if(!runtimeSettingsValid){setError('请先修正预优化运行设置中的无效数值。');return;}
+    if(!runtimeSettingsValid){setError(surfaceIssue??'请先修正预优化运行设置中的无效数值。');return;}
     if(!derivedOptimization&&sharedElectronicDraft.present){
       sharedElectronicDraft.commit();
       if(!sharedElectronicDraft.flush(store.getSnapshot().electronicStateConfirmed===true)){setError('请先填写完整整数电荷与正整数多重度。');return;}
@@ -2598,7 +2763,7 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
     const runPreferences=projectOptimization?.read()??optimizationPreferences;
     const runPeriodic=isPeriodic(confirmed);
     const runKind=workspaceOptimizationKind(runPreferences,runPeriodic);
-    const options=runKind==='xtb'?xtbPanelSubmission({...workspaceXtbSettings(runPreferences,runPeriodic),...electronic,resourceOverrides:optimizationResourceOverrides},runPeriodic):undefined;
+    const options=runKind==='xtb'?xtbPanelSubmission({...workspaceXtbSettings(runPreferences,runPeriodic,confirmed),...electronic,resourceOverrides:optimizationResourceOverrides},runPeriodic):undefined;
     if(runKind==='xtb'&&!options||runKind==='net'&&electronicStateParameterError(electronic.charge,electronic.multiplicity)){
       setError('请先核对当前模型的电荷、多重度和优化参数。');return;
     }
@@ -2614,20 +2779,45 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
     if(!bridge?.preparePes)return;
     try{
       const source=captureOperationSource('calculation-source');
-      const input=ordinaryOptimizationInput(source,optimizationPreferences,optionsFor(xtbElectronic)??undefined);
-      const request=standaloneOptimizationRequest(source,input,`warm-${crypto.randomUUID()}`);
-      void bridge.preparePes(request).catch(()=>{});
+      const netWarm=optimizationKind==='net';
+      let request:PesRequest;
+      try{
+        const input=ordinaryOptimizationInput(source,optimizationPreferences,optionsFor(xtbElectronic)??undefined);
+        request=standaloneOptimizationRequest(source,input,`warm-${crypto.randomUUID()}`);
+      }catch{
+        // Pre-warm Python pes_tric solver even before electronic state or full range is confirmed.
+        const warmId=`warm-${crypto.randomUUID()}`;
+        const charge=Number.isSafeInteger(xtbElectronic.charge)?xtbElectronic.charge:0;
+        const mult=Number.isSafeInteger(xtbElectronic.multiplicity)&&xtbElectronic.multiplicity>=1?xtbElectronic.multiplicity:1;
+        const algorithm=resolveOrdinaryOptimizer(optimizationMethod,periodicModel,netWarm?netSettings.optimizer:xtbSettings.optimizer);
+        const effectiveWarmDevice=optimizationDevice??(netWarm?hostDefaultNetDevice:undefined);
+        request=standaloneOptimizationRequest(source,{
+          method:optimizationMethod,
+          algorithm,
+          charge,
+          multiplicity:mult,
+          ...(effectiveWarmDevice?{device:effectiveWarmDevice}:{}),
+          frozenAtomIds:[],
+          coordinates:[],
+          parameters:{maxSteps:1,maxStepAngstrom:0.1,convergencePreset:'loose'},
+        },warmId);
+      }
+      const finalReq=netWarm
+        ? {...request,parameters:{...request.parameters,solverOnly:true} as PesRequest['parameters']}
+        : request;
+      void bridge.preparePes(finalReq).catch(()=>{});
     }catch{/* An incomplete draft can still be edited before an actual submission. */}
   };
-  // Merely opening a model or finishing an optimization does not load NET
-  // weights into memory. An actual task or explicit preparation owns that load.
-  const warmEligible=optimizationKind!=='net'&&!ordinaryDisabled&&!optimizationRunning&&canOptimize&&!!desktopBridge()?.preparePes;
+  // Pre-warm pes_worker.py solver for both xTB and NET (`solverOnly: true` keeps 0 VRAM until explicit run or opt-in).
+  const warmOptimizer=optimizationKind==='net'?netSettings.optimizer:xtbSettings.optimizer;
+  const warmEligible=!ordinaryDisabled&&!optimizationRunning&&atoms.length>0&&!selectedGxtbBlocked&&!!desktopBridge()?.preparePes;
   useEffect(()=>{
     if(!warmEligible)return;
-    const timer=window.setTimeout(()=>warmSpaceBackend.current(),140);
-    return()=>window.clearTimeout(timer);
-  },[warmEligible,model.id,periodicModel,atoms.length,indices.length,xtbElectronic.charge,xtbElectronic.multiplicity,
-    optimizationMethod,optimizationDevice,optimizationPreferences.scope,xtbSettings.solvation?.solvent]);
+    return scheduleWhenPointerIdle(() => warmSpaceBackend.current(), {
+      minDelayMs: 140, bootQuietUntilMs: 4000, settleAfterPointerMs: 400,
+    });
+  },[warmEligible,model.id,periodicModel,atoms.length,xtbElectronic.multiplicity,
+    optimizationKind,optimizationMethod,optimizationDevice,warmOptimizer,optimizationPreferences.scope,xtbSettings.solvation?.solvent]);
   const shownOptimizationMethod=ordinaryRun?.method??optimizationMethod;
   const currentOptimizationDispersion=dispersionForNewNetRun(optimizationMethod,optimizationPreferences.calculationLevel?.dispersion??netSettings.dispersion);
   const currentOptimizationSolvation=netMethodSupportsSolvation(optimizationMethod,periodicModel)
@@ -2647,12 +2837,29 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
   const preoptimizationError=ordinaryRun?undefined:local?.error??linkedError??(legacyOptimization?xtbState.error:undefined);
   const preoptimizationStatus=ordinaryRun?local?.text??'优化中…':local?.text??linkedStatus??
     (legacyOptimization?xtbOptimizationDisplayStatus(xtbState,shownXtbFrame):undefined);
-  const evidence=(sharedOptimizationEvidence?.request.sourceDocumentId===model.id&&sharedOptimizationEvidence.request.method===shownOptimizationMethod&&
+  const evidence=(sharedOptimizationEvidence&&(sharedOptimizationEvidence.displayDocumentId??sharedOptimizationEvidence.request.sourceDocumentId)===model.id
+    &&sharedOptimizationEvidence.request.method===shownOptimizationMethod&&
     (optimizationRunning||(!optimizationDevice||(sharedOptimizationEvidence.request.parameters.device??'gpu')===optimizationDevice)
       &&sameNetDispersion(sharedOptimizationEvidence.request.dispersion,currentOptimizationDispersion)
       &&(!isPesNetMethod(shownOptimizationMethod)||sameNetSolvation(sharedOptimizationEvidence.request.solvation,currentOptimizationSolvation)))?sharedOptimizationEvidence:undefined)
     ??(linked?.result?{request:linked.request,result:linked.result}:undefined);
 
+  const cellEvidence=!optimizationRunning&&evidence?.request.cellOpt?.enabled?evidence:undefined;
+  const cellStream=local?.identity===sharedOptTelemetry?.runId&&sharedOptTelemetry?.frames.some(row=>row.latticeParams)
+    ?sharedOptTelemetry:undefined;
+  const cellFrames=cellEvidence?.result.frames.length?cellEvidence.result.frames:cellStream?.frames;
+  const cellSourceId=cellEvidence?.request.id??cellStream?.runId;
+  const resultLimit=cellEvidence?.request.parameters.maxSteps;
+  const replayCell=cellEvidence&&!optimizationRunning?(index:number)=>{
+    const frame=cellEvidence.result.frames[index];
+    if(!frame?.cell)return;
+    if(index===cellEvidence.result.frames.length-1){setCellReplay(undefined);return;}
+    setCellReplay({documentId:model.id,revision:model.revision,runId:cellEvidence.request.id,index,step:frame.step,
+      structure:projectOrdinaryOptimizationStructure(cellEvidence.request,frame)});
+  }:undefined;
+  useEffect(()=>{
+    if(cellReplay && (!cellReplayCurrent||cellReplay.runId!==cellSourceId||optimizationRunning))setCellReplay(undefined);
+  },[cellReplay,cellReplayCurrent,cellSourceId,optimizationRunning]);
   const ordinaryProvenance=evidence?.result.provenance;
   const ordinaryResiduals=(ordinaryProvenance?.convergence as {constraintResiduals?:Record<string,number>}|undefined)?.constraintResiduals;
   const ordinaryConstraintRows=(evidence?.request.constraints.coordinates??[]).flatMap(row=>{
@@ -2661,10 +2868,7 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
     const labels=row.atomIds.map(id=>{const index=atoms.findIndex(atom=>atom.id===id);return index<0?id:String(index+1);});
     return [{id:row.id,type:row.type,target:row.value,residual,atoms:labels.join('、')}];
   });
-  const ordinaryDispersion=netDispersionLabel(ordinaryProvenance);
-  const ordinarySolvation=netSolvationLabel(ordinaryProvenance?.netSolvation);
-  const ordinaryConstraints=<>{ordinaryDispersion&&<small className="muted-note">{ordinaryDispersion}</small>}
-    {ordinarySolvation&&<small className="muted-note">{ordinarySolvation}</small>}<OrdinaryConstraintDetails rows={ordinaryConstraintRows}/></>;
+  const ordinaryConstraints=<OrdinaryConstraintDetails rows={ordinaryConstraintRows}/>;
   const toolActions:WorkbenchToolAction[]=[
     {id:'view.rotate',label:'视图',content:<button aria-pressed={!interaction.element&&observationTool==='rotate'&&!measurement.mode} onClick={()=>setElement(null)}>视图</button>},
     {id:'view.pan',label:'平移观察',content:<button aria-pressed={observationTool==='pan'} onClick={()=>applyToolIntent({type:'observe',tool:'pan'})}>平移观察</button>},
@@ -2688,12 +2892,12 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
     {id:'atom.addH',label:'加一个H',content:<button disabled={structureLocked||indices.length!==1} onClick={()=>execute({type:'add-single-hydrogen',atomId:workingSelection.atomIds[0]})}>加一个H</button>},
     {id:'select.freeze',label:'冻结选择',content:<button disabled={freezeLocked||!indices.length} onClick={()=>execute({type:'set-shared-atom-freeze',atomIds:workingSelection.atomIds,frozen:true})}>冻结选择</button>},
     {id:'select.unfreeze',label:'解冻选择',content:<button disabled={freezeLocked||!indices.length} onClick={()=>execute({type:'set-shared-atom-freeze',atomIds:workingSelection.atomIds,frozen:false})}>解冻选择</button>},
-    {id:'elements',label:'元素与几何',content:<><fieldset disabled={structureLocked}><div className="model-tools model-element-tools">{['H','C','N','O','F','P','S','Cl','Br','I'].map(element=><button key={element} data-element={element} aria-pressed={interaction.element===element} onClick={()=>setElement(element)}>{element}</button>)}<button aria-expanded={periodicTable} onClick={()=>setPeriodicTable(value=>!value)}>周期表</button><output aria-label="当前元素" data-testid="model-current-element">{interaction.element??'—'}</output></div>{periodicTable&&<ElementTable selectedElement={interaction.element??undefined} onSelect={element=>{setElement(element);setPeriodicTable(false);}}/>}<ElementPresetPalette selectionId={presetId} element={interaction.element??undefined} onChange={chooseElementPreset}/></fieldset></>},
+    {id:'elements',label:'元素与几何',content:<><fieldset disabled={structureLocked}><div className="model-tools model-element-tools">{['H','C','N','O','F','P','S','Cl','Br','I'].map(element=><button key={element} data-element={element} aria-pressed={interaction.element===element} onClick={()=>setElement(element)}>{element}</button>)}<button ref={periodicTableTriggerRef} aria-expanded={periodicTable} onClick={()=>setPeriodicTable(value=>!value)}>周期表</button><output aria-label="当前元素" data-testid="model-current-element">{interaction.element??'—'}</output></div>{periodicTable&&<div ref={periodicTablePopupRef} className="model-periodic-table-layer"><ElementTable selectedElement={interaction.element??undefined} onSelect={element=>{setElement(element);setPeriodicTable(false);}}/></div>}<ElementPresetPalette selectionId={presetId} element={interaction.element??undefined} active={Boolean(interaction.element)} onChange={chooseElementPreset}/></fieldset></>},
     {id:'selection',label:'原子编号',content:<div className="model-tools model-number-tools"><label>编号<input aria-label="已选原子编号" data-testid="builder-selection-input" value={selectionInput} onChange={event=>setSelectionInput(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();selectNumbers();}}} placeholder="1-5,8"/></label><button onClick={selectNumbers}>选择编号</button><span>{indices.length}/{atoms.length}</span></div>},
     {id:'measurement',label:'测量顺序',content:<output data-testid="model-measurement-ids" className="model-blue-measurement-ids">{measurement.atomIds.map(id=>atoms.findIndex(atom=>atom.id===id)+1).join(' → ')||'按顺序点选原子；空白清测量'}</output>},
-    {id:'dynamics',label:'动态',essential:true,content:props.realtime?<DynamicsPanel {...electronicFieldProps} controller={dynamics} documentKey={model.id} periodic={periodicModel} electronicState={xtbElectronic} onElectronicStateChange={changeXtbElectronic} beforeStart={prepareDynamicsStart} onStartFailure={()=>store.clearScientificEditApproval?.()} disabled={partialPeriodicBox||!atoms.length||busy||geometryEditing||runtimeElectronicInvalid||xtbState.running}/>:<span>实时工作台可使用动态观察</span>,criticalContent:<button data-testid="model-critical-stop" disabled={!structureLocked} onClick={()=>void stopActiveOptimization()}>Stop / 停止</button>},
+    {id:'dynamics',label:'动态',essential:true,content:props.realtime?<DynamicsPanel {...electronicFieldProps} structure={model.draft.structure} controller={dynamics} documentKey={model.id} periodic={periodicModel} electronicState={xtbElectronic} onElectronicStateChange={changeXtbElectronic} beforeStart={prepareDynamicsStart} onStartFailure={()=>store.clearScientificEditApproval?.()} disabled={partialPeriodicBox||!atoms.length||busy||geometryEditing||runtimeElectronicInvalid||xtbState.running}/>:<span>实时工作台可使用动态观察</span>,criticalContent:<button data-testid="model-critical-stop" disabled={!structureLocked} onClick={()=>void stopActiveOptimization()}>Stop / 停止</button>},
     {id:'bonds',label:'原子与键参数',content:<fieldset disabled={bondLocked}><div className="model-tools"><label>电荷<NumericInput disabled={structureLocked} aria-label="原子形式电荷" stepper value={charge} onChange={event=>setCharge(Number(event.target.value))}/></label><label>键<select aria-label="建模键级" value={bondOrder} onChange={event=>setBondOrder(Number(event.target.value) as BondOrder)}>{[1,2,3,1.5,.5].map(value=><option value={value} key={value}>{value}</option>)}</select></label><label>识别<select aria-label="成键识别强度" value={aggression} onChange={event=>setAggression(event.target.value as BondAggression)}><option value="conservative">保守</option><option value="standard">标准</option><option value="aggressive">积极</option></select></label></div></fieldset>},
-    {id:'geometry',label:'几何与变换',content:<div><GeometrySmartSlide bondEditingDisabled={bondLocked} {...measurementBondControls()} measurementImages={activeMeasurement?.mode==='distance'?activeMeasurement.images:undefined} structure={editingStructure} measurementAtomIds={measurement.atomIds} selectedAtomIds={workingSelection.atomIds} fixedAtomIds={getFrozenAtomIds(model)} onScopeChange={value=>{geometryScope.current=value;}} disabled={structureLocked||busy} onBegin={()=>beginManualGeometry(undefined)} onPreview={previewManualGeometry} onCommit={commitManualGeometry} onCancel={cancelManualGeometry} onError={setError}/><fieldset disabled={structureLocked}><details className="model-secondary"><summary>选择变换</summary><div className="model-tools"><select aria-label="变换轴" value={axis} onChange={event=>setAxis(event.target.value as typeof axis)}>{['x','y','z'].map(value=><option key={value}>{value}</option>)}</select><NumericInput aria-label="旋转角度" value={degrees} onChange={event=>setDegrees(event.target.value)}/><button disabled={!indices.length} onClick={()=>legacy({type:'rotate',atomIds:workingSelection.atomIds,axis,degrees:Number(degrees)})}>旋转选择</button><button disabled={!indices.length} onClick={()=>legacy({type:'reflect',atomIds:workingSelection.atomIds,axis})}>镜像</button><button disabled={indices.length!==1} onClick={()=>legacy({type:'invert-center',atomId:workingSelection.atomIds[0]})}>反转中心</button>{['x','y','z'].map((name,index)=><label key={name}>{name}<NumericInput aria-label={'平移 '+name} step=".1" value={translation[index]} onChange={event=>setTranslation(translation.map((value,i)=>index===i?Number(event.target.value):value) as Vector3)}/></label>)}<button data-testid="builder-translate" disabled={!indices.length} onClick={()=>execute({type:'transform-fragment',atomIds:workingSelection.atomIds,delta:translation})}>平移选择</button></div></details></fieldset></div>},
+    {id:'geometry',label:'几何与变换',content:<div><GeometrySmartSlide bondEditingDisabled={bondLocked} {...measurementBondControls()} measurementImages={activeMeasurement?.mode==='distance'?activeMeasurement.images:undefined} structure={editingStructure} measurementAtomIds={measurement.atomIds} selectedAtomIds={workingSelection.atomIds} fixedAtomIds={getFrozenAtomIds(model)} onScopeChange={value=>{geometryScope.current=value;}} disabled={structureLocked||busy} onBegin={()=>beginManualGeometry(undefined)} onPreview={previewManualGeometry} onCommit={commitManualGeometry} onCancel={cancelManualGeometry} onError={setError}/><fieldset disabled={structureLocked}><InputSettingsAccordionItem itemKey="selection-transform" title="选择变换" className="model-secondary"><div className="model-tools"><select aria-label="变换轴" value={axis} onChange={event=>setAxis(event.target.value as typeof axis)}>{['x','y','z'].map(value=><option key={value}>{value}</option>)}</select><NumericInput aria-label="旋转角度" value={degrees} onChange={event=>setDegrees(event.target.value)}/><button disabled={!indices.length} onClick={()=>legacy({type:'rotate',atomIds:workingSelection.atomIds,axis,degrees:Number(degrees)})}>旋转选择</button><button disabled={!indices.length} onClick={()=>legacy({type:'reflect',atomIds:workingSelection.atomIds,axis})}>镜像</button><button disabled={indices.length!==1} onClick={()=>legacy({type:'invert-center',atomId:workingSelection.atomIds[0]})}>反转中心</button>{['x','y','z'].map((name,index)=><label key={name}>{name}<NumericInput aria-label={'平移 '+name} step=".1" value={translation[index]} onChange={event=>setTranslation(translation.map((value,i)=>index===i?Number(event.target.value):value) as Vector3)}/></label>)}<button data-testid="builder-translate" disabled={!indices.length} onClick={()=>execute({type:'transform-fragment',atomIds:workingSelection.atomIds,delta:translation})}>平移选择</button></div></InputSettingsAccordionItem></fieldset></div>},
   ];
   const oldTool=(id:string)=>toolActions.find(item=>item.id===id)?.content;
 
@@ -2709,13 +2913,14 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
     {id:'bond.perceive',label:'判断成键',tooltip:'按所选方法重新判断全部化学键，可增删连接和修正键级',content:props.analysisCanvas?.frameBondDocument?
       <div className="model-tools"><button disabled={bondLocked||busy} onClick={()=>void chemistry()}>判断成键</button>
       <button disabled={bondLocked||busy} onClick={()=>void chemistry(true)}>重新识别</button></div>:
-      <BondPerceptionControls method={bondPerceptionMethod} solvent={bondPerceptionSolvent} onSolventChange={setBondPerceptionSolvent} periodic={periodicModel} periodicGfn2Available={periodicGfn2Available} parameters={empiricalParameters} elements={atoms.map(atom=>atom.element)} disabled={structureLocked||partialPeriodicBox||busy||optimizationBusy||geometryEditing||!atoms.length||props.active===false} onMethodChange={setBondPerceptionMethod} onPerceive={parameters=>void perceiveBonds(parameters)}/>},
+      <BondPerceptionControls method={periodicModel?'empirical':bondPerceptionMethod} solvent={bondPerceptionSolvent} onSolventChange={setBondPerceptionSolvent} periodic={periodicModel} periodicGfn2Available={false} parameters={empiricalParameters} elements={atoms.map(atom=>atom.element)} disabled={structureLocked||partialPeriodicBox||busy||optimizationBusy||geometryEditing||!atoms.length||props.active===false} onMethodChange={setBondPerceptionMethod} onPerceive={parameters=>void perceiveBonds(parameters)}/>},
     {id:'bond.display',label:'显示成键',content:<button type="button" data-testid="model-show-bonds" onClick={()=>changeDisplay({...display,showBonds:display.showBonds===false})}><ModelingActionIcon name={display.showBonds===false?'bond.show':'bond.hide'}/>{display.showBonds===false?'显示成键':'不显示成键'}</button>},
 
     {id:'preopt',label:'预优化 / Space',lockedSpan:4,content:
-      <XtbOptimizationPanel {...(derivedOptimization?{electronicDisabled:true}:electronicFieldProps)}
+      <>{model.draft.structure.cell&&!partialPeriodicBox&&<PeriodicCellControls structure={model.draft.structure} disabled={structureLocked||optimizationRunning||props.active===false} onConfirm={(pbc,evidence)=>{execute({type:'set-periodic-axes',pbc,evidence});}} compact showOptimizationScope netOptimization={isPesNetMethod(optimizationMethod)}/>}<XtbOptimizationPanel {...(derivedOptimization?{electronicDisabled:true}:electronicFieldProps)}
         {...preoptimizationElectronic} onElectronicStateChange={changeXtbElectronic}
-        documentKey={model.id} documentRevision={model.revision} periodic={periodicModel} method={optimizationMethod} scope={optimizationPreferences.scope}
+        documentKey={model.id} documentRevision={model.revision} periodic={periodicModel} surfaceAxis={surfaceAxis} surfaceIssue={surfaceIssue}
+        fixedCellOnly={periodicModel&&!model.draft.structure.cell?.pbc.every(Boolean)&&!surfaceAxis} method={optimizationMethod} scope={optimizationPreferences.scope}
         onMethodChange={method=>updateOptimizationPreferences(selectWorkspaceOptimizationMethod(optimizationPreferences,periodicModel,method))}
         onScopeChange={scope=>updateOptimizationPreferences({...optimizationPreferences,scope})}
         device={optimizationDevice} onDeviceChange={device=>updateActiveNetSettings({device})}
@@ -2742,10 +2947,16 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
         gpuFailure={isNetGpuFailure(shownOptimizationMethod,local?.device??optimizationDevice,preoptimizationError,local?.errorCode??linked?.error?.code)} outcomeIdentity={local?.identity??linked?.request.id}
         metadata={legacyOptimization?xtbState.metadata:undefined} atomLabels={Object.fromEntries(atoms.map((atom,index)=>[atom.id,index+1]))}
         ordinaryEvidence={ordinaryConstraints} onOptimize={()=>spaceOptimize()} onStop={stopActiveOptimization}
-        curveMonitor={<SimulationCurveMonitor mode="opt" documentKey={model.id} structureRevision={model.revision} running={optimizationRunning} maxSteps={runtimeSettings.maxSteps} statusText={preoptimizationStatus} xtbFrame={shownXtbFrame} pesLiveRun={sharedOptTelemetry} pesResultFrames={evidence?.result.frames}/>}
+        curveMonitor={<SimulationCurveMonitor key={cellSourceId??'ordinary'} mode="opt" documentKey={model.id}
+          structureRevision={model.revision} running={optimizationRunning} statusText={preoptimizationStatus}
+          maxSteps={typeof resultLimit==='number'?resultLimit:runtimeSettings.maxSteps}
+          cellRun={cellFrames?.length?{frames:cellFrames,initial:cellEvidence?.result.frames.length?cellFrames[0]:cellStream?.initial,
+            selected:cellReplayCurrent?.runId===cellSourceId?cellReplayCurrent?.index:undefined,onSelect:replayCell}:undefined}
+          xtbFrame={shownXtbFrame} pesLiveRun={sharedOptTelemetry?.frames.some(row=>row.latticeParams)?undefined:sharedOptTelemetry}
+          pesResultFrames={cellFrames?undefined:evidence?.result.frames}/>}
         footer={xtbState.canContinue&&!optimizationRunning&&<>{continuationBackendBlocked&&<GxtbAvailability method={xtbState.continuationMethod??''}/>}
           <button type="button" className="shared-input-action" disabled={ordinaryDisabled||continuationBackendBlocked} onClick={continueLegacyOptimization}>继续优化</button></>}
-      />},
+      /></>},
 
   ];
   const modelSettings = model.draft.structure.cell
@@ -2818,7 +3029,8 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
     return () => props.onViewportImageCapture?.(null);
   }, [props.onViewportImageCapture, props.active]);
   const readonlyStructureExport=fingertipResultDocument?Boolean(fingertipExportRef||fingertip.snapshotReady):
-    Boolean(fingertip.frameKey)||readonlyPesStructureExportReady(props.analysisCanvas,props.active!==false);
+    Boolean(fingertip.frameKey)||readonlyPesStructureExportReady(props.analysisCanvas,props.active!==false)||
+    !structureRuntimeLocked&&!previewEditingBlocked&&readonlyCanvasStructureExportReady(props.analysisCanvas,props.active!==false);
   const structureExportAvailable=atoms.length>0&&(fingertipResultDocument?readonlyStructureExport:
     !props.observationOnly||!props.analysisCanvas?.pesConstraints||readonlyStructureExport);
   const structureExportPending=saveBusy||saveModal||Boolean(saveState);
@@ -2839,8 +3051,7 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
       onToggleAxes:toggleAxes,onToggleCell:()=>changeDisplay({...display,cell:!display.cell})}}/>;
   useEffect(()=>{
     if(props.active===false)return;
-    const bridge=window.sciyueDesktop;
-    void bridge?.updateWorkbenchFileState?.({canImport:!structureLocked||!!props.onImportFiles,canExportStructure:structureExportAvailable&&!structureExportPending,canExportImage:canExportViewportImage&&!imageExporting}).catch(()=>{});
+    reportWorkbenchFileCapabilities(window.sciyueDesktop,{canImport:!structureLocked||!!props.onImportFiles,canExportStructure:structureExportAvailable&&!structureExportPending,canExportImage:canExportViewportImage&&!imageExporting});
   },[props.active,props.onImportFiles,structureLocked,structureExportAvailable,structureExportPending,canExportViewportImage,imageExporting]);
   const personalLibrary=personalFragmentsAPI?<PersonalFragmentLibrary api={personalFragmentsAPI} catalogIdentity={personalBridge} popup active={props.active!==false} open={personalFragmentsOpen} viewState={{filter:toolIntent.personalLibraryFilter,selectedId:toolIntent.personalLibrarySelectedId}} onViewStateChange={view=>{if(latest.current.props.active!==false)patchToolIntent({personalLibraryFilter:view.filter,personalLibrarySelectedId:view.selectedId});}} onClose={()=>setPersonalFragmentsOpen(false)} saveRequest={personalFragmentSaveRequest} saveRequestOwner={model.id} capture={activePreview.model?capturePersonalFragment:undefined} onChoose={choosePersonalFragment} disabled={structureLocked||busy||props.active===false}
     importLibrary={personalBridge?.importPersonalFragments?async()=>{const guard=personalFragmentGuard();guard();const value=await personalBridge.importPersonalFragments!();guard();return value;}:undefined}
@@ -2952,7 +3163,7 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
     onChange={changeTransformRoute} disabled={transformDisabled} hasCell={Boolean(model.draft.structure.cell)}
     expandedTasks={transformCategory&&transformCategory!=='fingertip'?transformSession.expanded[transformCategory]:[]}
     onExpandedTasksChange={tasks=>{if(transformCategory&&transformCategory!=='fingertip')updateTransformSession(value=>({...value,expanded:{...value.expanded,[transformCategory]:tasks}}));}}
-    onWrap={()=>{void prepareTransform({type:'wrap'}).then(applyTransform).catch(cause=>setError(message(cause)));}}
+    onWrap={mode=>{void prepareTransform({type:'wrap',mode}).then(applyTransform).catch(cause=>setError(message(cause)));}}
     onDeleteCell={()=>{execute({type:'remove-cell'});}} renderTask={renderTransformTask}/>:null);
   const sharedTools=structureAnalysisOpen?structureAnalysis.controls:tools;
   const modelToolsPublishedRef=useRef(false);
@@ -2963,16 +3174,27 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
     if(props.active!==false)props.onFingertipResultsSurfaceChange?.(fingertipResults);
   },[fingertipResults,props.active,props.onFingertipResultsSurfaceChange]);
   const fingertipPlaying=Boolean(fingertip.showing&&fingertip.playback?.playing);
+  const liveGeometryStreaming=fingertipPlaying||optimizationRunning||dynamicState.status==='running';
+  const streamSurfaceKey=`${model.id}:${props.active}:${presentationActive}:${liveGeometryStreaming}:${structureAnalysisOpen}:${props.workspaceModule??''}:${props.advancedModelingRoute?.category??''}:${props.advancedModelingRoute?.task??''}:${showAxes}:${displayRevisionRef.current}:${imageExporting}:${imageExportOpenRequest}:${Boolean(props.analysisCanvas?.exporting)}:${canExportViewportImage}:${structureExportAvailable}:${structureExportPending}:${showGridBounds}:${hasGridBounds}:${structureLocked}:${historyLocked}:${atoms.length>0}`;
+  const lastStreamSurfaceKeyRef=useRef('');
   useLayoutEffect(()=>{
+    const shouldPublishStatic=!liveGeometryStreaming||lastStreamSurfaceKeyRef.current!==streamSurfaceKey;
     if(props.active!==false){
       if(!fingertipPlaying||!modelToolsPublishedRef.current){
         props.onModelToolsChange?.(tools);
         modelToolsPublishedRef.current=true;
       }
-      props.onToolSurfaceChange?.(props.onModelToolsChange&&!structureAnalysisOpen?null:sharedTools);
-      props.onLeftToolSurfaceChange?.(structureToolPanel);
+      if(shouldPublishStatic){
+        props.onToolSurfaceChange?.(props.onModelToolsChange&&!structureAnalysisOpen?null:sharedTools);
+      }
+      if(shouldPublishStatic||fingertip.showing){
+        props.onLeftToolSurfaceChange?.(structureToolPanel);
+      }
     }
-    if(presentationActive)props.onToolbarSurfaceChange?.(header);
+    if(presentationActive&&shouldPublishStatic){
+      props.onToolbarSurfaceChange?.(header);
+    }
+    lastStreamSurfaceKeyRef.current=streamSurfaceKey;
   });
   const undoKind=store.getHistoryKind?.('undo'),redoKind=store.getHistoryKind?.('redo');
   const previewKind=activePreview.model?.kind,previewKey=activePreview.model?.key,previewDefaultActiveAtomIndex=activePreview.model?.defaultActiveAtomIndex;
@@ -2982,9 +3204,9 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
     const body=scope.current?.ownerDocument.body??(typeof document==='undefined'?null:document.body);
     return props.sharedLayout&&body?createPortal(<div className="model-workspace-floating-content" data-document-id={model.id}>{content}</div>,body):content;
   }
-  return <section ref={scope} tabIndex={0} className="model-workspace builder-workspace" data-testid="builder-workspace" data-tool-portal={Boolean(props.toolHost)} data-shared-layout={Boolean(props.sharedLayout)} data-structure-locked={structureLocked} data-periodic={periodic} data-capture-kind={props.captureRequest?.kind??''} data-capture-purpose={props.captureRequest?.purpose??''} aria-label="桌面建模工作区" onPointerDownCapture={event=>{props.onActivate?.();if(!editableTarget(event.target))event.currentTarget.ownerDocument.getSelection()?.removeAllRanges();if(scope.current?.contains(event.target as Node)&&!editableTarget(event.target)&&!(event.target instanceof Element&&event.target.closest('button,[data-layout-editing="true"],[data-workbench-layout-control]')))scope.current.focus({preventScroll:true});}}>
+  return <section ref={scope} tabIndex={0} className="model-workspace builder-workspace" data-testid="builder-workspace" data-tool-portal={Boolean(props.toolHost)} data-shared-layout={Boolean(props.sharedLayout)} data-structure-locked={structureLocked} data-periodic={periodic} data-capture-kind={props.captureRequest?.kind??''} data-capture-purpose={props.captureRequest?.purpose??''} aria-label="桌面建模工作区" onPointerDownCapture={event=>{props.onActivate?.();const inCanvasSurface=event.target instanceof Element&&Boolean(event.target.closest('[data-testid="model-interaction-surface"]'));if(inCanvasSurface&&!editableTarget(event.target))event.currentTarget.ownerDocument.getSelection()?.removeAllRanges();if(inCanvasSurface&&scope.current?.contains(event.target as Node)&&!editableTarget(event.target)&&!(event.target instanceof Element&&event.target.closest('button,[data-layout-editing="true"],[data-workbench-layout-control]')))scope.current.focus({preventScroll:true});}}>
     {!props.onToolbarSurfaceChange&&(props.sharedLayout?(presentationActive&&props.toolbarHost?createPortal(header,props.toolbarHost):null):header)}
-    <StructureSourceNotice structure={viewportModel.draft.structure}/>
+    <StructureSourceNotice structure={viewportModel.draft.structure} disabled={structureLocked||optimizationRunning||props.active===false} onConfirmPeriodicAxes={props.observationOnly||structureLocked?undefined:(pbc,evidence)=>{execute({type:'set-periodic-axes',pbc,evidence});}}/>
     <input hidden ref={fileInput} type="file" multiple onChange={event=>{void importFiles(event.target.files);event.target.value='';}}/>
     {!props.onLeftToolSurfaceChange&&structureToolPanel&&workspaceOverlay(structureToolPanel)}
     {bondElectronicPrompt&&workspaceOverlay(<DialogSurface aria-label="GFN2电子态确认" className="model-inline-dialog model-bond-electronic-dialog" onCancel={()=>setBondElectronicPrompt(null)}><strong>GFN2 成键判断</strong><label>电荷{electronicStateIntegerInput({text:bondElectronicPrompt.charge,field:"charge",label:"GFN2电荷",onChange:charge=>setBondElectronicPrompt({...bondElectronicPrompt,charge,lastEditedField:'charge',pairingIssue:null}),onCommit:charge=>setBondElectronicPrompt(current=>current?pairBondPrompt({...current,charge},'charge'):null)})}</label><label>多重度{electronicStateIntegerInput({text:bondElectronicPrompt.multiplicity,field:"multiplicity",label:"GFN2多重度",onChange:multiplicity=>setBondElectronicPrompt({...bondElectronicPrompt,multiplicity,lastEditedField:'multiplicity',pairingIssue:null}),onCommit:multiplicity=>setBondElectronicPrompt(current=>current?pairBondPrompt({...current,multiplicity},'multiplicity'):null)})}</label><ElectronicStateWarning message={bondElectronicPrompt.pairingIssue||(bondElectronicPrompt.charge.trim()&&bondElectronicPrompt.multiplicity.trim()?electronicStateWarning(atoms,Number(bondElectronicPrompt.charge),Number(bondElectronicPrompt.multiplicity)):null)}/><button onClick={()=>setBondElectronicPrompt(null)}>取消</button><button onClick={()=>{const pending=pairBondPrompt(bondElectronicPrompt),current=store.getSnapshot(),electronic={charge:Number(pending.charge),multiplicity:Number(pending.multiplicity)};if(current.id!==pending.documentId||current.revision!==pending.revision||!bondElectronicDraftCurrent(current,pending.context)){setBondElectronicPrompt(null);return;}const issue=!pending.charge.trim()||!pending.multiplicity.trim()?'请填写电荷和多重度。':electronicStateParameterError(electronic.charge,electronic.multiplicity);if(issue){setError(issue);return;}changeXtbElectronic(electronic);const confirmed=captureBondElectronicDraft(store.getSnapshot(),electronic);setBondElectronicConsent(confirmed);setBondElectronicPrompt(null);void perceiveBonds(undefined,confirmed);}}>确认并运行</button></DialogSurface>)}
@@ -3009,8 +3231,9 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
       <ModelViewport onCipLabelsUsed={onCipLabelsUsed} sceneOwnerEpoch={(()=>{const lease=props.activationStamp?.();return lease?.documentId===model.id?lease.documentEpoch:undefined;})()} linkedAtomsActive={props.linkedAtomsActive} active={props.viewportActive??props.active} legendVisible={props.legendVisible} legendExpanded={props.legendExpanded} onLegendExpandedChange={props.onLegendExpandedChange} onLegendSurfaceChange={props.onLegendSurfaceChange?surface=>{if(presentationActive)props.onLegendSurfaceChange?.(surface);}:undefined} document={viewportModel} display={viewportDisplay} interaction={interaction} highlights={advancedObservation?undefined:highlights} bondOrderEntries={bondOrderEntries}
         fingertip={fingertip.canvas} fingertipLiveScene={fingertip.liveScene}
         onFingertipSceneSubmitted={submitFingertipLiveScene} onFingertipSceneComplete={fingertip.observeCompletion}
-        observationFixedFrame={fingertip.identity?true:undefined}
+        observationFixedFrame={fingertip.identity||cellRenderIdentity?true:undefined}
         previewGuides={previewGuides} previewCell={previewCell} cellGuides={cellGuides}
+        suppressPeriodicWrap={Boolean(structurePreview || validTransformPresentation || gridChannel || props.analysisCanvas?.viewport.gridScene || props.analysisCanvas?.viewport.orbitalLayer || props.analysisCanvas?.viewport.ntoLayer || props.analysisCanvas?.viewport.surfaceLayer || props.analysisCanvas?.viewport.surfaceLayers?.length || structureAnalysis.viewport.orbitalLayer || structureAnalysis.viewport.surfaceLayer || structureAnalysis.viewport.surfaceLayers?.length)}
         cellHover broadcastCameraDuringGesture={tiledTransform}
         onAtomNumberPick={props.onAtomNumberPick}
         temporaryPointerMode={effectivePointerMode} freezeRemovalMode={props.freezeEditingAllowed!==false&&!temporaryPointerMode&&freezeTool==='remove'} effectiveFrozenAtomIds={effectiveFrozenAtomIds} stateMarkers={stateMarkers} onAtomStateChange={atomStateChange} onObjectStateChange={objectStateChange} onStateMarkerDelete={deleteStateMarker} onStateMarkerHover={marker=>{hoveredMarker.current=marker;}} onObjectDelete={deletePickedObject}
@@ -3018,11 +3241,11 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
         getDocument={()=>latest.current.props.observationOnly&&latest.current.props.analysisCanvas?.document?latest.current.props.analysisCanvas.document:latest.current.store.getSnapshot()}
         selectionShortcut={shortcuts.bindings.select.toUpperCase()}
         placementAnchor={viewportState.placementAnchor} measurement={measurement} measurementEditorRecordId={geometryOpen&&geometryEditorLease?.store===store&&geometryEditorLease.documentId===model.id?geometryEditorLease.recordId:undefined} persistentTool={persistentTool} fragmentTool={{templateId:copiedTool?'复制片段':template,activeAtomIndex:copiedTool?copyActiveIndex:activeFragmentIndex}} captureRequest={props.captureRequest} captureAtomIds={captureAtomIds} onCapturePick={capturePick} onCaptureBox={updateCapture}
-        viewTransform={props.initialViewTransform} {...props.analysisCanvas?.viewport} {...(fingertip.transform?{viewTransform:fingertip.transform}:{})} renderIdentity={renderIdentity} onSceneSubmitted={onSceneSubmitted}
+        viewTransform={props.initialViewTransform} {...props.analysisCanvas?.viewport} fixedCellView={Boolean(cellRenderIdentity||props.analysisCanvas?.viewport.fixedCellView)} dynamicPeriodicBonds={Boolean(cellRenderIdentity||observeDynamics || dynamicState.mode === 'md' || props.analysisCanvas?.viewport.dynamicPeriodicBonds)} {...(fingertip.transform?{viewTransform:fingertip.transform}:{})} renderIdentity={renderIdentity} onSceneSubmitted={onSceneSubmitted}
         onRenderComplete={fingertip.identity?fingertip.observeCompletion:props.analysisCanvas?.viewport.onRenderComplete} showGridBounds={gridChannel?showGridBounds:undefined} cipStructure={viewportCipStructure}
         samplingSphereDraft={viewportState.samplingSphereEditor} onSamplingSphereRadiusChange={props.onSamplingSphereRadiusChange}
         cameraRequest={cameraRequest} cameraView={cameraView} onCameraViewChange={acceptCandidateCameraView} onCameraZoomReady={controls=>{viewportZoom.current=controls;analysisCameraControls?.(controls);}} onViewReady={getView=>{viewportGetter.current=getView;props.analysisCanvas?.onViewReady(getView);if(getView)try{const inherited=initialCameraPending.current?props.initialCameraView:cameraView;initialCameraPending.current=false;acceptCameraView(inherited?[...inherited]:getView());}catch(cause){setError(message(cause));}}} showAxes={showAxes} onMeasurementRecordSelect={selectMeasurementRecord} onMeasurementRecordWheel={wheelMeasurementRecord} onMeasurementRecordHover={record=>{hoveredRecord.current=record;}} onMeasurementRecordDelete={deleteMeasurement}
-        readOnly={Boolean((props.observationOnly||runAtomSelection)&&!fingertipEditableFrame)} readonlyDrawing={Boolean(frameBondEditing&&!bondLocked)} observationSelection={runAtomSelection||Boolean(frameBondEditing&&!bondLocked)} allowModelEditing={!viewportStructureLocked} freezeEditingAllowed={!freezeLocked} editingDocument={props.analysisCanvas?.staticDocument?{...bondDocument,selection:workingSelection}:model} onBeginModelInteraction={()=>{if(!structureEditAllowed(true))throw new ScientificEditCancelledError();return fingertipSnapshotEdit?captureOperationSource():props.analysisCanvas?.staticDocument?{...bondDocument,selection:workingSelection}:model;}} structureLocked={viewportStructureLocked} cellEditorDraft={validCellEditorDraft} observationTool={freezeTool==='box'?'box':observationTool} resetViewRequest={resetViewRequest} fitAllGridRangesRequest={fitAllGridRangesRequest} onMeasurementPick={pickCoordinateAtom} onMeasurementBondPick={pickCoordinateBond}
+        readOnly={Boolean((props.observationOnly||runAtomSelection||cellReplayCurrent)&&!fingertipEditableFrame)} readonlyDrawing={Boolean(frameBondEditing&&!bondLocked)} observationSelection={runAtomSelection||Boolean(frameBondEditing&&!bondLocked)} allowModelEditing={!viewportStructureLocked} freezeEditingAllowed={!freezeLocked} editingDocument={props.analysisCanvas?.staticDocument?{...bondDocument,selection:workingSelection}:model} onBeginModelInteraction={()=>{if(!structureEditAllowed(true))throw new ScientificEditCancelledError();return fingertipSnapshotEdit?captureOperationSource():props.analysisCanvas?.staticDocument?{...bondDocument,selection:workingSelection}:model;}} structureLocked={viewportStructureLocked} cellEditorDraft={validCellEditorDraft} observationTool={freezeTool==='box'?'box':observationTool} resetViewRequest={resetViewRequest} fitAllGridRangesRequest={fitAllGridRangesRequest} onMeasurementPick={pickCoordinateAtom} onMeasurementBondPick={pickCoordinateBond}
         observationReference={props.analysisCanvas?.viewport.viewTransform?undefined:viewportState.observationReference} observationEpoch={props.analysisCanvas?.viewport.viewTransform?undefined:viewportState.observationEpoch} observationFrame={props.analysisCanvas?.viewport.viewTransform?undefined:viewportState.observationFrame}
         observationTransform={mdObservationTransform} observationAnchorAtomIds={mdDisplayFrame?.nativeMD?.protectedAtomIds}
         onHover={pick=>{hover.current=pick;const current=latest.current.store.getSnapshot();hoverStamp.current={id:current.id,revision:current.revision};}}
@@ -3038,16 +3261,29 @@ export default function ModelWorkspace(props: ModelWorkspaceProps) {
     {!props.onFingertipResultsSurfaceChange&&fingertipResults}
     <div role="separator" aria-label="建模画布高度" aria-orientation="horizontal" tabIndex={0} className="model-canvas-resize" data-testid="model-canvas-resize" onPointerDown={event=>{event.preventDefault();sizeGesture.current={pointerId:event.pointerId,startY:event.clientY,height:stageRef.current?.getBoundingClientRect().height??300};event.currentTarget.setPointerCapture(event.pointerId);}} onPointerMove={event=>{const own=sizeGesture.current;if(!own||own.pointerId!==event.pointerId)return;const height=clampWorkbenchPaneSize('canvasHeight',own.height+event.clientY-own.startY);workbenchLayout.updateLayout({...workbenchLayout.layout,paneSizes:{...workbenchLayout.layout.paneSizes,canvasHeight:height}});}} onPointerUp={event=>{if(sizeGesture.current?.pointerId===event.pointerId){sizeGesture.current=null;event.currentTarget.releasePointerCapture(event.pointerId);}}} onPointerCancel={()=>{sizeGesture.current=null;}} onDoubleClick={()=>workbenchLayout.updateLayout({...workbenchLayout.layout,paneSizes:{...workbenchLayout.layout.paneSizes,canvasHeight:0}})} onKeyDown={event=>{if(['ArrowUp','ArrowDown','Home'].includes(event.key)){event.preventDefault();const height=event.key==='Home'?0:clampWorkbenchPaneSize('canvasHeight',(stageRef.current?.getBoundingClientRect().height??300)+(event.key==='ArrowUp'?-20:20));workbenchLayout.updateLayout({...workbenchLayout.layout,paneSizes:{...workbenchLayout.layout.paneSizes,canvasHeight:height}});}}}><span>⋯</span></div>
     {!props.onToolSurfaceChange&&(!props.sharedLayout||props.active!==false||structureAnalysisOpen)&&(props.toolHost?createPortal(sharedTools,props.toolHost):sharedTools)}
-    <DismissibleNotice identity={`${model.id}:${errorNotice.revision}`} className="model-error">{error}</DismissibleNotice><DismissibleNotice identity={`${model.id}:${staleAssignments}`} className="model-error">{staleAssignments?'任务分区已变化，请取消草稿后重新编辑。':null}</DismissibleNotice>{model.draft.assignmentIssues.length>0&&<details><summary>分区需复核 · {model.draft.assignmentIssues.length}</summary>{model.draft.assignmentIssues.map((issue,index)=><p key={index}>{issue}</p>)}</details>}
+    <DismissibleNotice identity={`${model.id}:${errorNotice.revision}`} className="model-error">{error}</DismissibleNotice><DismissibleNotice identity={`${model.id}:${staleAssignments}`} className="model-error">{staleAssignments?'任务分区已变化，请取消草稿后重新编辑。':null}</DismissibleNotice>{model.draft.assignmentIssues.length>0&&<InputSettingsAccordionItem itemKey="assignment-issues" title={`分区需复核 · ${model.draft.assignmentIssues.length}`}>{model.draft.assignmentIssues.map((issue,index)=><p key={index}>{issue}</p>)}</InputSettingsAccordionItem>}
     <DismissibleNotice identity={`${model.id}:${shortcuts.errorRevision}`} className="model-error">{shortcuts.error}</DismissibleNotice>
     {pasteConflict && workspaceOverlay(<DialogSurface aria-label="粘贴晶胞选择" className="model-inline-dialog" onCancel={()=>setPasteConflict(null)}><p>源与目标晶胞不同，选择本次粘贴的晶胞。</p>{([['keep-target', '保留目标晶胞'], ['use-source', '使用源晶胞'], ['omit', '移除晶胞']] as const).map(([cell, label]) => <button key={cell} onClick={() => pastePayload(pasteConflict, { cell })}>{label}</button>)}<button onClick={() => setPasteConflict(null)}>取消</button></DialogSurface>)}
     {importChoices.length > 0 && workspaceOverlay(<DialogSurface aria-label="选择导入结构" className="model-inline-dialog" onCancel={()=>setImportChoices([])}>{importChoices.map((item, index) => <button key={index} onClick={() => importModel(item)}>{item.structure.name}</button>)}<button onClick={() => setImportChoices([])}>取消</button></DialogSurface>)}
-    {saveModal && workspaceOverlay(<DialogSurface aria-label="保存模型" className="model-inline-dialog" onCancel={()=>{saveModalGuard.current=null;saveModalSource.current=undefined;setSaveModal(false);}}><select aria-label="保存格式" value={saveFormat} onChange={event => setSaveFormat(event.target.value as ModelFormat)}>{getFormatDescriptors({...props,purpose:'structure'}).map(format => <option key={format.id} value={format.id}>{format.label}</option>)}</select><label><input type="checkbox" disabled={!saveModalSource.current?.draft.structure.cell} checked={saveModalWithCell} onChange={event => setSaveModalWithCell(event.target.checked)} />包含晶胞</label><button disabled={saveBusy} onClick={() => void writeExport(saveFormat,undefined,undefined,saveModalGuard.current??undefined)}>保存</button><button disabled={saveBusy} onClick={() => {saveModalGuard.current=null;saveModalSource.current=undefined;setSaveModal(false);}}>取消</button></DialogSurface>)}
+    {saveModal && <DialogShell aria-label="保存模型" dismissOnBackdrop className="model-export-dialog" onCancel={()=>{saveModalGuard.current=null;saveModalSource.current=undefined;setSaveModal(false);}}>
+      <header className="model-export-dialog-header"><strong>保存模型</strong></header>
+      <div className="model-export-dialog-body">
+        <label className="model-export-field"><span>保存格式</span><select aria-label="保存格式" value={saveFormat} onChange={event => setSaveFormat(event.target.value as ModelFormat)}>{getFormatDescriptors({...props,purpose:'structure'}).map(format => <option key={format.id} value={format.id}>{format.label}</option>)}</select></label>
+        {saveModalSource.current?.draft.structure.cell && <>
+          <label className="model-export-check"><input type="checkbox" checked={saveModalWithCell} onChange={event => setSaveModalWithCell(event.target.checked)} /><span>包含晶胞</span></label>
+          <label className="model-export-field"><span>周期折回</span><select aria-label="导出周期折回" disabled={!saveModalWithCell} value={saveModalWrapMode} onChange={event => setSaveModalWrapMode(event.target.value as PeriodicWrapMode)}><option value="molecule">按分子（推荐）</option><option value="atom">按原子</option><option value="off">不折回</option></select></label>
+        </>}
+      </div>
+      <footer className="model-export-dialog-footer">
+        <button type="button" disabled={saveBusy} onClick={() => {saveModalGuard.current=null;saveModalSource.current=undefined;setSaveModal(false);}}>取消</button>
+        <button type="button" className="model-export-primary" disabled={saveBusy} onClick={() => void writeExport(saveFormat,undefined,undefined,saveModalGuard.current??undefined)}>保存</button>
+      </footer>
+    </DialogShell>}
     {saveState && workspaceOverlay(<SaveStateDialog key={`${saveState.snapshot.id}:${saveState.snapshot.revision}`} structure={saveState.snapshot.draft.structure} request={saveState.request} onCancel={() => setSaveState(null)} onConfirm={state => {
       try{saveState.assertCurrent();}catch(cause){setSaveState(null);setError(message(cause));return;}
       const current = latest.current.store.getSnapshot();
       if (current.id !== saveState.snapshot.id) { setSaveState(null); setError('结构导出所属文档已变化，请重新保存。'); return; }
-      const pending = saveState; setSaveState(null); void writeExport(pending.format, pending.token, state,pending.assertCurrent,pending.snapshot,pending.withCell);
+      const pending = saveState; setSaveState(null); void writeExport(pending.format, pending.token, state,pending.assertCurrent,pending.snapshot,pending.withCell,pending.periodicWrapMode);
     }} />)}
     <footer className="model-workspace-actions"><span role="status">{status || (props.realtime?'模型已实时同步':'')}</span>{preparationPortNotice(model.draft.structure) && <span data-testid="model-port-preparation-status" role="status">{preparationPortNotice(model.draft.structure)}</span>}{!props.realtime&&<><button data-testid="builder-cancel" onClick={cancel}>取消草稿</button><button data-testid="builder-apply" className="model-primary" disabled={!model.draft.dirty || busy || staleAssignments || !atoms.length} onClick={apply}>应用结构</button></>}</footer>
     <output data-testid="builder-draft-state" className="model-test-state" aria-hidden="true">{builderDraftStateText}</output>

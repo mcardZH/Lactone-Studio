@@ -27,14 +27,16 @@ export interface SpectrumBuildOptions {
 
 const defaultSampling: PlotSpectrumSampling = { kind: 'count', value: 2001 };
 function gridSamples(sampling: PlotSpectrumSampling, range?: [number, number]) {
-  if (sampling.kind === 'count') return sampling.value;
+  if (!Number.isFinite(sampling.value) || sampling.value <= 0) return defaultSampling.value;
+  if (sampling.kind === 'count') return Math.max(2, Math.min(SPECTRUM_MAX_SAMPLES, Math.round(sampling.value)));
   const intervals = range ? (range[1] - range[0]) / sampling.value : 0;
+  if (!Number.isFinite(intervals) || intervals <= 0) return 2;
   if (intervals >= SPECTRUM_MAX_SAMPLES - 1) return SPECTRUM_MAX_SAMPLES;
   const roundingAllowance = 8 * Number.EPSILON * Math.max(1, intervals);
   return Math.max(2, Math.ceil(intervals - roundingAllowance) + 1);
 }
 const gridStep = (spectrum: SpectrumProjection) =>
-  (spectrum.range[1] - spectrum.range[0]) / (spectrum.points.length - 1);
+  spectrum.points.length > 1 ? (spectrum.range[1] - spectrum.range[0]) / (spectrum.points.length - 1) : 0;
 
 function SpectroscopyControlsInner(p: { kind: SpectrumKind; title: string; identity: string; appearanceKey?: string; axis: string; fwhmUnit: string; defaultFwhm: number;
   fwhm?: number; hideFwhmControl?: boolean; peakShape?: SpectrumPeakShape; hidePeakShapeControl?: boolean;
@@ -47,7 +49,7 @@ function SpectroscopyControlsInner(p: { kind: SpectrumKind; title: string; ident
   rawSticks?: { points: SpectrumStick[]; intensityUnit: string };
   exportRawText?: {fileName:string;text:()=>string};
   build(options: SpectrumBuildOptions): SpectrumProjection;
-  selectedIndex?: number; onSelectIndex?(index: number): void; sourceIndex?(line: number, sourceIndex: number): number | undefined;
+  selectedIndex?: number; onSelectIndex?(index: number): void; onClearSelection?(): void; sourceIndex?(line: number, sourceIndex: number): number | undefined;
   sourceLabel?(index: number): string }) {
   const appearanceKey = `spectrum:${p.appearanceKey ?? p.identity}:${p.title}`;
   const record = usePlotFigure(appearanceKey), edits = record.figure.spectrum;
@@ -234,7 +236,7 @@ function SpectroscopyControlsInner(p: { kind: SpectrumKind; title: string; ident
       plotStyle="spectrum" appearanceKey={appearanceKey} figureRecord={record} mcpConfiguration={mcpConfiguration}
       series={main.series} secondaryYAxis={main.secondaryYAxis} spectrumPeaks={main.peaks} spectrumInset={spectrumInset}
       pointReadout={{ kind: p.kind === 'uv-vis' ? 'State' : 'Mode', xUnit: axis }}
-      selectedIndex={p.selectedIndex} onSelectIndex={p.onSelectIndex} reverseX={reverseX} reverseY={reverseY}
+      selectedIndex={p.selectedIndex} onSelectIndex={p.onSelectIndex} onClearSelection={p.onClearSelection} reverseX={reverseX} reverseY={reverseY}
       xDomain={spectrum?.range ?? range} resetKey={`${p.appearanceKey ?? p.identity}:${rangeSetting?.axis ?? ''}:${rangeSetting?.value ?? ''}`}
       metadata={spectrum && { spectrum: { display, peakShape: spectrum.peakShape, fwhm: spectrum.fwhm, fwhmUnit: spectrum.fwhmUnit,
         normalized: spectrum.normalized, samples:spectrum.points.length, step:gridStep(spectrum) } }}

@@ -1,4 +1,5 @@
 import { isPesNetMethod } from '../pes/contracts';
+import { clearBondEvidence } from '../../core/bond-semantics';
 import { dispersionForNewNetRun, matchesNetDispersionDevice, observedNetDispersion, observedNetModel, sameNetDispersion } from '../pes/dispersion';
 import { appliedNetSolvation, matchesNetSolvationEvidence, netMethodSupportsSolvation } from '../pes/net-solvation';
 import type { Structure, Vector3 } from '../../core/types';
@@ -8,14 +9,13 @@ import type { PesMethodDraft } from '../pes/contracts';
 import {
   FINGERTIP_DEFAULT_FINAL_RELAX_STEPS, FINGERTIP_DEFAULT_HYDROGEN_TREATMENT, FINGERTIP_DEFAULT_INTEGRATION_STEP_FS,
   FINGERTIP_DEFAULT_OPTIMIZER_STEP_ANGSTROM,
-  FINGERTIP_DEFAULT_INTERACTIVE_BUDGET_MS, FINGERTIP_DEFAULT_INTERACTIVE_RELAX_STEPS,
   FINGERTIP_DEFAULT_COUPLING_TIME_FS, FINGERTIP_DEFAULT_PULL_STIFFNESS,
   fingertipFlexibleConstraints, fingertipFrameRef, fingertipFrameRequest, fingertipMdSettingsIssue, fingertipRunLive, type FingertipAction, type FingertipCard,
   type FingertipDeformationMode, type FingertipDragInput, type FingertipEvent, type FingertipFrame, type FingertipGesture,
   type FingertipFrameRef, type FingertipMdRestart, type FingertipRequest, type FingertipRun, type FingertipSegment,
   type FingertipSettings, type FingertipState,
 } from './contracts';
-import { createEmptyFingertipCard, createFingertipPreset, defaultFingertipSettings } from './presets';
+import { createEmptyFingertipCard, createFingertipPreset, defaultFingertipSettings, fingertipDefaults } from './presets';
 import { fingertipCentroid, fingertipImageMap, resolveFingertipAtoms } from './geometry';
 import { createFingertipDrag, nextFingertipStep, type FingertipDragPath } from './drag';
 import type { FingertipNativeBridge } from './native-port';
@@ -123,7 +123,7 @@ function fingerSettings(settings: FingertipSettings, previous?: FingertipSetting
   const finalRelax = resolve('finalRelax') ?? FINGERTIP_DEFAULT_FINAL_RELAX_STEPS;
   const maxOptimizerStep = resolve('maxOptimizerStep') ?? FINGERTIP_DEFAULT_OPTIMIZER_STEP_ANGSTROM;
   const fmaxHartreePerBohr = resolve('fmaxHartreePerBohr');
-  if (optimizer !== 'lbfgs' && optimizer !== 'fire2') throw Error('请选择可用的指尖优化算法。');
+  if (!['lbfgs','fire2','tric-rfo','tric','sqnm','bfgs','precon-exp'].includes(optimizer)) throw Error('请选择可用的指尖优化算法。');
   if (!['loose', 'medium', 'tight', 'custom'].includes(convergencePreset) ||
       (fmaxHartreePerBohr !== undefined && (!Number.isFinite(fmaxHartreePerBohr) || fmaxHartreePerBohr <= 0)) ||
       (convergencePreset === 'custom' && fmaxHartreePerBohr === undefined))
@@ -133,9 +133,9 @@ function fingerSettings(settings: FingertipSettings, previous?: FingertipSetting
     throw Error('请填写有效的指尖优化步数。');
   if (!Number.isFinite(maxOptimizerStep) || maxOptimizerStep <= 0) throw Error('最大单步位移应大于零。');
   const {interactiveBudgetMs, ...draft} = settings;
+  if (interactiveBudgetMs !== undefined && (!Number.isFinite(interactiveBudgetMs)||interactiveBudgetMs<=0)) throw Error('交互预算须为正的有限毫秒数。');
   return { ...draft, optimizer, convergencePreset, finalRelax, maxOptimizerStep,
-    ...(settings.relax === FINGERTIP_DEFAULT_INTERACTIVE_RELAX_STEPS &&
-      interactiveBudgetMs === FINGERTIP_DEFAULT_INTERACTIVE_BUDGET_MS && { interactiveBudgetMs }),
+    ...(interactiveBudgetMs !== undefined && {interactiveBudgetMs}),
     ...(fmaxHartreePerBohr === undefined ? {} : { fmaxHartreePerBohr }) };
 }
 
@@ -232,11 +232,12 @@ export function fingertipFrameStructure(run: FingertipRun, frame: FingertipFrame
     const [x, y, z] = frame.coordinates[i];
     return { ...atom, x, y, z };
   });
-  // The snapshot retains the original graph as evidence. An evolving frame cannot inherit
-  // the original calculation's bond orders, preparation energies or serialized coordinates.
+  // The source retains the original calculation. A moving frame keeps its graph
+  // and drawing order, with the source calculation evidence removed.
   const { molfile, preparation, bondPerceptionIssues, ...base } = source;
   const result: Structure = { ...base, atoms, charge: request.charge, multiplicity: request.multiplicity,
-    bonds: source.bonds?.map(({ mbo, ...bond }) => bond) };
+    bonds: source.bonds?.map(bond => ({ ...bond })) };
+  clearBondEvidence(result);
   if (retain) frameGeometries.set(frame, { request, structure: result });
   return result;
 }
@@ -438,6 +439,7 @@ export class FingertipController {
         const previous = this.card(action.card.id);
         this.assertIdle(previous.id);
         const card = structuredClone(action.card);
+        if (card.optimizer !== previous.optimizer || card.relax !== previous.relax) delete card.automaticOptimizer;
         if (previous.loadingSchedule === 'staged-v1' && card.loadingSchedule === undefined) {
           card.loadingSchedule = previous.loadingSchedule;
           card.thermostat ??= previous.thermostat;
@@ -466,6 +468,7 @@ export class FingertipController {
         if (action.finger.id !== this.state.finger.id) throw Error('指尖设置不属于当前模型。');
         this.assertIdle(action.finger.id);
         const finger = structuredClone(action.finger);
+        if (finger.settings.optimizer !== this.state.finger.settings.optimizer || finger.settings.relax !== this.state.finger.settings.relax) delete finger.settings.automaticOptimizer;
         finger.settings = fingerSettings(finger.settings, this.state.finger.settings);
         this.edit({ finger }); break;
       }
@@ -599,11 +602,16 @@ export class FingertipController {
     return structuredClone(snapshot);
   }
   private deformationCard(card: FingertipCard, operation: FingertipDeformationMode,
-    source: Pick<FingertipRequest, 'frozenAtomIds' | 'constraints'>): FingertipCard {
+    source: Pick<FingertipRequest, 'structure' | 'frozenAtomIds' | 'constraints'>): FingertipCard {
     if (!card.loads.length && !card.walls.length && !card.springs?.length && !card.restraints?.length &&
         !source.frozenAtomIds.length && !source.constraints.length)
       throw Error('请先为形变卡片添加计算对象。');
     const executable = executableControls(structuredClone(card), operation);
+    if (operation === 'optimize' && executable.automaticOptimizer) {
+      const {optimizer, relax} = fingertipDefaults(source.structure, source.frozenAtomIds);
+      Object.assign(executable, {optimizer, relax});
+    }
+    if (operation === 'optimize' && executable.optimizer === 'lbfgs' && executable.relax !== undefined) executable.relax = Math.min(15,executable.relax);
     if (operation === 'optimize' || executable.loadingSchedule === 'staged-v1') {
       const longest = Math.max(0, ...executable.loads.filter(load => load.kind !== 'constant').map(load => Math.abs(load.target)),
         ...executable.walls.filter(wall => wall.mode !== 'static').map(wall => wall.shape === 'sphere' && wall.targetRadius !== undefined
@@ -828,6 +836,11 @@ export class FingertipController {
     request.loadingSchedule = 'staged-v1';
     request.gestureId = request.runId;
     request.finger = structuredClone(fingerSettings(finger.settings));
+    if (request.finger.automaticOptimizer) {
+      const {optimizer, relax} = fingertipDefaults(request.structure, request.frozenAtomIds);
+      Object.assign(request.finger, {optimizer, relax});
+    }
+    if (request.finger.optimizer === 'lbfgs') request.finger.relax = Math.min(15,request.finger.relax);
     if (finger.springs?.length) request.springs = structuredClone(finger.springs);
     if (finger.restraints?.length) request.restraints = structuredClone(finger.restraints);
     if (finger.walls?.length) request.walls = structuredClone(finger.walls);

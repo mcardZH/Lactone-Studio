@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../deep-equal';
 import type { BuilderAssignments } from '../builder-draft';
 import { createBuilderDraft } from '../builder-draft';
 import { builderCoordinateValue, builderVector } from '../builder-geometry';
@@ -8,13 +9,18 @@ import { getFrozenAtomIds, clone, emptySelection } from './graph';
 import { effectiveModelCoordinates } from '../../modeling/constraints';
 import { MODEL_CONSTRAINT_TOLERANCE, validateExtras } from './model-document-validation';
 import { updateBuilderStereo } from '../builder-stereo';
+import { applyElectronicStateAfterInventoryEdit } from './electronic-state-policy';
+import { clearBondEvidence } from '../bond-semantics';
 
 type Tuple = { atomIds: string[]; images?: Vector3[]; id?: string; objectId?: string; rowId?: string };
 const zero = (): Vector3 => [0, 0, 0];
 const identity = (): [Vector3, Vector3, Vector3] => [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 const vector = (v: unknown): v is Vector3 => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
 const sources = (entry: StructureTransformAtomMapping) => entry.sourceAtomIds ?? [entry.sourceAtomId];
-const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const equal = (a: unknown, b: unknown) => deepJsonEqual(a, b);
+
+/** An auxiliary object has no field for a lattice image. */
+export class PeriodicAuxiliaryImageError extends Error {}
 
 /** Validates lineage and maps every model-owned field before any Store/history
  * mutation. The Store remains responsible for the source guard and atomic
@@ -51,6 +57,7 @@ export function mapStructureTransformDocument(document: ModelDocument, candidate
   // draft only; creation cannot infer a periodic graph or mutate a Store.
   // The candidate owns geometry/graph; source-owned contact and 2D metadata
   // are remapped below before full validation. They may still use source IDs.
+  if (candidate.operation !== 'reorder') clearBondEvidence(structure);
   createBuilderDraft({ ...structure, bondPerceptionIssues: undefined, layout2D: undefined });
   const mapMembers = (ids: string[]) => structure.atoms.filter(atom => sources(byTarget.get(atom.id!)!).some(id => ids.includes(id))).map(atom => atom.id!);
   const assertMergeMembership = (rows: { atomIds: string[]; id?: string; name?: string }[]) => {
@@ -151,8 +158,13 @@ export function mapStructureTransformDocument(document: ModelDocument, candidate
     return results;
   };
   const next = clone(document); next.draft.structure = structure; next.draft.assignments = mapAssignments(document.draft.assignments);
+  if (original.electronicStateSuggestion !== undefined) structure.electronicStateSuggestion = clone(original.electronicStateSuggestion);
+  else delete structure.electronicStateSuggestion;
   const inventoryChanged = original.atoms.length !== structure.atoms.length || original.atoms.some(atom => !targetAtoms.has(atom.id!)) || candidate.atomMapping.some(entry => sources(entry).length !== 1 || entry.sourceAtomId !== entry.atomId);
-  if(inventoryChanged){structure.charge=null;structure.multiplicity=null;next.electronicStateConfirmed=false;}
+  if (inventoryChanged || original.charge == null || original.multiplicity == null) {
+    applyElectronicStateAfterInventoryEdit(structure, original);
+    next.electronicStateConfirmed = false;
+  }
   else {structure.charge=original.charge;structure.multiplicity=original.multiplicity;}
   assertMergeMembership(original.groups ?? []); structure.groups = original.groups?.map(group => ({ ...clone(group), atomIds: mapMembers(group.atomIds) })).filter(group => group.atomIds.length);
   assertMergeMembership(original.modelLayers ?? []); structure.modelLayers = original.modelLayers?.map(layer => ({ ...clone(layer), atomIds: mapMembers(layer.atomIds) }));
@@ -169,7 +181,8 @@ export function mapStructureTransformDocument(document: ModelDocument, candidate
     const entries = bySource.get(sourceId); if (!entries?.length) throw new Error('几何候选删除了明确冻结原子。');
     for (const entry of entries) {
       const before = sourceAtoms.get(sourceId)!, atom = targetAtoms.get(entry.atomId)!;
-      const shift = entry.atomId === sourceId ? zero() : original.cell ? fractionalToCartesian(original.cell, entry.image, false) : zero();
+      const shift = original.cell && (entry.atomId !== sourceId || candidate.operation === 'wrap')
+        ? fractionalToCartesian(original.cell, entry.image, false) : zero();
       // A cell edit can leave the Cartesian position untouched. Do not add a
       // synthetic +0 to an original coordinate in that case.
       const expected = cellEdit && entry.atomId === sourceId ? [before.x, before.y, before.z]
@@ -184,7 +197,7 @@ export function mapStructureTransformDocument(document: ModelDocument, candidate
   if (next.sharedConstraints) { next.sharedConstraints.frozenAtomIds = mapMembers(next.sharedConstraints.frozenAtomIds); next.sharedConstraints.coordinates = document.sharedConstraints!.coordinates.flatMap(row => mapTuple(row, true)); }
   next.deletedBonds = document.deletedBonds.flatMap(row => mapTuple({ atomIds: row.atomIds, images: [zero(), row.image ?? zero()] })).map(row => ({ atomIds: row.atomIds as [string, string], ...(row.images?.[1].some(Boolean) ? { image: row.images[1] } : {}) }));
   next.auxiliaryRelations = document.auxiliaryRelations.flatMap(row => mapTuple({ ...row, atomIds: [row.a, row.b], images: undefined as Vector3[] | undefined })).map(({ atomIds, images, ...row }) => {
-    if (images?.some(image => image.some(Boolean))) throw new Error('辅助关系无法无损映为跨胞对象。');
+    if (images?.some(image => image.some(Boolean))) throw new PeriodicAuxiliaryImageError('辅助关系无法无损映为跨胞对象。');
     return { ...row, a: atomIds[0], b: atomIds[1] };
   });
   next.attachmentPorts = (document.attachmentPorts ?? []).flatMap(port => (bySource.get(port.hostAtomId) ?? []).map((entry, index) => {
@@ -212,7 +225,7 @@ export function mapStructureTransformDocument(document: ModelDocument, candidate
   // neighbour of a centre moved. Recompute from the actual mapped graph/XYZ,
   // retaining the independent 2D layout and regenerating its existing wedges.
   // Renumbering is a pure identity projection and must not restyle stereo.
-  if (candidate.operation !== 'reorder') {
+  if (candidate.operation !== 'reorder' && candidate.operation !== 'wrap') {
     const annotated = new Set(structure.atoms.filter(atom => atom.stereoParity !== undefined).map(atom => atom.id!));
     for (const bond of structure.bonds ?? []) if (bond.stereo === 1 || bond.stereo === 6) {
       annotated.add(structure.atoms[bond.a].id!); annotated.add(structure.atoms[bond.b].id!);

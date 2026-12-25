@@ -4,7 +4,7 @@
   "structure": {
     "id": "zif-8-qmof-e3dcc4d",
     "name": "ZIF-8",
-    "format": "cif",
+    "format": "CIF",
     "atoms": [
       {
         "id": "zif-8-qmof-e3dcc4d-a0001",

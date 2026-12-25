@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../core/deep-equal';
 import type { SurfaceProvenance, SurfaceScalarField } from '../results/surface-contracts';
 import { validateCubeSamplingField } from '../results/grid-processing/grid-geometry';
 import { cubeMolecularFormula } from '../results/grid-processing/cube-presentation';
@@ -363,7 +364,7 @@ export async function setProjectCubeFieldReferences(ownerId: string, ids: readon
     return row.entry.id;
   }))].sort();
   const updates = typeof additionalUpdates === 'function' ? additionalUpdates() : additionalUpdates;
-  if (JSON.stringify(previous?.ids ?? []) === JSON.stringify(resolved)) {
+  if (deepJsonEqual(previous?.ids ?? [], resolved)) {
     if (updates.length || additionalRemovals.length)
       updateRetainedAnalysisProjectSnapshots(new Map(updates), additionalRemovals);
     return;

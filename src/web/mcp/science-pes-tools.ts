@@ -5,14 +5,14 @@ import type { AdvancedFrameSource } from '../../modeling/advanced/frame-source';
 import type { PesController } from '../../modeling/pes/controller';
 import { isPesNetMethod, PES_NET_METHODS, PES_PERIODIC_NET_METHODS, type PesAxis, type PesCard, type PesGeometry, type PesGroup, type PesMethodDraft,
   type PesNode, type PesParameter, type PesParameters, type PesRun } from '../../modeling/pes/contracts';
-import { defaultParameters, defaultPesCard, defaultPesMethod, effectivePesScanAlgorithm, isPesScanOptimizer, isSellaTsAlgorithm, nebPresetParameters,
+import { CI_NEB_PATH_INITIALIZERS, defaultParameters, defaultPesCard, defaultPesMethod, effectivePesScanAlgorithm, isPesScanOptimizer, isSellaTsAlgorithm, nebPresetParameters,
   parameterVisible, PES_ALGORITHMS, PES_CI_NEB_MINIMUM_BEADS, PES_DEFAULT_HESSIAN_STEP_BOHR, PES_DEFAULT_SCAN_ALGORITHM,
   PES_IRC_NUMBER_FIELDS, pesParameterSections, sellaPresetParameters } from '../../modeling/pes/defaults';
 import { pesCoordinateNameIssue } from '../../modeling/pes/expressions';
 import { PesCompositionChange, pesElectronicConfirmation, pesElectronicDraft, PesSubmissionChanged } from '../../modeling/pes/input-state';
 import { periodicPesOperationAvailable } from '../../modeling/pes/periodic-capabilities';
 import { netMethodMatchesScope } from '../../modeling/pes/net-model-settings';
-import { cardSource, numberDraft, parameterValue, pesPathStructureIssue } from '../../modeling/pes/request';
+import { cardSource, resolvePesConstraintDefinitions, numberDraft, parameterValue, pesPathStructureIssue } from '../../modeling/pes/request';
 import { scanCardDraft } from '../../modeling/pes/scan-source';
 import { NET_GPU_BATCH_LIMITS, isNetGpuBatchLimit } from '../../modeling/resource-preferences';
 import { objectSchema, presentationFields, presentationMode, toolError, type McCall, type McpPresentationMode, type McTool } from './types';
@@ -56,16 +56,19 @@ function workbenchGeometry(ctx:SciencePesContext,controller:PesController,group:
 const parameterValueSchema = { type: ['number', 'string', 'boolean'] };
 const countValue = { type: ['integer', 'string'] };
 const convergencePresets = ['loose','medium','tight','custom'] as const;
-const ciNebPathInitializers = ['sidpp','fsm'] as const;
+const ciNebPathInitializers = Object.keys(CI_NEB_PATH_INITIALIZERS);
 const ciNebParametersSchema = {
   type: 'object',
   properties: {
     beads: { ...countValue, minimum: PES_CI_NEB_MINIMUM_BEADS, description: 'Total number of beads, including the two endpoints.' },
     nebIterations: { ...countValue, minimum: 1, description: 'Maximum native path iterations, including the climbing stage.' },
     recordInterval: { ...countValue, minimum: 1, description: 'Retain a path record every N iterations.' },
-    nebOptimizer: { enum: ['fire2','fire','lbfgs'] },
+    nebOptimizer: { enum: ['fire2','fire','lbfgs','sqnm'] }, preoptimizeEndpoints:{type:'boolean'}, endpointOptimizer:{enum:['auto','tric-rfo','tric','sqnm','lbfgs','fire2','bfgs','precon-exp']},
     nebConvergencePreset: { enum: convergencePresets, description: 'Use custom to supply explicit NEB or CI force thresholds.' },
     pathInitializer: { enum: ciNebPathInitializers },
+    zoomNeb:{type:'boolean',default:true}, ociNeb:{type:'boolean',default:false},
+    ociFinalFrequency:{type:'boolean',default:true,description:'Run full frequency verification after a successful OCI refinement when OCI is enabled.'},
+    asneb:{type:'boolean',default:false},
     coordinateSystem: { const: 'xyz' },
   },
   additionalProperties: parameterValueSchema,
@@ -90,8 +93,13 @@ const axisSchema = objectSchema({ ...expressionFields,name:{type:'string'},lower
   ['coordinates','upper','points']);
 
 function sourceGeometry(source: AdvancedFrameSource): PesGeometry {
+  const confirmed=Boolean(
+    (source as {electronicStateConfirmed?:boolean}).electronicStateConfirmed===true
+    ||(source as {sourceElectronicState?:{confirmed?:boolean}}).sourceElectronicState?.confirmed===true,
+  );
   return { documentId:source.ref.documentId, revision:source.ref.revision, label:source.label,
-    structure:source.sourceElectronicState?{...source.structure,...source.sourceElectronicState}:source.structure, originFrame:source.ref };
+    structure:source.sourceElectronicState?{...source.structure,...source.sourceElectronicState}:source.structure,
+    originFrame:source.ref, ...(confirmed?{electronicStateConfirmed:true}:{}) } as PesGeometry;
 }
 
 function groupRecord(controller: PesController, value: unknown): PesGroup {
@@ -129,7 +137,7 @@ function settings(algorithm:string, before:PesParameters, value:unknown, method:
   if(value===undefined)return before;
   const values=record(value,'parameters'),patch:PesParameters={};
   if(algorithm==='ci-neb'&&values.pathInitializer!==undefined&&!ciNebPathInitializers.some(name=>name===values.pathInitializer))
-    throw toolError('INVALID_ARGUMENT','CI-NEB 的路径初猜可用 S-IDPP（sidpp）或 FSM（fsm）。',
+    throw toolError('INVALID_ARGUMENT','CI-NEB 的路径初猜可用弹性网络（cfb-enm）、S-IDPP（sidpp）或 FSM（fsm）。',
       {algorithm,field:'pathInitializer',path:'parameters.pathInitializer',requested:values.pathInitializer,
         supportedValues:ciNebPathInitializers,configurationChanged:false,submitted:false,
         recovery:{tool:'es_pes_parameters',arguments:{algorithm,method}}});
@@ -139,7 +147,7 @@ function settings(algorithm:string, before:PesParameters, value:unknown, method:
     before=sellaPresetParameters(algorithm,before,oneOf(values.convergencePreset,convergencePresets,'convergencePreset')!);
   const accepted=new Set([...Object.keys(defaultParameters(algorithm)),...Object.keys(before),
     ...pesParameterSections(algorithm,before).flatMap(section=>section.fields.map(field=>field.key))]);
-  const executionFields=['executionProfile','pathSemantics'];
+  const executionFields=['executionProfile','pathSemantics','nebV2','energyWeightedSprings'];
   for(const [key,field] of Object.entries(values)){
     if(!accepted.has(key)||executionFields.includes(key))throw toolError('INVALID_ARGUMENT','该算法没有可设置的参数 '+key+'。',{
       algorithm,field:key,path:'parameters.'+key,supportedParameters:[...accepted].filter(name=>name!=='accuracy'&&!executionFields.includes(name)&&
@@ -155,12 +163,11 @@ function settings(algorithm:string, before:PesParameters, value:unknown, method:
   const chosen={...before,...patch};
   const presetParameters=algorithm==='ci-neb'?['nebConvergencePreset','ciMaxForce','ciRmsForce','nebMaxForce','nebRmsForce']:
     algorithm==='de-gsm'?['gsmConvergencePreset','gsmMaxGradient','gsmRmsGradient']:
-    isPesScanOptimizer(algorithm)||Object.hasOwn(PES_ALGORITHMS.ts,algorithm)?['convergencePreset','fmaxHartreePerBohr','maxForceHartreePerBohr']:undefined;
+    isPesScanOptimizer(algorithm)||Object.hasOwn(PES_ALGORITHMS.ts,algorithm)?['convergencePreset','maxForceHartreePerBohr','rmsForceHartreePerBohr','maxDisplacementBohr','rmsDisplacementBohr']:undefined;
   if(presetParameters&&presetParameters.slice(1).some(key=>Object.hasOwn(patch,key))&&chosen[presetParameters[0]]!=='custom')
     throw toolError('INVALID_ARGUMENT','自定义收敛阈值需配合自定义预设 '+presetParameters[0]+'。');
   if(isPesScanOptimizer(algorithm)||Object.hasOwn(PES_ALGORITHMS.ts,algorithm)){
-    for(const retired of ['rmsForceHartreePerBohr','maxDisplacementBohr','rmsDisplacementBohr'])if(Object.hasOwn(patch,retired))
-      throw toolError('INVALID_ARGUMENT','现有算法仅使用最大力收敛阈值 fmaxHartreePerBohr。');
+    if(Object.hasOwn(patch,'fmaxHartreePerBohr'))throw toolError('INVALID_ARGUMENT','请选择当前四项收敛阈值。');
   }
   if(patch.coordinateSystem!==undefined&&(periodic||algorithm==='ci-neb'||isPesScanOptimizer(algorithm)&&algorithm!=='sella-scan')&&patch.coordinateSystem!=='xyz')
     throw toolError('INVALID_ARGUMENT','该算法使用笛卡尔坐标 xyz。');
@@ -349,7 +356,7 @@ function publicParameters(algorithm:string,method:PesMethodDraft['method']) {
   if(algorithm==='hessian'||algorithm==='numeric')return {algorithm:'numeric',operation:'hessian',method,
     defaults:{hessianStepBohr:hessianStepField.initial},sections:[],topLevel:[hessianStepField]};
   const defaults=defaultParameters(algorithm), display=pesParameterSections(algorithm,defaults);
-  const excluded=['executionProfile','pathSemantics','accuracy',...(!usesXtbSccIterations(method)?['electronicTemperatureK','maxSccIterations']:[])];
+  const excluded=['executionProfile','pathSemantics','nebV2','energyWeightedSprings','accuracy',...(!usesXtbSccIterations(method)?['electronicTemperatureK','maxSccIterations']:[])];
   return {
     algorithm, method,
     defaults:Object.fromEntries(Object.entries(defaults).filter(([key])=>!excluded.includes(key)&&parameterVisible(key,defaults))),
@@ -398,7 +405,15 @@ function newGroup(controller:PesController,source:AdvancedFrameSource) {
   const geometry=sourceGeometry(source);
   if(geometry.structure.dimension===2||geometry.structure.periodicSource?.completeness==='partial')
     throw toolError('INVALID_ARGUMENT','势能面计算需要真实三维结构和完整周期晶胞。');
-  return controller.createGroup(geometry,undefined,{constraints:source.constraints});
+  const confirmed=Boolean(
+    (source as {electronicStateConfirmed?:boolean}).electronicStateConfirmed===true
+    ||(source as {sourceElectronicState?:{confirmed?:boolean}}).sourceElectronicState?.confirmed===true,
+  );
+  return controller.createGroup(
+    confirmed?({...geometry,electronicStateConfirmed:true} as typeof geometry):geometry,
+    undefined,
+    {constraints:source.constraints,electronicConfirmed:confirmed},
+  );
 }
 
 async function configurePath(ctx:SciencePesContext,controller:PesController,args:Record<string,unknown>,algorithm:string,call?:McCall,batchLevel?:PesMethodDraft){
@@ -452,7 +467,7 @@ export function pesTools(ctx:SciencePesContext):McTool[]{
       return publicParameters(algorithm,method);
     },
   },{
-    name:'es_pes_mode_read',description:'Read one native same-frame Hessian mode from a settled PES run. Use the one-based mode and exact frameId returned under es_run_read.hessian. Returns signed frequency and the Cartesian direction in stable atom order. The direction has arbitrary sign and does not set the amplitude. No calculation is started.',
+    name:'es_pes_mode_read',description:'Read one native same-frame Hessian mode from a settled PES run. Use the one-based mode and frameId from es_run_read.hessian, or the selected OCI frame from es_run_read.neb.vibrations. Returns signed frequency and the Cartesian direction in stable atom order. The direction has arbitrary sign and does not set the amplitude. No calculation is started.',
     inputSchema:objectSchema({runId:{type:'string'},mode:{type:'integer',minimum:1},frameId:{type:'string'}},['runId','mode']),
     async call(args,call){
       const controller=await pesController(ctx),runId=textValue(args.runId,'runId');
@@ -525,13 +540,15 @@ export function pesTools(ctx:SciencePesContext):McTool[]{
       const patch=methodPatch(args.method,currentMethod,periodic),method=patch.method??currentMethod.method;
       if(method==='gxtb')throw toolError('INVALID_ARGUMENT','本工程选用 g-xTB。此势能面入口尚未支持该方法。');
       const algorithm=operation==='scan'?oneOf(args.algorithm,Object.keys(PES_ALGORITHMS.scan),'algorithm')??scanDraft?.algorithm??PES_DEFAULT_SCAN_ALGORITHM:
-        operation==='ts'?oneOf(args.algorithm,Object.keys(PES_ALGORITHMS.ts),'algorithm')??group?.ts.algorithm??'prfo':undefined;
-      const effectiveAlgorithm=operation==='scan'?effectivePesScanAlgorithm(algorithm!,periodic):operation==='hessian'?'numeric':operation==='irc'?'sella-irc':algorithm!;
+        operation==='ts'?oneOf(args.algorithm,Object.keys(PES_ALGORITHMS.ts),'algorithm')??group?.ts.algorithm??'auto-ts':undefined;
+      const freezes=group && resolvePesConstraintDefinitions(group,geometry.structure,geometry.documentId);
+      const mobile=geometry.structure.atoms.length-(freezes && freezes.enabled!==false ? freezes.frozenAtomIds.length : 0);
+      const effectiveAlgorithm=operation==='scan'?effectivePesScanAlgorithm(algorithm!,periodic,geometry.structure,mobile):operation==='hessian'?'numeric':operation==='irc'?'sella-irc':algorithm!;
       if(args.algorithm!==undefined&&algorithm===undefined&&args.algorithm!==effectiveAlgorithm)
         throw toolError('INVALID_ARGUMENT',`本操作使用固定算法 ${effectiveAlgorithm}。`,
           {operation,algorithm:effectiveAlgorithm,field:'algorithm',configurationChanged:false,submitted:false,
             recovery:{tool:'es_pes_parameters',arguments:{algorithm:effectiveAlgorithm,method}}});
-      if(operation==='scan'&&args.algorithm!==undefined&&effectiveAlgorithm!==algorithm)throw toolError('INVALID_ARGUMENT','该周期扫描请使用 L-BFGS 或 FIRE2。');
+      if(operation==='scan'&&args.algorithm!==undefined&&algorithm!=='auto-scan'&&effectiveAlgorithm!==algorithm)throw toolError('INVALID_ARGUMENT','该周期扫描请使用 L-BFGS 或 FIRE2。');
       if(periodic&&!periodicPesOperationAvailable(method,operation,effectiveAlgorithm))throw toolError('INVALID_ARGUMENT','所选计算级别未开放该周期计算入口。');
       const prior=operation==='scan'&&algorithm?scanDraft?.parametersByAlgorithm[effectiveAlgorithm]
         ??group?.cardDrafts?.[effectiveAlgorithm]?.parametersByAlgorithm[effectiveAlgorithm]??scanDraft?.parametersByAlgorithm[algorithm]:
@@ -563,9 +580,9 @@ export function pesTools(ctx:SciencePesContext):McTool[]{
         const axes:PesCard['axes']=requestedAxes?[{...requestedAxes[0],id:card.axes[0].id},
           requestedDimension===2?{...requestedAxes[1],id:card.axes[1].id}:card.axes[1]]:card.axes;
         const dimension=requestedDimension??card.dimension;
-        controller.updateCard(owned.id,card.id,current=>({...current,axes,dimension,algorithm:effectiveAlgorithm,
+        controller.updateCard(owned.id,card.id,current=>({...current,axes,dimension,algorithm:algorithm!,
           ...(args.axes!==undefined?{scanCoordinates:undefined,scanCoordinateDrafts:undefined,scanCoordinateOrder:undefined}:{}),
-          parametersByAlgorithm:{...current.parametersByAlgorithm,[effectiveAlgorithm]:parameters!}}));
+          parametersByAlgorithm:{...current.parametersByAlgorithm,[algorithm!]:parameters!}}));
       }else{
         if(operation==='ts'){
           controller.initializeTsSource(owned.id,nodeId,geometry);

@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import type { AdvancedPathBridge, AdvancedPathEvent, AdvancedPathRequest } from './path-contracts';
 import type { ConformerSamplingBridge, ConformerSamplingEvent, ConformerSamplingRequest } from './sampling-contracts';
 import type { AissBridge, AissEvent, AissRequest } from './docking-contracts';
@@ -13,7 +14,7 @@ export interface OwnedRouteSession<E> {
   /** Resolves only on this bridge's actual close receipt. */
   stop(): Promise<void>;
 }
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const same = (a: unknown, b: unknown) => deepJsonEqual(a, b);
 /** One owned subjob protocol waiter. It has no queue, scheduler, task mutation
  * or new route controller; AdvancedController remains the sole run owner. */
 function awaitOwnedRoute<R extends Request, E extends Event>(request: R, sessionId: string,

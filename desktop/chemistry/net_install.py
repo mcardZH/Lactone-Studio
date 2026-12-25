@@ -1,4 +1,10 @@
 """Install pinned NET files with the PES embedded interpreter."""
+import sys
+
+# CPython 3.12 platform queries can wait indefinitely on Windows WMI.
+if sys.platform == 'win32':
+    sys.modules.setdefault('_wmi', None)
+
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
 import importlib.metadata
@@ -7,11 +13,12 @@ import json
 import marshal
 import os
 from pathlib import Path, PurePosixPath
+import re
 import stat
-import sys
 import tarfile
 import threading
 import time
+import warnings
 import zipfile
 
 
@@ -24,10 +31,14 @@ BACKEND_MODULES = {
 }
 
 
-def ordinary(path, directory=False):
-    attributes = path.lstat()
+def ordinary(path, directory=False, *, managed=True):
+    native = native_file(path)
+    attributes = native.lstat()
     mode_ok = stat.S_ISDIR(attributes.st_mode) if directory else stat.S_ISREG(attributes.st_mode)
-    if not mode_ok or getattr(attributes, 'st_file_attributes', 0) & 0x400 or path.resolve(strict=True) != path:
+    junction = getattr(attributes, 'st_reparse_tag', 0) == getattr(stat, 'IO_REPARSE_TAG_MOUNT_POINT', -1)
+    # Cloud files can have a reparse tag without redirecting to another path.
+    # A user-selected input may have an aliased parent. Managed files may not.
+    if not mode_ok or junction or (managed and plain_path(native.resolve(strict=True)) != plain_path(native)):
         raise ValueError('NET 安装路径包含链接或非普通文件。')
     return attributes
 
@@ -39,13 +50,36 @@ def member(root, name):
     return root.joinpath(*PurePosixPath(name).parts)
 
 
-def native_path(path):
+def plain_path(path):
     value = str(path)
+    if os.name != 'nt':
+        return Path(path)
+    value = value.replace('/', '\\')
+    if value[:8].lower() == '\\\\?\\unc\\':
+        value = '\\\\' + value[8:]
+    elif value.startswith('\\\\?\\'):
+        value = value[4:]
+    plain = Path(value)
+    if value.startswith('\\\\.\\') or not plain.is_absolute() or '..' in plain.parts:
+        raise ValueError('NET 安装路径必须是规范的绝对文件路径。')
+    return Path(os.path.abspath(plain))
+
+
+def native_path(path):
+    value = str(plain_path(path))
     if os.name != 'nt':
         return value
     if value.startswith('\\\\'):
         return '\\\\?\\UNC\\' + value[2:]
     return '\\\\?\\' + value
+
+
+def native_file(path):
+    return Path(native_path(path))
+
+
+def resolved_path(path):
+    return plain_path(native_file(path).resolve(strict=True))
 
 
 def publish(prepared, destination, key, receipt_name):
@@ -125,18 +159,18 @@ def publish_layer(prepared, root, spec, checked):
 def stage_component(request):
     local_files = request.get('localFiles')
     from_cache = request.get('fromCache', False)
-    archive = None if local_files is not None else Path(request['source'])
+    archive = None if local_files is not None else native_file(Path(request['source']))
     if archive is not None:
         ordinary(archive, directory=from_cache)
-    transaction = Path(request['transaction'])
+    transaction = native_file(Path(request['transaction']))
     ordinary(transaction, directory=True)
     spec = request['artifact']
-    prepared = transaction / ('component-' + spec['key'])
+    prepared = transaction / ('c-' + spec['key'][:16])
     prepared.mkdir()
     checked = {prepared}
     if local_files is not None:
         for row, location in zip(spec['members'], local_files, strict=True):
-            file = Path(location)
+            file = native_file(Path(location))
             ordinary(file)
             with file.open('rb') as source:
                 write_member(prepared, row, source, checked)
@@ -154,8 +188,9 @@ def stage_component(request):
     elif spec['kind'] == 'weight':
         with archive.open('rb') as source:
             write_member(prepared, spec['members'][0], source, checked)
-    elif spec.get('format') == 'tar.gz':
-        with tarfile.open(archive, 'r:gz') as zipped:
+    elif spec.get('format') in ('tar.gz', 'conda-zstd'):
+        mode = 'r:gz' if spec['format'] == 'tar.gz' else 'r:'
+        with tarfile.open(archive, mode) as zipped:
             names = {info.name: info for info in zipped.getmembers()}
             if len(names) != len(zipped.getmembers()):
                 raise ValueError('NET 上游压缩包包含同名文件。')
@@ -189,7 +224,7 @@ def install_component(request, checked=None, allow_donor_failure=False):
             return False
         raise
     spec = request['artifact']
-    destination = Path(request['destination'])
+    destination = native_file(Path(request['destination']))
     if spec.get('layer'):
         publish_layer(prepared, destination, spec, checked if checked is not None else {destination})
     else:
@@ -212,10 +247,10 @@ def install_components(request):
 def install_bytecode(request, on_progress=None):
     """Derive checked CPython cache files from the verified sources, once per shared layer."""
     root = Path(request['destination'])
-    transaction = Path(request['transaction'])
+    transaction = native_file(Path(request['transaction']))
     ordinary(root, directory=True)
     ordinary(transaction, directory=True)
-    receipts = root / 'receipts'
+    receipts = native_file(root / 'receipts')
     ordinary(receipts, directory=True)
     cache_tag = sys.implementation.cache_tag
     python = '.'.join(map(str, sys.version_info[:3]))
@@ -226,17 +261,18 @@ def install_bytecode(request, on_progress=None):
         key = job['key']
         if len(key) != 64 or any(value not in '0123456789abcdef' for value in key):
             raise ValueError('NET 字节码来源身份无效。')
-        prepared = transaction / ('bytecode-' + key)
+        prepared = transaction / ('b-' + key[:16])
         prepared.mkdir()
         checksum = hashlib.sha256()
         count, byte_count, skipped = 0, 0, 0
         for row in job['members']:
             source = member(root, row['target'])
-            cache = member(root, row['cache'])
-            if str(cache) != importlib.util.cache_from_source(str(source)):
+            cache_path = member(root, row['cache'])
+            if str(cache_path) != importlib.util.cache_from_source(str(source)):
                 raise ValueError('NET 字节码目标与源码不匹配。')
+            cache = native_file(cache_path)
             ordinary(source)
-            data = source.read_bytes()
+            data = native_file(source).read_bytes()
             if len(data) != row['bytes'] or hashlib.sha256(data).hexdigest() != row['sha256']:
                 raise ValueError('NET 字节码来源与锁定源码不符。')
             try:
@@ -256,7 +292,7 @@ def install_bytecode(request, on_progress=None):
                     raise ValueError('NET 字节码安装位置不是独立文件。')
                 if info.st_size == len(encoded):
                     prior = cache.read_bytes()
-                if prior != encoded and not info.st_mode & stat.S_IWRITE:
+                if not info.st_mode & stat.S_IWRITE:
                     cache.chmod(stat.S_IREAD | stat.S_IWRITE)
             except FileNotFoundError:
                 pass
@@ -275,7 +311,6 @@ def install_bytecode(request, on_progress=None):
                     # Another ES can publish the same derived bytes at the same time.
                     if ordinary(cache).st_nlink != 1 or cache.read_bytes() != encoded:
                         raise
-            cache.chmod(stat.S_IREAD)
             checksum.update(row['cache'].encode('utf-8') + b'\0' + hashlib.sha256(encoded).digest())
             count += 1
             byte_count += len(encoded)
@@ -300,49 +335,88 @@ def install_bytecode(request, on_progress=None):
 
 
 def probe(root, config, device, layout=None):
+    # Some Torch builds warn about the optional NumPy bridge at import time.
+    # Keep other warnings, backend import errors, and the actual tensor probe.
+    with warnings.catch_warnings():
+        warnings.filterwarnings('ignore', message=r'^Failed to initialize NumPy\b', category=UserWarning)
+        try:
+            return _probe_environment(root, config, device, layout)
+        except (RuntimeError, OSError) as error:
+            detail = str(error)
+            if device == 'gpu' and re.search(
+                r'NVIDIA driver (?:on your system )?is too old\b|CUDA driver version is insufficient\b|cudaErrorInsufficientDriver\b',
+                detail, re.IGNORECASE
+            ):
+                cuda = config.get('cuda') or '12.8'
+                raise ValueError(f'当前 NVIDIA 驱动无法启动 CUDA {cuda} 运行环境。请升级 NVIDIA 驱动后重试，'
+                                 f'或切换为 CPU 环境。\n{detail}') from error
+            if device == 'gpu' and re.search(r'Found no NVIDIA driver|No CUDA GPUs are available', detail, re.IGNORECASE):
+                raise ValueError(f'未检测到可用的 NVIDIA GPU 或驱动。请检查设备及驱动，或切换为 CPU 环境。\n{detail}') from error
+            raise
+
+
+def _probe_environment(root, config, device, layout):
     ordinary(root, directory=True)
     if '.'.join(map(str, sys.version_info[:3])) != config['python']:
         raise ValueError('PES 解释器与该 NET 环境要求的 Python 版本不匹配。')
     family = config['family']
+    root = plain_path(root)
     if layout is None:
         lanes = config.get('lanes', [family, 'aimnet'] if family == 'pet' else [family])
         roots = {name: [root / name] for name in (*lanes, 'common')}
         solvent = root / 'solvent'
         search = [str(root / name) for name in (*lanes, 'common')]
     else:
-        roots = {family: [Path(p) for p in values] for family, values in layout['roots'].items()}
-        search = layout['pythonPaths']
-        solvent = Path(layout['solventRoot']) if family == 'solvent' else None
+        roots = {family: [plain_path(p) for p in values] for family, values in layout['roots'].items()}
+        search = [str(plain_path(folder)) for folder in layout['pythonPaths']]
+        solvent = plain_path(layout['solventRoot']) if family == 'solvent' else None
         for folder in map(Path, search):
             ordinary(folder, directory=True)
     sys.path[:0] = search
     import torch
 
-    backend = importlib.metadata.distribution(config['backend'])
-    expected_paths = set(map(Path, search))
     common = roots['common']
-    if backend.version != config['version'] or backend.locate_file('').resolve() not in expected_paths:
-        raise ValueError('实际加载的 NET 后端不符合锁定版本。')
     if (str(torch.__version__) != config['torch'] or torch.version.cuda != config['cuda']
-            or not any(Path(torch.__file__).resolve().is_relative_to(directory / 'torch') for directory in common)):
+            or not any(resolved_path(torch.__file__).is_relative_to(directory / 'torch') for directory in common)):
         raise ValueError('实际加载的 Torch 或 CUDA 不符合锁定版本。')
-    if device == 'gpu' and not torch.cuda.is_available():
-        raise ValueError('此机器上的 NVIDIA GPU 或驱动无法使用已锁定的 CUDA 运行环境。')
+    # is_available() can turn an initialization error into a warning and False.
+    # The allocation below initializes the requested device and retains its diagnostic.
     target = 'cuda' if device == 'gpu' else 'cpu'
-    if torch.ones(1, device=target).item() != 1:
+    sample = torch.ones(1, device=target)
+    value = sample.item()
+    if sample.device.type != target or value != 1:
         raise ValueError('NET 计算设备启动检查失败。')
-    expected_warp = config.get('warp')
+    if family == 'common':
+        progress(torchProbe={'version': str(torch.__version__), 'cuda': torch.version.cuda,
+                             'device': str(sample.device),
+                             'name': torch.cuda.get_device_name(sample.device) if device == 'gpu' else 'CPU',
+                             'value': value})
+        return
+
+    expected_paths = set(map(Path, search))
+    backend = importlib.metadata.distribution(config['backend'])
+    if backend.version != config['version'] or resolved_path(backend.locate_file('')) not in expected_paths:
+        raise ValueError('实际加载的 NET 后端不符合锁定版本。')
+    expected_warp = config.get('warp') or config.get('warpCpu')
     if expected_warp:
         dist = importlib.metadata.distribution('warp-lang')
-        if dist.version != expected_warp['version'] or dist.locate_file('').resolve() not in expected_paths:
+        if dist.version != expected_warp['version'] or resolved_path(dist.locate_file('')) not in expected_paths:
             raise ValueError('Warp 运行库版本或来源不符，请升级此 NET 环境到官方 CUDA 12 组件。')
+    if config.get('warpCpu'):
+        import warp as wp
+        from warp._src import context
+        wp.init()
+        if (wp.__version__ != expected_warp['moduleVersion'] or context.runtime.is_cuda_enabled
+                or resolved_path(wp.__file__).parent.parent != resolved_path(dist.locate_file(''))
+                or wp.zeros(1, dtype=wp.float32, device='cpu').numpy()[0] != 0):
+            raise ValueError('CPU Warp 未使用已校验的无 CUDA 运行库。')
     if device == 'gpu' and (expected_warp or config.get('sharedOps')):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from pes_net_cuda_failure import require_warp_cuda
         warp_device = require_warp_cuda(0)
         import warp as wp
         if expected_warp and (wp.__version__ != expected_warp['moduleVersion']
-                or Path(wp.__file__).resolve().parent.parent != dist.locate_file('').resolve()):
+                or resolved_path(wp.__file__).parent.parent != resolved_path(dist.locate_file(''))):
             raise ValueError('Warp Python 模块与已验证的 CUDA 12 安装身份不一致。')
         try:
             sample = wp.zeros(1, dtype=wp.float32, device=warp_device)
@@ -358,15 +432,15 @@ def probe(root, config, device, layout=None):
         from nvalchemiops.interactions.dispersion import _dftd3
         from nvalchemiops.torch.neighbors import prepare_neighbor_list
 
-        if (ops.version != shared['version'] or ops.locate_file('').resolve() not in common
-                or not any(Path(nvalchemiops.__file__).resolve().is_relative_to(directory / 'nvalchemiops') for directory in common)
+        if (ops.version != shared['version'] or resolved_path(ops.locate_file('')) not in common
+                or not any(resolved_path(nvalchemiops.__file__).is_relative_to(directory / 'nvalchemiops') for directory in common)
                 or not callable(prepare_neighbor_list) or not callable(_dftd3.dftd3_matrix)):
             raise ValueError('实际加载的共享 NET 求值库与锁定版本不符。')
     name = config['backend']
     if name not in BACKEND_MODULES:
         return
     module = __import__(BACKEND_MODULES[name], fromlist=['__file__'])
-    if not any(Path(module.__file__).resolve().is_relative_to(directory) for directory in roots[family]):
+    if not any(resolved_path(module.__file__).is_relative_to(directory) for directory in roots[family]):
         raise ValueError('实际导入的 NET 求值模块不属于已安装环境。')
     if family == 'solvent':
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -375,24 +449,84 @@ def probe(root, config, device, layout=None):
         checkpoint = solvent / 'anysolv' / 'models' / 'model_compact.pt'
         ordinary(checkpoint)
         runtime = AnySolvCompact(solvent)
-        if runtime.checkpoint != checkpoint:
+        if plain_path(runtime.checkpoint) != checkpoint:
             raise ValueError('实际加载的 AnySolv 权重不属于已安装环境。')
-        model = module.load_model(str(checkpoint), device=target)
+        model = module.load_model(native_path(checkpoint), device=target)
         tensor = next(model.parameters())
         if tensor.device.type != target:
             raise ValueError('AnySolv 计算设备启动检查失败。')
 
 
 def install_view(request):
-    transaction = Path(request['transaction'])
+    transaction = native_file(Path(request['transaction']))
     ordinary(transaction, directory=True)
     prepared = transaction / ('model-' + request['key'][:20])
     prepared.mkdir()
     (prepared / 'runtime.json').write_text(json.dumps(request['runtime'], ensure_ascii=False), encoding='utf-8')
     (prepared / '.installed.json').write_text(request['key'], encoding='utf-8')
-    destination = Path(request['destination'])
+    destination = native_file(Path(request['destination']))
     probe(prepared, request['config'], request['device'], request['layout'])
     publish(prepared, destination, request['key'], '.installed.json')
+
+
+def stage_offline_bundle(request):
+    source = native_file(Path(request['source']))
+    transaction = native_file(Path(request['transaction']))
+    ordinary(source, managed=False)
+    ordinary(transaction, directory=True)
+    with zipfile.ZipFile(source) as bundle:
+        entries = bundle.infolist()
+        files = {entry.filename: entry for entry in entries}
+        manifest = files.get('net-offline.json')
+        if len(files) != len(entries) or not manifest or manifest.file_size > 64 * 1024:
+            raise ValueError('NET 离线包清单缺失、重复或过大。')
+        if any(entry.is_dir() or entry.flag_bits & 1 or stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFREG)
+               for entry in entries):
+            raise ValueError('NET 离线包只能包含普通文件。')
+        record = json.loads(bundle.read(manifest).decode('utf-8'))
+        if not isinstance(record, dict) or record.get('schema') != 1 or not isinstance(record.get('device'), str):
+            raise ValueError('NET 离线包清单格式无效。')
+        device = record['device']
+        allowed = request['allowed'].get(device)
+        if not allowed:
+            raise ValueError('NET 离线包设备与当前选择或发行配方不匹配。')
+        rows = record.get('artifacts')
+        if not isinstance(rows, list) or not rows or len(rows) > len(allowed):
+            raise ValueError('NET 离线包没有可导入的发行组件。')
+        expected = set()
+        selected = []
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get('sha256'), str) or type(row.get('bytes')) is not int:
+                raise ValueError('NET 离线包组件身份无效。')
+            digest, size = row['sha256'], row['bytes']
+            name = 'sha256/' + digest
+            if allowed.get(digest) != size or name in expected or name not in files or files[name].file_size != size:
+                raise ValueError('NET 离线包组件与发行清单不符。')
+            expected.add(name)
+            selected.append((digest, size, files[name]))
+        if set(files) != expected | {'net-offline.json'}:
+            raise ValueError('NET 离线包含有清单之外的文件。')
+        total = sum(size for _, size, _ in selected)
+        received = 0
+        last = float('-inf')
+        for index, (digest, size, entry) in enumerate(selected, 1):
+            count = 0
+            sha = hashlib.sha256()
+            with bundle.open(entry) as infile, (transaction / (digest + '.offline')).open('xb') as outfile:
+                while chunk := infile.read(1024 * 1024):
+                    count += len(chunk)
+                    if count > size:
+                        raise ValueError('NET 离线包组件超过锁定文件大小。')
+                    outfile.write(chunk)
+                    sha.update(chunk)
+                    received += len(chunk)
+                    now = time.monotonic()
+                    if now - last >= 0.25 or received == total:
+                        progress(device=device, itemIndex=index, itemTotal=len(selected), receivedBytes=received, totalBytes=total)
+                        last = now
+            if count != size or sha.hexdigest() != digest:
+                raise ValueError('NET 离线包组件的 SHA-256 或字节数与发行清单不符。')
+        progress(device=device, digests=[row[0] for row in selected])
 
 
 def main():
@@ -421,6 +555,8 @@ def main():
         install_view(request)
     elif request['action'] == 'probe':
         probe(Path(request['view']), request['config'], request['device'], request.get('layout'))
+    elif request['action'] == 'offline':
+        stage_offline_bundle(request)
     else:
         raise ValueError('未知的 NET 安装操作。')
 

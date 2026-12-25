@@ -111,7 +111,7 @@ export async function importWorkspaceItems(files: ScientificSourceFile[], option
       }
       if (identity.status === 'conflict' || identity.software === 'cp2k' && identity.format === 'output') {
         await source.close?.();
-        throw new Error(identity.message ?? '识别为CP2K来源；本轮未提供CP2K结果解析。');
+        throw new Error(identity.message ?? '已识别为 CP2K 输出文件，当前版本暂不支持读取其计算结果。');
       }
       const isXyz = identity.format === 'xyz', isOutput = identity.format === 'output';
       const isFchk = identity.format === 'fchk';

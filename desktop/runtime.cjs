@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { developmentNative } = require('./current-runtime.cjs');
 const { pythonEnvironment, resolvePesRuntime } = require('./pes-runtime.cjs');
+const { isolatedPythonArgs } = require('./python-spawn.cjs');
 
 const ALLOWED_PTH_STDLIB_BY_PLATFORM = Object.freeze({
   'win32-x64': new Set(['.', 'Lib', 'DLLs', 'python312.zip']),
@@ -98,11 +99,24 @@ function chemistryRuntime({
   packaged,
   resourcesPath,
   appPath,
+  isolatedIO = false,
+  scratchPath,
   environment = process.env,
   platform = process.platform,
   arch = process.arch,
   platformId
 }) {
+  const sharedResources = !packaged && isolatedIO ? environment.ES_L2_SHARED_RESOURCES : undefined;
+  if (sharedResources !== undefined) {
+    if (!path.isAbsolute(sharedResources) || !path.isAbsolute(scratchPath ?? '')) {
+      throw Error('DEV_RUNTIME_MISSING: 共享化学引擎需要绝对运行库路径和隔离工作目录。');
+    }
+    const executable = path.join(sharedResources, 'chemistry', platform === 'win32' ? 'engine.exe' : 'engine');
+    if (!fs.lstatSync(executable).isFile() || path.relative(executable, fs.realpathSync.native(executable))) {
+      throw Error('DEV_RUNTIME_MISSING: 共享化学引擎文件不存在或路径经过链接。');
+    }
+    return { executable, args: [], cwd: scratchPath, bundled: true };
+  }
   if (packaged) {
     const executable = path.join(
       resourcesPath,
@@ -129,9 +143,10 @@ function chemistryRuntime({
     ) {
       throw new Error('DEV_RUNTIME_MISSING: 显式选择的 SCIYUE_PYTHON 不存在。');
     }
+    // Explicit development overrides may rely on PYTHONPATH for the supplied bootstrap.
     return {
       executable,
-      args: ['-B', engine],
+      args: ['-B', '-X', 'utf8', engine],
       cwd: path.dirname(engine),
       bundled: false,
       provenance: { source: 'explicit-user-override', locked: false }
@@ -146,7 +161,7 @@ function chemistryRuntime({
     }
     return {
       ...selected,
-      args: ['-I', '-S', '-B', bootstrap],
+      args: isolatedPythonArgs(bootstrap),
       cwd: path.dirname(engine),
       bundled: false
     };
@@ -162,11 +177,11 @@ function surfaceRuntime(location, bundledSource) {
     const runtime = chemistryRuntime(location);
     return { ...runtime, args: [...runtime.args, '--surface'] };
   }
-  const { executable, args, cwd } = resolvePesRuntime(location);
+  const { executable, bootstrap, cwd } = resolvePesRuntime(location);
   const entry = path.join(location.appPath, 'desktop', 'chemistry', 'portable_surface.py');
   if (!fs.lstatSync(entry).isFile() || path.relative(entry, fs.realpathSync.native(entry)) !== '') {
     throw new Error('BUNDLED_RUNTIME_MISSING: 便携包的格点分析入口不可用。');
   }
-  return { executable, args: ['-I', '-B', entry, args[2]], cwd, env: pythonEnvironment(executable, location.platform) };
+  return { executable, args: isolatedPythonArgs(entry, bootstrap), cwd, env: pythonEnvironment(executable, location.platform) };
 }
 module.exports = { chemistryRuntime, surfaceRuntime, validateToolchainStartupPaths };

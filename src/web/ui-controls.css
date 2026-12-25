@@ -56,12 +56,12 @@
   --ui-analysis-tools-bg:#f6fbf8;
   --ui-workspace-tools-bg:var(--ui-sidebar-bg);
   --ui-workspace-canvas-bg:#fbfefb;
-  --ui-table-header-bg:#f2faf5;
+  --ui-table-header-bg:#f1f5f9;
   --ui-table-body-bg:#fff;
   --ui-table-row-alt-bg:var(--ui-table-body-bg);
-  --ui-table-line:#d1e4d9;
-  --ui-subcard-bg:#fafdfb;
-  --ui-divider-line:#d8ebe0;
+  --ui-table-line:#d8e1eb;
+  --ui-subcard-bg:#f8fafc;
+  --ui-divider-line:#dce4ee;
   --ui-divider-active:var(--ui-control-accent);
   --ui-shadow-tint:22 72 52;
   /* A 1 px native border plus the contiguous .2 px inset paints the approved

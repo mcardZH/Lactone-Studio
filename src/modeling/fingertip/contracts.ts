@@ -7,12 +7,12 @@ export type FingertipPreset = 'pull' | 'compress' | 'flatten' | 'extend' | 'comp
 export type FingertipShape = 'plane' | 'sphere' | 'cylinder';
 export type FingertipHydrogenTreatment = 'mass-4' | 'shake-xh' | 'natural';
 export type FingertipDeformationMode = 'md' | 'optimize';
-export type FingertipOptimizer = 'lbfgs' | 'fire2';
+export type FingertipOptimizer = 'lbfgs' | 'fire2' | 'tric-rfo' | 'tric' | 'sqnm' | 'bfgs' | 'precon-exp';
 export type FingertipLoadingSchedule = 'staged-v1';
 export type FingertipThermostat = 'v-rescale' | 'off';
 export const FINGERTIP_DEFAULT_COUPLING_TIME_FS = 500;
 export const FINGERTIP_DEFAULT_PULL_STIFFNESS = 4;
-export const FINGERTIP_DEFAULT_INTERACTIVE_RELAX_STEPS = 5;
+export const FINGERTIP_DEFAULT_INTERACTIVE_RELAX_STEPS = 15;
 export const FINGERTIP_DEFAULT_INTERACTIVE_BUDGET_MS = 40;
 export const FINGERTIP_DEFAULT_FINAL_RELAX_STEPS = 500;
 export const FINGERTIP_DEFAULT_OPTIMIZER_STEP_ANGSTROM = .1;
@@ -91,12 +91,16 @@ export interface FingertipRestraint extends FingertipMeasurement {
   stiffness: number; // eV/Å² or eV/rad²
 }
 export interface FingertipCard {
+  automaticOptimizer?: boolean;
+  adaptiveBudget?: boolean;
   id: string;
   preset: FingertipPreset;
   /** Absent on legacy preset cards. */
   mode?: FingertipDeformationMode;
   loadingSchedule?: FingertipLoadingSchedule;
   steps?: number;
+  optimizer?: FingertipOptimizer;
+  relax?: number;
   groups: FingertipGroup[];
   loads: FingertipLoad[];
   walls: FingertipWall[];
@@ -154,6 +158,7 @@ export function fingertipMdSettingsIssue(card: FingertipMdSettings, previous?: F
     return '含氢处理设置无效。';
 }
 export interface FingertipSettings {
+  automaticOptimizer?: boolean;
   follow: 'fixed' | 'spring' | 'internal';
   motion: 'move' | 'turn';
   guide: 'free' | 'axis' | 'plane';
@@ -162,11 +167,13 @@ export interface FingertipSettings {
   angle: number; // degrees
   relax: number;
   /** Present on the new default drag recipe. Checked only after an accepted optimization point. */
-  interactiveBudgetMs?: typeof FINGERTIP_DEFAULT_INTERACTIVE_BUDGET_MS;
+  interactiveBudgetMs?: number;
+  adaptiveBudget?: boolean;
   optimizer?: FingertipOptimizer;
   convergencePreset?: PesConvergencePreset;
   fmaxHartreePerBohr?: number;
   maxOptimizerStep?: number; // Å
+  releaseOptimizer?: FingertipOptimizer;
   finalRelax?: number;
   grip: string[];
   gripImages?: Vector3[];
@@ -274,6 +281,7 @@ export interface FingertipEvent extends FingertipIdentity {
   frame?: FingertipFrame;
   frames?: FingertipFrame[];
   message?: string;
+  errorCode?: string;
   backend?: string;
   resourceGrant?: unknown;
   provenance?: Record<string, unknown>;

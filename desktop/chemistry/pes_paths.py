@@ -14,7 +14,7 @@ from scipy import __version__ as scipy_version
 
 from advanced_path import sidpp_tangent
 from pes_coordinates import CoordinateError
-from pes_core import PathRecords, PesCancelled, PesError, frame, path_energy_components
+from pes_core import PathRecords, PesCancelled, PesError, default_path_beads, frame, path_energy_components
 
 
 EV_PER_ANGSTROM = units.Hartree / units.Bohr
@@ -250,6 +250,7 @@ class _PathResult:
         self.reference = {}
         self.physical = {}
         self.history = []
+        self.oci_vibrations = {}
         self.recorder = PathRecords(ctx) if ctx is not None and request['algorithm'] in ('ci-neb', 'de-gsm', 'fsm') else None
         self.last_phase = request['algorithm']
         self.provenance = {'algorithm': request['algorithm'], 'sIdpp': {'segments': [], 'objectiveGradientUnit': 'angstrom^-3'}}
@@ -298,6 +299,30 @@ class _PathResult:
             result = dict(status=status, frames=[], pathRecords=list(self.recorder.records.values()),
                           lastPathRecordId=last, series=[dict(id='path', kind='path')],
                           provenance={**self.provenance, **details, 'recordInterval': self.recorder.interval})
+            final_record = self.recorder.records.get(last)
+            if final_record and final_record['phase'] == 'ci-neb-v2-final':
+                vibrations = []
+                for item in final_record['frames']:
+                    bead = item['bead']
+                    xyz, _, _, observation = self.physical[bead-1]
+                    retained = self.oci_vibrations.get(observation.get('ociHandoffIndex'))
+                    if not retained:
+                        continue
+                    hessian = retained['hessian']
+                    positions = xyz.tolist()
+                    if hessian['geometryAngstrom'] != positions:
+                        continue
+                    payload = dict(retained, bead=bead, frameId=item['id'])
+                    hessian = dict(hessian, frameId=item['id'])
+                    if not vibrations:
+                        result.update(hessian=hessian, frequencies=payload.pop('frequencies'))
+                        del payload['hessian']
+                    else:
+                        payload['hessian'] = hessian
+                    vibrations.append(payload)
+                    result['frames'].append(dict(item, positions=positions))
+                if vibrations:
+                    result['ociVibrations'] = vibrations
             if 'error' in details:
                 result['error'] = details['error']
             return result
@@ -1072,19 +1097,45 @@ def _run_path(request, ctx):
     algorithm = request['algorithm']
     # New cards send their selected bead count, initializer and cadence.
     # Omitted parameters keep the defaults of historical worker requests.
-    count = _int(options, 'beads', 12, minimum=2 if algorithm in ('de-gsm', 'fsm') else 3)
+    count = _int(options, 'beads', default_path_beads(request), minimum=2 if algorithm in ('de-gsm', 'fsm') else 3)
     result = _PathResult(request, ctx)
     try:
         ctx.check_cancelled()
         symbols, anchors, anchor_images = _anchors(request, ctx.constraints, count)
+        if algorithm == 'ci-neb' and options.get('preoptimizeEndpoints') is True:
+            from pes_opt import default_geometry_optimizer, run as run_opt
+            endpoints = []
+            result.provenance['endpointOptimization'] = endpoints
+            for slot in (0, len(anchors)-1):
+                bead, xyz = anchors[slot]
+                solver = options.get('endpointOptimizer', 'auto')
+                if solver == 'auto':
+                    solver = default_geometry_optimizer(request, xyz)
+                opt = dict(request, operation='opt', algorithm=solver, parameters={
+                    **options, 'batchFinalOnly':True, 'rebuildBonds':False,
+                    'convergencePreset':options.get('endpointConvergencePreset','normal')})
+                if opt['parameters']['convergencePreset']=='custom':
+                    from pes_convergence import KEYS
+                    opt['parameters']['convergenceLimits']={key:options['endpoint'+key[0].upper()+key[1:]]
+                        for key in KEYS if 'endpoint'+key[0].upper()+key[1:] in options}
+                relaxed = run_opt(opt, ctx, initial=xyz)
+                last = relaxed['frames'][-1]
+                endpoints.append(dict(bead=bead+1, algorithm=solver, status=relaxed['status'], convergenceChannel=last.get('convergenceChannel'),
+                    convergenceThresholds=relaxed['provenance']['convergenceThresholds'],
+                    acceptedSteps=last['step'], energyHartree=last['energyHartree'], positions=last['positions'],
+                    optimizer=relaxed['provenance']['optimizer']))
+                if relaxed['status'] != 'completed':
+                    return result.finish(ctx, relaxed['status'])
+                anchors[slot] = bead, np.asarray(last['positions'])
         if anchor_images:
             result.provenance['periodicPath'] = dict(endpointImages=anchor_images,
                                                       anchorBeads=[index + 1 for index, _ in anchors])
         native_gsm = (algorithm == 'de-gsm' and options.get('gsmGrowth',
                       'native' if options.get('executionProfile') == 'pes-v222' else 'sidpp') == 'native')
-        initializer = options.get('pathInitializer', 'sidpp') if algorithm == 'ci-neb' else None
-        if initializer is not None and initializer not in ('sidpp', 'fsm'):
-            raise PathInputError('pathInitializer requires sidpp or fsm')
+        modern_neb = algorithm == 'ci-neb' and _bool(options, 'nebV2', False)
+        initializer = options.get('pathInitializer', 'cfb-enm' if modern_neb else 'sidpp') if algorithm == 'ci-neb' else None
+        if initializer is not None and initializer not in ('sidpp', 'fsm', 'fb-enm', 'cfb-enm'):
+            raise PathInputError('Unknown CI-NEB path initializer')
         if initializer is not None:
             result.provenance['pathInitializer'] = initializer
         fsm_growth = options.get('fsmGrowth', 'sidpp')
@@ -1101,6 +1152,24 @@ def _run_path(request, ctx):
             result.reference = {index: (xyz, None, 0, {'initialAnchor': True}) for index, xyz in anchors}
             result.provenance['sIdpp'] = {'used': False, 'segments': []}
             initial_phase = 'native-dlc-initial' if native_gsm else 'fsm-native-initial'
+        elif initializer in ('fb-enm', 'cfb-enm'):
+            from pes_path_enm import build_elastic_path
+            from pes_core import atom_numbers
+
+            reference = [None] * count
+            evidence = []
+            for (lo, first), (hi, last) in zip(anchors, anchors[1:]):
+                images, stats = build_elastic_path(
+                    first, last, hi-lo+1, ctx.constraints, atom_numbers(request),
+                    correlated=initializer=='cfb-enm', check_cancelled=ctx.check_cancelled)
+                reference[lo:hi+1] = images
+                evidence.append(dict(firstBead=lo+1, lastBead=hi+1, **stats))
+            result.provenance['sIdpp'] = {'used': False, 'segments': []}
+            result.provenance['elasticNetwork'] = {'method':initializer, 'segments':evidence, 'physicalEvaluations':0}
+            indices = {i for i, _ in anchors}
+            result.reference = {i: (xyz, None, 0, {'initialAnchor': i in indices})
+                                for i, xyz in enumerate(reference)}
+            initial_phase = initializer
         else:
             if algorithm == 'ci-neb':
                 seeds = {index: (xyz, None, 0, {'initialAnchor': True}) for index, xyz in anchors}
@@ -1136,7 +1205,12 @@ def _run_path(request, ctx):
                 # final real batch survives even when its last round is not N.
                 result.provenance['initializer'] = copy.deepcopy(result.provenance)
                 result.recorder.finish()
-            status = run_ci_neb(reference, symbols, ctx, options, result)
+            if modern_neb:
+                from pes_neb import run_ci_neb_v2
+                status = run_ci_neb_v2(reference, symbols, ctx, options, result,
+                                       protected=[i for i, _ in anchors[1:-1]])
+            else:
+                status = run_ci_neb(reference, symbols, ctx, options, result)
         elif algorithm == 'de-gsm':
             status = _de_gsm(reference, ctx, options, result, anchors=anchors)
         elif algorithm == 'fsm':

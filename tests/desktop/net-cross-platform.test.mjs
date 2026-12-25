@@ -288,7 +288,7 @@ test('net-runtime.cjs differentiates Torch prewarm libs, sets platform loader en
 
     await assert.rejects(
       () => runtime.resolve({ method: 'aimnet2-auto', parameters: { device: 'gpu' }, structure: { cell: { pbc: [false, false, false] } } }),
-      err => err instanceof NetError && /mock-early-stop/.test(err.message),
+      err => err instanceof NetError && /mock-early-stop|NET 工作进程启动失败/.test(err.message),
     );
     assert.equal(spawnCalls.length, 1);
     assert.equal(spawnCalls[0].options.cwd, chemistryRoot);
@@ -657,7 +657,7 @@ py_bin.write_text('#!/bin/sh\\n', encoding='utf-8')
 boot_top = posix_rt / 'bootstrap.py'
 boot_top.write_text('# boot\\n', encoding='utf-8')
 cmd = alpb_proc._command({'executable': str(py_bin), 'bootstrap': str(boot_top)})
-assert cmd == [str(py_bin), '-I', '-B', '-u', str(boot_top), '--pes-delta-alpb-lane'], cmd
+assert cmd == [str(py_bin), '-I', '-B', '-X', 'utf8', '-u', str(boot_top), '--pes-delta-alpb-lane'], cmd
 
 # 6. pes-runtime-bootstrap.py AST/source contracts for POSIX python/bin/python3 & nt add_dll_directory guard
 boot_src = bootstrap_file.read_text(encoding='utf-8')

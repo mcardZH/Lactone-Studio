@@ -1,3 +1,4 @@
+import {observedOptimizerMethods} from './geometry-optimizer-methods';
 import { gaussianRouteTokens, parseGaussianSource, type GaussianSourceMeta } from '../core/gaussian-source';
 import { parseOrcaInputSource, orcaSourceLine } from '../core/orca/input-source';
 import { canonicalBasis, METHODS } from '../core/catalog';
@@ -601,6 +602,19 @@ function collectAdvancedFacts(root: unknown, documents: readonly WorkspaceDocume
           continue;
         }
         const shared = bag(calculation?.sharedOptimization), provenance = bag(shared?.provenance);
+        if (taskId && runId && stageId && frameId && calculation && provenance && shared && Number.isFinite(calculation.energyHartree)) {
+          const frame=retainedFrame(frameId);
+          const optimizer=bag(provenance.optimizer);
+          if(frame && frame.taskId===taskId && (frame.runId===undefined||frame.runId===runId) && frame.stageId===stageId
+            && frame.candidateId===calculation.candidateId && frame.energyHartree===calculation.energyHartree && shared.frameId
+            && ['optimized','intermediate'].includes(String(frame.kind)) && ['completed','unconverged'].includes(String(calculation.status))){
+            for(const used of observedOptimizerMethods(optimizer,provenance.acceptedSteps))for(const owner of owners){
+              const base={documentId:owner.id,taskId,jobId:runId,stage:stageId,frameId,kind:'retained-result' as const,
+                purpose:'受管构象精修实际接受的优化步',evidence:[{kind:'metadata' as const,locator:'advanced:'+taskId+':'+runId+':'+stageId+':'+frameId,detail:JSON.stringify(optimizer)}]};
+              addFact(output,base,'pes-method',used);
+            }
+          }
+        }
         const netMethod = str(provenance?.method);
         if (netMethod && knownNetCitationMethod(netMethod)) {
           const net = netCitationEvidence(netMethod, provenance);

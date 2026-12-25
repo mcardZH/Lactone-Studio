@@ -1,6 +1,7 @@
 "use strict";
 const crypto = require("node:crypto");
 const { fail } = require("./platform/global-settings.cjs");
+const { decodeChemistryBytes } = require("./chemistry-text.cjs");
 function previewSourceIdentity(value) {
 	return {
 		taskId: value.artifact?.taskId || value.run?.taskId || null,
@@ -89,7 +90,7 @@ function createPreviewService({
 	function align(bytes, byteStart, byteEnd, totalBytes) {
 		let first = 0,
 			last = bytes.length;
-		while (first < last && (bytes[first] & 0xc0) === 0x80) first++;
+		while (byteStart > 0 && first < last && (bytes[first] & 0xc0) === 0x80) first++;
 		if (byteEnd < totalBytes) {
 			let start = last - 1;
 			while (start >= first && (bytes[start] & 0xc0) === 0x80) start--;
@@ -99,6 +100,25 @@ function createPreviewService({
 			}
 		}
 		return { bytes: bytes.subarray(first, last), start: byteStart + first, end: byteStart + last };
+	}
+	function readText(bytes, start, size) {
+		const end = start + bytes.length;
+		if (bytes.includes(0)) throw fail("BINARY_PREVIEW_UNSUPPORTED");
+		const aligned = align(bytes, start, end, size);
+		try {
+			return { ...aligned, text: new TextDecoder("utf-8", { fatal: true }).decode(aligned.bytes) };
+		} catch {
+			// A UTF-8 continuation-byte rule would remove real GB18030 bytes.
+			// If a window splits a legacy row, prefer a complete physical range.
+			try { return { start, end, text: decodeChemistryBytes(bytes) }; }
+			catch {
+				const boundary = bytes.findIndex(byte => byte === 10 || byte === 13);
+				const first = start > 0 ? boundary + 1 : 0;
+				const last = Math.max(bytes.lastIndexOf(10), bytes.lastIndexOf(13)) + 1;
+				if (last <= first) throw fail("PREVIEW_TEXT_ENCODING", "没有找到可完整解码的文本行。");
+				return { start: start + first, end: start + last, text: decodeChemistryBytes(bytes.subarray(first, last)) };
+			}
+		}
 	}
 	return {
 		async read({ ownerId, artifactId, anchor, maxBytes, expectedSourceIdentity }) {
@@ -118,9 +138,8 @@ function createPreviewService({
 							: Math.min(size, Math.max(0, Number.isSafeInteger(anchor) ? anchor : 0));
 				const raw = await range(value, offset, Math.min(length, size - offset), controller.signal);
 				if (controller.signal.aborted) throw fail("PREVIEW_CANCELLED");
-				const aligned = align(raw, offset, offset + raw.length, size);
-				if (aligned.bytes.includes(0)) throw fail("BINARY_PREVIEW_UNSUPPORTED");
-				const text = new TextDecoder("utf-8", { fatal: true }).decode(aligned.bytes),
+				const aligned = readText(raw, offset, size);
+				const text = aligned.text,
 					digest = crypto.createHash("sha256").update(raw).digest("hex");
 				return {
 					sourceIdentity,

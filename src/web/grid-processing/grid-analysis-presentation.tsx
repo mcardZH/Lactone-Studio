@@ -19,7 +19,7 @@ export function gridAnalysisExports(table:ScientificTableProjection,name:string)
   return {
     txt:{fileName:name+'.txt',text:tsv},
     tsv:{fileName:name+'.tsv',text:tsv},
-    csv:{fileName:name+'.csv',text:()=>[table.columns.map(header=>header.label),...table.rows.map(row=>row.cells)].map(row=>row.map(csvCell).join(',')).join('\r\n')+'\r\n'},
+    csv:{fileName:name+'.csv',text:()=>'\uFEFF'+[table.columns.map(header=>header.label),...table.rows.map(row=>row.cells)].map(row=>row.map(csvCell).join(',')).join('\r\n')+'\r\n'},
   } satisfies Record<string,PlotTextExport>;
 }
 

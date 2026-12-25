@@ -414,6 +414,7 @@ export default function OrcaWorkbench({ runInputDelivery, request, onChange, onG
     <div className="orca-layout" ref={layout} style={{ '--orca-form-width': embedded ? '100%' : `${width}%`, ...(embedded ? { display: 'block' } : {}) } as CSSProperties}>
       <WorkflowContentCard fitContent={step<2} className="orca-form-panel" title={WORKFLOW_STEPS[step]} heading={embedded} step={step} footer={workflowFooter}>
         <div className="orca-step-content engine-step-content">
+          {embedded && error && step !== 0 && <DismissibleNotice className="error-box" identity={validationFocus?.sequence ?? error} role="alert">{error}</DismissibleNotice>}
           {step === 0 && !embedded && <SoftwareChooser disabled={dirty} onChoose={engine=>{if(engine==='orca'){setError('');setStep(1);}else onGaussian();}}/>}
           {step === 1 && <InputSettingsLayout><OrcaTaskPicker taskAllowed={onGenerateBatch?task=>batchInputTaskAllowed('orca',task):undefined} value={s.task} onChange={task => {settings({ task });setStep(2);}}/></InputSettingsLayout>}
           {step === 2 && <InputSettingsLayout className="input-parameter-settings">
@@ -445,7 +446,7 @@ export default function OrcaWorkbench({ runInputDelivery, request, onChange, onG
               <OrcaResourceControls cores={request.cores} memory={request.memoryGB} confirmed={request.resourcesConfirmed===true} onConfirm={()=>update({...request,resourcesConfirmed:true})} onChange={patch=>update({...request,...patch,resourcesConfirmed:false})}/>
             </InputSettingsSection>
             <div data-input-section="source">
-              <OrcaAssets request={privateEffectiveRequest} onChange={updateEffective} onBinary={(id,file)=>binaryFiles.current.set(id,file)}/>
+              <OrcaAssets request={privateEffectiveRequest} onChange={updateEffective} onReset={()=>resetLocal(()=>updateEffective({...privateEffectiveRequest,settings:{...privateEffectiveRequest.settings,initialOrbitalsId:undefined,ircHessianId:undefined}}))} onBinary={(id,file)=>binaryFiles.current.set(id,file)}/>
             </div>
           </InputSettingsLayout>}
           {step === 3 && <GeneratedInputEditor engine="orca" files={outputFiles} index={previewIndex} onSelect={setPreviewIndex} edited={!!file&&!!generated?.editedNames.includes(file.name)} stale={generatedStale} busy={generationBusy} readOnly={!!onGenerateBatch||file?.role!=='input'} onEdit={text=>{if(generated)setGenerated(s.task,editOrcaGeneratedFile(generated,previewIndex<outputFiles.length?previewIndex:0,text));}} onCopy={()=>void copyCurrent()} onDownload={()=>void downloadCurrent()} onDownloadAll={()=>void downloadAll()} downloadCount={downloadCount} onSubmit={onSubmitExternalInput?()=>void submitExternalInput():undefined} submitDisabled={!exportReady||busy||!!onGenerateBatch||!selectOrcaMainInput(outputFiles,previewIndex)?.text.trim()} submitTitle={onGenerateBatch?'批量输入请导出后逐文件提交。':!selectOrcaMainInput(outputFiles,previewIndex)?'请选择一个主 .inp 文件后逐文件提交。':undefined} submitting={externalSubmitBusy}>
@@ -453,7 +454,6 @@ export default function OrcaWorkbench({ runInputDelivery, request, onChange, onG
             {!!generated?.issues?.length&&!generated.editedNames.length&&<details className="generated-input-dependency"><summary aria-label="生成输入提示">⚠ 输入提示</summary>{generated.issues.map((issue,i)=><p key={i}>{issue.message}</p>)}</details>}
             {generated?.assets.some(asset=>asset.kind==='gbw')&&<p className="generated-input-dependency">GBW 为独立二进制运行依赖；未保留原始文件的引用需另行提供对应文件。</p>}
           </GeneratedInputEditor>}
-          {embedded && error && step !== 0 && <DismissibleNotice className="error-box" role="alert">{error}</DismissibleNotice>}
         </div>
       </WorkflowContentCard>
       {!embedded && <div className="orca-divider" role="separator" tabIndex={0} aria-label="调整ORCA参数区宽度" aria-orientation="vertical" aria-valuemin={26} aria-valuemax={65} aria-valuenow={Math.round(width)} onPointerDown={resize} onKeyDown={event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); setWidth(value => Math.max(26, Math.min(65, value + (event.key === 'ArrowLeft' ? -2 : 2)))); } }} />}

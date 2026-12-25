@@ -1,8 +1,8 @@
 {
   "name": "sciyue-input-studio",
-  "version": "2.2.1",
-  "displayVersion": "2.2.1",
-  "releaseChannel": "release",
+  "version": "2.2.7",
+  "displayVersion": "2.2.7",
+  "releaseChannel": "stable",
   "private": true,
   "type": "module",
   "main": "desktop/main.cjs",
@@ -77,11 +77,11 @@
     "unofficialLabel": "非官方修改版",
     "productName": "Lactone Studio",
     "shortName": "LS",
-    "modifiedVersion": "2.2.1-lactone.1",
+    "modifiedVersion": "2.2.7-lactone.1",
     "modifier": "mcardZH",
     "sourceRepository": "https://github.com/mcardZH/Lactone-Studio",
     "upstreamName": "Ester Studio (ES)",
-    "upstreamVersion": "2.2.1",
+    "upstreamVersion": "2.2.7",
     "upstreamAuthor": "Zixuan Zhang",
     "upstreamRepository": "https://github.com/Ahey1/Ester-Studio"
   }

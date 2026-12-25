@@ -4,7 +4,7 @@
   "structure": {
     "id": "uio-67-core2019-wizmav02",
     "name": "UiO-67",
-    "format": "cif",
+    "format": "CIF",
     "atoms": [
       {
         "id": "uio-67-core2019-wizmav02-a0001",

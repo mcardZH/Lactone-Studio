@@ -18,6 +18,44 @@
       "sha256": "d38a16b115f6f1f5a8e9d0f0aeed22272eea7f26b3773d46b052c970f58853a8",
       "bytes": 21309163
     },
+    "pet-omol-s": {
+      "assetId": "pet-omol-s",
+      "label": "PET-OMol-S",
+      "distribution": "user",
+      "fileName": "pet-omol-s-v1.0.0.ckpt",
+      "file": "pet/pet-omol-s-v1.0.0.ckpt",
+      "version": "1.0.0",
+      "publisher": "Lab-COSMO",
+      "package": "upet",
+      "runtimeVersion": "0.3.1",
+      "family": "pet",
+      "source": "https://huggingface.co/lab-cosmo/upet/blob/d70dab0dac037efdfd10835ff228fd69877ebdc8/models/pet-omol-s-v1.0.0.ckpt",
+      "downloadUrl": "https://huggingface.co/lab-cosmo/upet/resolve/d70dab0dac037efdfd10835ff228fd69877ebdc8/models/pet-omol-s-v1.0.0.ckpt",
+      "mirrorUrl": "https://hf-mirror.net/lab-cosmo/upet/resolve/d70dab0dac037efdfd10835ff228fd69877ebdc8/models/pet-omol-s-v1.0.0.ckpt",
+      "license": "BSD-3-Clause",
+      "licenseUrl": "https://github.com/lab-cosmo/upet/blob/v0.3.1/LICENSE",
+      "sha256": "9a78baeb288751490bb351371fc4df41505b7165b6f74ef2d61125d28fe3d298",
+      "bytes": 114495843
+    },
+    "pet-mad-1.6-s": {
+      "assetId": "pet-mad-1.6-s",
+      "label": "PET-MAD-1.6 S",
+      "distribution": "user",
+      "fileName": "pet-mad-s-v1.6.0.ckpt",
+      "file": "pet/pet-mad-s-v1.6.0.ckpt",
+      "version": "1.6.0",
+      "publisher": "Lab-COSMO",
+      "package": "upet",
+      "runtimeVersion": "0.3.1",
+      "family": "pet",
+      "source": "https://huggingface.co/lab-cosmo/upet/blob/06774bd774562c6f801024f380c5af3026c66b60/models/pet-mad-s-v1.6.0.ckpt",
+      "downloadUrl": "https://huggingface.co/lab-cosmo/upet/resolve/06774bd774562c6f801024f380c5af3026c66b60/models/pet-mad-s-v1.6.0.ckpt",
+      "mirrorUrl": "https://hf-mirror.net/lab-cosmo/upet/resolve/06774bd774562c6f801024f380c5af3026c66b60/models/pet-mad-s-v1.6.0.ckpt",
+      "license": "BSD-3-Clause",
+      "licenseUrl": "https://github.com/lab-cosmo/upet/blob/v0.3.1/LICENSE",
+      "sha256": "3f52e97c459b2a28a94fc49b8a2f9a92551231a0ea4f5b5db2396f12d8ffa1e9",
+      "bytes": 113487103
+    },
     "orb-v3-omat": {
       "assetId": "orb-v3-omat",
       "label": "ORB-v3 Conservative OMat",
@@ -65,7 +103,15 @@
       "license": "ASL",
       "licenseUrl": "https://github.com/gabor1/ASL/blob/main/ASL.md",
       "sha256": "a522eb7f59c7879963d41586528f4980baf33e086c94aa92e3eafdeccad3be47",
-      "bytes": 59208139
+      "bytes": 59208139,
+      "weightVariants": [
+        {
+          "sha256": "ec00a2705854622fbbd898ccfb7701072fcd674709102d009fb919c1b8cc5dde",
+          "bytes": 59208715,
+          "source": "https://huggingface.co/mace-foundations/mace-mh-1/tree/95fc198fe533fd351b4b74bd0fdbdc6c10a2dddd",
+          "downloadUrl": "https://huggingface.co/mace-foundations/mace-mh-1/resolve/95fc198fe533fd351b4b74bd0fdbdc6c10a2dddd/mace-mh-1.model"
+        }
+      ]
     },
     "aimnet2": {
       "assetId": "aimnet2",
@@ -142,6 +188,23 @@
       "externalDispersion": "r2scan-d3-bj",
       "scope": "both",
       "label": "PET-MAD-1.6 XS",
+      "electronicState": "trained",
+      "sampling": true,
+      "precision": "float32"
+    },
+    "pet-omol-s": {
+      "assetId": "pet-omol-s",
+      "scope": "molecule",
+      "label": "PET-OMol-S",
+      "electronicState": "charge-multiplicity",
+      "sampling": true,
+      "precision": "float32"
+    },
+    "pet-mad-1.6-s": {
+      "assetId": "pet-mad-1.6-s",
+      "externalDispersion": "r2scan-d3-bj",
+      "scope": "both",
+      "label": "PET-MAD-1.6 S",
       "electronicState": "trained",
       "sampling": true,
       "precision": "float32"

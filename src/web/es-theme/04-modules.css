@@ -58,13 +58,13 @@
   color: var(--opus-accent);
 }
 .opus-motion-demo-box {
-  padding: 10px 12px;
-  border-radius: 11px;
+  padding: 8px 10px;
+  border-radius: 10px;
   border: 1px solid var(--ui-surface-border);
   background: var(--ui-subcard-bg);
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 6px;
 }
 .opus-motion-demo-hd {
   display: flex;
@@ -192,10 +192,22 @@
   flex-wrap: wrap;
 }
 .opus-bw-slider {
-  flex: 1 1 160px;
+  flex: 1 1 220px;
   max-width: 240px;
   accent-color: var(--opus-accent);
   cursor: pointer;
+}
+.opus-bw-slider.es-slider-number-input {
+  flex: 1 1 320px;
+  width: 100%;
+  max-width: 440px;
+  grid-template-columns: max-content minmax(120px, 1fr) auto;
+  cursor: default;
+}
+.opus-bw-slider.es-slider-number-input .es-slider-number-label {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--opus-title-ink);
 }
 .opus-bw-value {
   display: inline-flex;
@@ -207,7 +219,7 @@
   border-radius: 6px;
   background: var(--opus-accent-soft);
   color: var(--opus-accent);
-  font-family: var(--opus-code-font, Consolas, monospace);
+  font-family: var(--opus-mono);
   font-size: 11.5px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -262,14 +274,14 @@
   width: 22px;
   height: 22px;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--opus-accent, #1a8372) 10%, transparent);
+  background: color-mix(in srgb, var(--opus-accent, #2563eb) 10%, transparent);
   flex: none;
   transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms ease;
 }
 :root[data-opus-edition]:not([data-opus-edition=""]) .fragment-library-toggle:hover .opus-frag-emblem,
 :root[data-opus-edition]:not([data-opus-edition=""]) [data-testid="model-personal-fragments"]:hover .opus-frag-emblem {
   transform: translateY(-1px) scale(1.06);
-  background: color-mix(in srgb, var(--opus-accent, #1a8372) 17%, transparent);
+  background: color-mix(in srgb, var(--opus-accent, #2563eb) 17%, transparent);
 }
 :root[data-opus-edition]:not([data-opus-edition=""]) .workbench-tool-grid:not(.is-editing) .fragment-library-toggle,
 :root[data-opus-edition]:not([data-opus-edition=""]) .workbench-tool-grid:not(.is-editing) [data-action-id="fragment.copied"] > button {
@@ -318,9 +330,9 @@
 .opus-av-emerald { color: var(--opus-b, var(--opus-accent, #1f8f6b)); background: color-mix(in srgb, var(--opus-b, var(--opus-accent, #1f8f6b)) 12%, transparent); }
 .opus-av-coral   { color: #c1453b; background: rgba(193, 69, 59, 0.12); }
 .opus-av-violet  { color: #6750b8; background: rgba(103, 80, 184, 0.12); }
-:root[data-interface-paradigm="dark-studio"] .opus-av-teal    { color: var(--opus-accent, #34d399); background: var(--opus-accent-soft, rgba(52, 211, 153, 0.14)); }
+:root[data-interface-paradigm="dark-studio"] .opus-av-teal    { color: var(--opus-accent, #60a5fa); background: var(--opus-accent-soft, rgba(96, 165, 250, 0.14)); }
 :root[data-interface-paradigm="dark-studio"] .opus-av-slate   { color: #9eb0c2; background: rgba(158, 176, 194, 0.14); }
-:root[data-interface-paradigm="dark-studio"] .opus-av-emerald { color: var(--opus-b, var(--opus-accent, #34d399)); background: color-mix(in srgb, var(--opus-b, var(--opus-accent, #34d399)) 14%, transparent); }
+:root[data-interface-paradigm="dark-studio"] .opus-av-emerald { color: var(--opus-b, var(--opus-accent, #60a5fa)); background: color-mix(in srgb, var(--opus-b, var(--opus-accent, #60a5fa)) 14%, transparent); }
 :root[data-interface-paradigm="dark-studio"] .opus-av-coral   { color: #f58a80; background: rgba(245, 138, 128, 0.15); }
 :root[data-interface-paradigm="dark-studio"] .opus-av-violet  { color: #b49eff; background: rgba(180, 158, 255, 0.15); }
 
@@ -346,10 +358,9 @@
   width: 100%;
   min-width: 0;
   border-radius: var(--ui-control-radius, 7px);
-  transition: transform 110ms ease, box-shadow 160ms ease;
+  transition: box-shadow 160ms ease;
 }
 :root[data-opus-edition]:not([data-opus-edition=""]) .model-bond-perception-controls:hover:not(:has(> button:first-child:disabled)) {
-  transform: translateY(-1px);
   box-shadow: 0 4px 12px -8px var(--opus-accent-ring);
 }
 :root[data-opus-edition]:not([data-opus-edition=""]) .model-bond-perception-controls:focus-within {
@@ -1814,7 +1825,7 @@
   opacity: 0.45;
 }
 :root[data-opus-edition]:not([data-opus-edition=""]) .opus-adv-cell-dot.is-present {
-  background: #16a34a;
+  background: #16a34a; /* @es-bloodline-allow: semantic status present */
   opacity: 1;
   box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.16);
 }
@@ -2079,7 +2090,7 @@
 }
 :root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] {
   --opus-axis-a: #f87171;
-  --opus-axis-b: #34d399;
+  --opus-axis-b: #34d399; /* @es-bloodline-allow */
   --opus-axis-c: #60a5fa;
 }
 :root[data-opus-edition]:not([data-opus-edition=""]) .cell-editor-overlay:not(.is-readonly) .cell-editor-edge-visible[data-axis="a"] { stroke: var(--opus-axis-a); }
@@ -2395,7 +2406,7 @@
   z-index: 2;
 }
 /* Restrained chemical-family pastel tints (light + dark studio) */
-:root[data-opus-edition]:not([data-opus-edition=""]) .model-periodic-table button[data-family="nonmetal"] { background: color-mix(in srgb, #10b981 13%, var(--ui-surface-bg)); }
+:root[data-opus-edition]:not([data-opus-edition=""]) .model-periodic-table button[data-family="nonmetal"] { background: color-mix(in srgb, #10b981 13%, var(--ui-surface-bg)); } /* @es-bloodline-allow */
 :root[data-opus-edition]:not([data-opus-edition=""]) .model-periodic-table button[data-family="halogen"] { background: color-mix(in srgb, #06b6d4 14%, var(--ui-surface-bg)); }
 :root[data-opus-edition]:not([data-opus-edition=""]) .model-periodic-table button[data-family="noble"] { background: color-mix(in srgb, #8b5cf6 12%, var(--ui-surface-bg)); }
 :root[data-opus-edition]:not([data-opus-edition=""]) .model-periodic-table button[data-family="alkali"] { background: color-mix(in srgb, #ef4444 11%, var(--ui-surface-bg)); }
@@ -2450,11 +2461,34 @@
 }
 :root[data-opus-edition]:not([data-opus-edition=""]) .optimization-plot-options select,
 :root[data-opus-edition]:not([data-opus-edition=""]) .optimization-plot-options button,
-:root[data-opus-edition]:not([data-opus-edition=""]) .scientific-plot-export > summary,
-:root[data-opus-edition]:not([data-opus-edition=""]) .scientific-plot-export-options {
+:root[data-opus-edition]:not([data-opus-edition=""]) .scientific-plot-export > summary {
   background: var(--ui-control-bg);
   color: var(--ui-control-ink);
   border-color: var(--ui-control-border);
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .scientific-plot-export-options {
+  background: var(--ui-popover-bg, #ffffff);
+  color: var(--ui-control-ink);
+  border-color: var(--ui-control-border);
+  box-shadow: var(--ui-popover-shadow, 0 12px 28px rgba(15, 23, 42, 0.22));
+}
+.scientific-plot-export-options.is-portal {
+  position: fixed;
+  right: auto;
+  z-index: 1200;
+  background: var(--ui-popover-bg, #ffffff);
+  color: var(--ui-control-ink, #1b2532);
+  border: 1px solid var(--ui-control-border, rgba(22, 46, 74, 0.18));
+  border-radius: var(--ui-control-radius, 8px);
+  padding: 5px;
+  display: grid;
+  gap: 3px;
+  min-width: 152px;
+  box-shadow: var(--ui-popover-shadow, 0 12px 28px rgba(15, 23, 42, 0.22));
+}
+.scientific-plot-export-options.is-portal button {
+  text-align: left;
+  white-space: nowrap;
 }
 :root[data-opus-edition]:not([data-opus-edition=""]) .plot-preset-dialog-body > :first-child {
   padding: 12px;
@@ -3326,13 +3360,13 @@
 :root[data-opus-edition]:not([data-opus-edition=""]) .workspace-tab.analysis-tab {
   display: inline-flex !important;
   align-items: center !important;
-  flex: 1 1 92px !important;
-  min-width: 58px !important;
-  max-width: 116px !important;
-  max-inline-size: 116px !important;
+  flex: 0 0 auto !important;
+  min-width: 96px !important;
+  max-width: 156px !important;
+  max-inline-size: 156px !important;
   overflow: hidden !important;
-  gap: 2px !important;
-  padding: 2px 4px 2px 7px !important;
+  gap: 3px !important;
+  padding: 2px 5px 2px 8px !important;
   font-size: 12px !important;
   border: 1px solid var(--ui-surface-border) !important;
   border-bottom: 0 !important;
@@ -3577,7 +3611,11 @@
 /* ============================================================================
  * 6. PES SCAN FORMULA RULER, SEGMENTED PLOT TOOLBAR & COMPACT TRAJECTORY BAR
  * ============================================================================ */
-/* 6A. PES Internal Coordinate Scan: clean formula box + 2x2 aligned range grid */
+/* 6A. PES Internal Coordinate Scan: clean formula box + responsive 1x4 / 2x2 range grid */
+:root[data-opus-edition]:not([data-opus-edition=""]) .pes-scan-axis {
+  container-type: inline-size;
+  container-name: pes-scan-axis;
+}
 :root[data-opus-edition]:not([data-opus-edition=""]) .pes-scan-formula-box {
   display: grid;
   gap: 6px;
@@ -3601,7 +3639,8 @@
   min-height: 24px !important;
   height: 24px !important;
   padding: 0 8px !important;
-  font: 600 11.5px/1 var(--opus-mono) !important;
+  font: 600 11.5px/1 var(--ui-font-family) !important;
+  font-variant-numeric: tabular-nums;
   border-radius: 5px !important;
 }
 :root[data-opus-edition]:not([data-opus-edition=""]) .pes-scan-current-readout {
@@ -3610,20 +3649,55 @@
   color: var(--opus-label-ink);
   white-space: nowrap;
 }
-:root[data-opus-edition]:not([data-opus-edition=""]) .pes-scan-range-row {
-  display: grid !important;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-  gap: 7px 10px !important;
-}
-:root[data-opus-edition]:not([data-opus-edition=""]) .pes-scan-range-pair {
-  display: contents !important;
-}
-:root[data-opus-edition]:not([data-opus-edition=""]) .pes-scan-range-row .shared-input-field {
-  flex: initial !important;
-  display: grid !important;
-  grid-template-columns: 2.6em minmax(0, 1fr);
+:root[data-opus-edition]:not([data-opus-edition=""]) .pes-scan-axis .pes-scan-range-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: center;
-  gap: 6px !important;
+  gap: 7px 12px;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+@container pes-scan-axis (min-width: 31.5em) {
+  :root[data-opus-edition]:not([data-opus-edition=""]) .pes-scan-axis .pes-scan-range-row {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.15fr) minmax(0, 0.78fr) minmax(0, 1.15fr);
+    column-gap: 10px;
+  }
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .pes-scan-axis .pes-scan-range-pair {
+  display: contents;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .pes-scan-axis .pes-scan-range-pair > .shared-input-field {
+  flex: initial;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 5px;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .pes-scan-axis .pes-scan-range-pair > .shared-input-field > .shared-input-field-label {
+  white-space: nowrap;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .pes-scan-axis .pes-scan-range-pair .shared-input-field-control {
+  display: flex;
+  align-items: center;
+  flex: initial;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  gap: 4px;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .pes-scan-axis .pes-scan-range-pair .shared-input-field-control > input:not([type="checkbox"]):not([type="radio"]):not([type="color"]) {
+  flex: 1 1 0;
+  width: 100%;
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding-inline: 7px;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .pes-scan-axis .pes-scan-range-pair .shared-input-field-unit {
+  flex: 0 0 auto;
 }
 
 /* 6B. Segmented Single-Row Plot Action Toolbar (Crisp capsule groups, zero trailing "|" lines!) */
@@ -4351,7 +4425,7 @@
   --grid-rigid-axis: #f87171;
 }
 :root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] .grid-rigid-viewport [data-axis="Y" i] {
-  --grid-rigid-axis: #34d399;
+  --grid-rigid-axis: #34d399; /* @es-bloodline-allow */
 }
 :root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] .grid-rigid-viewport [data-axis="Z" i] {
   --grid-rigid-axis: #60a5fa;
@@ -4361,7 +4435,7 @@
   color: #fca5a5 !important;
 }
 :root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] .grid-rigid-handle[data-axis="Y" i] {
-  border-color: #34d399 !important;
+  border-color: #34d399 !important; /* @es-bloodline-allow */
   color: #6ee7b7 !important;
 }
 :root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] .grid-rigid-handle[data-axis="Z" i] {
@@ -5416,4 +5490,87 @@
   color: #edf2f8;
   background: color-mix(in srgb, var(--opus-accent) 26%, #1f2735);
   border-color: color-mix(in srgb, var(--opus-accent) 64%, rgba(255, 255, 255, 0.16));
+}
+
+/* --- SUP-08: Trained-State Periodic NET Provenance Subdued Controls & Nonstandard q/M Hint --- */
+:root[data-opus-edition]:not([data-opus-edition=""]) :is(
+  .model-electronic-pair[data-trained-state="true"],
+  .base-electronic-state-card[data-trained-state="true"] .base-electronic-state-fields
+) {
+  opacity: 0.76;
+  transition: opacity 150ms ease;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) :is(
+  .model-electronic-pair[data-trained-state="true"],
+  .base-electronic-state-card[data-trained-state="true"] .base-electronic-state-fields
+):focus-within {
+  opacity: 1;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) :is(
+  .model-electronic-pair[data-trained-state="true"],
+  .base-electronic-state-card[data-trained-state="true"] .base-electronic-state-fields
+) .shared-input-field > span {
+  color: var(--opus-muted-ink);
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) :is(
+  .model-electronic-pair[data-trained-state="true"],
+  .base-electronic-state-card[data-trained-state="true"] .base-electronic-state-fields
+) :is(.numeric-adaptive, input[type="number"], input[type="text"]) {
+  border-style: dashed;
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .trained-electronic-state-note {
+  margin: 4px 0 2px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--opus-muted-ink);
+  background: color-mix(in srgb, var(--opus-accent) 6%, var(--ui-surface-bg));
+  border: 1px solid color-mix(in srgb, var(--opus-accent) 18%, var(--ui-surface-border));
+}
+:root[data-opus-edition]:not([data-opus-edition=""]) .trained-electronic-state-note[data-nonstandard="true"] {
+  color: #7c580f;
+  background: #fff8e3;
+  border-color: #e4ca7b;
+}
+:root[data-opus-edition]:not([data-opus-edition=""])[data-interface-paradigm="dark-studio"] .trained-electronic-state-note[data-nonstandard="true"] {
+  color: #fde68a;
+  background: rgba(217, 119, 6, 0.14);
+  border-color: rgba(245, 158, 11, 0.36);
+}
+
+/* ============================================================================
+ * DEC-35 / J-14 F1/F4/F5 Dark-Studio Plot Readout, 3D Colorbar Legibility
+ * & Center 3D Viewport Chrome Anti-Collapse Guard (S05_v225 / S07_v225 / S10_v225)
+ * ============================================================================ */
+:root[data-interface-paradigm="dark-studio"] .plot-point-readout {
+  color: #e6edf6;
+  background: rgba(20, 25, 34, 0.9);
+  border: 1px solid #334155;
+  border-radius: 5px;
+  padding: 2px 6px;
+}
+:root[data-interface-paradigm="dark-studio"] .result-analysis-colorbar[data-colorbar-dark-adapted="true"] .analysis-colorbar-text {
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.72));
+}
+:root[data-interface-paradigm="dark-studio"] .analysis-colorbar-resize {
+  background: #1e2430eb;
+  color: #cbd5e1;
+}
+/* Prevent top action / playback bars from exploding vertically into 6+ rows when the right analysis pane widens. */
+.workspace-common-toolbar,
+.postprocess-result-view {
+  container-type: inline-size;
+}
+@container (max-width: 640px) {
+  .workspace-common-toolbar .model-workspace-heading,
+  .postprocess-result-view .trajectory-controls.trajectory-controls-compact {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .workspace-common-toolbar .model-workspace-heading-left,
+  .workspace-common-toolbar .model-workspace-heading-right {
+    flex-wrap: nowrap;
+  }
 }

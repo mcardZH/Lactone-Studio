@@ -6,6 +6,7 @@ export interface ElementPresetPaletteProps {
   selectionId: string;
   onChange(presetId: string): void;
   element?: string;
+  active?: boolean;
   disabled?: boolean;
   onClose?(): void;
 }
@@ -13,6 +14,7 @@ export interface ElementPresetPaletteProps {
  * depth cues, never an independent replacement for the model's actual XYZ. */
 export function ElementPresetPreview({ preset }: { preset: ElementPreset }) {
   const cx = 58, cy = 44;
+  // @es-bloodline-allow raw-data-svg: 元素配位几何键线示意预览，非 2D 数值图
   return <svg className="element-preset-preview" viewBox="0 0 116 88" role="img" aria-label={`${preset.element} ${preset.label} 片段几何预览`}>
     {preset.slots.map(slot => {
       const [x, y, z] = slot.direction;
@@ -33,7 +35,7 @@ export function ElementPresetPreview({ preset }: { preset: ElementPreset }) {
   </svg>;
 }
 
-export default function ElementPresetPalette({ selectionId, onChange, element, disabled = false, onClose }: ElementPresetPaletteProps) {
+export default function ElementPresetPalette({ selectionId, onChange, element, active = true, disabled = false, onClose }: ElementPresetPaletteProps) {
   const selected = getElementPreset(selectionId), symbol = element ?? selected.element;
   const entries = getElementPresets(symbol);
   const atom = entries.find(entry => entry.family === 'atom')!;
@@ -76,7 +78,7 @@ export default function ElementPresetPalette({ selectionId, onChange, element, d
     const open = entry.slots.filter(slot => slot.fill === 'open').length;
     const detail = entry.family === 'atom' ? '裸原子 · 无自动 H'
       : `${hydrogens ? `${hydrogens} 个真实 H` : '无自动 H'}${open ? ` · ${open} 个连接端（非原子）` : ''}`;
-    return <button type="button" key={entry.id} className="element-preset-card" data-preset-id={entry.id} data-preset-category={entry.category ?? 'common'} aria-label={entry.label} aria-pressed={selectionId === entry.id} disabled={disabled} title={`${entry.label} · ${detail}。${entry.description}`} onClick={() => onChange(entry.id)}>
+    return <button type="button" key={entry.id} className="element-preset-card" data-preset-id={entry.id} data-preset-category={entry.category ?? 'common'} aria-label={entry.label} aria-pressed={active && !disabled && selectionId === entry.id} disabled={disabled} title={`${entry.label} · ${detail}。${entry.description}`} onClick={() => onChange(entry.id)}>
       <ElementPresetPreview preset={entry} />
       <span className="element-preset-name">{shortLabel(entry)}</span>
     </button>;

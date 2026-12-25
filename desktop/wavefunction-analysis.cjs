@@ -1,4 +1,5 @@
 'use strict';
+const { readUtf8Chunks } = require('./utf8-stream.cjs');
 const { readManagedResult } = require('./analysis-result-wire.cjs');
 const {assert,plain,string}=require('./security.cjs');
 const fs=require('node:fs/promises');const path=require('node:path');
@@ -201,13 +202,14 @@ function createWavefunctionAnalysisRunner({spawn,resolveRuntime,resolveBackend,r
       job.progress.report('running');const observeProgress=createNativeProgressReader(job.progress.report);
       job.childClosed=new Promise(resolve=>child.once('close',resolve));
       job.done=new Promise((resolve,reject)=>{
-        let output='',stderr='',settled=false;
+        const output = [];
+        let stderr='',settled=false;
         const finish=(error,value)=>{if(settled)return;settled=true;clearTimeout(timer);error?reject(error):resolve(value);};
         const timer=policy.timeoutMs>0?setTimeout(()=>{job.cancelled=true;child.kill();},policy.timeoutMs):undefined;timer?.unref?.();
-        child.stdout.on('data',chunk=>{output+=chunk.toString('utf8');});
-        child.stderr.on('data',chunk=>{observeProgress(chunk);stderr=(stderr+chunk.toString('utf8')).slice(-8192);});
+        child.stdout.on('data',chunk=>{output.push(Buffer.from(chunk));});
+        readUtf8Chunks(child.stderr,text=>{observeProgress(text);stderr=(stderr+text).slice(-8192);});
         child.on('error',error=>finish(error));child.stdin.on('error',error=>{job.cancelled=true;child.kill();finish(error);});
-        child.on('close',code=>{void(async()=>{try{clearTimeout(timer);job.progress.report('parse');let packet;try{packet=JSON.parse(output);}catch(error){assert(!job.cancelled&&!disposed&&!session.closed,'ANALYSIS_CANCELLED: 数值分析已取消、超时或来源已关闭');throw error;}assert(plain(packet),'Invalid analysis worker packet');
+        child.on('close',code=>{void(async()=>{try{clearTimeout(timer);job.progress.report('parse');let packet;try{packet=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(output)));}catch(error){assert(!job.cancelled&&!disposed&&!session.closed,'ANALYSIS_CANCELLED: 数值分析已取消、超时或来源已关闭');throw error;}assert(plain(packet),'Invalid analysis worker packet');
           if(packet.evidence!==undefined){assert(onAnalysisEvidence,'Unrequested raw evidence from worker');const evidence=validateAnalysisEvidence(packet.evidence,session,request),record={...evidence,workerOk:packet.ok===true,workerExitCode:code};assert(Buffer.byteLength(JSON.stringify(record),'utf8')<=4*1024**2,'Analysis evidence including worker status exceeds 4 MiB');await onAnalysisEvidence(record);}
           else if(onAnalysisEvidence&&packet.ok===true)assert(false,'Requested analysis evidence is missing');
           assert(!job.cancelled&&!disposed&&!session.closed,'ANALYSIS_CANCELLED: 数值分析已取消、超时或来源已关闭');assert(packet.ok===true,packet?.error?`${packet.error.code}: ${packet.error.message}`:`Analysis worker exited (${code}): ${stderr}`);assert(code===0,'Numerical analysis worker failed');const result=await readManagedResult(packet.result,job.directory);finish(null,validateResult(result,session,request,resources,trustedExpectation));

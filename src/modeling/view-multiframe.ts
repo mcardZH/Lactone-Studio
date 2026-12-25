@@ -1,4 +1,5 @@
 import type { Structure } from '../core/types';
+import { isPeriodic } from '../core/periodic';
 import { superposeViewAtoms, type ViewRigidTransform, type ViewSuperpositionDiagnostics, VIEW_SUPERPOSITION_ATOM_LIMIT } from './view-superposition';
 import {sha256Utf8} from '../core/file-identity';
 
@@ -67,10 +68,18 @@ export function validateMultiframeDisplayPlan(plan: MultiframeDisplayPlan): void
   }
 }
 /** Immutable display copies; no source/model/velocity/revision or camera mutation. */
+/** Use the actual axes, not the task kind. A molecular box can have all axes open. */
+export function periodicPlayback(initial: Structure | undefined, current?: Structure): boolean {
+  return isPeriodic(current) || isPeriodic(initial);
+}
+
 export function createMultiframeDisplay(input: { frames: readonly MultiframeDisplayFrame[]; activeFrameKey: string; fit?: MultiframeDisplayFit; generation?:number;transformRevision?:string }): MultiframeDisplayPlan {
-  const fit = input.fit ?? { kind: 'raw' }, frames = input.frames;
+  const frames = input.frames;
   if (!frames.length) throw new Error('多帧叠合需要非空完整帧集合。');
   frames.forEach(checkFrame);
+  // Also cover direct callers and collections whose first frame did not carry a cell.
+  const fit: MultiframeDisplayFit = !input.fit || input.fit.kind === 'raw' || frames.some(frame => isPeriodic(frame.structure))
+    ? { kind: 'raw' } : input.fit;
   const reference = fit.kind === 'raw' ? undefined : fit.kind === 'core' ? fit.reference : frames.find(f => f.key === fit.referenceFrameKey);
   if (fit.kind !== 'raw' && !reference) throw new Error('显式拟合参考帧不存在。');
   if (reference) checkFrame(reference);

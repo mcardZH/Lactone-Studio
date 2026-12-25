@@ -42,7 +42,7 @@ export interface ExcitationMeshObserver {nto(state:Readonly<NtoMeshState>,docume
 export function createExcitationMeshObservers(){const observers=new Map<string,ExcitationMeshObserver>(),bindings=new Map<string,(value:ExcitationMeshObserver|null)=>void>();return{get:(id:string)=>observers.get(id),binding(id:string){let binding=bindings.get(id);if(!binding){binding=value=>{if(bindings.get(id)!==binding)return;if(value)observers.set(id,value);else observers.delete(id);};bindings.set(id,binding);}return binding;},release(id:string){observers.delete(id);bindings.delete(id);}};}
 export interface ExcitationAnalysisInstanceProps {
  analysisId:string;context:SurfaceContext;document:PostprocessDocument;structure:Structure;modelDocument:ModelDocument;currentIndex:number;
- wavefunctionAvailable:boolean;active:boolean;available?:boolean;desktop?:ExcitationDesktopApi|null;decimals:number;onDecimalsChange(value:number):void;
+ wavefunctionAvailable:boolean;active:boolean;computeActive?:boolean;available?:boolean;desktop?:ExcitationDesktopApi|null;decimals:number;onDecimalsChange(value:number):void;
  onProjection(value:ExcitationViewportProjection|null):void;onMeshObserverReady?(observer:ExcitationMeshObserver|null):void;onExportImage?():void|Promise<void>;onError(message:string):void;
 }
 /** Display-only adapter: NTO amplitudes retain their own DTO; density is never an orbital amplitude. */
@@ -110,9 +110,11 @@ export default function ExcitationAnalysisInstance(p:ExcitationAnalysisInstanceP
   return()=>window.removeEventListener(MULTIWFN_CONFIGURATION_CHANGED,recheck);
  },[lifetime,openFailure]);
  useEffect(()=>{const pool:Pool={entries:new Map(),disposed:false,ready:closeBarrier.current};setPoolState({lifetime,pool});return()=>{pool.disposed=true;const entries=[...pool.entries.values()];for(const entry of entries)entry.unsubscribe();pool.entries.clear();const closing=pool.ready.then(()=>Promise.all(entries.map(entry=>entry.controller.dispose()))).then(()=>{});closeBarrier.current=closing;void closing.catch(error=>latest.current.onError(String(error instanceof Error?error.message:error)));};},[lifetime,desktop,p.document.wavefunction?.readSourceText,p.document.output?.readSourceText]);
+ const bridgeActive=(p.computeActive??p.active)&&p.available!==false&&p.wavefunctionAvailable&&supported&&!hasPairConflict;
+ const shouldActivate=bridgeActive&&(p.active||Boolean(pool?.entries.has(key)));
  useEffect(()=>{if(!pool||!desktop)return;let alive=true;const props=latest.current;
   for(const [other,entry] of pool.entries)if(other!==key)void entry.controller.setActive(false).catch(error=>latest.current.onError(String(error)));
-  if(!props.wavefunctionAvailable||props.available===false||!props.active||!supported||hasPairConflict)return;
+  if(!shouldActivate)return;
   let entry=pool.entries.get(key);
   if(!entry){const controller=createExcitationDesktopBridge({analysisId:props.analysisId,context:props.context,document:props.document,structure:props.structure,desktop,active:false,onCleanupError:message=>latest.current.onError(message)});entry={controller,progress:null,unsubscribe:()=>{}};const own=entry;entry.unsubscribe=controller.onProgress(progress=>{own.progress=progress;if(!pool.disposed)refresh(value=>value+1);});pool.entries.set(key,entry);}
   const owned=entry;void (async()=>{
@@ -123,12 +125,12 @@ export default function ExcitationAnalysisInstance(p:ExcitationAnalysisInstanceP
    // Read the source and capabilities before enabling explicit science actions.
    await owned.controller.open();
    if(alive&&!pool.disposed){setOpenFailure(null);refresh(value=>value+1);}
-  })().catch(error=>{if(alive&&!pool.disposed)setOpenFailure({key:lifetime,message:error instanceof Error?error.message:String(error)});});
+  })().catch(error=>{if(alive&&!pool.disposed&&!((error instanceof Error||error instanceof DOMException)&&error.name==='AbortError'))setOpenFailure({key:lifetime,message:error instanceof Error?error.message:String(error)});});
   return()=>{alive=false;void owned.controller.setActive(false).catch(()=>{});};
- },[pool,desktop,key,p.active,p.available,p.wavefunctionAvailable,supported,hasPairConflict,retry]);
+ },[pool,desktop,key,shouldActivate,retry]);
  const publish=useCallback((projection:ExcitationProjection|null)=>{const props=latest.current;if(lifetimeRef.current!==lifetime||!admittedRef.current||surfaceScientificContextKey(props.context)!==key)return;const next=excitationInstanceProjection(projection,props);latestProjection.current=next;props.onProjection(next);},[key,lifetime]);
  useEffect(()=>{if(!supported){latestProjection.current=null;latest.current.onProjection(null);}},[supported,key]);
- const accepted=useCallback((requestId:string,_operation:string,renderRequired:boolean)=>{controller?.accepted(requestId,renderRequired);},[controller]);
+ const accepted=useCallback((requestId:string,_operation:string,renderRequired:boolean)=>{controller?.accepted(requestId,renderRequired&&latest.current.active&&latest.current.available!==false);},[controller]);
  const observer=useMemo<ExcitationMeshObserver>(()=>{
   function receive(owner: keyof MeshReceipts, receipt: ExcitationMeshReceipt | null) {
    if (!receipt) return;

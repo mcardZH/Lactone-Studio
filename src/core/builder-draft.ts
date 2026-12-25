@@ -1,5 +1,7 @@
+import { deepJsonEqual } from './deep-equal';
 import { elementSymbol } from './elements';
-import {electronicInventorySignature,reconcileElectronicStateAfterInventoryEdit} from './modeling/electronic-state-policy';
+import { applyElectronicStateAfterInventoryEdit, electronicInventorySignature, reconcileElectronicStateAfterInventoryEdit } from './modeling/electronic-state-policy';
+import { clearStaleElectronicStateSuggestion, initializeModelElectronicState } from './base-electronic-state';
 import { validateBondSemantics, validateBondPerceptionIssues } from './bond-semantics';
 import type { Bond, Structure, Vector3, InputLayerDraftRole } from './types';
 import { editBuilderGeometry, transformBuilderSelection, placeBuilderHydrogens, inferBuilderBonds, initializeBuilderNewGeometry, validateBuilderValence, setBuilderDoubleBondConfiguration } from './builder-geometry';
@@ -159,11 +161,14 @@ function commit(draft: BuilderDraft, structure: Structure, touched: string[], cr
   }
   const originalById = new Map((draft.structure.mapping ?? []).map(pair => [draft.structure.atoms[pair.current - 1]?.id, pair.original]));
   if (draft.structure.mapping) structure.mapping = structure.atoms.flatMap((atom,index) => originalById.has(atom.id) ? [{ original: originalById.get(atom.id)!, current: index + 1 }] : []);
-  if(!preserveElectronicState&&draft.structure.atoms.length){
-    structure.charge=draft.structure.charge;
-    if(electronicInventorySignature(draft.structure)!==electronicInventorySignature(structure)){
-      const paired=reconcileElectronicStateAfterInventoryEdit(structure.atoms,{charge:draft.structure.charge,multiplicity:draft.structure.multiplicity});
-      structure.multiplicity=paired.multiplicity;
+  if (!preserveElectronicState && structure.atoms.length) {
+    if (draft.structure.atoms.length && electronicInventorySignature(draft.structure) !== electronicInventorySignature(structure)) {
+      applyElectronicStateAfterInventoryEdit(structure, draft.structure);
+    } else {
+      const { charge, multiplicity } = initializeModelElectronicState(structure);
+      structure.charge = draft.structure.atoms.length ? draft.structure.charge ?? charge : charge;
+      structure.multiplicity = multiplicity;
+      clearStaleElectronicStateSuggestion(structure);
     }
     inherited.assignments.fragments=inherited.assignments.fragments.map(fragment=>{
       const previous=draft.assignments.fragments.find(row=>row.id===fragment.id);
@@ -407,9 +412,9 @@ export function mergeBuilderPreparedCoordinates(draft: BuilderDraft, staged: Bui
   const origin = staged.past.at(-1);
   const originIdentity = (state: BuilderSnapshot) => JSON.stringify({ structure: state.structure, assignments: state.assignments, touchedIds: state.touchedIds, assignmentIssues: state.assignmentIssues, createdFrom: state.createdFrom });
   if (!origin || staged.revision !== expectedRevision + 1 || staged.past.length !== draft.past.length + 1 ||
-      originIdentity(origin) !== originIdentity(draft) || JSON.stringify(staged.past.slice(0,-1)) !== JSON.stringify(draft.past) ||
-      JSON.stringify(staged.baseStructure) !== JSON.stringify(draft.baseStructure) || JSON.stringify(staged.baseAssignments) !== JSON.stringify(draft.baseAssignments) ||
-      JSON.stringify(staged.baseAtomIds) !== JSON.stringify(draft.baseAtomIds)) {
+      originIdentity(origin) !== originIdentity(draft) || !deepJsonEqual(staged.past.slice(0,-1), draft.past) ||
+      !deepJsonEqual(staged.baseStructure, draft.baseStructure) || !deepJsonEqual(staged.baseAssignments, draft.baseAssignments) ||
+      !deepJsonEqual(staged.baseAtomIds, draft.baseAtomIds)) {
     throw new Error('准备草稿与当前分子/区域历史不匹配；未应用三维结果。');
   }
   const prepared = mergeBuilderCoordinates(staged,incoming,staged.revision);

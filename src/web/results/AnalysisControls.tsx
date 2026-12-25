@@ -160,7 +160,7 @@ function SingleAnalysisControls(p: AnalysisControlsProps) {
   const guard = useRef(createAnalysisRequestGuard()), mounted = useRef(true);
   const cache = useRef(new Map<string, WavefunctionAnalysisResult>());
   const [sort, setSort] = useProjectState<AnalysisTableSort>('AnalysisControls.sort', {column:"",direction:"asc"});
-  const computeActive=p.active!==false||p.cancelOnInactive===false;
+  const computeActive=p.active!==false||p.cancelOnInactive!==true;
   const sourceIdentity = JSON.stringify([p.context?.sourceId, p.context?.sourceRevision,policyIdentity(p.context)]);
   const previousSource = useRef(sourceIdentity);
   const identity = JSON.stringify([p.context?.sourceId, p.context?.sourceRevision, p.kind, p.kind === 'composition' ? p.orbitalKey : null,policyIdentity(p.context)]);
@@ -177,7 +177,7 @@ function SingleAnalysisControls(p: AnalysisControlsProps) {
     const rebind=(value:WavefunctionAnalysisResult)=>({...value,...(p.context?{sessionId:p.context.sessionId,sourceRevision:p.context.sourceRevision}:{})});
     cache.current=new Map([...saved.cache].map(([key,value])=>[key,rebind(value)]));setResult(saved.result?rebind(saved.result):null);setBusy(false);setHover(null);
   },undefined,()=>({cache:cache.current,result}));
-  useEffect(()=>{if(p.active===false){setHover(null);if(busy&&p.cancelOnInactive!==false){guard.current.invalidate();setBusy(false);void bridge?.cancelWavefunctionAnalysis?.(p.context!.sessionId).catch(()=>{});}}},[p.active,p.cancelOnInactive]);
+  useEffect(()=>{if(p.active===false){setHover(null);if(busy&&p.cancelOnInactive===true){guard.current.invalidate();setBusy(false);void bridge?.cancelWavefunctionAnalysis?.(p.context!.sessionId).catch(()=>{});}}},[p.active,p.cancelOnInactive]);
   useEffect(()=>{
     const rows=p.active===false?[]:activeAnalysisRows([...new Set([...pinned,...(current?[current]:[])])],hover);
     if(result?.kind==='bond-orders'){const available=new Map(visibleBondHighlights(result,rows).map(pair=>[JSON.stringify(pair),pair]));const pairs=rows.flatMap(key=>{const pair=available.get(key);return pair?[pair]:[];});callbacks.current.onBondsHighlight?.(pairs);callbacks.current.onBondHighlight?.(pairs[0]??null);}
@@ -309,7 +309,7 @@ function MultiAnalysisControls(p: AnalysisControlsProps) {
     const results=new Map([...saved.state.results].map(([key,value])=>[key,{...value,...(p.context?{sessionId:p.context.sessionId,sourceRevision:p.context.sourceRevision}:{})}]));
     queue.current!.restore({...saved.state,results,running:null});sourceSelections.current=saved.sourceSelections;setPinned(saved.pinned);setCurrent(saved.current);setActiveMethod(saved.activeMethod);setHover(null);setStopping(false);
   },undefined,()=>({results:queue.current!.snapshot().results}));
-  useEffect(() => {if(p.sourceContext?.wavefunctionAvailable===false)queue.current!.cancel();queue.current!.setEnabled((p.active !== false || p.cancelOnInactive === false)&&p.sourceContext?.wavefunctionAvailable!==false); if (p.active === false) setHover(null); }, [p.active, p.cancelOnInactive,p.sourceContext?.wavefunctionAvailable]);
+  useEffect(() => {if(p.sourceContext?.wavefunctionAvailable===false)queue.current!.cancel();queue.current!.setEnabled((p.active !== false || p.cancelOnInactive !== true)&&p.sourceContext?.wavefunctionAvailable!==false); if (p.active === false) setHover(null); }, [p.active, p.cancelOnInactive,p.sourceContext?.wavefunctionAvailable]);
   useEffect(() => () => {
     progressRun.current?.handle.off();
     queue.current!.dispose(); clearHighlights();
@@ -327,7 +327,7 @@ function MultiAnalysisControls(p: AnalysisControlsProps) {
     else if (p.kind === 'charges') {const available=new Map(atoms.map(row=>[row.atomId,row]));callbacks.current.onAtomHighlight?.(keys.flatMap(key=>{const row=available.get(key);return row?[row.atomId]:[];}), undefined);}
     else {const available=new Map(bonds.map(row=>[row.key,[row.atomId1,row.atomId2] as [string,string]]));const pairs=keys.flatMap(key=>{const pair=available.get(key);return pair?[pair]:[];});callbacks.current.onBondsHighlight?.(pairs);callbacks.current.onBondHighlight?.(pairs[0] ?? null);}
   }, [state, pinned, hover, current, p.active,professional]);
-  const contextIssue = () => !p.context||p.sourceContext?.wavefunctionAvailable===false ? '当前帧缺少已核对的波函数来源；已有来源值仍可查看。' : !bridge?.analyzeWavefunction ? '当前环境尚未连接分析后端。' : p.active === false && p.cancelOnInactive !== false ? '请先激活此分析页。' : '';
+  const contextIssue = () => !p.context||p.sourceContext?.wavefunctionAvailable===false ? '当前帧缺少已核对的波函数来源；已有来源值仍可查看。' : !bridge?.analyzeWavefunction ? '当前环境尚未连接分析后端。' : p.active === false && p.cancelOnInactive === true ? '请先激活此分析页。' : '';
   function chooseMethod(method: string) {
     if(originals.some(column=>column.key===method)){queue.current!.select(method,!queue.current!.snapshot().selected.includes(method),order,{calculate:false});sourceSelections.current.set(sourceOwnerIdentity,{manual:true,methods:queue.current!.snapshot().selected});return;}
     if (!analysisMethodAvailable(p.kind, method,p.context)) { showNotice(method==='bader'?'Bader 需要 FCHK 来源；核参考、ECP、周期性及电子数由后端核对。':'此来源尚未开放该分析方法。'); return; }

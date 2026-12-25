@@ -1,4 +1,5 @@
 "use strict";
+const { isDeepStrictEqual } = require('node:util');
 const {
 	fs,
 	path,
@@ -411,8 +412,7 @@ function createArchive(context) {
 		if (
 			owner.operationId !== operationId ||
 			owner.manifestId !== manifest.manifestId ||
-			JSON.stringify(owner.paths) !==
-				JSON.stringify(manifest.items.filter((x) => x.included).map((x) => x.targetPath))
+			!isDeepStrictEqual(owner.paths, manifest.items.filter((x) => x.included).map((x) => x.targetPath))
 		)
 			throw fail("ASSET_CANDIDATE_OWNER_CONFLICT");
 		for (const item of manifest.items.filter((x) => x.included)) {

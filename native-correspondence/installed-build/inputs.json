@@ -1,0 +1,359 @@
+{
+  "schema": "ester-dev-build-inputs/v1",
+  "nodeLockSha256": "fe4c91e936e33aba4b8d7666259bf96135aa3a47c9b5de1601dca87a2a5a7855",
+  "sources": [
+    {
+      "path": "desktop/component-download.cjs",
+      "bytes": 6339,
+      "sha256": "cf0df7cf32f25686468513582e5d3e00cc9cd97b9f2a49cb82c36652fa8e1a53"
+    },
+    {
+      "path": "desktop/es-migration-source.cjs",
+      "bytes": 17022,
+      "sha256": "e1ab0d47d4e85fc9b5e3a28b9628cc639063db6ec3c86e99517d8ff9c90b3fbb"
+    },
+    {
+      "path": "desktop/installed-layout.cjs",
+      "bytes": 7004,
+      "sha256": "7ad2bdc1988811bf4847b8cf1d2f0ba508f4a4d8e0a2826b1c1aca4fc08cd8c0"
+    },
+    {
+      "path": "desktop/installed-uninstall.cjs",
+      "bytes": 23979,
+      "sha256": "cd6e4b5d51e3f30351810a696d51778d8afd07621387275c9425cbe4a0b64b8d"
+    },
+    {
+      "path": "desktop/launcher/embed-sea.c",
+      "bytes": 1367,
+      "sha256": "127cbba1d0b685978a641dea16f1f5d6d303a1ea68ce431d3bd049bfef1b8808"
+    },
+    {
+      "path": "desktop/launcher/es-mcp-dpapi.c",
+      "bytes": 3557,
+      "sha256": "59a08382d88f081cc76ae2fc584a4f921411a23555bbd8d8e4288aac5087e9dc"
+    },
+    {
+      "path": "desktop/launcher/es-worker-job.c",
+      "bytes": 7123,
+      "sha256": "50d603d8c3b228bbfba4f67ab3157f8fb4cb47049b00dc29399610f5af6afb54"
+    },
+    {
+      "path": "desktop/launcher/installed-launcher.c",
+      "bytes": 20091,
+      "sha256": "c619635c4bd90dbe438d5e5e958b21337a98a57b5bcbbe0ecbb2437255daf561"
+    },
+    {
+      "path": "desktop/launcher/version.rc",
+      "bytes": 1314,
+      "sha256": "c2928668591a0e3ef79f0ef37c5c0cc35673dd4717222b8f3359e9c256fbf42b"
+    },
+    {
+      "path": "desktop/mcp/bridge-entry.cjs",
+      "bytes": 2302,
+      "sha256": "0277c73fcc52922a6aed9bfddb73306bf517a180a9b5222b0de1ca13872422ee"
+    },
+    {
+      "path": "desktop/mcp/dpapi.cjs",
+      "bytes": 3528,
+      "sha256": "60c42afa193d3436866ec9d7e5c8eeae4a2baabba434da769255b8869a7b41f8"
+    },
+    {
+      "path": "desktop/mcp/identity.cjs",
+      "bytes": 5689,
+      "sha256": "6a16b18bacad457ff74ab7d7c047c2d0ec1089bd3be72f43cebcfd850c0032d8"
+    },
+    {
+      "path": "desktop/mcp/image-result.cjs",
+      "bytes": 538,
+      "sha256": "405090c86032d46e3a8b86efe4828dce836260d75a4ba1dbc1e37f47b1a15c8f"
+    },
+    {
+      "path": "desktop/mcp/installed-connection.cjs",
+      "bytes": 4587,
+      "sha256": "e7fa5005415dadf49c65e8c665b9bc3ab9347b55e498fe72a75db4ffc951ca46"
+    },
+    {
+      "path": "desktop/mcp/stdio.cjs",
+      "bytes": 21672,
+      "sha256": "a85d374b9424203aa8f25794981cb40f61c6486927c23b01910a2a0d0d639bae"
+    },
+    {
+      "path": "desktop/mcp/wire.cjs",
+      "bytes": 2129,
+      "sha256": "13d6f8732141c01a5bb8125656cbd3d2c1612d36bec0167eb4c0a64e253a6031"
+    },
+    {
+      "path": "desktop/packaging/native-toolchain.lock.json",
+      "bytes": 5843,
+      "sha256": "d10c05a2e895bfc4b49f4290d04b5c359e336130dc36c36f780cd69cfe3672bd"
+    },
+    {
+      "path": "desktop/portable-layout.cjs",
+      "bytes": 3399,
+      "sha256": "f13bace94d4100980868f68445471ce16afa23e43cce12d6cba853aac961461a"
+    },
+    {
+      "path": "desktop/portable-profile.cjs",
+      "bytes": 14705,
+      "sha256": "7922efd356362fd55d5f4803f3ecd3d8b8ca963c6fb3f4c06f739e26146c6d8a"
+    },
+    {
+      "path": "desktop/portable-storage.cjs",
+      "bytes": 9167,
+      "sha256": "e3956d340137cf71364870cc5de389884b2091f47c72dc65f37cf44e0ef3de51"
+    },
+    {
+      "path": "desktop/python-environment.cjs",
+      "bytes": 564,
+      "sha256": "6d96aa202ca0a3514a74701f662d9e74f484b189f8a5b6ea3b47278d6b1cbf82"
+    },
+    {
+      "path": "desktop/storage-activity.cjs",
+      "bytes": 7614,
+      "sha256": "ab6f329851a8f18c21cb172d3f018fed344d02fa2c72168cf4a86bea76fb9ee8"
+    },
+    {
+      "path": "desktop/storage-file-inventory.cjs",
+      "bytes": 9762,
+      "sha256": "06fa158e4686eb6a96d267c3912c341e616ebe46db8cfe6d1adf0219880b5ed0"
+    },
+    {
+      "path": "desktop/storage-owner-identity.cjs",
+      "bytes": 5859,
+      "sha256": "7ee84aff115120f2ac0476ae7e8b26920534d422d86c6b71f24296ad7760720f"
+    },
+    {
+      "path": "desktop/task-system/platform/process-identity.cjs",
+      "bytes": 21821,
+      "sha256": "94d4cd8a6cc10a1f96d3ccc795c9ee19be39e5ab6cc95f63522e492b9281f5dd"
+    },
+    {
+      "path": "desktop/task-system/platform/windows-process-identity.cs",
+      "bytes": 32981,
+      "sha256": "076460155daf0d93bdd5c4ab4952a1bd0d23e5638966e9dd15ad29413131d918"
+    },
+    {
+      "path": "desktop/update-channel-trust.cjs",
+      "bytes": 4411,
+      "sha256": "659fed911a911b1f8a066527410f4e1ae84022be61dce88c14620202d458f809"
+    },
+    {
+      "path": "desktop/update-layered-package.cjs",
+      "bytes": 53250,
+      "sha256": "5e22639e79758aac4328b55f4bb0a624a0f0c08b9f6d52ca275afb1fd52b4786"
+    },
+    {
+      "path": "desktop/update-package.cjs",
+      "bytes": 18323,
+      "sha256": "45a3281f9a017897c735c04c1eb4c47c62b092ce2f806c922777684728b8d24e"
+    },
+    {
+      "path": "desktop/update-release-discovery.cjs",
+      "bytes": 7029,
+      "sha256": "4286a5c2a7acfe507fdda6bc7d0466b4decce619e3dc58a31ca744551096d474"
+    },
+    {
+      "path": "desktop/update-resume-cache.cjs",
+      "bytes": 4996,
+      "sha256": "514370d0c3a12fa7d84ed1475e543f22834fec1be8f72a52c857df4314a31eb2"
+    },
+    {
+      "path": "desktop/update-single-package.cjs",
+      "bytes": 16395,
+      "sha256": "21b623526f48721736c65c7f9170578501c14c1e63089aa3039d36f52a3a73fe"
+    },
+    {
+      "path": "package.json",
+      "bytes": 3677,
+      "sha256": "9b5ae2702874fe09c774e2bc5ff5028eaa018ccd22f47d06b71c1bd59b4655e3"
+    },
+    {
+      "path": "scripts/build-wave-native.mjs",
+      "bytes": 11164,
+      "sha256": "f2b1c6f60706ba1e077ac89d39110ff5331215ce3d5843c5efda9dcb30a5bf74"
+    },
+    {
+      "path": "scripts/portable-artifact-identity.mjs",
+      "bytes": 7575,
+      "sha256": "22e3a5867a1638682665f246ae7db261afed4d9e144dd44a2c91573e20ece5fb"
+    },
+    {
+      "path": "scripts/portable-package-layout.mjs",
+      "bytes": 2814,
+      "sha256": "25eed050689eaf72fbc0d899cece16aca5e7b58f3e280e1c91bcaae7cf6af13b"
+    },
+    {
+      "path": "scripts/portable/assets/sciyue.ico",
+      "bytes": 26368,
+      "sha256": "dba64c879d5de53e44bad5c80a68f791f0fb6c7e6513df76f386ac044ee0e463"
+    },
+    {
+      "path": "scripts/portable/contract.mjs",
+      "bytes": 12512,
+      "sha256": "c6451783ccb6c6537aab539926114b7812b189d737e90d96c6d1a789cc8684a8"
+    },
+    {
+      "path": "scripts/portable/io.mjs",
+      "bytes": 6305,
+      "sha256": "07c91286fcedf761ef3bbc874138e694f93a96d8588435048e1087fc68b14fc9"
+    },
+    {
+      "path": "scripts/portable/launcher.mjs",
+      "bytes": 11447,
+      "sha256": "18f83a0c56bc9a2af497189e0df4c99fb4fbf5ce74e9d2609fd4895297e8c168"
+    },
+    {
+      "path": "scripts/release/build-installed-launcher.mjs",
+      "bytes": 4878,
+      "sha256": "06d985a5aa774a813c2e10cb6e2362549c856e37b3ecc91db1f0856ae7477d20"
+    },
+    {
+      "path": "scripts/release/contract.mjs",
+      "bytes": 5471,
+      "sha256": "db404ab2c5d68a0fb0c318a25cc133468c77d432e996778c63c1a0666690204b"
+    },
+    {
+      "path": "scripts/release/trust/update-beta-trust.json",
+      "bytes": 294,
+      "sha256": "a7adfa241467430e26b9a54812a1b32913a58a92c07bde95e5b42b93d7c5af66"
+    },
+    {
+      "path": "scripts/release/trust/update-package-trust.json",
+      "bytes": 298,
+      "sha256": "d936a3281d36ab6187b903acbe12bdbea06775f02f0583581fd13e18ae4816f4"
+    }
+  ],
+  "artifacts": {
+    "launcher": {
+      "bytes": 261120,
+      "sha256": "7c4dc351b3f6e0d1eec8a489c5936bd5d7f73294919fc70c4e70122cc33934b1"
+    },
+    "bridge": {
+      "bytes": 92825088,
+      "sha256": "e96424b345c03eff1dc471bb804a5b67f00c8d06a53f0f24ea5fbb323077de69"
+    },
+    "worker": {
+      "bytes": 224256,
+      "sha256": "e3207a8ad37ed1b39fd697e5c721abf7ae3b8d6c38a7e51964bb8a5f3580414e"
+    },
+    "dpapi": {
+      "bytes": 219648,
+      "sha256": "9a413103d2d65b5dced71c8760d01fb468afbadfbb1101130eb6bd22a98e922d"
+    }
+  },
+  "sourceCommit": "d1f5d5c7fe21b7713c82e4c082f1928b55cbc933",
+  "identityHelper": {
+    "path": "runtime/resources/app/desktop/task-system/platform/windows-process-identity.dll",
+    "bytes": 24576,
+    "sha256": "729dc22009e712b1c2178712cf7bc80d2ddb9b5f61b70f2400aa832f234d675b"
+  },
+  "historicalReuse": {
+    "compiledFromCommit": "d1f5d5c7fe21b7713c82e4c082f1928b55cbc933",
+    "historicalInputGitBlobs": {
+      "desktop/component-download.cjs": "46b06cbb7a8cf0c3fb68d6aca140014a7789387f",
+      "desktop/es-migration-source.cjs": "280eceb79306a87376400beefdc4439de864e313",
+      "desktop/installed-layout.cjs": "9cf4d046e9911e9b7c1aac0f6a9e79abbc677eef",
+      "desktop/installed-uninstall.cjs": "e1055ad019887a3709c1804a911f0954fa25f6cd",
+      "desktop/launcher/embed-sea.c": "9cd871386a653bba7004c0385961c7d230166d73",
+      "desktop/launcher/es-mcp-dpapi.c": "a99862d0e166515d99e71fba95d380a5a60daac9",
+      "desktop/launcher/es-worker-job.c": "24ce421d8aedd89b59e29475d433ea734e095b3e",
+      "desktop/launcher/installed-launcher.c": "64b543a2d76aabcbfc67f8a8710f37dbf493847a",
+      "desktop/launcher/version.rc": "558a60588e3c87299827e1dbdfd62d100e9442cc",
+      "desktop/mcp/bridge-entry.cjs": "a98af4fdcec057f60fcc78b4b65e2a78f9fd31b6",
+      "desktop/mcp/dpapi.cjs": "4da704470fe5efdbdc618152ebdb20ef2d0bb490",
+      "desktop/mcp/identity.cjs": "a34c06a1f99597d1437a10383cb7bbb0a7c9460c",
+      "desktop/mcp/image-result.cjs": "7620c27216b4a6b1b50b790aa607b9d2106aafd7",
+      "desktop/mcp/installed-connection.cjs": "236e3baf950fdb93e802726a5f6ebe284db594e1",
+      "desktop/mcp/stdio.cjs": "6749cef7ee8e3292a6808648f2df997a232a9cce",
+      "desktop/mcp/wire.cjs": "14637a79df65a417e0176c230217e194863c382c",
+      "desktop/packaging/native-toolchain.lock.json": "5bc9e522824711a93e735f3213ab966383258681",
+      "desktop/portable-layout.cjs": "d490a1a050bba26aa3e20aa7b01db131698fbe0d",
+      "desktop/portable-profile.cjs": "d608749b3bbe37aead87411e637fe0a49b03ad29",
+      "desktop/portable-storage.cjs": "228c1f856ddd0f3555825b2dbd019df7f532acbd",
+      "desktop/python-environment.cjs": "3a5d7e24ef431d0eb2b626d83868de035f9a6d3f",
+      "desktop/storage-activity.cjs": "5609c840d38dc0ca510a70c21db3dad41fbe2995",
+      "desktop/storage-file-inventory.cjs": "e63a03910272574f62a34892ea6d0cbd5a99c203",
+      "desktop/storage-owner-identity.cjs": "211580776d8e06188b8dccf1f95fa6e7df7ed1fb",
+      "desktop/task-system/platform/process-identity.cjs": "369cfeb48d423080b8ecf46f9eabb5538ffd2fae",
+      "desktop/task-system/platform/windows-process-identity.cs": "f0e29d89c4b9a38563161dc2698dc23ba4c67a26",
+      "desktop/update-channel-trust.cjs": "3cf35a70bfe6321085eb145e562f2124c7e9df95",
+      "desktop/update-layered-package.cjs": "fd762fcd5adcb105cca72c61c4e48f8564c94b09",
+      "desktop/update-package.cjs": "ecdbf92e2bdcf732b45db76c3a36ec32d445a4c7",
+      "desktop/update-release-discovery.cjs": "0ae6e6b884ea1e5c651ea5cddac9fd477a7e61c6",
+      "desktop/update-resume-cache.cjs": "10893a6f6ed1de43e947c5d04f0e5ae0b65b3e88",
+      "desktop/update-single-package.cjs": "ace4d8931f15af7e5aa133e90c6b73cf65b9ca2a",
+      "package.json": "73aab5674cff30ff9cc6ac55abcbf126f4f86fe1",
+      "scripts/build-wave-native.mjs": "1ef527eeedf77044847cb874a364f020b983edb5",
+      "scripts/portable-artifact-identity.mjs": "bb9319251691f2ca3dfde02eceb0ad793ea46621",
+      "scripts/portable-package-layout.mjs": "0e3182d147131b9fc51b264ca2ff2d4cb2b398ae",
+      "scripts/portable/assets/sciyue.ico": "77038a2edbd60842efe9ac260a61b97a6b718fca",
+      "scripts/portable/contract.mjs": "109a61409f04bf015f0d6e85833cfe78b98ea40c",
+      "scripts/portable/io.mjs": "db9a01cd3e9a7ec194a91e0e929724f987e30a74",
+      "scripts/portable/launcher.mjs": "350733267a06e8604c27a7caae2e5321438ab1c7",
+      "scripts/release/build-installed-launcher.mjs": "4d290686cffff852b3a7308fc4af711b04f642de",
+      "scripts/release/contract.mjs": "9ffe459bf970a12bb815da7b707df2b604e4abd8",
+      "scripts/release/trust/update-beta-trust.json": "791945524e7605826ef7811631d3e69e910170f4",
+      "scripts/release/trust/update-package-trust.json": "e0f7de5986e3e16bdb73e33771413a59f1f651a2"
+    },
+    "historicalNodeLock": {
+      "path": "package-lock.json",
+      "bytes": 335659,
+      "sha256": "c4d70b1078113eba9a102e4b72f3bf3ba61e75da297d1978bac265d0da27e61b",
+      "gitBlob": "cc2d963bda57ed4fb3eb0a870ab86b0f9ed7c94a"
+    },
+    "slotSourceDifferences": [
+      {
+        "path": "desktop/storage-file-inventory.cjs",
+        "historical": {
+          "path": "desktop/storage-file-inventory.cjs",
+          "bytes": 9762,
+          "sha256": "06fa158e4686eb6a96d267c3912c341e616ebe46db8cfe6d1adf0219880b5ed0"
+        },
+        "current": {
+          "path": "desktop/storage-file-inventory.cjs",
+          "bytes": 10965,
+          "sha256": "9cd216ddd43b95b87a03288f3f3e5e556a1ff057e23debf52bef314071718e19"
+        }
+      },
+      {
+        "path": "desktop/update-layered-package.cjs",
+        "historical": {
+          "path": "desktop/update-layered-package.cjs",
+          "bytes": 53250,
+          "sha256": "5e22639e79758aac4328b55f4bb0a624a0f0c08b9f6d52ca275afb1fd52b4786"
+        },
+        "current": {
+          "path": "desktop/update-layered-package.cjs",
+          "bytes": 56538,
+          "sha256": "def4d896fd485b62da9bdcadff07b64740d5877da608280fabb1ddda14bfc715"
+        }
+      },
+      {
+        "path": "desktop/update-single-package.cjs",
+        "historical": {
+          "path": "desktop/update-single-package.cjs",
+          "bytes": 16395,
+          "sha256": "21b623526f48721736c65c7f9170578501c14c1e63089aa3039d36f52a3a73fe"
+        },
+        "current": {
+          "path": "desktop/update-single-package.cjs",
+          "bytes": 16401,
+          "sha256": "a02b8aff3c84adf9f731ccdb510127e34a9d165a7fe5bf7413805bf9b04dcd89"
+        }
+      },
+      {
+        "path": "package.json",
+        "historical": {
+          "path": "package.json",
+          "bytes": 3677,
+          "sha256": "9b5ae2702874fe09c774e2bc5ff5028eaa018ccd22f47d06b71c1bd59b4655e3"
+        },
+        "current": {
+          "path": "package.json",
+          "bytes": 3677,
+          "sha256": "dfab26c07fd7bfd783ae1dc8f7c3f6a3df4a00572f55ff818ea298672236214a"
+        }
+      }
+    ]
+  }
+}

@@ -1,16 +1,15 @@
 import {DismissibleNotice} from '../DismissibleNotice';
 import {ProjectUiScope,ProjectNativeDetailsBoundary,useProjectUiScope,projectUiSourceIdentity,useProjectState,useProjectUiRestored} from '../../projects/ui-state';
 import {AnalysisCitationContext,isRestoredAnalysisData} from '../../projects/analysis-state';
-import {matchingSliderRange} from '../numeric-step';
 import NumericInput from '../NumericInput';
-import { useContext, useMemo, useRef, useState, useEffect, type ReactNode } from 'react';
+import { useContext, useMemo, useRef, useState, useEffect } from 'react';
 import type { OrbitalField, OrbitalGridSpec, OrbitalResourceInfo, WavefunctionMetadata } from '../../results/orbital-contracts';
 import type { DesktopBridge } from '../../modeling/contracts';
 import { exportBlob } from './export-image';
-import { InputSettingsLayout, InputSettingsCheckbox, InputSettingsAction } from '../InputSettingsLayout';
+import { InputSettingsLayout, InputSettingsAction } from '../InputSettingsLayout';
 import AnalysisControls, { type AnalysisControlsContext, type AnalysisHighlightProps } from './AnalysisControls';
 import { useAnalysisFeedback } from './AnalysisFeedback';
-import OrbitalList, { type OrbitalListProps } from './OrbitalList';
+import OrbitalList, { type OrbitalListExtraColumn, type OrbitalListProps } from './OrbitalList';
 import { ORBITAL_QUALITY_LEVELS, orbitalElectronMark } from './orbital-list-presentation';
 import { DEFAULT_ORBITAL_SAMPLING, orbitalGridFor, useOrbitalField, projectOrbitalCubeField, projectOrbitalScalarField, type OrbitalBridge, type OrbitalSampling } from './useOrbitalField';
 import {ResultsMcpPortRegistration} from './results-mcp-context';
@@ -29,18 +28,16 @@ import type {TrajectoryResult} from '../../results/contracts';
 import {printedOrbitalList} from './PrintedFrameProperties';
 import {resolveNativeOrbitalKey} from '../../results/orbital-selection';
 import type {PostprocessSourcePair} from '../../results/postprocess-sources';
-import { DEFAULT_ORBITAL_LAYER, ORBITAL_COLOR_PRESETS, orbitalColorPreset, type OrbitalLayerSettings } from './orbital-display';
-import MeshFinishControls from './MeshFinishControls';
-import SurfaceAppearanceControls from './SurfaceAppearanceControls';
-import { orbitalAppearance } from './surface-appearance';
+import { DEFAULT_ORBITAL_LAYER, type OrbitalLayerSettings, type OrbitalPhaseMode } from './orbital-display';
+import { OrbitalAppearanceOptions, OrbitalAppearancePanel, OrbitalDrawOptions } from './OrbitalAppearancePanel';
 import { useSurfaceAppearanceDefaults } from './useSurfaceAppearanceDefaults';
-import SaveSurfaceAppearanceDefault from './SaveSurfaceAppearanceDefault';
-import { captureOrbitalAppearance, restoreOrbitalAppearance } from './surface-appearance-defaults';
-import {SpatialGridSummary,AnalysisTaskLayout,AnalysisTaskSection,AnalysisPlotSettings,CalculationQualityControl,type CalculationQualityTier} from './AnalysisTaskLayout';
+import { restoreOrbitalAppearance } from './surface-appearance-defaults';
+import {SpatialGridSummary,AnalysisTaskLayout,AnalysisTaskSection,CalculationQualityControl,type CalculationQualityTier} from './AnalysisTaskLayout';
 import PostprocessPlot from './PostprocessPlot';
 import {createPostprocessPlotSnapshot} from './PostprocessPresentation';
 
-export type { OrbitalLayerSettings } from './orbital-display';
+export type { OrbitalLayerSettings, OrbitalPhaseMode } from './orbital-display';
+export { OrbitalAppearanceOptions, OrbitalAppearancePanel, OrbitalDrawOptions };
 export interface OrbitalControlsProps extends AnalysisHighlightProps {
   ownerId?:string;
   metadata: WavefunctionMetadata | null; nativeSessionId: string | null;
@@ -52,6 +49,12 @@ export interface OrbitalControlsProps extends AnalysisHighlightProps {
   sourcePair?:PostprocessSourcePair;
   sourceDocument?:import('../../results/postprocess-document').PostprocessDocument;
   decimals?:number;onDecimalsChange?(value:number):void;
+  /** Official periodic k-point selector slot forwarded to `<OrbitalList>` (DEC-35 F6). */
+  kPointSelector?: import('react').ReactNode;
+  /** Official periodic Bloch complex-phase mode slot forwarded to `<OrbitalDrawOptions>` (DEC-35 F6). */
+  phaseMode?: OrbitalPhaseMode;
+  onPhaseModeChange?(mode: OrbitalPhaseMode): void;
+  extraColumns?: readonly OrbitalListExtraColumn[];
 }
 const DEFAULT_LAYER = DEFAULT_ORBITAL_LAYER;
 const bytes = (value: number) => `${(value / 1024 ** 3).toFixed(3)} GiB`;
@@ -77,55 +80,6 @@ export function OrbitalCalculationQuality({quality,spacing,onChange,label='轨�
   return <CalculationQualityControl label="质量" value={quality} ariaLabel={label} disabled={disabled} options={[...ORBITAL_QUALITY_LEVELS.map(level=>({value:level.id as OrbitalQuality,tier:qualityTiers[level.id]})),{value:'custom',tier:'custom'}]} onChange={next=>onChange(next,orbitalQualitySpacing(next,spacing))}>
     {quality==='custom'?<label>格距 / Å<NumericInput aria-label={`${label}格距`}  min={.000001} step={.01} value={spacing} disabled={disabled} onChange={event=>{const value=Number(event.target.value);if(Number.isFinite(value)&&value>0)onChange('custom',value);}}/></label>:<output className="analysis-quality-effective" aria-label={`${label}格距`}>格距 {orbitalQualitySpacing(quality,spacing)} Å</output>}
   </CalculationQualityControl>;
-}
-/** Keeps the named library separate from the currently edited Local layer. */
-export function OrbitalAppearanceOptions({value,onChange,children}:{value:OrbitalLayerSettings;onChange(value:OrbitalLayerSettings):void;children:ReactNode}) {
-  const defaults = useSurfaceAppearanceDefaults();
-  const [name,setName] = useProjectState('OrbitalControls.name', '');
-  const [selection,setSelection] = useProjectState<{name:string;appearance:string}|null>('OrbitalAppearanceOptions.namedSelection', null);
-  const current = JSON.stringify(captureOrbitalAppearance(value));
-  const selected = selection?.appearance === current && typeof selection.name === 'string' ? selection.name : undefined;
-  const named = defaults.snapshot?.namedOrbitalPresets ?? [];
-  const selectNamed = (id:string) => {
-    const row = named.find(item => `saved:${item.name}` === id);
-    if (!row) return;
-    const next = restoreOrbitalAppearance(value,{...row.appearance,presetId:'custom'});
-    setSelection({name:id,appearance:JSON.stringify(captureOrbitalAppearance(next))});
-    onChange(next);
-  };
-  const save = async () => {
-    const requestedName = name;
-    try { await defaults.saveNamed(requestedName.trim(),captureOrbitalAppearance(value)); setName(currentName=>currentName===requestedName?'':currentName); }
-    catch { /* Shared preference action reports the accepted failure. */ }
-  };
-  return <SurfaceAppearanceControls label="轨道" presets={['orbital']} value={value.appearancePreset}
-    namedPresets={named.map(row=>({id:`saved:${row.name}`,label:row.name}))} selectedNamedPreset={selected} onNamedPreset={selectNamed}
-    onChange={id=>{setSelection(null);onChange(orbitalAppearance(value,id));}}
-    actions={<SaveSurfaceAppearanceDefault family="orbital" appearance={captureOrbitalAppearance(value)}/>}>
-    {children}
-    <div className="orbital-draw-row orbital-draw-flow">
-      <label>预设名称 <input className="appearance-preset-name" aria-label="轨道外观预设名称" type="text" maxLength={80} value={name} onChange={event=>setName(event.target.value)}/></label>
-      <button type="button" aria-label="轨道保存命名预设" disabled={!name.trim()||!defaults.ready||!defaults.snapshot?.writable||defaults.busy} onClick={()=>void save()}>保存为新预设</button>
-    </div>
-  </SurfaceAppearanceControls>;
-}
-export function OrbitalDrawOptions({value,onChange,qualityControl,embedded=false}:{value:OrbitalLayerSettings;onChange(value:OrbitalLayerSettings):void;qualityControl?:ReactNode;embedded?:boolean}) {
-  const patch = (next: Partial<OrbitalLayerSettings>) => onChange({ ...value, ...next });
-  const numeric = (key: 'opacity' | 'isovalue', raw: string) => { const parsed = Number(raw); if (!Number.isFinite(parsed) || key === 'opacity' && (parsed < 0 || parsed > 1) || key === 'isovalue' && parsed <= 0) return; patch({ [key]: parsed }); };
-  const controls=<>
-    <OrbitalAppearanceOptions value={value} onChange={onChange}>
-      <div className="orbital-draw-row orbital-draw-appearance orbital-draw-flow">
-      <label>配色 <select aria-label="轨道配色" value={orbitalColorPreset(value)} onChange={event=>{const preset=ORBITAL_COLOR_PRESETS.find(row=>row.id===event.target.value);if(preset)patch({positiveColor:preset.positiveColor,negativeColor:preset.negativeColor});}}>{ORBITAL_COLOR_PRESETS.map(row=><option key={row.id} value={row.id}>{row.label}</option>)}<option value="custom" disabled>自定义</option></select></label>
-      <div className="orbital-draw-color-pair"><label>正 <input aria-label="轨道正相位颜色" type="color" value={value.positiveColor} onChange={event=>patch({positiveColor:event.target.value})}/></label><label>负 <input aria-label="轨道负相位颜色" type="color" value={value.negativeColor} onChange={event=>patch({negativeColor:event.target.value})}/></label></div>
-      <MeshFinishControls inline labelPrefix="轨道" value={value.finish} onChange={finish=>patch({finish})}/>
-      </div>
-    </OrbitalAppearanceOptions>
-    <div className="orbital-draw-row orbital-draw-appearance orbital-draw-flow"><InputSettingsCheckbox label="显示轨道" ariaLabel="显示轨道等值面" checked={value.visible} onChange={visible=>patch({visible})}/><select aria-label="轨道显示相位" value={value.phase ?? 'both'} onChange={event=>patch({phase:event.target.value as OrbitalLayerSettings['phase']})}><option value="both">正负双相位</option><option value="positive">仅正相位</option><option value="negative">仅负相位</option></select>
-      {qualityControl&&<div className="orbital-draw-quality">{qualityControl}</div>}
-    </div>
-    <div className="orbital-draw-row orbital-draw-numbers"><label className="orbital-numeric-control"><span>不透明度</span><input aria-label="轨道不透明度滑杆" type="range" {...matchingSliderRange(value.opacity,0,1,.01)} value={value.opacity} onChange={event=>numeric('opacity',event.target.value)}/><NumericInput stepper adaptiveStep={0.1} aria-label="轨道不透明度"  min={0} max={1} step={.01} value={value.opacity} onChange={event=>numeric('opacity',event.target.value)}/></label><label className="orbital-numeric-control" title="等值单位 bohr⁻³ᐟ²"><span>等值</span><input aria-label="轨道等值滑杆" type="range" {...matchingSliderRange(value.isovalue,.001,.2,.001)} value={value.isovalue} onChange={event=>numeric('isovalue',event.target.value)}/><NumericInput stepper adaptiveStep={0.01} aria-label="轨道等值"  min={.000001} step={.001} value={value.isovalue} onChange={event=>numeric('isovalue',event.target.value)}/></label></div>
-  </>;
-  return embedded?<div className="orbital-draw-options is-embedded" aria-label="轨道绘制选项">{controls}</div>:<AnalysisPlotSettings><div className="orbital-draw-options is-embedded" aria-label="轨道绘制选项">{controls}</div></AnalysisPlotSettings>;
 }
 function OrbitalControlsInner(props: OrbitalControlsProps) {
   const cubeOwner=useContext(AnalysisCitationContext);
@@ -302,13 +256,13 @@ function OrbitalControlsInner(props: OrbitalControlsProps) {
       quality={canCompute&&<><OrbitalCalculationQuality quality={quality} spacing={spacing} onChange={(next,value)=>{setQuality(next);setCustomSpacing(value);}}/>{(gridResult.grid||field?.grid)&&<OrbitalSpatialGridSummary planned={gridResult.grid} actual={field?.grid}/>}{selectedKey&&computeRequest?.identity===identity&&JSON.stringify(computeRequest.sampling)!==JSON.stringify(sampling)&&<InputSettingsAction disabled={!resourceReady||busy||!!gridResult.error} onClick={()=>requestCompute()}>应用质量</InputSettingsAction>}</>}
       progress={canCompute&&<><MultiwfnProgress progress={failedProgress&&taskError?{...failedProgress,message:undefined}:state.taskProgress??null} operationLabel="轨道格点生成" onStop={stop}/>{busy&&!state.taskProgress&&<div className="orbital-planning-progress"><output role="status">{status}</output><InputSettingsAction onClick={stop}>停止</InputSettingsAction></div>}</>}
       >
-    {list&&<AnalysisTaskSection title="轨道列表"><OrbitalList metadata={list} selectedKey={selected} unit={unit} decimals={decimals} onDecimalsChange={setDecimals} onUnit={setUnit} onChoose={choose} active={props.active!==false} readOnly={!canCompute}/></AnalysisTaskSection>}
+    {list&&<AnalysisTaskSection title="轨道列表"><OrbitalList metadata={list} selectedKey={selected} unit={unit} decimals={decimals} onDecimalsChange={setDecimals} onUnit={setUnit} onChoose={choose} active={props.active!==false} readOnly={!canCompute} kPointSelector={props.kPointSelector} extraColumns={props.extraColumns}/></AnalysisTaskSection>}
     {levelSnapshot&&<AnalysisTaskSection title="轨道能级">
       <PostprocessPlot key={levelSnapshot.id} compact snapshot={levelSnapshot}
         orbitalDisplayOffset={props.sourceResult?.engine==='orca'?1:0}
         onSelectOrbital={({spin,index})=>choose(`printed:${spin}:${index}`)}/>
     </AnalysisTaskSection>}
-    {canCompute&&<AnalysisTaskSection title="轨道绘图" onRestore={()=>{const saved=appearanceDefaults.snapshot?.value.orbital,base={...DEFAULT_LAYER,phase:layer.phase,isovalue:layer.isovalue};changeLayer(saved && 'colors' in saved ? restoreOrbitalAppearance(base,saved):base);}}><OrbitalDrawOptions embedded value={layer} onChange={changeLayer}/><details className="orbital-export-menu"><summary>导出</summary><InputSettingsAction disabled={exporting||!field} onClick={()=>void exportCube()}>当前轨道 Cube</InputSettingsAction>{props.onExportImage&&<InputSettingsAction disabled={!field} onClick={()=>void props.onExportImage?.()}>当前视图图片</InputSettingsAction>}<PostprocessCubeActions analysisId={props.ownerId??cubeOwner?.analysisId} fields={cubeField?[{field:cubeField,name:cubeField.functionLabel}]:[]} onStatus={notify}/></details></AnalysisTaskSection>}
+    {canCompute&&<AnalysisTaskSection title="轨道绘图" onRestore={()=>{const saved=appearanceDefaults.snapshot?.value.orbital,base={...DEFAULT_LAYER,phase:layer.phase,isovalue:layer.isovalue};changeLayer(saved && 'colors' in saved ? restoreOrbitalAppearance(base,saved):base);}}><OrbitalDrawOptions embedded value={layer} onChange={changeLayer} phaseMode={props.phaseMode} onPhaseModeChange={props.onPhaseModeChange}/><details className="orbital-export-menu"><summary>导出</summary><InputSettingsAction disabled={exporting||!field} onClick={()=>void exportCube()}>当前轨道 Cube</InputSettingsAction>{props.onExportImage&&<InputSettingsAction disabled={!field} onClick={()=>void props.onExportImage?.()}>当前视图图片</InputSettingsAction>}<PostprocessCubeActions analysisId={props.ownerId??cubeOwner?.analysisId} fields={cubeField?[{field:cubeField,name:cubeField.functionLabel}]:[]} onStatus={notify}/></details></AnalysisTaskSection>}
     {!canCompute?<p className="postprocess-note">{list?'当前帧缺少匹配波函数，轨道数值仍可查看；轨道格点与组成计算不可用。':'当前帧没有可靠轨道数值；请补入来源或匹配波函数。'}</p>:<>
       {taskError&&<MultiwfnErrorNotice message={taskError} identity={errorRevision}/>}{gridResult.error&&<DismissibleNotice role="alert">{gridResult.error}</DismissibleNotice>}
     </>}{diagnostics}{feedback}</AnalysisTaskLayout>

@@ -6,6 +6,7 @@ const { join } = require('node:path');
 
 const readInventory = {
   'net-install-members-aimnet.json': () => readFileSync(join(__dirname, 'net-install-members-aimnet.json')),
+  'net-install-members-common-cpu.json': () => readFileSync(join(__dirname, 'net-install-members-common-cpu.json')),
   'net-install-members-common.json': () => readFileSync(join(__dirname, 'net-install-members-common.json')),
   'net-install-members-orb.json': () => readFileSync(join(__dirname, 'net-install-members-orb.json')),
   'net-install-members-pet.json': () => readFileSync(join(__dirname, 'net-install-members-pet.json')),

@@ -382,6 +382,9 @@ def hard_relax(guess, objective, equality, boundaries, fraction, max_steps, ctx,
 class BiasedObjective:
     def __init__(self, ctx, definitions, masses, fields=None):
         self.ctx = ctx
+        self.request = ctx.request
+        self.accepted = None
+        self.accepted_hits = 0
         self.fields = fields
         self.terms = []
         if fields is None and definitions.get('springs'):
@@ -412,8 +415,11 @@ class BiasedObjective:
             raw = self.evaluation[1]['physicalRaw']
         else:
             raw = self.ctx.evaluate(positions)
+        return self.with_bias(positions, raw)
+
+    def with_bias(self, positions, raw):
         energy, force = self.bias(positions)
-        data = dict(energyHartree=raw['energyHartree'] + energy/HARTREE_EV,
+        data = dict(raw, energyHartree=raw['energyHartree'] + energy/HARTREE_EV,
                     gradientHartreePerBohr=raw['gradientHartreePerBohr'] - force*BOHR_ANGSTROM/HARTREE_EV,
                     physicalRaw=raw)
         self.evaluation = positions.copy(), data
@@ -427,6 +433,11 @@ def run_optimize(request, ctx, emit):
     card = request['card']
     staged = card.get('loadingSchedule') == STAGED_SCHEDULE
     count = card['steps']
+    algorithm = card.get('optimizer', 'lbfgs')
+    budget = card.get('relax', DEFAULT_RELAX_STEPS)
+    require(algorithm in ('lbfgs','fire2','tric-rfo','tric','sqnm','bfgs','precon-exp') and type(budget) is int and budget > 0,
+            'Invalid synchronized relaxation settings')
+    require(ctx.geometry is None or algorithm not in ('tric','tric-rfo'), 'TRIC requires molecular geometry')
     require(type(count) is int and count > 0, 'Synchronized optimization requires a positive shared step count')
     masses = atomic_masses[atom_numbers(ctx.request)]
     fields = ExternalFields(card, ctx.atom_ids, ctx.initial, masses, ctx.geometry, combine_drives=True) if staged else None
@@ -455,7 +466,8 @@ def run_optimize(request, ctx, emit):
     objective = BiasedObjective(ctx, card, masses, fields)
     positions = ctx.initial.copy()
     ctx.driver_evidence = dict(driver='synchronized constrained optimization', sharedSteps=count,
-                               relaxationDriver='SLSQP' if boundaries.walls else 'projected L-BFGS',
+                               relaxationDriver='SLSQP' if boundaries.walls else ('projected L-BFGS' if algorithm=='lbfgs' else algorithm),
+                               topologyBuilds=0, retainedCurvatureSteps=0, curvatureResets={},
                                fmaxHartreePerBohr=RELAX_THRESHOLD, constraintReaction='stationary Cartesian multipliers')
     if staged:
         ctx.driver_evidence.update(loadingSchedule=STAGED_SCHEDULE, loadingStages=count, boundaryTreatment='soft')
@@ -497,6 +509,8 @@ def run_optimize(request, ctx, emit):
         if result is not None:
             frame.update(converged=result['converged'], steps=result['optimizer']['steps'],
                          measures=dict(maxProjectedForceHartreePerBohr=result['convergence']['maxAtomForceHartreePerBohr']))
+            if result.get('failed'):
+                frame['measures']['relaxationEvaluationFailed']=1.
         if staged:
             frame.setdefault('measures', {})['loadingStage'] = index
             objective.evaluation = pos, raw
@@ -508,7 +522,23 @@ def run_optimize(request, ctx, emit):
     # relaxations. ProjectedLBFGS transports its secants to the new tangent in
     # direction() and still line-searches the current stage's physical objective.
     optimizer = (ProjectedLBFGS(objective, ctx.constraints, MAX_RELAX_STEP)
-                 if staged and card.get('walls') else None)
+                 if staged and card.get('walls') and algorithm=='lbfgs' else None)
+    from fingertip_grab import ReleasePoint, curvature_change
+    from pes_scan_ts import relaxation_normals
+    topology = None
+    if algorithm in ('tric','tric-rfo') and not boundaries.walls:
+        from pes_tric import TricTopology
+        topology = TricTopology(positions,atom_numbers(ctx.request),ctx.request['structure'].get('bonds'))
+        ctx.driver_evidence['topologyBuilds'] = 1
+    frame_state, geometry_state = {}, None
+    point = None
+    if algorithm in ('tric-rfo','tric','sqnm','bfgs','precon-exp') and not boundaries.walls:
+        point = ReleasePoint(objective,ctx.optimization_point() if hasattr(ctx,'optimization_point') else None)
+    def signature_at(space, pos):
+        active = () if fields is None else tuple(
+            np.any(wall.observe(pos)[1] != 0.,axis=1).tobytes() for wall in fields.walls)
+        return tuple(sorted(displacement)), space.frozen.tobytes(), active
+
     for index in range(1, count + 1):
         ctx.check_cancelled()
         fraction = index / count
@@ -524,9 +554,35 @@ def run_optimize(request, ctx, emit):
         if boundaries.walls:
             result = hard_relax(guess, objective, equality, boundaries, fraction, DEFAULT_RELAX_STEPS, ctx)
         else:
+            movement = guess-positions
+            signature = signature_at(equality,guess)
+            normals = relaxation_normals(equality,guess)
+            if frame_state.get('solver') is not None:
+                reason = curvature_change(geometry_state,signature,movement,normals,positions,guess)
+                if reason:
+                    frame_state.clear()
+                    resets=ctx.driver_evidence['curvatureResets']
+                    resets[reason]=resets.get(reason,0)+1
+                else:
+                    ctx.driver_evidence['retainedCurvatureSteps']+=1
             try:
-                result = relax_projected(guess, objective, equality, DEFAULT_RELAX_STEPS,
-                    RELAX_THRESHOLD, MAX_RELAX_STEP, None, 'lbfgs', optimizer=optimizer, return_raw=True)
+                deadline = None
+                if card.get('adaptiveBudget'):
+                    from time import monotonic
+                    requests = getattr(ctx, 'eg_requests', 0) - getattr(ctx, 'exact_geometry_hits', 0)
+                    eg_cost = getattr(ctx, 'eg_seconds', 0.) / max(1, requests)
+                    deadline = monotonic() + max(.040, eg_cost * (2 * budget + 1))
+                result = relax_projected(guess, objective, equality, budget,
+                    RELAX_THRESHOLD, MAX_RELAX_STEP, None, algorithm, optimizer=optimizer, return_raw=True,
+                    point=point,tric_topology=topology,frame_state=frame_state if point else None,deadline=deadline)
+                if result['optimizer']['terminationReason'] in ('evaluation-failed','no-feasible-step','stopped'):
+                    frame_state.clear()
+                    geometry_state = None
+                    if optimizer is not None:
+                        optimizer.history.clear()
+                    ctx.driver_evidence['curvatureResets']['unusable-step'] = ctx.driver_evidence['curvatureResets'].get('unusable-step',0)+1
+                else:
+                    geometry_state = signature_at(equality,result['positions']), movement, relaxation_normals(equality,result['positions'])
             except CoordinateError as error:
                 ids = ', '.join(row[0] for row in equations)
                 raise PesError(f'No feasible shared step {index} for {ids}: {error}', 'FINGERTIP_CENTROID_CONFLICT') from error

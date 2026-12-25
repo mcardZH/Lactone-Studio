@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../deep-equal';
 import { ELEMENTS } from '../elements';
 import { sha256Utf8 } from '../file-identity';
 import { findSolventEntry, hasSolvation, validateSolventSelection } from '../solvents';
@@ -185,14 +186,14 @@ export function validateHessianPath(req: OrcaJobRequest, asset: OrcaAsset): Orca
   } else if (!sourceKnown(e?.basis ?? '')) error('请填写来源有效轨道基组；未知基组不能作为初始近似。');
   if (!['none', 'd3', 'd3bj', 'd4', 'builtin'].includes(p.dispersion)) error('请明确来源色散处理。');
   const sourceEnv = environment(p.solventModel, p.solvation), targetEnv = targetEnvironment(req);
-  if (!sourceEnv || !targetEnv || JSON.stringify(sourceEnv) !== JSON.stringify(targetEnv)) error('Hessian来源气相/溶剂模型及完整参数须与当前路径环境一致。');
+  if (!sourceEnv || !targetEnv || !deepJsonEqual(sourceEnv, targetEnv)) error('Hessian来源气相/溶剂模型及完整参数须与当前路径环境一致。');
   const legacySolvent = e?.solvent?.trim();
   if (legacySolvent) {
     const gas = /^(gas|none|gas-phase|vacuum|气相)$/i.test(legacySolvent);
     const declared = p.solventModel === 'gas' ? gas ? ['gas'] : null
       : p.solvation?.mode === 'custom' ? ['custom', p.solvation.custom?.name].some(name => name?.toLowerCase() === legacySolvent.toLowerCase()) ? sourceEnv : null
       : environment(p.solventModel, selectedSolvent(p.solventModel as 'cpcm' | 'smd', legacySolvent));
-    if (!declared || JSON.stringify(declared) !== JSON.stringify(sourceEnv)) error('来源溶剂名称与所声明的路径环境参数矛盾，请核对真实来源。');
+    if (!declared || !deepJsonEqual(declared, sourceEnv)) error('来源溶剂名称与所声明的路径环境参数矛盾，请核对真实来源。');
   }
   if (p.levelRelation === 'same-level') {
     if (!method || method.id !== target?.id || target?.basisPolicy === 'uniform-def2' && normalized(e?.basis ?? '') !== normalized(req.settings.basis)

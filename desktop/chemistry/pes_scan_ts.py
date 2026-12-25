@@ -2,10 +2,14 @@
 
 from contextlib import ExitStack, closing
 from importlib.metadata import version
+from importlib.machinery import PathFinder, NamespaceLoader
+import sys
 from itertools import islice
 import math
 import re
 
+import pes_convergence as four
+from time import monotonic
 import numpy as np
 
 from pes_coordinates import CentroidComponent, CoordinateError, wrap_degrees
@@ -100,7 +104,7 @@ def bounded_move(space, before, trial, maximum):
     raise CoordinateError('Could not retract the trial step within the maximum atomic displacement')
 
 
-def relax(positions, ctx, space, max_steps, threshold=ATOM_FORCE_PRESETS['loose'], observe=None):
+def relax(positions, ctx, space, max_steps, threshold=ATOM_FORCE_PRESETS['loose'], observe=None, *, geometry_limits=None):
     """Run SLSQP on movable XYZ variables, preserving the last feasible E/G."""
     from scipy.linalg import qr
     from scipy.optimize import minimize
@@ -109,6 +113,17 @@ def relax(positions, ctx, space, max_steps, threshold=ATOM_FORCE_PRESETS['loose'
     initial = ctx.evaluate(start)
     best = [start, initial]
     iterations = 0
+    last_metrics = (four.check_point(ctx,space,start,initial,None,geometry_limits,0) if geometry_limits else
+                    atom_force_convergence(start,initial,space,threshold))
+
+    def accept(candidate,raw):
+        nonlocal last_metrics
+        if not np.array_equal(candidate,best[0]):
+            last_metrics = (four.check_point(ctx,space,candidate,raw,candidate-best[0],geometry_limits,
+                                             max(iterations,1),best[1]['energyHartree'])
+                            if geometry_limits else atom_force_convergence(candidate,raw,space,threshold))
+        best[:] = candidate,raw
+
 
     class PointConverged(Exception):
         pass
@@ -120,10 +135,10 @@ def relax(positions, ctx, space, max_steps, threshold=ATOM_FORCE_PRESETS['loose'
         candidate = space.expand(x)
         if constraint_valid(space, candidate):
             raw = ctx.evaluate(candidate)
-            best[:] = candidate, raw
+            accept(candidate,raw)
             if observe:
                 observe(candidate, raw)
-            if atom_force_convergence(candidate, raw, space, threshold)[1]:
+            if last_metrics[1]:
                 raise PointConverged
 
     _, jacobian = space.equations_at(start)
@@ -148,11 +163,11 @@ def relax(positions, ctx, space, max_steps, threshold=ATOM_FORCE_PRESETS['loose'
         return space.equations_at(space.expand(x))[1][selected][:, space.free] / row_norms[selected, None]
 
     def pack(final, raw, optimizer):
-        metrics, converged = atom_force_convergence(final, raw, space, threshold)
+        metrics, converged = last_metrics
         return dict(positions=final, energyHartree=raw['energyHartree'], convergence=metrics,
                     converged=converged, optimizer=optimizer)
 
-    if atom_force_convergence(start, initial, space, threshold)[1]:
+    if last_metrics[1]:
         return pack(start, initial, dict(steps=0, success=True, message='Initial geometry satisfies the thresholds'))
     try:
         constraints = [dict(type='eq', fun=equalities, jac=equalities_jacobian)] if len(selected) else []
@@ -161,7 +176,7 @@ def relax(positions, ctx, space, max_steps, threshold=ATOM_FORCE_PRESETS['loose'
                                 method='SLSQP', callback=observe_candidate,
                                 options=dict(maxiter=max_steps, ftol=target_accuracy))
         final = space.project(space.expand(optimization.x))
-        best[:] = final, ctx.evaluate(final)
+        accept(final,ctx.evaluate(final))
     except PointConverged:
         return pack(*best, dict(steps=iterations, success=True, message='Projected force threshold reached'))
     except (CoordinateError, PesError) as error:
@@ -184,61 +199,128 @@ def relaxation_normals(space, positions):
 
 
 def relax_projected(positions, ctx, space, max_steps, threshold, maximum, observe, algorithm, *,
-                    optimizer=None, return_raw=False, initial_projected=False, tric_topology=None):
+                    optimizer=None, return_raw=False, initial_projected=False, tric_topology=None, point=None, curvature=None, frame_state=None, deadline=None, geometry_limits=None, bfgs_inverse_diagonal_limit=None):
     """Relax one point. A caller owning adjacent points may supply compatible L-BFGS history."""
     if optimizer is not None:
         require(algorithm == 'lbfgs', 'Only projected L-BFGS accepts a retained optimizer')
         optimizer.ctx, optimizer.space, optimizer.maximum = ctx, space, maximum
     if not initial_projected:
         positions = space.project(positions)
-    raw = ctx.evaluate(positions)
+    raw = point.start(positions) if point is not None else ctx.evaluate(positions)
     displacement = np.zeros_like(positions)
     completed, reason, warning = 0, 'step-limit', None
     coordinate_system = 'tric' if tric_topology is not None else 'xyz'
     metadata = dict(name=algorithm, coordinateSystem=coordinate_system)
+    verify_stationary_stop = geometry_limits is not None and ctx.request.get('operation') == 'scan'
     metric = None
     with ExitStack() as resources:
-        if algorithm == 'fire2':
+        def fire_stepper():
             from ase.optimize import FIRE2
-
-            atoms = ase_atoms(ctx, positions)
+            evaluate = point.evaluate if point is not None else ctx.evaluate
+            atoms = ase_atoms(ctx, positions, evaluate=evaluate)
             attach_constraints(atoms, space, maximum)
-            optimizer = resources.enter_context(FIRE2(atoms, logfile=None, maxstep=maximum))
+            fire = resources.enter_context(FIRE2(atoms, logfile=None, maxstep=maximum))
             metadata['version'] = version('ase')
-
-            def step():
-                optimizer.step()
+            def advance():
+                fire.step()
                 trial = atoms.positions.copy()
                 if not np.isfinite(trial).all() or not constraint_valid(space, trial):
-                    raise CoordinateError('FIRE2 SCAN proposal violated its exact constraints')
-                evaluated = ctx.evaluate(trial)
-                optimizer.nsteps += 1
+                    raise CoordinateError('FIRE2 proposal violated its exact constraints')
+                evaluated = evaluate(trial)
+                if point is not None:
+                    point.accept(trial, evaluated)
+                fire.nsteps += 1
                 return trial, evaluated
+            return advance
+
+        second = algorithm in ('tric-rfo', 'sqnm', 'bfgs')
+        if second:
+            from pes_second_order import SQNM, FullBFGS, TricRFO
+            from pes_opt import exp_inverse
+            retained = frame_state.get('solver') if frame_state is not None else None
+            if retained is not None:
+                require(retained.algorithm == algorithm and np.array_equal(retained.space.free, space.free),
+                        'Retained optimizer requires the same free coordinates')
+                optimizer = retained
+                if algorithm == 'bfgs':
+                    optimizer.rebind_frame(space,positions)
+                optimizer.point, optimizer.space, optimizer.maximum = point, space, maximum
+                optimizer.stagnant_steps = 0
+                if algorithm == 'tric-rfo':
+                    optimizer.metric.space = space
+                    optimizer.samples.clear()  # Prior bias energies belong to a different target.
+                    optimizer._last_pair = None
+                    metadata['coordinateSystem'] = 'tric'
+            elif algorithm == 'tric-rfo':
+                optimizer = TricRFO(point, space, maximum, positions, topology=tric_topology)
+                metadata['coordinateSystem'] = 'tric'
+            elif algorithm == 'bfgs':
+                optimizer = FullBFGS(point, space, maximum, exp_inverse(ase_atoms(ctx, positions), space),
+                                     inverse_diagonal_limit=bfgs_inverse_diagonal_limit)
+            else:
+                optimizer = SQNM(point, space, maximum)
+            if frame_state is not None:
+                frame_state['solver'] = optimizer
+            if curvature and curvature.get('state') is not None:
+                metadata['importedSecants'] = optimizer.import_curvature_state(curvature['state'], positions)
+            def step():
+                return optimizer.step(positions, raw)
+        elif algorithm == 'fire2':
+            step = fire_stepper()
         else:
             from pes_opt import ProjectedLBFGS
 
             if tric_topology is not None:
                 from pes_tric import SparseTric
 
-                metric = SparseTric(tric_topology, space)
-                optimizer = ProjectedLBFGS(ctx, space, maximum, initial_inverse=metric.inverse,
-                                           retract=metric.retract, prepare_inverse=metric.prepare)
+                if frame_state is not None and frame_state.get('solver') is not None:
+                    optimizer, metric = frame_state['solver'], frame_state['metric']
+                    optimizer.ctx, optimizer.space, optimizer.trials = ctx, space, point
+                    metric.space = space
+                else:
+                    metric = SparseTric(tric_topology, space)
+                    optimizer = ProjectedLBFGS(ctx, space, maximum, initial_inverse=metric.inverse,
+                                               retract=metric.retract, prepare_inverse=metric.prepare, trial_evaluator=point)
+                    if frame_state is not None:
+                        frame_state.update(solver=optimizer, metric=metric)
             elif optimizer is None:
-                optimizer = ProjectedLBFGS(ctx, space, maximum)
+                inverse = None
+                if algorithm == 'precon-exp':
+                    from pes_opt import exp_inverse
+                    require(space.geometry is not None, 'Exp preconditioning requires a periodic geometry')
+                    inverse = exp_inverse(ase_atoms(ctx, positions), space)
+                    metadata['preconditioner'] = dict(name='Exp', A=3., mu=1.)
+                optimizer = ProjectedLBFGS(ctx, space, maximum, initial_inverse=inverse, trial_evaluator=point)
+            if curvature and curvature.get('pairs'):
+                from pes_opt_state import positive_curvature, transport_pair
+                pairs = [transport_pair(space, positions, s, y) for s, y in curvature['pairs']]
+                optimizer.history = [(s,y) for s,y in pairs if positive_curvature(s,y)]
+                metadata['importedSecants'] = len(optimizer.history)
 
             def step():
                 return optimizer.step_with_fallback(positions, raw, metadata, completed,
                                                     fallback='lbfgs-scan', allow_line_search=tric_topology is not None)
 
+        previous_energy = None
         for index in range(max_steps + 1):
-            metrics, converged = atom_force_convergence(positions, raw, space, threshold, displacement)
+            if geometry_limits is None:
+                metrics, converged = atom_force_convergence(positions, raw, space, threshold, displacement)
+            else:
+                metrics, converged = four.check_point(ctx, space, positions, raw, displacement, geometry_limits, index, previous_energy)
+            previous_energy = raw['energyHartree']
             if converged:
                 reason = 'converged'
+                break
+            if deadline is not None and completed and monotonic() >= deadline:
+                reason = 'interactive-budget'
                 break
             if index == max_steps:
                 break
             try:
                 ctx.check_cancelled()
+                if second and space.geometry is not None and optimizer.stagnant_steps >= 3 and 'handoffStep' not in metadata:
+                    metadata.update(effectiveAlgorithm='fire2', handoffStep=completed, handoffReason='flat-energy-and-force')
+                    step = fire_stepper()
                 next_positions, next_raw = step()
             except PesCancelled:
                 reason = 'stopped'
@@ -247,17 +329,47 @@ def relax_projected(positions, ctx, space, max_steps, threshold, maximum, observ
                 line_search = getattr(error, 'code', None) == 'PES_OPT_LINE_SEARCH'
                 if not line_search and not recoverable_geometry_error(error):
                     raise
-                warning = error_details(error)
-                reason = 'no-feasible-step' if line_search else 'evaluation-failed'
-                break
+                if line_search and second and space.geometry is not None and 'handoffStep' not in metadata:
+                    point.reject()
+                    metadata.update(effectiveAlgorithm='fire2', handoffStep=completed, handoffReason=('unresolved-energy-stagnation' if optimizer.unresolved_trials else 'line-search-stagnation'))
+                    step = fire_stepper()
+                    next_positions, next_raw = step()
+                else:
+                    warning = error_details(error)
+                    reason = 'no-feasible-step' if line_search else 'evaluation-failed'
+                    break
             displacement = next_positions - positions
             if not np.any(displacement):
                 reason = 'no-feasible-step'
+                if verify_stationary_stop and completed:
+                    # A zero proposal can follow a large accepted step straight to a minimum.
+                    # Verify the constrained geometry independently before reporting convergence.
+                    try:
+                        checked, converged = four.check_point(ctx, space, positions, raw, None, geometry_limits, 0)
+                    except PesCancelled:
+                        reason = 'stopped'
+                    except (CoordinateError, PesError) as error:
+                        if not recoverable_geometry_error(error):
+                            raise
+                        reason, warning = 'evaluation-failed', error_details(error)
+                    else:
+                        if checked.get('stationaryVerificationSameGeometry'):
+                            metrics = checked
+                        if converged:
+                            reason = 'converged'
                 break
             positions, raw = next_positions, next_raw
+            if point is not None:
+                point.accept(positions, raw)
             completed += 1
             if observe:
                 observe(positions, raw)
+    if curvature is not None and algorithm in ('lbfgs','tric','precon-exp'):
+        curvature['pairs'] = list(optimizer.history)
+    if second:
+        metadata.update(optimizer.evidence())
+        if curvature is not None:
+            curvature['state'] = optimizer.export_curvature_state()
     if metric is not None:
         metadata['tricMetric'] = metric.evidence()
     result = dict(positions=positions, energyHartree=raw['energyHartree'], convergence=metrics,
@@ -372,14 +484,23 @@ def prepare_scan_start(ctx, positions, expressions, targets, maximum):
 
 
 def run_scan(request, ctx):
+    if request['algorithm'] in ('tric-rfo-scan', 'sqnm-scan', 'bfgs-scan', 'precon-exp-scan') or (request.get('parameters', {}).get('scanWarmStart') is True and request['algorithm'] in ('tric-scan','lbfgs-scan','fire2-scan')):
+        from pes_opt_state import OptimizationPoint
+        with OptimizationPoint(ctx) as point:
+            return _run_scan(request, ctx, point)
+    return _run_scan(request, ctx, None)
+
+
+def _run_scan(request, ctx, warm_point):
     parameters = request['parameters']
     algorithm = request['algorithm']
+    require(algorithm != 'sella-scan', 'Sella scan is available for historical result inspection only')
     sella = algorithm == 'sella-scan'
     tric = algorithm == 'tric-scan'
-    projected = algorithm in ('lbfgs-scan', 'fire2-scan', 'tric-scan')
+    projected = warm_point is not None or algorithm in ('lbfgs-scan', 'fire2-scan', 'tric-scan')
     require(sella or projected or algorithm == 'slsqp', 'Unsupported SCAN optimizer')
-    require(ctx.constraints.geometry is None or algorithm in ('lbfgs-scan', 'fire2-scan'),
-            'Fixed-cell SCAN requires L-BFGS or FIRE2')
+    require(ctx.constraints.geometry is None or algorithm in ('lbfgs-scan', 'fire2-scan', 'sqnm-scan', 'bfgs-scan', 'precon-exp-scan'),
+            'Unsupported fixed-cell SCAN optimizer')
     if sella:
         require(parameters.get('executionProfile') == SELLA_PROFILE, 'Sella SCAN requires the pes-v222 execution profile')
     coordinate_system = parameters.get('coordinateSystem', 'ric') if sella else 'xyz'
@@ -416,6 +537,8 @@ def run_scan(request, ctx):
                 'SCAN axes must be independent in the available constraint space')
 
     frames, records = [], []
+    curvature = {}
+    prior = None
     def keep_point(record):
         records.append(record)
         ctx.emit('scan-point', record)
@@ -435,16 +558,21 @@ def run_scan(request, ctx):
                 ctx.emit('progress', dict(phase='scan', completed=step, total=total, pointIndex=step))
             if projected:
                 seed = previous
-                if step == 0 and ctx.constraints.geometry is None and algorithm in ('lbfgs-scan', 'tric-scan'):
+                if warm_point is not None:
+                    from pes_opt_state import prepare_opt_geometry
+                    seed = prepare_opt_geometry(ctx, previous, space, maximum, previous_previous=prior,
+                        scan_targets=list(zip(expressions, targets)) if ctx.constraints.geometry is None else ())
+                elif step == 0 and ctx.constraints.geometry is None and algorithm in ('lbfgs-scan', 'tric-scan'):
                     seed, starting_preparation = prepare_scan_start(ctx, previous, expressions, targets, maximum)
                 result = relax_projected(seed, ctx, space, steps, threshold, maximum, observe,
-                                         algorithm.removesuffix('-scan'), tric_topology=tric_topology)
+                                         algorithm.removesuffix('-scan'), tric_topology=tric_topology, point=warm_point, curvature=curvature,
+                                         initial_projected=warm_point is not None, geometry_limits=four.thresholds(parameters, 'loose'))
             elif sella:
                 result = relax_sella(previous, ctx, space, steps, threshold, observe,
                                      coordinate_system=coordinate_system)
             else:
-                result = relax(previous, ctx, space, steps, threshold, observe)
-            previous = result['positions']
+                result = relax(previous, ctx, space, steps, threshold, observe, geometry_limits=four.thresholds(parameters, 'loose'))
+            prior, previous = previous, result['positions']
             status = ('stopped' if result.get('stopped') else 'failed' if result.get('failed') else
                       'converged' if result['converged'] else 'unconverged')
             values = []
@@ -501,6 +629,15 @@ def run_scan(request, ctx):
                       convergencePreset=parameters.get('convergencePreset', 'loose'),
                       convergenceCriterion=('sella-max-atom-projected-force-and-exact-equalities' if sella else
                                             'max-atom-projected-force-and-exact-equalities'))
+    if projected or algorithm == 'slsqp':
+        provenance.update(convergenceThresholds=four.thresholds(parameters, 'loose'), convergenceCriterion=four.CRITERION)
+        if frames and frames[-1].get('convergence', {}).get('convergenceChannel'):
+            provenance['convergenceChannel'] = frames[-1]['convergence']['convergenceChannel']
+    if warm_point is not None:
+        provenance.update(continuation='projected-geometry-curvature-and-accepted-electronic-state',
+                          prePullEvaluations=0, electronicTrialOwnership=warm_point.evidence())
+        if algorithm == 'tric-rfo-scan':
+            provenance['coordinateSystem'] = 'tric'
     if starting_preparation is not None:
         provenance['firstPointPreparation'] = starting_preparation
     if sella:
@@ -641,7 +778,7 @@ def physical_hessian(positions, ctx, phase, step=None):
     periodic = getattr(space, 'geometry', None) is not None
     needs_gradient_difference = (request.get('dispersion') is not None or
                                  (request.get('solvation') or {}).get('model') in ('delta-alpb', 'anysolv'))
-    net_autograd = (method in NET_METHODS and not periodic and method != 'pet-mad-1.6-xs'
+    net_autograd = (method in NET_METHODS and not periodic and method not in ('pet-mad-1.6-xs', 'pet-mad-1.6-s', 'pet-omol-s')
                     and not needs_gradient_difference)
     if step is None:
         step = (DIFFERENCE_STEP_BOHR if net_autograd else
@@ -682,6 +819,12 @@ def physical_hessian(positions, ctx, phase, step=None):
             ctx.last_hessian['displacementSeedFallback'] = 'PES_HESSIAN_SEED_UNAVAILABLE'
         ctx.emit('progress', dict(phase=phase, completed=0, total=2 * dimensions))
     batch_net = method in NET_METHODS and getattr(ctx, 'supports_evaluation_batch', False)
+    # The paired displacement batch, unlike the initial single E/G probe,
+    # measures the actual cost of the next PET curvature calculation.
+    measure = (phase == 'final-frequency' and method == 'pet-mad-1.6-xs' and not periodic
+               and batch_net and pooled is None and request.get('parameters', {}).get('adaptiveRelay'))
+    if measure:
+        batch_start = monotonic()
     probes = pooled if pooled is not None else _hessian_probe_values(geometry, columns, delta, ctx, batch_net=batch_net)
     with closing(probes):
         completed = 0
@@ -696,6 +839,8 @@ def physical_hessian(positions, ctx, phase, step=None):
             hessian[:, index] = (gradients[0] - gradients[1]) / (2 * step)
     asymmetry = float(np.max(np.abs(hessian - hessian.T), initial=0.))
     ctx.last_hessian['maximumRawAntisymmetryHartreePerBohr2'] = asymmetry
+    if measure:
+        ctx.last_hessian['gradientBatchSeconds'] = monotonic() - batch_start
     return .5 * (hessian + hessian.T), asymmetry
 
 
@@ -862,7 +1007,7 @@ def run_hessian(request, ctx):
                     provenance=ctx.provenance(), error=error_details(error))
 
 
-def ase_atoms(ctx, positions):
+def ase_atoms(ctx, positions, *, evaluate=None):
     from ase import Atoms
     from ase.calculators.calculator import Calculator, all_changes
 
@@ -871,7 +1016,7 @@ def ase_atoms(ctx, positions):
 
         def calculate(self, atoms=None, properties=None, system_changes=all_changes):
             super().calculate(atoms, properties, system_changes)
-            raw = ctx.evaluate(self.atoms.positions)
+            raw = (ctx.evaluate if evaluate is None else evaluate)(self.atoms.positions)
             self.results = dict(energy=raw['energyHartree'] * HARTREE_EV,
                                 forces=-raw['gradientHartreePerBohr'] * HARTREE_EV / BOHR_ANGSTROM)
 
@@ -882,8 +1027,29 @@ def ase_atoms(ctx, positions):
     return atoms
 
 
+class _TorchPackageFinder:
+    """Ignore data-only torch directories in the isolated solver interpreter."""
+
+    @staticmethod
+    def find_spec(fullname, path=None, target=None):
+        if fullname == 'torch':
+            spec = PathFinder.find_spec(fullname, path)
+            if spec is not None and spec.origin is None and spec.submodule_search_locations is not None:
+                raise ModuleNotFoundError('PyTorch is not installed in the solver interpreter', name='torch')
+        return None
+
+
+def prepare_sella_runtime():
+    current = sys.modules.get('torch')
+    if current is not None and isinstance(getattr(current, '__loader__', None), NamespaceLoader):
+        del sys.modules['torch']
+    if _TorchPackageFinder not in sys.meta_path:
+        sys.meta_path.insert(0, _TorchPackageFinder)
+
+
 def sella_optimizer(ctx, atoms, algorithm, strategy, maximum, *, space=None,
                     coordinate_system='xyz', order=1, modern=False):
+    prepare_sella_runtime()
     from sella import Sella
     from sella.internal import Constraints
     from sella.optimize.restricted_step import BaseRestrictedStep
@@ -994,6 +1160,20 @@ def sella_optimizer(ctx, atoms, algorithm, strategy, maximum, *, space=None,
     if modern:
         optimizer.rs = CartesianRadius
     return optimizer
+
+
+def sella_curvature_seed(optimizer, positions):
+    pes = optimizer.pes
+    basis = pes.get_Ufree()
+    if basis.shape[1] == 0 or pes.get_H().B is None:
+        return None
+    axes = pes.get_HL_projected(basis).evecs
+    if axes is None or not axes.shape[1]:
+        return None
+    direction = basis @ axes[:, 0]
+    if pes.int is not None:
+        direction = (pes._get_Binv() @ direction)[:positions.size]
+    return direction if np.isfinite(direction).all() and np.linalg.norm(direction) > 1e-10 else None
 
 
 def sella_convergence(optimizer, positions, raw, space, threshold, displacement=None, *, inclusive=False):
@@ -1171,6 +1351,12 @@ def climbing_optimizer(ctx, atoms, maximum, threshold, resources):
 
 
 def run_ts(request, ctx):
+    if request['parameters'].get('adaptiveRelay') is True:
+        from pes_relay import run_ts_relay
+        return run_ts_relay(request, ctx, run_ts)
+    from pes_ts_core import ALGORITHMS, run as run_native_ts
+    if request['algorithm'] in (*ALGORITHMS, 'auto-ts'):
+        return run_native_ts(request,ctx)
     parameters = request['parameters']
     algorithm = request['algorithm']
     is_sella = algorithm in ('prfo', 'rfo', 'qn')
@@ -1201,8 +1387,37 @@ def run_ts(request, ctx):
     try:
         with ExitStack() as resources:
             raw = ctx.evaluate(positions)
+            legacy = parameters.get('convergenceModel') == 'legacy-atom-force'
+            previous_energy = None
+
+            def four_convergence(current, evaluated, displacement, step_index):
+                limits = four.thresholds(parameters)
+                metrics, ready = four.check_point(
+                    ctx, ctx.constraints, current, evaluated, displacement,
+                    limits, step_index, previous_energy, ts=True
+                )
+                channel = metrics.pop('pendingTsConvergenceChannel', None)
+                if channel:
+                    from pes_opt_state import OptimizationPoint
+                    from pes_ts_core import lowest_modes
+                    seed = sella_curvature_seed(optimizer, current) if is_sella and optimizer_initialized and optimizer.initialized else None
+                    with OptimizationPoint(ctx) as node:
+                        node.start(current)
+                        estimate = lowest_modes(ctx, node, current, evaluated, count=1, seed=seed)
+                    lowest = estimate['eigenvalues'][0]
+                    metrics['lowestCurvatureHartreePerBohr2'] = lowest
+                    metrics['negativeCurvatureVerification'] = 'sella-seeded-lanczos' if seed is not None else 'lanczos-ritz'
+                    if lowest < 0.0:
+                        metrics['convergenceChannel'] = channel
+                        ready = True
+                return metrics, ready
+
             initial_metrics = convergence(positions, raw['gradientHartreePerBohr'], ctx.constraints)
-            item = frame(request, positions, raw['energyHartree'], 0, 'ts', 'ts', 'evaluated', convergence=initial_metrics)
+            initial_ready = False
+            if not legacy:
+                initial_metrics, initial_ready = four_convergence(positions, raw, None, 0)
+            item = frame(request, positions, raw['energyHartree'], 0, 'ts', 'ts',
+                         'converged' if initial_ready else 'evaluated', convergence=initial_metrics,converged=initial_ready)
             frames.append(item)
             ctx.emit('frame', item)
             atoms = ase_atoms(ctx, positions)
@@ -1225,6 +1440,9 @@ def run_ts(request, ctx):
                     optimizer.pes.first_diag = False
                     optimizer.initialized = True
                     derivative = dict(ctx.last_hessian)
+                    cache = getattr(ctx, '_relay_start_hessian', None)
+                    if step == 0 and cache is not None:
+                        cache.remember(atoms.positions, matrix, asymmetry, derivative)
                     exact = (atoms.positions.copy(), matrix, asymmetry, derivative)
                     hessian_events.append(dict(step=step, use='sella-curvature-reset',
                                                optimizerCoordinates=coordinate_system,
@@ -1244,7 +1462,9 @@ def run_ts(request, ctx):
                 else:
                     step = climbing_optimizer(ctx, atoms, maximum, threshold, resources)
 
-            def current_convergence(current, evaluated, displacement=None):
+            def current_convergence(current, evaluated, displacement=None, step_index=0):
+                if not legacy:
+                    return four_convergence(current, evaluated, displacement, step_index)
                 if is_sella:
                     return sella_convergence(optimizer, current, evaluated, ctx.constraints, threshold, displacement)
                 return atom_force_convergence(current, evaluated, ctx.constraints, threshold, displacement)
@@ -1254,18 +1474,21 @@ def run_ts(request, ctx):
                 before = atoms.positions.copy()
                 if index == 1:
                     raw_before = ctx.evaluate(before)
-                    check, ready = current_convergence(before, raw_before)
+                    check, ready = (current_convergence(before,raw_before) if legacy else (initial_metrics,initial_ready))
                     if ready:
                         positions, raw = before, raw_before
                         stationary_verification, optimized = check, True
                         identification = 'frequency-incomplete'
                         break
+                previous_energy = raw_before['energyHartree'] if index == 1 else raw['energyHartree']
                 optimizer_details = step()
                 positions = atoms.positions.copy()
                 require(np.isfinite(positions).all() and constraint_valid(ctx.constraints, positions),
                         'TS trial did not satisfy the frozen coordinates and internal constraints')
                 raw = ctx.evaluate(positions)
-                metrics, optimized = current_convergence(positions, raw, positions - before)
+                metrics, optimized = current_convergence(positions, raw, positions - before, index)
+                if is_sella and (coordinate_system == 'xyz' or modern):
+                    metrics['trustRadiusAngstrom'] = float(optimizer.delta)
                 if optimized:
                     identification = 'frequency-incomplete'
                 if np.array_equal(positions, before):
@@ -1287,18 +1510,25 @@ def run_ts(request, ctx):
 
             if optimized:
                 identification = 'frequency-incomplete'
-                if exact is not None and np.array_equal(exact[0], positions):
-                    matrix, asymmetry, derivative = exact[1:]
-                    ctx.last_hessian = derivative
-                    hessian_events.append(dict(step=item['step'], use='final-frequency-reused-physical-hessian',
-                                               derivativeMethod=derivative['derivativeMethod'],
-                                               derivativeEvaluations=0, nativeHessianCalls=0))
+                if parameters.get('fullFrequencyVerification', True) is False:
+                    from pes_opt_state import OptimizationPoint
+                    from pes_ts_core import lowest_modes
+                    with OptimizationPoint(ctx) as node:
+                        node.start(positions)
+                        quick_modes=lowest_modes(ctx,node,positions,raw)
                 else:
-                    matrix, asymmetry = physical_hessian(positions, ctx, 'final-frequency')
-                    hessian_events.append(dict(step=item['step'], use='final-frequency', **ctx.last_hessian))
-                hessian, frequencies = harmonic_result(positions, raw, matrix, asymmetry, ctx, item['id'])
-                count = hessian['imaginaryCount']
-                identification = 'minimum' if count == 0 else 'first-order-saddle' if count == 1 else 'higher-order-saddle'
+                    if exact is not None and np.array_equal(exact[0], positions):
+                        matrix, asymmetry, derivative = exact[1:]
+                        ctx.last_hessian = derivative
+                        hessian_events.append(dict(step=item['step'], use='final-frequency-reused-physical-hessian',
+                                                   derivativeMethod=derivative['derivativeMethod'],
+                                                   derivativeEvaluations=0, nativeHessianCalls=0))
+                    else:
+                        matrix, asymmetry = physical_hessian(positions, ctx, 'final-frequency')
+                        hessian_events.append(dict(step=item['step'], use='final-frequency', **ctx.last_hessian))
+                    hessian, frequencies = harmonic_result(positions, raw, matrix, asymmetry, ctx, item['id'])
+                    count = hessian['imaginaryCount']
+                    identification = 'minimum' if count == 0 else 'first-order-saddle' if count == 1 else 'higher-order-saddle'
                 terminal = 'completed'
     except PesCancelled:
         terminal = 'stopped'
@@ -1317,6 +1547,15 @@ def run_ts(request, ctx):
                                   convergenceCriterion=('sella-max-atom-projected-force-and-exact-equalities' if is_sella else
                                                         'max-atom-projected-force-and-exact-equalities'),
                                   convergenceCoordinates='constraint-tangent-cartesian'))
+    if 'quick_modes' in locals():
+        result['provenance'].update(verificationMode='lanczos-3mode-check',lowestModes=quick_modes)
+    elif hessian is not None:
+        result['provenance']['verificationMode']='full-hessian'
+    if parameters.get('convergenceModel') != 'legacy-atom-force':
+        result['provenance'].update(convergenceThresholds=four.thresholds(parameters), convergenceCriterion=four.CRITERION)
+        metrics = stationary_verification or (frames[-1].get('convergence') if frames else {}) or {}
+        if metrics.get('convergenceChannel'):
+            result['provenance']['convergenceChannel'] = metrics['convergenceChannel']
     if modern:
         result['provenance']['optimizer'] = 'sella' if optimizer_initialized else 'none'
         result['provenance'].update(executionProfile=SELLA_PROFILE, coordinateSystem=coordinate_system, order=1,

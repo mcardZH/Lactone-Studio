@@ -125,6 +125,8 @@ interface ScatterColorScaleProps {
   onDeleteTitle?(): void;
   titleSelected?: boolean;
   caption?: string;
+  /** When previewed on dark-studio canvas, invert default dark ink to high-contrast light ink while preserving publication ink on export. */
+  darkPreview?: boolean;
   /** Optional physical tick coordinate for consumers with a custom transform. */
   positionForScalar?: ScalePosition;
 }
@@ -142,7 +144,7 @@ interface Drag {
 
 /** SVG scale for the ES scatter figure. The outer owner retains undo and source identity. */
 export function ScientificScatterColorScale({
-  value, frame, onChange, onOpenSettings, onOpenTitle, onDeleteTitle, titleSelected, caption, positionForScalar,
+  value, frame, onChange, onOpenSettings, onOpenTitle, onDeleteTitle, titleSelected, caption, darkPreview = false, positionForScalar,
 }: ScatterColorScaleProps) {
   const gradientId = 'scatter-scale-' + useId().replace(/[^a-zA-Z0-9-]/g, '');
   const root = useRef<SVGGElement>(null), drag = useRef<Drag | null>(null);
@@ -251,31 +253,36 @@ export function ScientificScatterColorScale({
       onDeleteTitle();
     }
   }
+  const normalizedInk = current.ink.trim().toLowerCase();
+  const adaptiveDarkInk = darkPreview && (normalizedInk === '#000' || normalizedInk === '#000000' || normalizedInk === '#111' || normalizedInk === '#111111' || normalizedInk === 'black');
+  const displayInk = adaptiveDarkInk ? '#e6edf6' : current.ink;
+  const lightFillAttr = adaptiveDarkInk ? current.ink : undefined;
   return <g ref={root} className="scatter-color-scale" data-scatter-color-legend="true" data-scatter-scale-direction={current.direction}
     aria-label="色尺" onPointerDown={start} onPointerMove={move} onPointerUp={finish}
     onPointerCancel={cancel} onLostPointerCapture={cancel} onKeyDown={key} onContextMenu={inspect}>
     <defs><linearGradient id={gradientId} x1="0%" y1={vertical ? '100%' : '0%'} x2={vertical ? '0%' : '100%'} y2="0%">
       {scatterScaleStops(current).map(stop => <stop key={stop.offset} offset={stop.offset} stopColor={stop.color}/>)}
     </linearGradient></defs>
-    {caption&&<text x={rect.cx} y={Math.max(7,y-5)} fill={current.ink} fontFamily={current.font}
+    {caption&&<text x={rect.cx} y={Math.max(7,y-5)} fill={displayInk} data-plot-light-fill={lightFillAttr} fontFamily={current.font}
       fontSize={Math.min(rect.font,9)} textAnchor="middle" pointerEvents="none">{caption}</text>}
     <rect ref={bar} x={x} y={y} width={rect.width} height={rect.height} fill={'url(#' + gradientId + ')'}
-      stroke="currentColor" strokeWidth={.7} data-scatter-scale-gradient="true" data-scatter-scale-part="move"
+      stroke={displayInk} data-plot-light-stroke={lightFillAttr} strokeWidth={.7} data-scatter-scale-gradient="true" data-scatter-scale-part="move"
       tabIndex={0} role="button" aria-label="色尺设置"/>
-    <g fill={current.ink} fontFamily={current.font} fontSize={rect.font} pointerEvents="none">
+    <g fill={displayInk} data-plot-light-fill={lightFillAttr} fontFamily={current.font} fontSize={rect.font} pointerEvents="none">
       {rect.labels.map(row => {
         const px = vertical ? x + rect.width : x + length * row.position,
           py = vertical ? y + length * (1 - row.position) : y + rect.height;
         return <g key={row.scalar} data-scatter-scale-tick={row.scalar}>
-          <line x1={px} y1={py} x2={px + (vertical ? 4 : 0)} y2={py + (vertical ? 0 : 4)} stroke={current.ink}/>
+          <line x1={px} y1={py} x2={px + (vertical ? 4 : 0)} y2={py + (vertical ? 0 : 4)} stroke={displayInk} data-plot-light-stroke={lightFillAttr}/>
           <text x={px + (vertical ? 6 : 0)} y={py + (vertical ? 0 : rect.font / 2 + 6)}
+            fill={displayInk} data-plot-light-fill={lightFillAttr}
             dominantBaseline="central" textAnchor={vertical ? 'start' : 'middle'}>{row.name}</text>
         </g>;
       })}
     </g>
     {rect.showTitle && <text x={rect.titleX} y={rect.titleY} dominantBaseline="central" textAnchor="middle"
       transform={vertical ? 'rotate(-90 ' + rect.titleX + ' ' + rect.titleY + ')' : undefined}
-      fill={current.ink} fontSize={rect.titleFont} fontFamily={current.title.font ?? current.font}
+      fill={displayInk} data-plot-light-fill={lightFillAttr} fontSize={rect.titleFont} fontFamily={current.title.font ?? current.font}
       fontWeight={current.title.bold ? 700 : 400} fontStyle={current.title.italic ? 'italic' : 'normal'}
       data-scatter-scale-part="title" data-plot-hit="text" data-plot-key="bar"
       data-plot-current={titleSelected || undefined} tabIndex={0}>{current.title.content}</text>}

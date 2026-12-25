@@ -20,7 +20,7 @@ import type { OrbitalBridge } from './useOrbitalField';
 export interface ReactivityViewportProjection extends ReactivityProjection { orbitalLayer: ViewportOrbitalLayer | null }
 export interface ReactivityAnalysisInstanceProps {
   analysisId: string; context: SurfaceContext; document: PostprocessDocument; structure: Structure; modelDocument: ModelDocument;
-  wavefunctionAvailable: boolean; active: boolean; available?: boolean; desktop?: ReactivityDesktopApi | null;
+  wavefunctionAvailable: boolean; active: boolean; computeActive?: boolean; available?: boolean; desktop?: ReactivityDesktopApi | null;
   onProjection(value: ReactivityViewportProjection | null): void;
   onInteractionReady?(port: ReactivityInteractionPort | null): void;
   onExportImage?(): void | Promise<void>; onError(message: string): void;
@@ -57,19 +57,24 @@ export default function ReactivityAnalysisInstance(p: ReactivityAnalysisInstance
     const unsubscribe = created.subscribe(() => refresh(value => value + 1));
     return () => { unsubscribe(); void created.dispose().catch(error => latest.current.props.onError(String(error instanceof Error ? error.message : error))); };
   }, [desktop, lifetime, p.document.wavefunction?.readSourceText]);
+  const bridgeActive = (p.computeActive ?? p.active) && p.available !== false && p.wavefunctionAvailable;
+  const shouldActivate = bridgeActive && (p.active || Boolean(pool?.has(p.context)));
   useEffect(() => {
-    if (!desktop || !pool) return;
+    if (!desktop || !pool || !shouldActivate) return;
     let alive = true;
+    let activated: ReactivityDesktopController | null = null;
     const props = latest.current.props;
     void pool.activate({ desktop, analysisId: props.analysisId, context: props.context, document: props.document, structure: props.structure,
-      active: props.active && props.available !== false && props.wavefunctionAvailable, onCleanupError: message => latest.current.props.onError(message) })
+      active: true, onCleanupError: message => latest.current.props.onError(message) })
       .then(async controller => {
-        if (!controller || !alive || !props.active || !props.wavefunctionAvailable || props.available === false) return;
+        if (!controller) return;
+        if (!alive) { void controller.setActive(false).catch(error => latest.current.props.onError(String(error instanceof Error ? error.message : error))); return; }
+        activated = controller;
         const opened = await controller.open();
         if (alive && latest.current.key === key) {setOwned({ key, controller, opened });setOpenFailure(null);}
-      }).catch(error => { if (alive && latest.current.key===key)setOpenFailure({key,message:String(error instanceof Error?error.message:error)}); });
-    return () => { alive = false; };
-  }, [desktop, pool, key, p.active, p.available, p.wavefunctionAvailable,retry]);
+      }).catch(error => { if (alive && latest.current.key===key && !((error instanceof Error || error instanceof DOMException) && error.name === 'AbortError')) setOpenFailure({key,message:String(error instanceof Error?error.message:error)}); });
+    return () => { alive = false; if (activated) void activated.setActive(false).catch(error => latest.current.props.onError(String(error instanceof Error ? error.message : error))); };
+  }, [desktop, pool, key, shouldActivate, retry]);
   const publish = useCallback((projection: ReactivityProjection | null) => {
     if (latest.current.key !== key) return;
     latest.current.props.onProjection(reactivityInstanceProjection(projection, latest.current.props.context, latest.current.props.document, current?.opened ?? null));

@@ -1,4 +1,5 @@
 'use strict';
+const { isDeepStrictEqual } = require('node:util');
 const { performance } = require('node:perf_hooks');
 const { StringDecoder } = require('node:string_decoder');
 const { validateChemistry } = require('./security.cjs');
@@ -36,8 +37,8 @@ async function checkNativeRuntime({ runtime, spawn, signal, timeoutMs = 15000, c
           stdout += decoder.end(); stderr += errorDecoder.end();
           const result = JSON.parse(stdout.trim());
           if (code !== 0 || signal || stderr.trim() || result.error || result.operation !== input.operation || result.format !== 'xyz' ||
-              JSON.stringify(result.stamp) !== JSON.stringify(input.stamp) || JSON.stringify(result.structure) !== JSON.stringify(input.structure) ||
-              JSON.stringify(result.movableAtomIds) !== '[]' || JSON.stringify(result.warnings) !== JSON.stringify(["This chemical format does not preserve application stable IDs or all modeling assignments; reload uses the format's actual fields."]) || result.engine !== 'RDKit' || typeof result.engineVersion !== 'string' || !result.engineVersion ||
+              !isDeepStrictEqual(result.stamp, input.stamp) || !isDeepStrictEqual(result.structure, input.structure) ||
+              !isDeepStrictEqual(result.movableAtomIds, []) || !isDeepStrictEqual(result.warnings, ["This chemical format does not preserve application stable IDs or all modeling assignments; reload uses the format's actual fields."]) || result.engine !== 'RDKit' || typeof result.engineVersion !== 'string' || !result.engineVersion ||
               typeof result.text !== 'string' || !result.text.startsWith('2\n')) throw new Error('Unexpected check response');
           complete({ passed: true, protocolValidated: true, directChildClosed: true, engine: result.engine, engineVersion: result.engineVersion });
         } catch { complete({ directChildClosed: true, error: { code: 'RUNTIME_CHECK_PROTOCOL', message: '原生引擎未返回完整合法的检查结果，请导出诊断信息。' } }); }

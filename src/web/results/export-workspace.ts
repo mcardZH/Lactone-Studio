@@ -1,4 +1,6 @@
 import { createStoredZip, exportResultData, exportTrajectoryXYZ, type ResultExportOptions } from '../../results/export';
+import type { PeriodicWrapMode } from '../../core/modeling/periodic-wrap';
+import { periodicDisplaySettings } from '../modeling/render/periodic-display';
 import { automaticStem } from '../../core/naming';
 import { captureTrajectoryViewportPng, createOffscreenCapture, exportBlob, exportFrameImages, openBinaryExportSink } from './export-image';
 import type { TrajectoryExportRequest } from './TrajectoryWorkspace';
@@ -13,7 +15,7 @@ export type ScientificTrajectoryFormat = typeof scientificTrajectoryFormats[numb
 /** Shared native writer used by the workspace file menu and the MCP export. */
 export async function exportWorkspaceTrajectoryData(
   result: TrajectoryResult, range: TrajectoryRange, format: ScientificTrajectoryFormat,
-  options: ResultExportOptions & { energySeries?: EnergySeries; filenameStem?: string } = {},
+  options: ResultExportOptions & { energySeries?: EnergySeries; filenameStem?: string; periodicWrapMode?: PeriodicWrapMode } = {},
 ): Promise<{ blob: Blob; filename: string }> {
   const name = options.filenameStem ?? automaticStem(result.label, { fallback: 'trajectory' });
   if (format === 'xyz' || format === 'extxyz')
@@ -60,7 +62,8 @@ export async function exportWorkspaceResult(request: TrajectoryExportRequest): P
   if (format==='xyz'||format==='extxyz'||format==='txt'||format==='txt-json') {
     const comment=vibration?`derived="vibration-display" parent_frame=${vibration.frameIndex + 1} mode=${vibration.mode.index} frequency=${vibration.mode.frequency} frequency_unit="cm^-1" mode_source_line=${vibration.mode.sourceLine} amplitude=${vibration.amplitude} amplitude_unit="angstrom" display_phase=${vibration.phase}`:undefined;
     const output=await exportWorkspaceTrajectoryData(result,range,format,{signal,comment,sink:sink??undefined,
-      filenameStem:name,energySeries:vibration?undefined:request.energySeries});
+      filenameStem:name,energySeries:vibration?undefined:request.energySeries,
+      ...(vibration?{}:{periodicWrapMode:periodicDisplaySettings(request.display).wrapMode})});
     await complete(output.blob,output.filename); return;
   }
   const selected = format==='png'?{start:vibration ? 0 : request.currentIndex,end:vibration ? 0 : request.currentIndex,stride:1}:range;

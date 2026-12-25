@@ -237,11 +237,19 @@ export default function TaskCenter(p: TaskCenterProps) {
 				else void bridge.request("center.leave", { entryId }).catch(() => {});
 			})
 			.catch(errors.automatic("enter"));
-		const timer = setInterval(() => void refresh(), 2000);
+		const timer = setInterval(() => {
+			if (typeof document !== "undefined" && document.hidden) return;
+			void refresh();
+		}, 2000);
+		const onVisibility = () => {
+			if (typeof document !== "undefined" && !document.hidden) void refresh();
+		};
+		if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
 		return () => {
 			active = false;
 			alive.current = false;
 			clearInterval(timer);
+			if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
 			if (entered) void bridge.request("center.leave", { entryId }).catch(() => {});
 		};
 	}, [bridge]);

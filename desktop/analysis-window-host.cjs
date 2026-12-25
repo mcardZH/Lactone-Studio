@@ -3,6 +3,7 @@
 // the opener; about:blank children are never registered as desktop IPC owners.
 const {randomUUID}=require('node:crypto');
 const {assert,plain,string}=require('./security.cjs');
+const {applyTestWindowOptions,attachTestWindowGuards}=require('./test-window-mode.cjs');
 const EVENT_CHANNEL='sciyue:analysis-window-event';
 const workbenchPanels = new Map([
   ['workbench-agent-tools', { width: 700, height: 560 }],
@@ -16,7 +17,7 @@ function placement(value){
   for(const [key,number]of Object.entries(value))assert(Number.isSafeInteger(number)&&(key==='x'||key==='y'?Math.abs(number)<=100000:number>=(key==='width'?320:240)&&number<=4000),'Analysis window placement exceeds bounds');
   return{...value};
 }
-function createAnalysisWindowHost({sendToOwner,headless=false,icon,now=Date.now,uuid=randomUUID,leaseMs=30000,maxPerOwner=16}={}){
+function createAnalysisWindowHost({sendToOwner,openInstallerPage,headless=false,testWindowMode=headless?'hidden':'normal',icon,now=Date.now,uuid=randomUUID,leaseMs=30000,maxPerOwner=16}={}){
   assert(typeof sendToOwner==='function','Analysis window event delivery required');
   const owners=new Map(),leases=new Map(),targets=new Map();let seq=0;
   // Electron's native parent relation also couples minimization on Windows.
@@ -44,6 +45,7 @@ function createAnalysisWindowHost({sendToOwner,headless=false,icon,now=Date.now,
     if(!record||record.owner!==owner||record.state!=='opening'||details.url!=='about:blank'||!alive(owners.get(owner))){child.destroy();return;}
     const preferences=child.webContents.getLastWebPreferences?.();
     if(preferences&&(preferences.nodeIntegration!==false||preferences.contextIsolation!==true||preferences.sandbox!==true)){child.destroy();forget(record,'unsafe-child');return;}
+    attachTestWindowGuards(child,testWindowMode);
     clearTimeout(record.timer);record.child=child;record.state='open';
     child.webContents.setWindowOpenHandler(()=>({action:'deny'}));
     for(const name of ['will-navigate','will-frame-navigate','will-redirect','will-attach-webview'])child.webContents.on(name,event=>event.preventDefault());
@@ -66,11 +68,15 @@ function createAnalysisWindowHost({sendToOwner,headless=false,icon,now=Date.now,
   function attachOwner(window){
     const owner=window.webContents.id;assert(!owners.has(owner),'Analysis opener already attached');owners.set(owner,window);
     window.webContents.setWindowOpenHandler(details=>{
+      if (details.url !== 'about:blank') {
+        if (alive(window) && details.postBody == null) openInstallerPage?.(window, details.url);
+        return {action:'deny'};
+      }
       const record=targets.get(details.frameName);
       if(!alive(window)||!record||record.owner!==owner||record.state!=='prepared'||record.expiresAt<=now()||details.url!=='about:blank'||(details.features??'')!==''||details.postBody!=null)return{action:'deny'};
       record.state='opening';
       const workbenchOptions = record.workbench ? { ...record.workbench, frame: false, maximizable: false } : {};
-      return{action:'allow',outlivesOpener:false,overrideBrowserWindowOptions:{...(icon?{icon}:{}),width:480,height:620,minWidth:320,minHeight:240,...workbenchOptions,...record.bounds,title:record.title,show:!headless,autoHideMenuBar:true,fullscreenable:false,alwaysOnTop:false,modal:false,minimizable:true,webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,allowRunningInsecureContent:false,webviewTag:false,nodeIntegrationInSubFrames:false,nodeIntegrationInWorker:false}}};
+      return{action:'allow',outlivesOpener:false,overrideBrowserWindowOptions:applyTestWindowOptions({...(icon?{icon}:{}),width:480,height:620,minWidth:320,minHeight:240,...workbenchOptions,...record.bounds,title:record.title,show:true,autoHideMenuBar:true,fullscreenable:false,alwaysOnTop:false,modal:false,minimizable:true,webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,allowRunningInsecureContent:false,webviewTag:false,nodeIntegrationInSubFrames:false,nodeIntegrationInWorker:false}},testWindowMode)};
     });
     window.webContents.on('did-create-window',(child,details)=>bind(owner,child,details));
     window.on('focus',()=>stackOwnerChildren(owner));

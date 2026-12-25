@@ -1,4 +1,5 @@
 import { parseStructures } from '../core/parsers';
+import { decodeChemistryBytes } from '../core/chemistry-text';
 import { readResultSourceRange } from './source-range';
 import type { Structure } from '../core/types';
 import { withAtomIds } from '../core/structures';
@@ -43,7 +44,7 @@ export async function readStructureCollection(file: ResultInputFile, options: Re
     assertResultNotAborted(options.signal);
     if (bytes.length !== file.size) throw new Error('结构集合来源长度发生变化。');
     options.onProgress?.(bytes.length, file.size);
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    const text = decodeChemistryBytes(bytes).replace(/\r\n?/g, '\n');
     let structures: Structure[] = [];
     const frames: ResultFrameSummary[] = [];
     const messages = ['文件内结构集合；记录顺序不代表物理时间，时间与能量未作推断。'];

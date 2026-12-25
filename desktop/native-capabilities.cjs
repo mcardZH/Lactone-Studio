@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { StringDecoder } = require('node:string_decoder');
+const { readUtf8Chunks } = require('./utf8-stream.cjs');
 /** Cheap module admission only: no molecule, optimizer or electronic calculation. */
 function createNativeCapabilities({ spawn, stat = fs.statSync, timeoutMs = 4000 }) {
   const cache = new Map(), pending = new Set(); let disposed = false;
@@ -26,7 +27,7 @@ function createNativeCapabilities({ spawn, stat = fs.statSync, timeoutMs = 4000 
           pending.add(job);
           timer=setTimeout(()=>{job.kill();finish(unavailable());},timeoutMs);timer.unref?.();
           child.stdout.on('data',bytes=>{if(settled)return;text+=decoder.write(bytes);if(Buffer.byteLength(text)>16384){job.kill();finish(unavailable());}});
-          child.stderr.on('data',bytes=>{if(settled)return;stderr+=bytes.toString('utf8');if(Buffer.byteLength(stderr)>8192){job.kill();finish(unavailable());}});
+          readUtf8Chunks(child.stderr,text=>{if(settled)return;stderr+=text;if(Buffer.byteLength(stderr)>8192){job.kill();finish(unavailable());}});
           child.on('error',()=>{job.kill();finish(unavailable());});
           child.once('close',(code,signal)=>{
             pending.delete(job);job.done();

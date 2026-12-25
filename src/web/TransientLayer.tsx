@@ -95,7 +95,7 @@ export function registerTransientLayer(input:TransientLayerRegistration):()=>voi
 }
 export function dismissTransientLayers(doc:Document,reason:TransientDismissReason='scope-change'){
   const own=registry(doc);for(const layer of own.active().sort((a,b)=>own.depth(b)-own.depth(a)||b.order-a.order))own.close(layer,reason);
-  if(reason==='scope-change')for(const layer of nativeAutoLayers(doc))if(layer.panel.matches('.viewport-image-export-menu,.fragment-library-panel,.personal-fragment-popup'))layer.panel.hidePopover();
+  if(reason==='scope-change')for(const layer of nativeAutoLayers(doc))if(layer.panel.matches('.viewport-image-export-menu,.fragment-library-panel,.personal-fragment-popup,.bond-perception-parameters'))layer.panel.hidePopover();
   own.sync();
 }
 /** Only renderer hitTest may claim the pending press as actual blank canvas. */

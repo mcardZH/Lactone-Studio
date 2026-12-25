@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../core/deep-equal';
 import type { SurfaceContext } from '../results/surface-contracts';
 import { isScientificFileDocument, type PostprocessAttachment, type PostprocessFileAttachment, type PostprocessFileDocument } from '../results/postprocess-document';
 import { isScientificFileSource } from '../results/postprocess-sources';
@@ -5,34 +6,9 @@ import type { ProjectAssetReader, ProjectAssetWriter } from './result-snapshot';
 import { readPostprocessSourceBytes } from '../results/postprocess-document';
 import { assertResultNotAborted, type ResultInputFile } from '../results/contracts';
 import { VibronicSha256 } from '../core/gaussian-vibronic/sha256-stream';
-export type ProjectCompanionRole = 'output' | 'orcaJson' | 'orcaCis';
-export interface ProjectCompanionFile { role: ProjectCompanionRole; name: string; revision: string; bytes: number }
-export interface ProjectCompanionDescription { sourceId: string; context: SurfaceContext; files: ProjectCompanionFile[] }
-export interface ProjectCompanionBundleSnapshot extends Omit<ProjectCompanionDescription,'files'> { files: (ProjectCompanionFile & { chunks: { assetId: string; bytes: number }[] })[] }
-export interface RawProjectCompanionClassification {
- kind:'cis'|'orca-json';rawReadable:true;originVerified:true;unambiguous:true;scientificState:'unknown';evidence:string[];
-}
-export type RawProjectCompanionOrigin = {kind:'fixed-external-run';snapshotId:string;taskId:string;runId:string;libraryId:string;outputArtifactId:string}
- | {kind:'fixed-external-source-set';snapshotId:string;taskId:string;runId:null;libraryId:string;outputArtifactId:string;sourceSetId:string;sourceVersion:string}
- | {kind:'explicit-user-selection';snapshotId:string;outputSourceId:string};
-export interface RawProjectCompanionDescription {
- schema:1;sourceId:string;output:{name:string;bytes:number;revision:string};
- origin:RawProjectCompanionOrigin;
- files:{candidateId:string;artifactId:string;role:'orcaJson'|'orcaCis';name:string;bytes:number;revision:string;sourceIdentity:Record<string,unknown>;classification:RawProjectCompanionClassification}[];
-}
-export interface ProjectRawCompanionBundleSnapshot extends Omit<RawProjectCompanionDescription,'files'> {
- files:(RawProjectCompanionDescription['files'][number]&{chunks:{assetId:string;bytes:number}[]})[];
-}
-export interface ProjectCompanionBridge {
- describeExcitationProjectCompanions?(sessionId: string): Promise<ProjectCompanionDescription | null>;
- readExcitationProjectCompanion?(sessionId: string, role: ProjectCompanionRole, start: number, end: number): Promise<Uint8Array>;
- releaseExcitationProjectCompanions?(sessionId: string): Promise<{ released: boolean }>;
- beginProjectCompanionBundle?(request: { files: ProjectCompanionFile[];mode?:'explicit-raw-candidates-v1' }): Promise<{ bundleId: string }>;
- appendProjectCompanionBundle?(bundleId: string, role: ProjectCompanionRole, start: number, bytes: Uint8Array): Promise<{ written: number }>;
- commitProjectCompanionBundle?(bundleId: string): Promise<{ bundleId: string; sourceToken: string }>;
- abortProjectCompanionBundle?(bundleId: string): Promise<{ closed: boolean }>;
- closeProjectCompanionBundle?(bundleId: string): Promise<{ closed: boolean }>;
-}
+import type { ProjectCompanionRole, ProjectCompanionFile, ProjectCompanionDescription, ProjectCompanionBundleSnapshot, RawProjectCompanionDescription, ProjectRawCompanionBundleSnapshot, ProjectCompanionBridge } from './companion-contracts';
+export type { ProjectCompanionRole, ProjectCompanionFile, ProjectCompanionDescription, ProjectCompanionBundleSnapshot, RawProjectCompanionClassification, RawProjectCompanionOrigin, RawProjectCompanionDescription, ProjectRawCompanionBundleSnapshot, ProjectCompanionBridge } from './companion-contracts';
+
 const CHUNK=1024**2;
 type RawLive={description:RawProjectCompanionDescription;inputs:Map<string,ResultInputFile>};
 type Binding={live:Map<string,ProjectCompanionBridge>;saved?:ProjectCompanionBundleSnapshot[];reader?:ProjectAssetReader;uploads:Map<string,Promise<{bundleId:string;sourceToken:string}>>;api?:ProjectCompanionBridge;version:number;closed:boolean;rawSelection?:string;
@@ -170,7 +146,7 @@ export async function retainExplicitExcitationCompanions(attachment:PostprocessA
 export function rawProjectCompanionOutputIdentity(attachment:PostprocessAttachment):{sourceId:string;name:string;size:number;revision:string}|undefined{
  const b=bindings.get(attachment.source);if(!b)return undefined;if(b.closed)throw Error('原始配套候选来源已关闭。');
  const bundles=[...[...b.rawLive.values()].map(value=>value.description),...b.rawSaved??[]].filter(value=>!b.rawSelection||rawSignature(value)===b.rawSelection);if(!bundles.length)return undefined;
- const first=bundles[0];for(const value of bundles)if(value.sourceId!==first.sourceId||JSON.stringify(value.output)!==JSON.stringify(first.output))throw Error('原始候选集合的OUT身份冲突。');
+ const first=bundles[0];for(const value of bundles)if(value.sourceId!==first.sourceId||!deepJsonEqual(value.output, first.output))throw Error('原始候选集合的OUT身份冲突。');
  return{sourceId:first.sourceId,name:first.output.name,size:first.output.bytes,revision:first.output.revision};
 }
 export function restoreRawProjectCompanionCandidates(attachment:PostprocessAttachment,bundles:ProjectRawCompanionBundleSnapshot[],reader:ProjectAssetReader,outputRevision:string|undefined):void{

@@ -27,14 +27,22 @@ RATIONAL_PARAMETERS = {
 
 # D3 is approved for these exact weights and reference heads. The broker also
 # verifies file bytes and the specific NET runtime when loading the model.
-_MH_WEIGHT = 'a522eb7f59c7879963d41586528f4980baf33e086c94aa92e3eafdeccad3be47'
+_MH_WEIGHTS = frozenset({
+    'a522eb7f59c7879963d41586528f4980baf33e086c94aa92e3eafdeccad3be47',
+    'ec00a2705854622fbbd898ccfb7701072fcd674709102d009fb919c1b8cc5dde',
+})
 _ELIGIBLE = {
-    'pet-mad-1.6-xs': ('pet-mad-1.6-xs', None, 'upet',
-                       'd38a16b115f6f1f5a8e9d0f0aeed22272eea7f26b3773d46b052c970f58853a8'),
-    'mace-mh1-omat-pbe': ('mace-mh-1', 'omat_pbe', 'mace-torch', _MH_WEIGHT),
-    'mace-mh1-oc20': ('mace-mh-1', 'oc20_usemppbe', 'mace-torch', _MH_WEIGHT),
-    'orb-v3-omat': ('orb-v3-omat', None, 'orb-models',
-                    '0a41ef1132ad9c41ee0c7b9d855fccabfefb97abe04625c97ec0d07930b6c0f0'),
+    'pet-mad-1.6-xs': ('pet-mad-1.6-xs', None, 'upet', frozenset({
+        'd38a16b115f6f1f5a8e9d0f0aeed22272eea7f26b3773d46b052c970f58853a8',
+    })),
+    'pet-mad-1.6-s': ('pet-mad-1.6-s', None, 'upet', frozenset({
+        '3f52e97c459b2a28a94fc49b8a2f9a92551231a0ea4f5b5db2396f12d8ffa1e9',
+    })),
+    'mace-mh1-omat-pbe': ('mace-mh-1', 'omat_pbe', 'mace-torch', _MH_WEIGHTS),
+    'mace-mh1-oc20': ('mace-mh-1', 'oc20_usemppbe', 'mace-torch', _MH_WEIGHTS),
+    'orb-v3-omat': ('orb-v3-omat', None, 'orb-models', frozenset({
+        '0a41ef1132ad9c41ee0c7b9d855fccabfefb97abe04625c97ec0d07930b6c0f0',
+    })),
 }
 
 # Cold one-shot CPU correction was compared with GPU D3 at 20/20 Å for
@@ -93,11 +101,14 @@ def recipe(packet, assets):
     if cutoffs is not None:
         model = packet['model']
         asset = assets.get(model, {})
-        identity = tuple(asset.get(key) for key in ('assetId', 'head', 'backend', 'sha256'))
-        if _ELIGIBLE.get(model) != identity or packet['weightSha256'] != identity[-1]:
+        identity = tuple(asset.get(key) for key in ('assetId', 'head', 'backend'))
+        weight = asset.get('sha256')
+        approved = _ELIGIBLE.get(model)
+        if (approved is None or identity != approved[:3] or packet['weightSha256'] != weight
+                or not isinstance(weight, str) or weight not in approved[3]):
             raise ValueError('此 NET 模型的实际权重或计算头不支持请求的外加色散。')
         expected = PBE_BJ
-        if model == 'pet-mad-1.6-xs':
+        if model in ('pet-mad-1.6-xs', 'pet-mad-1.6-s'):
             expected = R2SCAN_BJ
         elif model == 'mace-mh1-oc20' and 'method' in packet['dispersion']:
             expected = RPBE_ZERO

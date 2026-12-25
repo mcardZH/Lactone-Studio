@@ -32,14 +32,22 @@ export function orbitalListChannels(metadata: Pick<WavefunctionMetadata,'orbital
     return [{ spin, label: spin === 'restricted' ? '' : spin === 'alpha' ? 'α' : 'β', rows, homoKey: homo?.key ?? null, lumoKey: lumo?.key ?? null, degenerateKeys }];
   });
 }
-/** Electron arrows are a schematic of the printed occupation, not a derived spin assignment. */
-export function orbitalElectronMark(occupation: number | null, spin: WavefunctionOrbital['spin'], decimals=2): string {
+/** Electron arrows are a schematic of the printed occupation, not a derived spin assignment.
+ * Fractional occupations (e.g. metallic smearing `1.37`, natural orbitals `1.92`) render a compact
+ * single-glyph `◐` inside the narrow electron box while the exact numeric value remains beside it. */
+export function orbitalElectronMark(occupation: number | null, spin: WavefunctionOrbital['spin'], _decimals=2): string {
   if (occupation == null || !Number.isFinite(occupation)) return '?';
   if (occupation === 0) return '';
   if (occupation === 2) return '↑↓';
   if (occupation === 1) return spin === 'beta' ? '↓' : '↑';
-  return Number.isInteger(occupation) ? String(occupation) : formatResultValue(occupation,decimals);
+  if (occupation > 0 && occupation < 2) return '◐';
+  return Number.isInteger(occupation) ? String(occupation) : '◐';
 }
+/**
+ * @deprecated Legacy Multiwfn orbital grid spacing & empirical relativeTime table.
+ * Native L2 / periodic engines must supply dynamic `QualityProfile[]` via
+ * `src/web/results/compute-quality-profiles.ts` (DEC-34 / J-13 FOUND-06).
+ */
 export const ORBITAL_QUALITY_LEVELS = [
   { id: 'toy', label: '玩具', spacing: .25, relativeTime: .22 },
   { id: 'rough', label: '粗糙', spacing: .20, relativeTime: .42 },

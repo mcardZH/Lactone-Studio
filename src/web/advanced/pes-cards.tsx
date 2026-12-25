@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { isPesNetMethod, PES_EXECUTION_PROFILE, type PesCard, type PesGeometry, type PesMethodDraft, type PesParameter, type PesRun, type PesConvergencePreset } from '../../modeling/pes/contracts';
 import {validXtbResourceOverride} from '../../modeling/resource-preferences';
 import {NetGpuBatchLimitField,XtbResourceOverrideField} from '../TaskResourceFields';
-import { PES_ALGORITHMS, PES_CARD_LABELS, PES_CONVERGENCE_OPTIONS, GSM_CONVERGENCE_PRESETS, defaultParameters, effectivePesPathParameters, nebPresetParameters, pesParameterSections, usesPesExecutionProfile, pesId } from '../../modeling/pes/defaults';
+import { CI_NEB_PATH_INITIALIZERS, PES_ALGORITHMS, PES_CARD_LABELS, PES_CONVERGENCE_OPTIONS, GSM_CONVERGENCE_PRESETS, defaultParameters, effectivePesPathParameters, nebPresetParameters, pesParameterSections, usesPesExecutionProfile, pesId } from '../../modeling/pes/defaults';
 import { pesStructureCompatibilityIssues } from '../../modeling/pes/request';
 import {periodicPesOperationAvailable} from '../../modeling/pes/periodic-capabilities';
 import { InputSettingsCard, InputSettingsField, InputSettingsRow, InputSettingsStack } from '../InputSettingsFields';
@@ -43,8 +43,8 @@ function SourceRow({ label, fieldLabel = label, value, fallback = '选择结构'
   </InputSettingsRow>;
 }
 
-export function PesCalculationCard({ card, method = card.method.method, device = card.method.device, source, sources, tabSources = [], scope, update, setSlot, selectTab, capture, run, start, stop, move, remove, available, unavailableReason, canCapture, constraintIssue,sourceIssue,sourceLoading,selectAlgorithm,outsideGroup }: {
-  card: PesCard; method?: PesMethodDraft['method']; source: PesGeometry; sources: readonly PesTabSnapshotSource[]; scope:PesSelectionScope; update(edit: (card: PesCard) => PesCard): void;
+export function PesCalculationCard({ card, mobile, method = card.method.method, device = card.method.device, source, sources, tabSources = [], scope, update, setSlot, selectTab, capture, run, start, stop, move, remove, available, unavailableReason, canCapture, constraintIssue,sourceIssue,sourceLoading,selectAlgorithm,outsideGroup }: {
+  card: PesCard; mobile?:number; method?: PesMethodDraft['method']; source: PesGeometry; sources: readonly PesTabSnapshotSource[]; scope:PesSelectionScope; update(edit: (card: PesCard) => PesCard): void;
   device?: 'cpu'|'gpu';
   tabSources?: readonly PesTabSnapshotSource[];
   outsideGroup?(geometry:PesGeometry):boolean;
@@ -115,7 +115,7 @@ export function PesCalculationCard({ card, method = card.method.method, device =
         {Object.entries(PES_ALGORITHMS.path).map(([key,label])=><option key={key} value={key}
           disabled={periodic&&!periodicPesOperationAvailable(method,'path',key)}>{label}</option>)}
       </select></InputSettingsField>}
-      {card.kind==='path'&&algorithm==='ci-neb'&&<PesSelect label="初始路径" value={String(values.pathInitializer)} options={{sidpp:'S-IDPP',fsm:'FSM（原生两端生长）'}} onChange={value=>parameter('pathInitializer',value)}/>}
+      {card.kind==='path'&&algorithm==='ci-neb'&&<PesSelect label="初始路径" value={String(values.pathInitializer)} options={CI_NEB_PATH_INITIALIZERS} onChange={value=>parameter('pathInitializer',value)}/>}
       {card.kind==='path'&&algorithm==='fsm'&&<PesSelect label="生长方式" value={String(values.fsmGrowth)} options={{native:'原生两端生长',sidpp:'S-IDPP引导'}} onChange={value=>parameter('fsmGrowth',value)}/>}
       {card.kind === 'path' && algorithm === 'de-gsm' && <PesSelect label="生长方式" value={String(usesPesExecutionProfile(values)?values.gsmGrowth??'native':'sidpp')} options={{native:'原生DLC生长',sidpp:'S-IDPP引导'}}
         onChange={gsmGrowth=>update(current=>({...current,parametersByAlgorithm:{...current.parametersByAlgorithm,[algorithm]:{...defaultParameters(algorithm),...current.parametersByAlgorithm[algorithm],executionProfile:PES_EXECUTION_PROFILE,gsmGrowth}}}))}/>}
@@ -148,7 +148,7 @@ export function PesCalculationCard({ card, method = card.method.method, device =
         </InputSettingsCard>
       </>}
       {algorithm==='ci-neb'&&<PesSelect label="路径优化器" value={String(values.nebOptimizer)}
-        options={{lbfgs:'L-BFGS',fire2:'FIRE2',...(!usesPesExecutionProfile(values)||values.nebOptimizer==='fire'?{fire:'FIRE（已有设置）'}:{})}}
+        options={{lbfgs:'L-BFGS',fire2:'FIRE2',sqnm:'Band-SQNM',...(!usesPesExecutionProfile(values)||values.nebOptimizer==='fire'?{fire:'FIRE（已有设置）'}:{})}}
         onChange={value=>update(current=>{
           const previous=current.parametersByAlgorithm[algorithm]??{};
           const preset=String(previous.nebConvergencePreset??(usesPesExecutionProfile(previous)?'loose':'custom')) as PesConvergencePreset;
@@ -164,7 +164,7 @@ export function PesCalculationCard({ card, method = card.method.method, device =
           const limits=GSM_CONVERGENCE_PRESETS[selected as keyof typeof GSM_CONVERGENCE_PRESETS];
           return {...current,parametersByAlgorithm:{...current.parametersByAlgorithm,[algorithm]:{...previous,...limits,gsmConvergencePreset:value}}};
         })}/>}
-      {card.kind==='scan'?<PesScanOptimization card={card} update={update} periodic={periodic}/>:<PesParameterSections sections={pesParameterSections(algorithm,values).map(section=>({...section,fields:section.fields.filter(field=>
+      {card.kind==='scan'?<PesScanOptimization mobile={mobile} structure={source.structure} card={card} update={update} periodic={periodic}/>:<PesParameterSections sections={pesParameterSections(algorithm,values).map(section=>({...section,fields:section.fields.filter(field=>
         !['gsmMaxGradient','gsmRmsGradient'].includes(field.key)||values.gsmConvergencePreset==='custom')}))} values={values} method={method} onChange={parameter}/>}
       {(!net||algorithm==='ci-neb'&&device!=='cpu')&&<PesDetails title="任务资源"><InputSettingsRow>
         {net?<NetGpuBatchLimitField label="GPU 每批最大珠数" value={card.netGpuBatchLimit} disabled={live} onChange={netGpuBatchLimit=>update(current=>({...current,netGpuBatchLimit}))}/>

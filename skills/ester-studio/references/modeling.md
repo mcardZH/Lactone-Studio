@@ -2,6 +2,8 @@
 
 ## 选好起点
 
+- 非空可编辑模型会给出总电荷和自旋多重度。来源缺少电荷时先取 0，缺少多重度时按电子数奇偶给出 1 或 2。编辑原子或生成超胞后，以当前模型回执为准：系统优先保留原电荷和仍然合法的多重度。例如中性三重态吸附 CO 后仍可保持三重态。自动补出的数值是待核对的建模初值，发起计算前应结合体系确认；读取原始轨迹时，缺少的源数据仍按缺失处理。
+- 在桌面指尖模式中，可直接按住 Ctrl 和鼠标中键拖动目标原子，Esc 取消。普通中键用于平移视图。
 - 已有结构文件，用 `es_import({items:[absolutePath],mode:"structure"})`。需要原结果或多帧 XYZ 轨迹时选 `analysis`，再从导入回执的实际集合选帧。只取结构几何时用 `structure`。简单体系也可在外部生成坐标，再用 `es_import({items:[{text:xyzText,format:"xyz",name:"molecule.xyz"}]})` 直接导入正文。需要同时保存结构文件时，用 `file_write_text` 写入，再把返回的路径交给导入。常规导入沿用 ES 原生判键，已有明确键图时可直接复用。
 - 按名称寻找结构时，可查 ES 随包库，或用 `structure_source({action:"search",database:"pubchem",query:"caffeine"})` 查公开候选。已有确切 PubChem 条目可直接用 `structure_source({action:"import",database:"pubchem",recordId:"2519"})` 取三维 SDF，作为初始构象。COD 用晶体 CIF，按任务核对晶型和修订。RCSB 的配体用 `recordType:"ligand-ideal"` 取得理想坐标 SDF。若关心结合构象，取确切 PDB 条目中的对应配体。核对选中条目的化学身份和来源，沿回执中实际创建的对象接续。外部已下载的结构可直接导入。
 - 要交付公共库的原始记录，同时在 `structure_source` 导入时传 `destination`。用 `createdIds` 接续模型，用 `original` 取得本次下载原件的实际路径和 SHA-256，保留原件中的键和其他字段。写入失败时按各自回执接续已有模型和文件。
@@ -34,5 +36,7 @@
 以搭建乙烷为例，可用 `model_library({kind:"element",element:"C"})` 查看原生预设与连接位。先在空白模型摆放 C 的默认四面体预设。`model_edit` 的 commands 为 [{type:"place-element",element:"C",position:[0,0,0]}]。用 `model_read` 取本次实际生成的 H。以该 H 的 ID 作为第二次 place-element 的 targetAtomId，并传该 H 的当前坐标作为 position。附着位置由原生接枝处理，末端 H 被替换，最终可读回 C–C 单键和六个 H。使用新回执中的原子 ID 继续改结构。若复用已有芳香母体生成衍生物，可在独立副本中对相应的末端 H 接入库中基团，保留原母体和不同衍生物身份。
 
 局部漏键可用命令 {type:"set-bond-order",atomIds:[atomA,atomB],order:1} 补上。按原子 ID 选区，计算约束经 `model_constraints` 设置。`model_measure` 可测量或保存内坐标。以正丁烷为例，把四个连续碳的稳定 ID 按顺序传给 `model_geometry`，value:60，sides:{first:"branch",last:"branch"}，按实际连接让两侧分支协同转动。距离用 Å，角度用度。环内或跨连接的两侧可能重叠，按原生回执改用明确的移动范围。
+
+需要重建或补充连接时，用 `model_read` 读取可编辑模型，带回执的模型引用和当前修订调用 `model_bond_perception`。对一维、二维或三维周期模型指定 `method:"empirical"`。ES 按实际周期轴的距离和邻居生成连接，跨胞连接带晶格像 `image`。只支持连接的候选可标为键级未知（`orderKnown:false`）。若周期轴尚未确认，沿回执把候选轴生成的连接视为预览。有限分子可按任务选择经验成键或 GFN2 辅助成键。旧项目中保存的量化键级仍按原帧和来源读取。
 
 周期结构、表面吸附构型及缺陷模型见 [高级建模](advanced-modeling.md)。

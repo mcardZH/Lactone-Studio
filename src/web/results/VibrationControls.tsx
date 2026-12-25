@@ -1,5 +1,6 @@
 import {matchingSliderRange} from '../numeric-step';
 import NumericInput from '../NumericInput';
+import { EsRangeSlider } from '../SliderNumberInput';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Structure, Vector3 } from '../../core/types';
 import type { TrajectoryResult } from '../../results/contracts';
@@ -53,15 +54,15 @@ export interface VibrationControlsProps {
 }
 export default function VibrationControls(p: VibrationControlsProps) {
   const restored=useProjectUiRestored(),projectScope=useProjectUiScope(),identity = `${p.result.source.id}:${p.result.jobIndex}:${p.currentIndex}`;
+  // Reopen always starts paused at equilibrium (phase=0, angle=0); explicit manual displacement is preserved via vibration.manual (1A).
   const clockSnapshot=useMemo(()=>({current:{angle:0,phase:0}}),[identity]);
-  const savedClock=useProjectUiSnapshot(`vibration.clock:${identity}`,()=>clockSnapshot.current);
-  const savedAngle=Number.isFinite(savedClock?.angle)?savedClock!.angle:0,savedPhase=Number.isFinite(savedClock?.phase)&&Math.abs(savedClock!.phase)<=1?savedClock!.phase:0;
+  useProjectUiSnapshot(`vibration.clock:${identity}`,()=>clockSnapshot.current);
   const appearanceDefaults=useSurfaceAppearanceDefaults(),appearanceInitialized=useRef(restored);
   const [localDecimals,setLocalDecimals]=useProjectState('vibration.decimals',2,identity),decimals=p.decimals??localDecimals;
   const setDecimals=useCallback((value:number)=>{setLocalDecimals(value);p.onDecimalsChange?.(value);},[p.onDecimalsChange,setLocalDecimals]);
   const [setIndex, setSetIndex] = useProjectState('vibration.set',0,identity), [selected, setSelected] = useProjectState('vibration.mode',1,identity), [,setPreview]=useState<number|null>(null), [scaled, setScaled] = useProjectState('vibration.scaled',false,identity), [factor, setFactor] = useProjectState('vibration.factor',1,identity);
   const [amplitude, setAmplitude] = useProjectState('vibration.amplitude',.3,identity), [arrowAmplitude, setArrowAmplitude] = useProjectState('vibration.arrowAmplitude',.3,identity), [manual, setManual] = useProjectState('vibration.manual',0,identity), [periodMs, setPeriodMs] = useProjectState('vibration.period',1000,identity), [duration, setDuration] = useProjectState('vibration.gifDuration',2,identity);
-  const [playing, setPlaying] = useState(!restored), [arrows, setArrows] = useProjectState('vibration.arrows',true,identity), [phase, setPhase] = useState(savedPhase), [exporting, setExporting] = useState(false);
+  const [playing, setPlaying] = useState(!restored), [arrows, setArrows] = useProjectState('vibration.arrows',true,identity), [phase, setPhase] = useState(0), [exporting, setExporting] = useState(false);
   const exportController = useRef<AbortController|null>(null);
   const [exportProgress, setExportProgress] = useState<{completed:number;total:number}|null>(null);
   const [exportStopping, setExportStopping] = useState(false);
@@ -82,24 +83,23 @@ export default function VibrationControls(p: VibrationControlsProps) {
   const animation = useMemo(() => isPlaying && prepared ? createVibrationAnimation(value => prepared.sample(amplitude, value).atoms) : undefined,
     [isPlaying, prepared, amplitude]);
   const currentPhase = playIdentity === identity ? phase : 0;
-  const playbackAngle = useRef(savedAngle),lastPaintAngle=useRef(savedAngle);
-  const clockAngle=animation?.readPresented()?.angle??lastPaintAngle.current;
-  clockSnapshot.current=playIdentity===identity?{angle:clockAngle,phase:isPlaying?Math.sin(clockAngle):phase}:{angle:savedAngle,phase:savedPhase};
+  const playbackAngle = useRef(0),lastPaintAngle=useRef(0);
+  clockSnapshot.current={angle:0,phase:0};
   const playbackButton = useRef<HTMLButtonElement>(null);
   const pauseForModelEdit=useCallback(()=>{setPlaying(false);playbackAngle.current=lastPaintAngle.current=0;setPhase(0);setManual(0);},[setManual]);
   const callbacks = useRef(p); callbacks.current = p;
   // A new scientific context starts at its own first mode. Explicit mode
   // activation starts playback; pointer preview never changes the projection.
-  useEffect(() => { if(priorIdentity.current===identity)return;priorIdentity.current=identity;playbackAngle.current=lastPaintAngle.current=savedAngle; setPlaying(!restored);setPreview(null);setPhase(savedPhase);if(!projectScope){setSelected(1);setSetIndex(0);setManual(0);}setPlayIdentity(identity); }, [identity,restored,projectScope,setSelected,setSetIndex,setManual,savedAngle,savedPhase]);
+  useEffect(() => { if(priorIdentity.current===identity)return;priorIdentity.current=identity;playbackAngle.current=lastPaintAngle.current=0; setPlaying(!restored);setPreview(null);setPhase(0);if(!projectScope){setSelected(1);setSetIndex(0);setManual(0);}setPlayIdentity(identity); }, [identity,restored,projectScope,setSelected,setSetIndex,setManual]);
   const modeIdentity=`${identity}:${matchingSet}:${mode?.displayIndex}`,priorModeIdentity=useRef(modeIdentity),priorModeSource=useRef(identity);
-  const requestedModeClock=useRef<{identity:string;angle:number}|undefined>(undefined);
+  const requestedModeClock=useRef<{identity:string;angle:number;playing:boolean}|undefined>(undefined);
   useEffect(() => {
     if(priorModeIdentity.current===modeIdentity)return;
     priorModeIdentity.current=modeIdentity;
     if(priorModeSource.current!==identity){priorModeSource.current=identity;requestedModeClock.current=undefined;return;}
     const requested=requestedModeClock.current;requestedModeClock.current=undefined;
     const angle=requested?.identity===modeIdentity?requested.angle:0;
-    playbackAngle.current=lastPaintAngle.current=angle;setPhase(Math.sin(angle));
+    playbackAngle.current=lastPaintAngle.current=angle;setPhase(requested?.identity===modeIdentity&&!requested.playing?0:Math.sin(angle));
   }, [modeIdentity,identity]);
   useEffect(() => { if (!p.active) setPreview(null); }, [p.active]);
   useEffect(() => {
@@ -114,8 +114,6 @@ export default function VibrationControls(p: VibrationControlsProps) {
       if (now >= nextPaint) {
         const angle=lastPaintAngle.current=playbackAngle.current, phase=Math.sin(angle);
         if (!animation?.publish(angle)) setPhase(phase);
-        const presentedAngle=animation?.readPresented()?.angle??angle;
-        clockSnapshot.current={angle:presentedAngle,phase:Math.sin(presentedAngle)};
         nextPaint += (Math.floor((now - nextPaint) / interval) + 1) * interval;
       }
       frame = owner.requestAnimationFrame(paint);
@@ -137,9 +135,11 @@ export default function VibrationControls(p: VibrationControlsProps) {
     } catch { return null; }
   }, [mode, valid, prepared, p.structure, p.result.source.id, p.result.jobIndex, p.currentIndex, amplitude, arrowAmplitude, currentPhase, isPlaying, manual, arrows, periodMs, playIdentity, identity, duration, arrowAppearance, animation]);
   const changePlayback = (next:boolean) => {
-    if (!next && isPlaying) {
-      playbackAngle.current=lastPaintAngle.current=animation?.readPresented()?.angle??lastPaintAngle.current;
-      setPhase(Math.sin(lastPaintAngle.current));
+    if (!next) {
+      // Stop vibration and return immediately to equilibrium geometry (v2.2.6-dev2 1A+2A).
+      playbackAngle.current=lastPaintAngle.current=0;
+      setPhase(0);
+      setManual(0);
     }
     setPlayIdentity(identity);
     setPlaying(next);
@@ -198,12 +198,22 @@ export default function VibrationControls(p: VibrationControlsProps) {
         if(amplitudeAngstrom!==undefined)setAmplitude(amplitudeAngstrom);
         if(period!==undefined)setPeriodMs(period);
         if(position!==undefined){
-          const angle=Math.asin(position);
-          if(modeChanged)requestedModeClock.current={identity:`${identity}:${set}:${selectedMode}`,angle};
-          playbackAngle.current=lastPaintAngle.current=angle;setPhase(position);setManual(0);setPlaying(patch.playing??false);
+          const angle=Math.asin(position),nextPlaying=patch.playing===true;
+          if(modeChanged)requestedModeClock.current={identity:`${identity}:${set}:${selectedMode}`,angle,playing:nextPlaying};
+          playbackAngle.current=lastPaintAngle.current=angle;
+          if(nextPlaying){
+            setPhase(position);setManual(0);setPlaying(true);
+          }else{
+            const effectiveAmplitude=amplitudeAngstrom??amplitude;
+            const displaced=Math.max(-MAX_VIBRATION_AMPLITUDE_ANGSTROM,Math.min(MAX_VIBRATION_AMPLITUDE_ANGSTROM,effectiveAmplitude*position));
+            setPhase(0);setManual(displaced);setPlaying(false);
+          }
         }else if(patch.playing!==undefined){
-          if(changeSelection)setPlaying(patch.playing);
-          else changePlayback(patch.playing);
+          if(!patch.playing){
+            if(modeChanged)requestedModeClock.current={identity:`${identity}:${set}:${selectedMode}`,angle:0,playing:false};
+            playbackAngle.current=lastPaintAngle.current=0;setPhase(0);setManual(0);setPlayIdentity(identity);setPlaying(false);
+          }else if(changeSelection)setPlaying(true);
+          else changePlayback(true);
         }
       },
     };
@@ -227,13 +237,14 @@ export default function VibrationControls(p: VibrationControlsProps) {
       <label><input type="checkbox" checked={scaled} onChange={event => setScaled(event.target.checked)}/>频率校正</label><label>因子<NumericInput aria-label="频率校正因子"  min={0.000001} step={.01} value={factor} disabled={!scaled} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && value > 0 && modes.every(item => Number.isFinite(item.frequency * value))) setFactor(value); }}/></label></div>}>
     <AnalysisTaskSection title="模式表">{modeTableView}</AnalysisTaskSection>
     {mode&&<AnalysisTaskSection title="振动显示" onRestore={()=>{setAmplitude(.3);setArrowAmplitude(.3);setPeriodMs(1000);setDuration(2);setManual(0);setArrows(true);playbackAngle.current=lastPaintAngle.current=0;setPhase(0);setPlaying(true);const saved=appearanceDefaults.snapshot?.value.vibration;if(saved&&'vector' in saved){setArrowPreset(saved.presetId);setArrowAppearance({...saved.vector});}else{setArrowPreset('teal');setArrowAppearance(vibrationVectorAppearance('teal'));}}}><div className="spectroscopy-vibration-playback" role="group" aria-label="模式播放与GIF"><p className="spectroscopy-current-mode">模式 {mode.displayIndex} · {formatResultValue(mode.frequency,decimals)} cm⁻¹{scaled&&` · 校正 ${formatResultValue(mode.correctedFrequency,decimals)} cm⁻¹`}</p>
-    <div className="spectroscopy-control-row"><button ref={playbackButton} type="button" className="button button-primary" aria-label={isPlaying ? '暂停振动' : '播放振动'} disabled={!valid} onClick={togglePlayback}>{isPlaying ? '暂停振动' : '播放振动'}</button><button type="button" disabled={!valid} onClick={() => { playbackAngle.current=lastPaintAngle.current=0; setPlaying(false); setPhase(0); setManual(0); }}>恢复原结构</button>
+    <div className="spectroscopy-control-row"><button ref={playbackButton} type="button" className="button button-primary" aria-label={isPlaying ? '停止振动' : '播放振动'} disabled={!valid} onClick={togglePlayback}>{isPlaying ? '停止振动' : '播放振动'}</button><button type="button" disabled={!valid || (!isPlaying && currentPhase === 0 && manual === 0)} onClick={() => { playbackAngle.current=lastPaintAngle.current=0; setPlaying(false); setPhase(0); setManual(0); }}>恢复原结构</button>
       <label><input type="checkbox" checked={arrows} disabled={!valid} onChange={event => setArrows(event.target.checked)}/>位移箭头</label></div>
+    {!isPlaying && manual !== 0 && <p className="postprocess-note" role="status">当前为模式 {mode.displayIndex} 手动微调构型（{manual > 0 ? `+${manual}` : manual} Å）；导出、复制与测量对应当前微调构型，点「恢复原结构」返回平衡构型。</p>}
     {!valid && <p className="postprocess-note">当前模式缺少与结构对应的笛卡尔位移向量。</p>}
-    <div className="spectroscopy-control-row"><label className="spectroscopy-range-field">播放幅度 / Å<span className="spectroscopy-range-inputs"><input aria-label="振动播放幅度" type="range" {...matchingSliderRange(amplitude,0,2,.01)} value={amplitude} disabled={!valid} onChange={event => setAmplitude(Number(event.target.value))}/><NumericInput aria-label="振动播放幅度数值" stepper adaptiveStep={.1} min={0} max={MAX_VIBRATION_AMPLITUDE_ANGSTROM} step={.1} value={amplitude} disabled={!valid} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && value >= 0 && value <= MAX_VIBRATION_AMPLITUDE_ANGSTROM) setAmplitude(value); }}/></span></label>
+    <div className="spectroscopy-control-row"><label className="spectroscopy-range-field">播放幅度 / Å<span className="spectroscopy-range-inputs"><EsRangeSlider aria-label="振动播放幅度" {...matchingSliderRange(amplitude,0,2,.01)} value={amplitude} disabled={!valid} onChange={event => setAmplitude(Number(event.target.value))}/><NumericInput aria-label="振动播放幅度数值" stepper adaptiveStep={.1} min={0} max={MAX_VIBRATION_AMPLITUDE_ANGSTROM} step={.1} value={amplitude} disabled={!valid} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && value >= 0 && value <= MAX_VIBRATION_AMPLITUDE_ANGSTROM) setAmplitude(value); }}/></span></label>
       <label>动画周期 / ms<NumericInput aria-label="振动周期"  min={40} step={40} value={periodMs} disabled={!valid} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && value >= 40) setPeriodMs(value); }}/></label></div>
-    <div className="spectroscopy-control-row"><label className="spectroscopy-range-field">箭头幅度 / Å<span className="spectroscopy-range-inputs"><input aria-label="振动箭头幅度滑杆" type="range" {...matchingSliderRange(arrowAmplitude,0,2,.01)} value={arrowAmplitude} disabled={!valid} onChange={event=>setArrowAmplitude(Number(event.target.value))}/><NumericInput aria-label="振动箭头幅度" min={0} max={MAX_VIBRATION_AMPLITUDE_ANGSTROM} step={.01} value={arrowAmplitude} disabled={!valid} onChange={event=>{const value=Number(event.target.value);if(Number.isFinite(value)&&value>=0&&value<=MAX_VIBRATION_AMPLITUDE_ANGSTROM)setArrowAmplitude(value);}}/></span></label>
-      <label className="spectroscopy-range-field">手动位移 / Å<span className="spectroscopy-range-inputs"><input aria-label="振动手动位移滑杆" type="range" {...matchingSliderRange(manual,-MAX_VIBRATION_AMPLITUDE_ANGSTROM,MAX_VIBRATION_AMPLITUDE_ANGSTROM,.01)} value={manual} disabled={!valid} onChange={event=>{const value=Number(event.target.value);if(Number.isFinite(value)&&Math.abs(value)<=MAX_VIBRATION_AMPLITUDE_ANGSTROM){playbackAngle.current=lastPaintAngle.current=0;setPlaying(false);setPhase(0);setManual(value);}}}/><NumericInput aria-label="振动手动位移" title="最大原子位移；正负值对应模式两侧，0恢复原结构" stepper adaptiveStep={.1} min={-MAX_VIBRATION_AMPLITUDE_ANGSTROM} max={MAX_VIBRATION_AMPLITUDE_ANGSTROM} step={.1} value={manual} disabled={!valid} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && Math.abs(value) <= MAX_VIBRATION_AMPLITUDE_ANGSTROM) { playbackAngle.current=lastPaintAngle.current=0; setPlaying(false); setPhase(0); setManual(value); } }}/></span></label>
+    <div className="spectroscopy-control-row"><label className="spectroscopy-range-field">箭头幅度 / Å<span className="spectroscopy-range-inputs"><EsRangeSlider aria-label="振动箭头幅度滑杆" {...matchingSliderRange(arrowAmplitude,0,2,.01)} value={arrowAmplitude} disabled={!valid} onChange={event=>setArrowAmplitude(Number(event.target.value))}/><NumericInput aria-label="振动箭头幅度" min={0} max={MAX_VIBRATION_AMPLITUDE_ANGSTROM} step={.01} value={arrowAmplitude} disabled={!valid} onChange={event=>{const value=Number(event.target.value);if(Number.isFinite(value)&&value>=0&&value<=MAX_VIBRATION_AMPLITUDE_ANGSTROM)setArrowAmplitude(value);}}/></span></label>
+      <label className="spectroscopy-range-field">手动位移 / Å<span className="spectroscopy-range-inputs"><EsRangeSlider aria-label="振动手动位移滑杆" {...matchingSliderRange(manual,-MAX_VIBRATION_AMPLITUDE_ANGSTROM,MAX_VIBRATION_AMPLITUDE_ANGSTROM,.01)} value={manual} disabled={!valid} onChange={event=>{const value=Number(event.target.value);if(Number.isFinite(value)&&Math.abs(value)<=MAX_VIBRATION_AMPLITUDE_ANGSTROM){playbackAngle.current=lastPaintAngle.current=0;setPlaying(false);setPhase(0);setManual(value);}}}/><NumericInput aria-label="振动手动位移" title="最大原子位移；正负值对应模式两侧，0恢复原结构" stepper adaptiveStep={.1} min={-MAX_VIBRATION_AMPLITUDE_ANGSTROM} max={MAX_VIBRATION_AMPLITUDE_ANGSTROM} step={.1} value={manual} disabled={!valid} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && Math.abs(value) <= MAX_VIBRATION_AMPLITUDE_ANGSTROM) { playbackAngle.current=lastPaintAngle.current=0; setPlaying(false); setPhase(0); setManual(value); } }}/></span></label>
       <button type="button" disabled={!valid || !p.onExtractStructure} onClick={() => { try { const derived = signedVibrationStructure(p.structure, mode, manual); derived.name = `${p.structure.name} · mode ${mode.displayIndex} · ${manual} Å`; p.onExtractStructure?.(derived); } catch (error) { report(error); } }}>发送到建模</button></div>
     <details className="spectroscopy-export-panel"><summary>导出 GIF</summary><div className="spectroscopy-control-row"><label>GIF 时长 / s<NumericInput aria-label="振动GIF总时长"  min={.01} step={.1} value={duration} disabled={!valid} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && value > 0) setDuration(value); }}/></label>
       <button type="button" disabled={!valid || !p.onExportGif || exporting} onClick={async () => {

@@ -4,7 +4,7 @@
   "structure": {
     "id": "mof-5-qmof-a2d95c3",
     "name": "MOF-5",
-    "format": "cif",
+    "format": "CIF",
     "atoms": [
       {
         "id": "mof-5-qmof-a2d95c3-a0001",

@@ -151,9 +151,8 @@ test.describe(
       });
       const capabilities = JSON.parse(stdout.trim());
       assert.equal(capabilities.schema, 'sciyue-native-capabilities/v1');
-      assert.equal(capabilities.periodicGfn2BondOrders, true);
-      assert.equal(capabilities.module, 'xtb_periodic_bonds');
-      assert.ok(capabilities.tbliteVersion);
+      assert.equal(capabilities.periodicGfn2BondOrders, false);
+      assert.equal(capabilities.periodicBondPerception, 'empirical');
       executedScenarios += 1;
     });
 

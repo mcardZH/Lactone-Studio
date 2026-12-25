@@ -3,6 +3,7 @@ import type {DisplaySettings} from '../../modeling/contracts';
 import type {Atom} from '../../core/types';
 import ModelViewToolbar,{type ModelViewToolbarProps} from './ModelViewToolbar';
 import ModelSettingsPopover from './ModelSettingsPopover';
+import { periodicDisplaySettings } from './render/periodic-display';
 import {useTransientLayer} from '../TransientLayer';
 import './model-workspace-toolbar.css';
 
@@ -62,7 +63,9 @@ export default function ModelWorkspaceToolbar(p:ModelWorkspaceToolbarProps){
     <div className="model-workspace-heading-right">
       {!p.observationOnly&&<><button type="button" data-testid="builder-undo" aria-label="撤销建模" title="撤销建模" disabled={disabled('undo',p.onUndo)} onClick={p.onUndo}>↶</button>
       <button type="button" data-testid="builder-redo" aria-label="重做建模" title="重做建模" disabled={disabled('redo',p.onRedo)} onClick={p.onRedo}>↷</button></>}
-      <ModelViewToolbar {...p.view}/>
+      <ModelViewToolbar {...p.view}
+        periodicWrapMode={p.view.periodicWrapMode ?? periodicDisplaySettings(p.display).wrapMode}
+        onPeriodicWrapModeChange={p.view.onPeriodicWrapModeChange ?? (wrapMode => p.onDisplayChange({ ...p.display, periodicDisplay: { ...periodicDisplaySettings(p.display), wrapMode } }))}/>
       <ModelSettingsPopover display={p.display} onDisplayChange={p.onDisplayChange} onOpenSettings={p.onOpenSettings} atoms={p.atoms} targetLabel={p.targetLabel} hasCell={p.hasCell} showAxes={p.showAxes??p.view.showAxes} onShowAxesChange={p.onShowAxesChange??(()=>p.view.onToggleAxes())}>{p.settingsContent}</ModelSettingsPopover>
     </div>
     {p.actions&&<div className="model-workspace-toolbar-actions" data-testid="model-toolbar-actions">{p.actions}</div>}

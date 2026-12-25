@@ -3,9 +3,29 @@ import type { DisplaySettings } from '../../../modeling/contracts';
 import { cartesianToFractional, fractionalToCartesian } from '../../../core/periodic';
 import { add, coordinates, cross, dot, scale, subtract } from './geometry';
 import {finishRenderWork,type RenderWork} from './render-work';
+import { DEFAULT_PERIODIC_WRAP_MODE, wrapPeriodicStructure, type PeriodicWrapMode } from '../../../core/modeling/periodic-wrap';
 
-export const DEFAULT_PERIODIC_DISPLAY = { boundaryStyle: 'stubs' as const, outerColor: '#9a6b88', images: false, rangeAngstrom: 0, showCrossBoxBonds:true };
-export const periodicDisplaySettings = (display: DisplaySettings) => ({ ...DEFAULT_PERIODIC_DISPLAY, ...display.periodicDisplay });
+export const DEFAULT_PERIODIC_DISPLAY = { boundaryStyle: 'stubs' as const, outerColor: '#9a6b88', images: false, rangeAngstrom: 0, showCrossBoxBonds:true, wrapMode: DEFAULT_PERIODIC_WRAP_MODE };
+export const periodicDisplaySettings = (display: DisplaySettings) => ({
+  ...DEFAULT_PERIODIC_DISPLAY, ...display.periodicDisplay, wrapMode: display.periodicDisplay?.wrapMode ?? DEFAULT_PERIODIC_WRAP_MODE,
+});
+export interface PeriodicDisplayProjectionOptions {
+  suppressPeriodicWrap?: boolean;
+  dynamicBonds?: boolean;
+}
+type WrapProjection = ReturnType<typeof wrapPeriodicStructure>;
+const wrapCache = new WeakMap<Structure, { mode: PeriodicWrapMode; dynamicBonds: boolean; projection: WrapProjection }>();
+
+export function projectPeriodicDisplay(structure: Structure, display: DisplaySettings, options: PeriodicDisplayProjectionOptions = {}) {
+  const mode = display.periodicDisplay?.wrapMode ?? DEFAULT_PERIODIC_WRAP_MODE;
+  if (options.suppressPeriodicWrap || mode === 'off' || !structure.cell?.pbc.some(Boolean))
+    return { structure, shifts: undefined };
+  const dynamicBonds = options.dynamicBonds === true, cached = wrapCache.get(structure);
+  if (cached?.mode === mode && cached.dynamicBonds === dynamicBonds) return cached.projection;
+  const projection = wrapPeriodicStructure(structure, mode, { dynamicBonds });
+  if (Object.isFrozen(structure)) wrapCache.set(structure, { mode, dynamicBonds, projection });
+  return projection;
+}
 export interface PeriodicDisplayInstance { sourceIndex: number; image: Vector3; position: Vector3; base: boolean }
 export interface PeriodicDisplayConnection { start: Vector3; end: Vector3; shift: Vector3; full: boolean; base: boolean; sourceIndex: number }
 export interface PeriodicDisplayConnectionContext {

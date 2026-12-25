@@ -141,7 +141,10 @@ export function createSurfaceDesktopBridge(options: SurfaceDesktopBridgeOptions)
     const abort = () => { void cancelOperation(op).catch(report); };
     signal.addEventListener('abort', abort, { once: true });
     const promise = Promise.resolve().then(async () => {
-      current(op); const value = await execute(op); current(op);
+      current(op);
+      let value: T;
+      try { value = await execute(op); } catch (error) { current(op); throw error; }
+      current(op);
       if (op.candidate) {
         const candidate = op.candidate, previous = sessions.get(candidate.function);
         sessions.set(candidate.function, candidate); op.candidate = undefined;

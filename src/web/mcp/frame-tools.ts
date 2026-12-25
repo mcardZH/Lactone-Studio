@@ -2,7 +2,7 @@ import type { ModelDocument } from '../../modeling/contracts';
 import type { Structure, Vector3 } from '../../core/types';
 import { baseElectronicStateParameterError } from '../../core/base-electronic-state';
 import { graphFingerprint } from '../../core/modeling/graph';
-import { captureAdvancedFrame, type AdvancedFrameRef, type AdvancedFrameSource } from '../../modeling/advanced/frame-source';
+import type { AdvancedFrameRef, AdvancedFrameSource } from '../../modeling/advanced/frame-source';
 import type { ElectronicStateSourceContext } from '../../modeling/application/electronic-state-draft';
 import { confirmCoordinateSelection } from '../../modeling/application/coordinate-selection';
 import type { FingertipFrameRef } from '../../modeling/fingertip/contracts';
@@ -13,7 +13,7 @@ import { getPreparedTrajectoryFrame } from '../../results/prepared-trajectory';
 import { playbackRange } from '../../results/playback';
 import type { ResultByteSink, TrajectoryExportOrigin } from '../../results/export';
 import { attachTrajectoryStages, projectScientificFrames } from '../../results/trajectory-stages';
-import { captureWorkspaceAdvancedSource, captureWorkspaceElectronicSourceContext } from '../advanced/capture-source';
+import { captureAdvancedFrameWithConfirmation, captureWorkspaceAdvancedSource, captureWorkspaceElectronicSourceContext } from '../advanced/capture-source';
 import type { AnalysisCanvas } from '../results/analysis-canvas';
 import { exportWorkspaceTrajectoryData, scientificTrajectoryFormats, type ScientificTrajectoryFormat } from '../results/export-workspace';
 import type { PublicTrajectoryPlaybackCommand } from '../results/trajectory-playback-bridge';
@@ -479,7 +479,7 @@ export function confirmFrameElectronicState(
   const invalid = baseElectronicStateParameterError(structure, electronic);
   if (invalid) throw Error(invalid);
   const stamp = { ...source.stamp, graphFingerprint: graphFingerprint(structure) };
-  const confirmed = captureAdvancedFrame(structure, source.ref, stamp, source.label, source.constraints);
+  const confirmed = captureAdvancedFrameWithConfirmation(structure, source.ref, stamp, source.label, source.constraints, true);
   const sourceElectronicState = source.sourceElectronicState ?? {
     charge: source.structure.charge ?? null, multiplicity: source.structure.multiplicity ?? null,
   };

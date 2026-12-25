@@ -14,6 +14,7 @@ export interface DynamicsPort {
 
 export interface DynamicsBridge {
   info(): Promise<{ nativeChemistry: boolean }>;
+  nativeChemistryAvailable?(): Promise<boolean>;
   startDynamics(request: DynamicsRequest, sessionId: string): Promise<void>;
   commandDynamics(sessionId: string, command: DynamicsCommand): Promise<void>;
   waitForDynamicsClose?(documentId: string, sessionId: string): Promise<void>;
@@ -28,8 +29,9 @@ export function createDynamicsPort(bridge: DesktopBridge | DynamicsBridge | null
   return {
     async capabilities() {
       if (!complete) return { available: false, reason: '当前浏览器预览没有有状态原生动态引擎。请在桌面版使用分子动力学。' };
-      const info = await native!.info!();
-      return info.nativeChemistry ? { available: true } : { available: false, reason: '桌面原生化学引擎不可用。' };
+      const available = native!.nativeChemistryAvailable
+        ? await native!.nativeChemistryAvailable() : (await native!.info!()).nativeChemistry;
+      return available ? { available: true } : { available: false, reason: '桌面原生化学引擎不可用。' };
     },
     subscribe(listener) {
       if (!complete) return () => {};

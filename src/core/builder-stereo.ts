@@ -122,7 +122,10 @@ interface NativeStereoRefresh {
 export function updateBuilderStereo(structure:Structure, affectedAtomIds?: readonly string[], native?:NativeStereoRefresh): {structure:Structure;touchedIds:string[]} {
   const affected=affectedAtomIds ? new Set(affectedAtomIds) : undefined;
   const atoms=structure.atoms.map(a=>({...a}));
-  const bonds=(structure.bonds??[]).map(b=>({...b}));
+  const bonds=(structure.bonds??[]).map((b,index)=>{
+    if(!b||typeof b!=='object'||Array.isArray(b))throw new TypeError(`第 ${index+1} 条化学键记录无效，请检查原始结构。`);
+    return {...b};
+  });
   const incident=incidentBonds(atoms.length,bonds), covalent=incident.map(edges=>edges.filter(b=>b.kind!=='coordination'));
   const touchedIds:string[]=[];
   for(const [i,atom] of atoms.entries()){

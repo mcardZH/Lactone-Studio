@@ -1,4 +1,5 @@
 'use strict';
+const { isDeepStrictEqual } = require('node:util');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { assert, within } = require('./security.cjs');
@@ -55,7 +56,7 @@ function createXtbOptimizationCache({ fs, root }) {
       const released = [];
       for (const id of sessionIds) {
         const key = `${owner}:${id}`, record = records.get(key); if (!record) { released.push(id); continue; }
-        assert(JSON.stringify(await inventory(record.directory)) === JSON.stringify(record.snapshot), 'Optimization cache changed; retained for recovery');
+        assert(isDeepStrictEqual(await inventory(record.directory), record.snapshot), 'Optimization cache changed; retained for recovery');
         await cleanTaskDirectory(record.directory, fs); records.delete(key); released.push(id);
       }
       return { released };

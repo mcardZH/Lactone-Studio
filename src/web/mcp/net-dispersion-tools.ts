@@ -19,7 +19,7 @@ const cutoffs = {
   pairCutoffAngstrom: { type: 'number', exclusiveMinimum: 2, description: 'Pair cutoff in Å. The native S5 taper applies over the final 2 Å.' },
   coordinationCutoffAngstrom: { type: 'number', exclusiveMinimum: 0, description: 'Hard cutoff for coordination numbers in Å.' },
 };
-const settingsSchema = { ...cutoffs, enabled: { type: 'boolean', description: 'Use the configured model’s external dispersion (defaults to true for all four external-dispersion models; set false to disable).' } };
+const settingsSchema = { ...cutoffs, enabled: { type: 'boolean', description: 'Use the configured model’s external dispersion (defaults to true for all eligible external-dispersion models; set false to disable).' } };
 export const netDispersionSchema = objectSchema(settingsSchema, Object.keys(cutoffs));
 
 export function readNetDispersionArgument(value: unknown, method?: string, field = 'dispersion') {
@@ -46,7 +46,7 @@ export function netDispersionEvidence(value: unknown) {
 export function netDispersionTool(getPort: () => McpProjectCalculationLevel | undefined): McTool {
   return {
     name: 'net_dispersion',
-    description: 'Read, change, or reset the project’s external NET D3 setting and cutoffs in Å. All four external-dispersion NET models (pet-mad-1.6-xs, orb-v3-omat, mace-mh1-omat-pbe, mace-mh1-oc20) default to enabled (20/20 Å cutoffs) and can be disabled via enabled=false. The native runtime chooses the correction device for applicable new submissions. Read netDispersion.device on the exact run for the observed device. This tool only changes the project setting.',
+    description: 'Read, change, or reset the project’s external NET D3 setting and cutoffs in Å. The external-dispersion NET models (pet-mad-1.6-xs, pet-mad-1.6-s, orb-v3-omat, mace-mh1-omat-pbe, mace-mh1-oc20) default to enabled (20/20 Å cutoffs) and can be disabled via enabled=false. The native runtime chooses the correction device for applicable new submissions. Read netDispersion.device on the exact run for the observed device. For fixed-cell periodic NET, D3 uses the same XYZ evaluation cell, even for 1D or 2D input. No padding or mirror removal. This tool only changes the project setting.',
     inputSchema: objectSchema({ action: { enum: ['read', 'set', 'reset'] }, dispersion: objectSchema(settingsSchema) }),
     async call(args, call) {
       const port = getPort();

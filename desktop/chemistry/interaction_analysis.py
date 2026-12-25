@@ -128,10 +128,19 @@ def grid_answers(quality):
 
 
 def effective_parameters(settings):
-    """No guessed effective defaults: unknown/duplicate settings fail before spawn."""
+    """Recognize the legacy absence of overlap screening; verify explicit settings."""
+    settings = settings.removeprefix(b'\xef\xbb\xbf')
     result = {}
     for key in ('RDG_maxrho', 'IRI_rhocut', 'IGMvdwscl', 'uservar', 'atomdenscut', 'expcutoff', 'ispecial', 'igenP'):
-        values = _values(settings.removeprefix(b'\xef\xbb\xbf'), key)
+        values = _values(settings, key)
+        if key == 'IGMvdwscl':
+            declarations = re.findall(rb'(?mi)^[ \t]*IGMvdwscl\b', settings)
+            if not declarations:
+                result[key] = 0
+                result['IGMvdwsclSource'] = 'absent-in-settings-ini'
+                continue
+            if len(declarations) != len(values):
+                reject('settings', f'Cannot establish the actual effective {key}; settings were not changed.')
         if len(values) != 1 or re.fullmatch(NUMBER.encode(), values[0]) is None:
             reject('settings', f'Cannot establish the actual effective {key}; settings were not changed.')
         result[key] = number(values[0].decode('ascii'))
@@ -344,7 +353,15 @@ class InteractionAnalysisSession:
             source.write_text('\n'.join(rows) + '\n', encoding='ascii')
         with self.lock:
             self._current()
-            native = _InteractionNativeProcess(self.executable, source, work, self.resources, self.settings, progress_callback=self.progress_callback)
+            settings = self.settings
+            if self.parameters.get('IGMvdwsclSource') == 'absent-in-settings-ini':
+                # A current executable can still be configured with an older
+                # settings.ini, and its built-in value may enable screening.
+                without_bom = settings.removeprefix(b'\xef\xbb\xbf')
+                bom = settings[:len(settings) - len(without_bom)]
+                # The native parser can stop at a blank line before lastfile.
+                settings = bom + b'  IGMvdwscl= 0\n' + without_bom
+            native = _InteractionNativeProcess(self.executable, source, work, self.resources, settings, progress_callback=self.progress_callback)
             native.queue = _ObservedOutputQueue(); native.interaction_cleanup_lock = threading.Lock()
             self.native = native
         try:
@@ -477,7 +494,9 @@ class InteractionAnalysisSession:
             report_progress(self.progress_callback, 'parse', stageId='interaction-field-validation')
             names = {method: 'func2.cub'} if method in ('iri', 'rdg') else {'inter': 'dg_inter.cub', 'intra': 'dg_intra.cub', 'total': 'dg.cub'}
             mapping_name = 'func1.cub' if method in ('iri', 'rdg') else 'sl2r.cub'
-            full = dict(kind='full-grid', evidence='Actual main-20 evaluated the complete requested box; IGMvdwscl=0 and no post-screening was selected.')
+            overlap = ('legacy IGMvdwscl default off'
+                       if self.parameters.get('IGMvdwsclSource') == 'absent-in-settings-ini' else 'IGMvdwscl=0')
+            full = dict(kind='full-grid', evidence=f'Actual main-20 evaluated the complete requested box; {overlap} and no post-screening was selected.')
             mapping, mapped_cube = self._field(native, mapping_name, 'mapping', request['stamp'], full)
             if mode == 'target-points' and mapped_cube['grid']['dimensions'] != native.target_grid_plan['dimensions']:
                 reject('grid', 'Actual native grid differs from the allocation over its verified box; no substitute was published.')

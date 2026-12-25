@@ -1,4 +1,5 @@
 "use strict";
+const { isDeepStrictEqual } = require('node:util');
 const path = require("node:path");
 const sensitive =
 	/^(?:password|passphrase|privateKey|privateKeyPassphrase|secret|credentials?|authorization|cookie|token|environment|env)$/i;
@@ -106,7 +107,7 @@ function updateFailures(store, runId, change, { manager, permit } = {}) {
 	// Protocol merge preserves omitted extension keys. Null is the explicit inactive value.
 	for (const key of Object.keys(current.taskFailures || {}))
 		if (!Object.hasOwn(taskFailures, key)) taskFailures[key] = null;
-	if (JSON.stringify(taskFailures) === JSON.stringify(current.taskFailures || {})) return;
+	if (isDeepStrictEqual(taskFailures, current.taskFailures || {})) return;
 	const value = { ...current, revision: current.revision + 1, taskFailures },
 		mutations = [{ kind: "run", id: runId, expectedRevision: current.revision, value }];
 	if (permit) {

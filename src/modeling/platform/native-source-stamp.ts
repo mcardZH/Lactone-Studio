@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import type { DocumentStamp } from '../../core/modeling/contracts';
 import { sha256Utf8 } from '../../core/file-identity';
 
@@ -20,7 +21,7 @@ export function bindNativeSourceStamp<S extends Stamp>(stamp: S) {
       if (!received || received.documentId !== wire.documentId || received.revision !== wire.revision
           || received.activationEpoch !== wire.activationEpoch
           || Object.keys(received).length !== Object.keys(wire).length
-          || JSON.stringify(received.nativeMDPolicy) !== JSON.stringify(wire.nativeMDPolicy)
+          || !deepJsonEqual(received.nativeMDPolicy, wire.nativeMDPolicy)
           || fields.some(field => received[field] !== wire[field])) return undefined;
       return source;
     },

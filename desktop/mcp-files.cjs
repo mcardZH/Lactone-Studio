@@ -1,4 +1,5 @@
 'use strict';
+const { isDeepStrictEqual } = require('node:util');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
@@ -248,7 +249,7 @@ function createMcpFiles({ assertRequest, launchSources, projectIPC, createWindow
     }
     const plans = table(active().signal), key = groupKey(spec), previous = plans.get(key);
     if (previous) {
-      if (JSON.stringify(previous.names) === JSON.stringify(names)) return { directory: previous.directory };
+      if (isDeepStrictEqual(previous.names, names)) return { directory: previous.directory };
       throw failure('destination_not_authorized', '本次输出组已规划，无法更换成员。');
     }
     const parent = await harnessExportDirectory(bundleRoot()), parentIdentity = await directoryIdentity(parent);

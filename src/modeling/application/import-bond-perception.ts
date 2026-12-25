@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import type { Bond, Structure } from '../../core/types';
 import { coordinatesFingerprint, graphFingerprint } from '../../core/modeling/graph';
 import { validateBondPerceptionIssues } from '../../core/bond-semantics';
@@ -22,7 +23,7 @@ function acceptedStructure(reference: Structure, result: ChemistryResult, stamp:
   const candidate = result.structure, ids = reference.atoms.map(atom => atom.id!);
   if (result.bondPerceptionPolicy !== 'coordinate-import'
       || result.operation !== 'perceive-bonds' || !checkedStamp(result.stamp, stamp)
-      || !Array.isArray(result.movableAtomIds) || JSON.stringify(result.movableAtomIds) !== JSON.stringify(ids))
+      || !Array.isArray(result.movableAtomIds) || !deepJsonEqual(result.movableAtomIds, ids))
     throw new Error('导入成键候选与真实请求身份不一致。');
   if (!candidate || candidate.id !== reference.id || !Array.isArray(candidate.atoms) || candidate.atoms.length !== ids.length
       || candidate.charge !== reference.charge || candidate.multiplicity !== reference.multiplicity)
@@ -68,13 +69,13 @@ function acceptedStructure(reference: Structure, result: ChemistryResult, stamp:
 
 /** First-import candidates only. No store writes, hidden H, or electronic-state confirmation. */
 export function startImportBondPerception(source: Structure, options: ImportBondPerceptionOptions): ImportBondPerceptionJob {
-  const reference = structuredClone(source), sourceIdentity = JSON.stringify(source);
+  const reference = structuredClone(source);
   let inner: ChemistryJob | null = null, cancelled = false, settled = false;
   let interrupt: () => void = () => {};
   const interrupted = new Promise<void>(resolve => { interrupt = resolve; });
   const cancel = () => { if (!settled) { cancelled = true; try { inner?.cancel(); } catch { /* cancellation still invalidates acceptance */ } finally { interrupt(); } } };
   const result = (status: ImportBondPerceptionStatus, warnings: string[] = []): ImportBondPerceptionResult => ({ structure: structuredClone(reference), status, warnings });
-  const current = () => { options.guard(); if (JSON.stringify(source) !== sourceIdentity) throw new Error('导入来源已变化。'); };
+  const current = () => { options.guard(); if (!deepJsonEqual(source, reference)) throw new Error('导入来源已变化。'); };
   options.signal?.addEventListener('abort', cancel, { once: true });
   if (options.signal?.aborted) cancel();
   const operation = async (): Promise<ImportBondPerceptionResult> => {

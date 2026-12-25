@@ -51,7 +51,7 @@ export function netEvaluationObserved(receipt: Record<string, unknown> | undefin
   });
 }
 
-const outerDispersionMethods = new Set(['mace-mh1-omat-pbe', 'mace-mh1-oc20', 'orb-v3-omat', 'sevennet-nano-6', 'pet-mad-1.6-xs']);
+const outerDispersionMethods = new Set(['mace-mh1-omat-pbe', 'mace-mh1-oc20', 'orb-v3-omat', 'sevennet-nano-6', 'pet-mad-1.6-xs', 'pet-mad-1.6-s']);
 
 function citationRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -102,7 +102,7 @@ export function collectNetCorrectionFacts(
   const dispersionMethod = dispersion?.method;
   if (!dispersion || (dispersionMethod !== 'pbe-d3-bj' &&
        !(dispersionMethod === 'rpbe-d3-zero' && net.method === 'mace-mh1-oc20') &&
-       !(dispersionMethod === 'r2scan-d3-bj' && net.method === 'pet-mad-1.6-xs'))) return facts;
+       !(dispersionMethod === 'r2scan-d3-bj' && ['pet-mad-1.6-xs', 'pet-mad-1.6-s'].includes(net.method)))) return facts;
   const { library, libraryVersion, device, pairCutoffAngstrom, coordinationCutoffAngstrom, pairSmoothingWidthAngstrom,
     modelEnergyHartree, dispersionEnergyHartree } = dispersion;
   if (device !== 'cpu' && device !== 'cuda' || typeof library !== 'string' || !library.trim() ||

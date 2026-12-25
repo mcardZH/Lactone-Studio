@@ -160,7 +160,7 @@ export default function OpusLivingTextLayer() {
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
       const readout = target.closest<HTMLElement>(
-        '.postprocess-energy-number, .postprocess-values dd, .postprocess-final-energy strong, .opus-copyable-value',
+        '.postprocess-energy-number, .postprocess-values dd, .postprocess-final-energy strong, .opus-copyable-value, .trajectory-energy-copy-value, .trajectory-current-energy, .singlepoint-energy-hero, .singlepoint-breakdown-line',
       );
       if (!readout) return;
       const text = (readout.textContent || '').trim();

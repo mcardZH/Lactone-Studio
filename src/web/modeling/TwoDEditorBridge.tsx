@@ -10,7 +10,7 @@ import {
 } from "../../modeling/two-d";
 import type { TwoDCommitData, TwoDDraft, TwoDSourceInput } from "../../modeling/two-d";
 import {prepareTwoDAssembly,type TwoDAssemblyInput} from '../../modeling/application/two-d-assembly';
-import { calculateGeometryCip, createTwoDEditorProvider, twoDIndigoConverter } from "./two-d-editor-service";
+import { calculateGeometryCip, createTwoDEditorProvider, layoutTwoDSmiles, twoDIndigoConverter } from "./two-d-editor-service";
 import { deriveTwoDCipResult, paintTwoDBoardLabels, type TwoDCipLabel, type TwoDCipResult } from "./two-d-board-display";
 import "./two-d-editor-ui.css";
 import { ScientificImageCopyButton } from "../ScientificImageCopyButton";
@@ -159,6 +159,12 @@ export default function TwoDEditorBridge({
 	const [draftState,setDraft] = useState<{draft:TwoDDraft;revision:number}|null>(null);
 	const draft=draftState?.draft;
 	const [loading, setLoading] = useState(false);
+	const [smilesOpen, setSmilesOpen] = useState(false);
+	const [smilesText, setSmilesText] = useState("");
+	const [smilesBusy, setSmilesBusy] = useState(false);
+	const [smilesError, setSmilesError] = useState("");
+	const smilesInputRef = useRef<HTMLInputElement>(null);
+	const smilesControllerRef = useRef<AbortController | null>(null);
 	const [dirty, setDirty] = useState(false);
 	const [history, setHistory] = useState({ undo: 0, redo: 0 });
 	const source = useRef<TwoDDraft | null>(null);
@@ -245,6 +251,8 @@ export default function TwoDEditorBridge({
 		return () => {
 			mounted.current = false;
 			session.current++;
+			smilesControllerRef.current?.abort();
+			smilesControllerRef.current = null;
 			cipJob.current?.controller.abort();cipJob.current=null;
 			provider.dispose();
 		};
@@ -364,8 +372,60 @@ export default function TwoDEditorBridge({
 	},[editor,draftState,showRS,visible]);
 
 	useEffect(() => {
-		if (!visible) cancelGesture.current?.();
+		if (!visible) {
+			cancelGesture.current?.();
+			smilesControllerRef.current?.abort();
+			setSmilesOpen(false);
+			setSmilesError("");
+		}
 	}, [visible]);
+	useEffect(() => {
+		if (smilesOpen) smilesInputRef.current?.focus();
+	}, [smilesOpen]);
+	async function submitSmiles() {
+		if (!editor || editingDisabled || loading || busy || smilesBusy) return;
+		const trimmed = smilesText.trim();
+		if (!trimmed) {
+			setSmilesError("请输入 SMILES 字符串。");
+			return;
+		}
+		cancelGesture.current?.();
+		smilesControllerRef.current?.abort();
+		const controller = new AbortController();
+		smilesControllerRef.current = controller;
+		const startEpoch = session.current;
+		const startRevision = revision.current;
+		setSmilesBusy(true);
+		setSmilesError("");
+		try {
+			const ket = await layoutTwoDSmiles(trimmed, controller.signal, editor.id);
+			if (controller.signal.aborted || !mounted.current || session.current !== startEpoch) return;
+			parseKetDraft(ket, { sourceId: source.current?.source.id ?? manualId.current, allowEmpty: true });
+			const display = normalizeTwoDDisplayKet(ket);
+			if (display.restriction) throw new Error(display.restriction);
+			const canonical = await canonicalizeTwoDSource(editor, display.ket);
+			if (
+				controller.signal.aborted ||
+				!mounted.current ||
+				session.current !== startEpoch ||
+				revision.current !== startRevision
+			)
+				return;
+			editor.editor.update(fromNewCanvas(editor.editor.render.ctab, canonical.struct));
+			fitTwoDSourceViewport(editor);
+			setSmilesText("");
+			setSmilesOpen(false);
+			editor.editor.render.clientArea.focus({ preventScroll: true });
+		} catch (error) {
+			if (controller.signal.aborted || !mounted.current) return;
+			setSmilesError(error instanceof Error ? error.message : String(error));
+		} finally {
+			if (smilesControllerRef.current === controller) {
+				smilesControllerRef.current = null;
+				if (mounted.current) setSmilesBusy(false);
+			}
+		}
+	}
 	useEffect(() => {
 		if (!editor) {
 			onRuntime?.(null);
@@ -602,6 +662,21 @@ export default function TwoDEditorBridge({
 					<TwoDIcon name="image" />
 				</button>
 				<button
+					type="button"
+					className="two-d-smiles-trigger"
+					title="从 SMILES 生成二维结构"
+					aria-label="输入 SMILES"
+					aria-expanded={smilesOpen}
+					disabled={!editor || editingDisabled || loading || busy}
+					onClick={() => {
+						cancelGesture.current?.();
+						setSmilesError("");
+						setSmilesOpen((open) => !open);
+					}}
+				>
+					SMILES
+				</button>
+				<button
 					title="撤销（Ctrl+Z）"
 					aria-label="撤销"
 					disabled={!editor || editingDisabled || loading || !history.undo}
@@ -711,6 +786,64 @@ export default function TwoDEditorBridge({
 				</button>
 				<span>{status || (loading ? "正在准备二维结构…" : "")}</span>
 			</div>
+			{smilesOpen && (
+				<form
+					className="two-d-smiles-bar"
+					data-testid="two-d-smiles-bar"
+					onSubmit={(event) => {
+						event.preventDefault();
+						void submitSmiles();
+					}}
+				>
+					<label className="two-d-smiles-field">
+						<span>SMILES</span>
+						<input
+							ref={smilesInputRef}
+							type="text"
+							value={smilesText}
+							disabled={smilesBusy}
+							placeholder="输入或粘贴 SMILES，如 C[C@H](N)C(=O)O（支持 Ctrl+Z 撤销）"
+							aria-label="SMILES 输入框"
+							onChange={(event) => {
+								setSmilesText(event.target.value);
+								if (smilesError) setSmilesError("");
+							}}
+							onKeyDown={(event) => {
+								if (event.key === "Escape") {
+									event.preventDefault();
+									event.stopPropagation();
+									smilesControllerRef.current?.abort();
+									setSmilesOpen(false);
+									setSmilesError("");
+								}
+							}}
+						/>
+					</label>
+					<button
+						type="submit"
+						className="button button-primary two-d-smiles-submit"
+						disabled={smilesBusy || !smilesText.trim()}
+					>
+						{smilesBusy ? "转换中…" : "生成结构"}
+					</button>
+					<button
+						type="button"
+						className="button two-d-smiles-cancel"
+						onClick={() => {
+							smilesControllerRef.current?.abort();
+							setSmilesOpen(false);
+							setSmilesError("");
+						}}
+					>
+						取消
+					</button>
+					{smilesError && (
+						<span className="two-d-smiles-error" role="alert">
+							{smilesError}
+						</span>
+					)}
+				</form>
+			)}
 			<div className={`two-d-editor-content${sourcePanel && !sourceHidden ? " has-source" : ""}`}>
 				{sourcePanel && (
 					<aside

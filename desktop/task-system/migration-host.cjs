@@ -1,4 +1,5 @@
 "use strict";
+const { isDeepStrictEqual } = require('node:util');
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
@@ -167,6 +168,7 @@ async function migrateHostLibrary({
 	settings,
 	dependencies,
 	protocol,
+	supportedCapabilities,
 	probe,
 	jobs,
 	owners,
@@ -333,10 +335,7 @@ async function migrateHostLibrary({
 				processIdentity: context.identity,
 				probeProcessIdentity: probe,
 				migrationContext: { operationId, permit: operationPermit, checkpointIO },
-				supportedCapabilities: require("./library/markers.cjs").CAPABILITIES.concat(
-					"es:task-postprocess-cache-v1",
-					"es:task-environment-sites-v1"
-				)
+				supportedCapabilities
 			});
 			return inactive;
 		});
@@ -353,7 +352,7 @@ async function migrateHostLibrary({
 					if (!allowed.has(`${kind}:${record[protocol.RECORD_ID_FIELDS[kind]]}`))
 						throw fail("MIGRATION_UNREGISTERED_RECORD");
 					const value = mapLocations(record, kind, source, target, copiedAssets);
-					if (JSON.stringify(value) === JSON.stringify(record)) continue;
+					if (isDeepStrictEqual(value, record)) continue;
 					value.revision = record.revision + 1;
 					mutations.push({
 						kind,
@@ -504,7 +503,7 @@ async function migrateHostLibrary({
 					);
 				} catch (error) {
 					if (
-						JSON.stringify(settings.readPointer()) === JSON.stringify(expected) &&
+						isDeepStrictEqual(settings.readPointer(), expected) &&
 						settings.read().value.freeze?.operationId === operationId
 					)
 						await settings.thawMetadata(expected, operationId);

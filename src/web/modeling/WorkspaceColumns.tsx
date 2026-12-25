@@ -36,9 +36,10 @@ export function fitWorkspaceColumns(width: number, sizes: WorkspaceColumnSizes, 
 	const center = Math.min(160, Math.max(0, available - 250 - rightMinimum));
 	const left = Math.max(250, Math.min((width * sizes.left) / 100, available - rightMinimum - center));
 	if (!rightVisible) return { left, right: 0 };
+	const defaultRight = width >= 1100 ? Math.max(336, Math.round(width * 0.24)) : Math.round(width * 0.22);
 	const right = Math.max(
 		rightMinimum,
-		Math.min(sizes.right ?? Math.round(width * 0.2), available - left - center)
+		Math.min(sizes.right ?? defaultRight, available - left - center)
 	);
 	return { left, right };
 }

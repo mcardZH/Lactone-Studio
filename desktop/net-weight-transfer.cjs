@@ -6,7 +6,8 @@ const { Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 
 function weightMismatch(asset) {
-  return new Error(`文件不匹配。期望 ${asset.fileName}，${asset.bytes} 字节，且 SHA-256 须与官方清单一致。`);
+  const sizes = [asset.bytes, ...(asset.weightVariants ?? []).map(variant => variant.bytes)].join(' 或 ');
+  return new Error(`文件不匹配。期望 ${asset.fileName}，${sizes} 字节，且 SHA-256 须与官方清单一致。`);
 }
 
 async function stageWeight(source, destination, identity, { signal, onBytes, mismatch }) {

@@ -14,18 +14,6 @@
           "url": "https://files.pythonhosted.org/packages/26/cc/b3b28ce99ffc609e77988b6cf2766e923dc14a6d1026a1f7562aae1f283b/aimnet-0.2.6-py3-none-any.whl",
           "version": "0.2.6"
         },
-        "annotated-doc-0.0.6": {
-          "bytes": 5293,
-          "license": "MIT",
-          "licenseFiles": [
-            "LICENSE"
-          ],
-          "metadataPath": "aimnet/annotated_doc-0.0.6.dist-info/METADATA",
-          "package": "annotated-doc",
-          "sha256": "361ca0950cc7082f53fa69e9328409f40a62c61e57e0a47e1825a08078a58a53",
-          "url": "https://files.pythonhosted.org/packages/cd/f5/3dd85d583e55be76cd02b1fc9bbec771b12d63124b01661d9535ccf8721f/annotated_doc-0.0.6-py3-none-any.whl",
-          "version": "0.0.6"
-        },
         "annotated-types-0.8.0": {
           "bytes": 13427,
           "license": "MIT",
@@ -72,18 +60,6 @@
           "sha256": "2babc7499e2529ca57b9ce0d07ab8eba4dbb94cb64f969daad555868e88c25c1",
           "url": "https://files.pythonhosted.org/packages/6c/76/d5290708cac139fb534320907f135919e5452f80367edbc6933c5545db18/anysolv-0.1.0-py3-none-any.whl",
           "version": "0.1.0"
-        },
-        "asciitree-1.0.0": {
-          "bytes": 5255,
-          "license": "MIT",
-          "licenseFiles": [
-            "LICENSE"
-          ],
-          "metadataPath": "aimnet/asciitree-1.0.0.dist-info/METADATA",
-          "package": "asciitree",
-          "sha256": "4ec3e9dbf093e4b52577325071c11c669ad6fb180a78f168962d35b535d3f430",
-          "url": "https://files.pythonhosted.org/packages/3b/6a/6683d280e053ab42276234ba73e648ce0db8dce40adc5d409e7e27aaa037/asciitree-1.0.0-py3-none-any.whl",
-          "version": "1.0.0"
         },
         "ase-3.29.0": {
           "bytes": 3014724,
@@ -207,18 +183,6 @@
           "url": "https://files.pythonhosted.org/packages/d1/d6/3965ed04c63042e047cb6a3e6ed1a63a35087b6a609aa3a15ed8ac56c221/colorama-0.4.6-py2.py3-none-any.whl",
           "version": "0.4.6"
         },
-        "configargparse-1.9.0": {
-          "bytes": 37381,
-          "license": "MIT",
-          "licenseFiles": [
-            "LICENSE"
-          ],
-          "metadataPath": "aimnet/configargparse-1.9.0.dist-info/METADATA",
-          "package": "ConfigArgParse",
-          "sha256": "e4ecc54d821ca97c43e6152403f40e158aff79d809c3447746fa92b136dc1e31",
-          "url": "https://files.pythonhosted.org/packages/bd/de/f7fe2171f2b650ef7dd455c4c7f6dbaf53cc942430a2e0ff6b2450e728b5/configargparse-1.9.0-py3-none-any.whl",
-          "version": "1.9.0"
-        },
         "contourpy-1.4.0": {
           "bytes": 234083,
           "license": "BSD-3-Clause",
@@ -303,18 +267,6 @@
           "url": "https://files.pythonhosted.org/packages/9a/b6/c8327065d1dd8bca28521fe65ff72b649ed17ca8a1f0c1f498006d7567b7/e3nn-0.4.4-py3-none-any.whl",
           "version": "0.4.4"
         },
-        "fasteners-0.20": {
-          "bytes": 18702,
-          "license": "Apache-2.0",
-          "licenseFiles": [
-            "LICENSE"
-          ],
-          "metadataPath": "aimnet/fasteners-0.20.dist-info/METADATA",
-          "package": "fasteners",
-          "sha256": "9422c40d1e350e4259f509fb2e608d6bc43c0136f79a00db1b49046029d0b3b7",
-          "url": "https://files.pythonhosted.org/packages/51/ac/e5d886f892666d2d1e5cb8c1a41146e1d79ae8896477b1153a21711d3b44/fasteners-0.20-py3-none-any.whl",
-          "version": "0.20"
-        },
         "filelock-3.32.7": {
           "bytes": 100157,
           "license": "MIT",
@@ -375,32 +327,6 @@
           "sha256": "8dd6e646e99ea382bd85f97a45e6b526a442d79423a7dc673f1e2756d05fcb5f",
           "url": "https://files.pythonhosted.org/packages/6c/c0/a98505f18594f1bce828bb159cec0fcf9860562f1a2c85913409fc8f3d9e/fsspec-2026.9.0-py3-none-any.whl",
           "version": "2026.9.0"
-        },
-        "gitdb-4.0.12": {
-          "bytes": 62794,
-          "license": "BSD License",
-          "licenseFiles": [
-            "LICENSE",
-            "AUTHORS"
-          ],
-          "metadataPath": "aimnet/gitdb-4.0.12.dist-info/METADATA",
-          "package": "gitdb",
-          "sha256": "67073e15955400952c6565cc3e707c554a4eea2e428946f7a4c162fab9bd9bcf",
-          "url": "https://files.pythonhosted.org/packages/a0/61/5c78b91c3143ed5c14207f463aecfc8f9dbb5092fb2869baf37c273b2705/gitdb-4.0.12-py3-none-any.whl",
-          "version": "4.0.12"
-        },
-        "gitpython-3.2.1": {
-          "bytes": 231548,
-          "license": "BSD-3-Clause",
-          "licenseFiles": [
-            "LICENSE",
-            "AUTHORS"
-          ],
-          "metadataPath": "aimnet/gitpython-3.2.1.dist-info/METADATA",
-          "package": "GitPython",
-          "sha256": "d66b0832aa8755c1a84892937282df0befb16c97e5a64aeebd68be9c5e323f53",
-          "url": "https://files.pythonhosted.org/packages/6b/50/2a923c4dc02522ff9567f07c67ed1deca6d5fa9474f4708168b8088dfa37/gitpython-3.2.1-py3-none-any.whl",
-          "version": "3.2.1"
         },
         "google-api-core-2.44.0": {
           "bytes": 225627,
@@ -527,18 +453,6 @@
           "sha256": "96b422019a1c8975c2d5dadcf61d4ba6f01c31f92bbde6e4649607885fe502d6",
           "url": "https://files.pythonhosted.org/packages/03/c1/0976b235cf29ead553e22f2fb6385a8252b533715e00d0ae52ed7b900582/h5py-3.16.0-cp312-cp312-win_amd64.whl",
           "version": "3.16.0"
-        },
-        "hf-xet-1.8.0": {
-          "bytes": 3911559,
-          "license": "Apache-2.0",
-          "licenseFiles": [
-            "LICENSE"
-          ],
-          "metadataPath": "aimnet/hf_xet-1.8.0.dist-info/METADATA",
-          "package": "hf-xet",
-          "sha256": "92188598dedc1e1f5609bd718d4db8687a6c89915553912571e2f587892eecec",
-          "url": "https://files.pythonhosted.org/packages/97/4d/2c76a992b370ff77d0b5219275779f8c9a7dabb8ee649deb265dfed84d0f/hf_xet-1.8.0-cp38-abi3-win_amd64.whl",
-          "version": "1.8.0"
         },
         "httpcore-1.0.9": {
           "bytes": 78784,
@@ -911,18 +825,6 @@
           "url": "https://files.pythonhosted.org/packages/3f/dd/3766b5f4d32e8a9b97d195496b0b01fbbe2e1a41669dab0cd6492a6ce199/ninja-1.13.2-py3-none-win_amd64.whl",
           "version": "1.13.2"
         },
-        "numcodecs-0.15.2": {
-          "bytes": 847919,
-          "license": "MIT",
-          "licenseFiles": [
-            "LICENSE.txt"
-          ],
-          "metadataPath": "aimnet/numcodecs-0.15.2.dist-info/METADATA",
-          "package": "numcodecs",
-          "sha256": "39a125df58666bf58a5926c5733defaddeebe8ed2db6b1bd646f0712c5f6d8c5",
-          "url": "https://files.pythonhosted.org/packages/a3/3f/260e6760310edff87a47494bf4cb4343a9e48eebea063c55e9f154930b59/numcodecs-0.15.2-cp312-cp312-win_amd64.whl",
-          "version": "0.15.2"
-        },
         "numpy-2.5.4": {
           "bytes": 12573091,
           "license": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
@@ -1091,19 +993,6 @@
           "url": "https://files.pythonhosted.org/packages/ff/cd/73a79ecdc822076002eb24b5e1e4a530b0bb5310fcb6d239abbec877110b/pillow-13.0.0-cp312-cp312-win_amd64.whl",
           "version": "13.0.0"
         },
-        "pip-25.0.1": {
-          "bytes": 1841526,
-          "license": "MIT",
-          "licenseFiles": [
-            "LICENSE.txt",
-            "AUTHORS.txt"
-          ],
-          "metadataPath": "aimnet/pip-25.0.1.dist-info/METADATA",
-          "package": "pip",
-          "sha256": "c46efd13b6aa8279f33f2864459c8ce587ea6a1a59ee20de055868d8f7688f7f",
-          "url": "https://files.pythonhosted.org/packages/c9/bc/b7db44f5f39f9d0494071bddae6880eb645970366d0a200022a1a93d57f5/pip-25.0.1-py3-none-any.whl",
-          "version": "25.0.1"
-        },
         "platformdirs-4.9.6": {
           "bytes": 21348,
           "license": "MIT",
@@ -1115,18 +1004,6 @@
           "sha256": "e61adb1d5e5cb3441b4b7710bea7e4c12250ca49439228cc1021c00dcfac0917",
           "url": "https://files.pythonhosted.org/packages/75/a6/a0a304dc33b49145b21f4808d763822111e67d1c3a32b524a1baf947b6e1/platformdirs-4.9.6-py3-none-any.whl",
           "version": "4.9.6"
-        },
-        "prettytable-3.18.0": {
-          "bytes": 37357,
-          "license": "BSD-3-Clause",
-          "licenseFiles": [
-            "LICENSE"
-          ],
-          "metadataPath": "aimnet/prettytable-3.18.0.dist-info/METADATA",
-          "package": "prettytable",
-          "sha256": "b3346e0e6f79180833aebaac088ae926340586cf6d7d991b9eb125b65f72313a",
-          "url": "https://files.pythonhosted.org/packages/fe/be/2e6798ace5cc036f5d05d36b7b2fd85346f1a708c87060890b070d0ec607/prettytable-3.18.0-py3-none-any.whl",
-          "version": "3.18.0"
         },
         "proto-plus-1.29.0": {
           "bytes": 50786,
@@ -1149,19 +1026,6 @@
           "sha256": "a300819d441e078a5608c0d3c709796bb548136058fda017ae51d425b44fd353",
           "url": "https://files.pythonhosted.org/packages/8a/55/b77bda4e5e5f5971fb51b07663694690e9afdb9402136c16a522bd621cad/protobuf-7.36.2-cp310-abi3-win_amd64.whl",
           "version": "7.36.2"
-        },
-        "pyarrow-26.0.1": {
-          "bytes": 29078866,
-          "license": "Apache-2.0",
-          "licenseFiles": [
-            "LICENSE.txt",
-            "NOTICE.txt"
-          ],
-          "metadataPath": "aimnet/pyarrow-26.0.1.dist-info/METADATA",
-          "package": "pyarrow",
-          "sha256": "9379f0d1056cad6866c4697aec83a15830202ec7e0bd52f8bd508b316260fa61",
-          "url": "https://files.pythonhosted.org/packages/30/61/d94decccacb4dd40a4ebeed0ff3b2cea8f0b680f50184ea7eb0264db779b/pyarrow-26.0.1-cp312-cp312-win_amd64.whl",
-          "version": "26.0.1"
         },
         "pyasn1-0.6.5": {
           "bytes": 84807,
@@ -1416,18 +1280,6 @@
           "url": "https://files.pythonhosted.org/packages/ef/55/6dc6d6bb953bdfc52519a0059592c52b6e3b8ad51cf8256dffceb55b0610/setuptools-84.2.1-py3-none-any.whl",
           "version": "84.2.1"
         },
-        "shellingham-1.5.4": {
-          "bytes": 9755,
-          "license": "ISC License",
-          "licenseFiles": [
-            "LICENSE"
-          ],
-          "metadataPath": "aimnet/shellingham-1.5.4.dist-info/METADATA",
-          "package": "shellingham",
-          "sha256": "7ecfff8f2fd72616f7481040475a65b2bf8af90a56c89140852d1120324e8686",
-          "url": "https://files.pythonhosted.org/packages/e0/f9/0595336914c5619e5f28a1fb793285925a8cd4b432c9da0a987836c7f822/shellingham-1.5.4-py2.py3-none-any.whl",
-          "version": "1.5.4"
-        },
         "six-1.17.0": {
           "bytes": 11050,
           "license": "MIT",
@@ -1439,18 +1291,6 @@
           "sha256": "4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274",
           "url": "https://files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl",
           "version": "1.17.0"
-        },
-        "smmap-5.0.3": {
-          "bytes": 24390,
-          "license": "BSD-3-Clause",
-          "licenseFiles": [
-            "LICENSE"
-          ],
-          "metadataPath": "aimnet/smmap-5.0.3.dist-info/METADATA",
-          "package": "smmap",
-          "sha256": "c106e05d5a61449cf6ba9a1e650227ecfb141590d2a98412103ff35d89fc7b2f",
-          "url": "https://files.pythonhosted.org/packages/c1/d4/59e74daffcb57a07668852eeeb6035af9f32cbfd7a1d2511f17d2fe6a738/smmap-5.0.3-py3-none-any.whl",
-          "version": "5.0.3"
         },
         "sympy-1.14.0": {
           "bytes": 6299353,
@@ -1464,6 +1304,19 @@
           "sha256": "e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5",
           "url": "https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl",
           "version": "1.14.0"
+        },
+        "torch-2.10.0+cpu": {
+          "bytes": 113671330,
+          "license": "BSD-3-Clause",
+          "licenseFiles": [
+            "LICENSE",
+            "NOTICE"
+          ],
+          "metadataPath": "common/torch-2.10.0+cpu.dist-info/METADATA",
+          "package": "torch",
+          "sha256": "21cb5436978ef47c823b7a813ff0f8c2892e266cfe0f1d944879b5fba81bf4e1",
+          "url": "https://download-r2.pytorch.org/whl/cpu/torch-2.10.0%2Bcpu-cp312-cp312-win_amd64.whl",
+          "version": "2.10.0+cpu"
         },
         "torch-2.10.0+cu128": {
           "bytes": 2867409626,
@@ -1487,18 +1340,6 @@
           "sha256": "823ad8da5c10bc1eebcec739cc3f521aa9573229fe04e5673c304d29f1433279",
           "url": "https://files.pythonhosted.org/packages/c0/f1/a47c831436595cffbfd69a19ea129a23627120b13f4886499e58775329d1/torch_ema-0.3-py3-none-any.whl",
           "version": "0.3"
-        },
-        "torchani-2.10.0": {
-          "bytes": 525724,
-          "license": "MIT",
-          "licenseFiles": [
-            "LICENSE"
-          ],
-          "metadataPath": "aimnet/torchani-2.10.0.dist-info/METADATA",
-          "package": "torchani",
-          "sha256": "1df130c8cd8e57d155bc15a84e653e4a218434cbc2bc200b535fb8da76a74729",
-          "url": "https://files.pythonhosted.org/packages/d4/64/b3c9db12c0d90699d3f40d38e2e27eb474a20aca9ac01fee9033f4ba0c37/torchani-2.10.0-py3-none-any.whl",
-          "version": "2.10.0"
         },
         "torchmetrics-1.9.0": {
           "bytes": 983384,
@@ -1535,18 +1376,6 @@
           "sha256": "9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c",
           "url": "https://files.pythonhosted.org/packages/51/e9/3a7820be2bb0fe53b6bc9c3be26d3d1158004e4c3ab953aa6840b955b1e9/truststore-0.10.5-py3-none-any.whl",
           "version": "0.10.5"
-        },
-        "typer-0.29.1": {
-          "bytes": 121064,
-          "license": "MIT",
-          "licenseFiles": [
-            "LICENSE"
-          ],
-          "metadataPath": "aimnet/typer-0.29.1.dist-info/METADATA",
-          "package": "typer",
-          "sha256": "00dbc549c13428bec1be55fe1f4d0fb8c6637a310e4f178ef14abe9534ee7b58",
-          "url": "https://files.pythonhosted.org/packages/05/ff/51969745f31cea6bcd12151e668febcf979656316e67a7755942267c1273/typer-0.29.1-py3-none-any.whl",
-          "version": "0.29.1"
         },
         "typing-extensions-4.16.0": {
           "bytes": 45571,
@@ -1650,17 +1479,42 @@
           "url": "https://github.com/NVIDIA/warp/releases/download/v1.19.0/warp_lang-1.19.0+cu12-py3-none-win_amd64.whl",
           "version": "1.19.0+cu12"
         },
-        "wcwidth-0.9.4": {
-          "bytes": 597780,
-          "license": "OSI Approved :: MIT License",
+        "warp-lang-1.19.0-cpu-py312": {
+          "bytes": 32125057,
+          "format": "conda-zstd",
+          "license": "Apache-2.0",
           "licenseFiles": [
-            "LICENSE"
+            "LICENSE.md",
+            "licenses/Gaia-LICENSE.txt",
+            "licenses/appdirs-LICENSE.txt",
+            "licenses/asset_pixel_jpg-LICENSE.txt",
+            "licenses/cubql-LICENSE.txt",
+            "licenses/cuda-LICENSE.txt",
+            "licenses/dlpack-LICENSE.txt",
+            "licenses/fp16-LICENSE.txt",
+            "licenses/libmathdx-LICENSE.txt",
+            "licenses/llvm-LICENSE.txt",
+            "licenses/moller-LICENSE.txt",
+            "licenses/nanovdb-LICENSE.txt",
+            "licenses/nvrtc-LICENSE.txt",
+            "licenses/openvdb-LICENSE.txt",
+            "licenses/packman-LICENSE.txt",
+            "licenses/reproducible_floating_sums-LICENSE.txt",
+            "licenses/svd-LICENSE.txt",
+            "licenses/unittest_parallel-LICENSE.txt",
+            "licenses/usd-LICENSE.txt",
+            "licenses/windingnumber-LICENSE.txt"
           ],
-          "metadataPath": "aimnet/wcwidth-0.9.4.dist-info/METADATA",
-          "package": "wcwidth",
-          "sha256": "f28d77153303450ee13ebbe888297e75cf532c754555b6cabafc9bdda16c421c",
-          "url": "https://files.pythonhosted.org/packages/d6/f1/c123f902bc2ff9e9c2ab66241b8872204df87cbb18ecdf035e120860fedc/wcwidth-0.9.4-cp310-abi3-win_amd64.whl",
-          "version": "0.9.4"
+          "metadataPath": "aimnet/warp_lang-1.19.0.dist-info/METADATA",
+          "package": "warp-lang",
+          "payload": {
+            "bytes": 32048189,
+            "offset": 191,
+            "tarBytes": 102489088
+          },
+          "sha256": "487826452c524c581d13266b87d9f73ac7032ddc9cbf28cb1b155abec1164321",
+          "url": "https://conda.anaconda.org/conda-forge/win-64/warp-lang-1.19.0-cpu_py312h9d924d1_1.conda",
+          "version": "1.19.0"
         },
         "wigners-0.4.1": {
           "bytes": 172185,
@@ -1686,18 +1540,6 @@
           "sha256": "36021ef761856bdbc10d5f3da9a95af93ef60d6acf9c72c8f849937ba2b902aa",
           "url": "https://files.pythonhosted.org/packages/7d/0a/ab645f8b4c594cac2db49bbc805bff97a9d3f2944061b865f67e0351b6c8/wrapt-2.5.2-cp312-cp312-win_amd64.whl",
           "version": "2.5.2"
-        },
-        "zarr-2.18.7": {
-          "bytes": 211273,
-          "license": "MIT",
-          "licenseFiles": [
-            "LICENSE.txt"
-          ],
-          "metadataPath": "aimnet/zarr-2.18.7.dist-info/METADATA",
-          "package": "zarr",
-          "sha256": "ac3dc4033e9ae4e9d7b5e27c97ea3eaf1003cc0a07f010bd83d5134bf8c4b223",
-          "url": "https://files.pythonhosted.org/packages/5e/d8/9ffd8c237b3559945bb52103cf0eed64ea098f7b7f573f8d2962ef27b4b2/zarr-2.18.7-py3-none-any.whl",
-          "version": "2.18.7"
         }
       },
       "common": [
@@ -1705,6 +1547,22 @@
         "torch-2.10.0+cu128"
       ],
       "cuda": "12.8",
+      "deviceOverrides": {
+        "cpu": {
+          "common": [
+            "nvalchemi-toolkit-ops-0.5.0",
+            "torch-2.10.0+cpu"
+          ],
+          "cuda": null,
+          "torch": "2.10.0+cpu",
+          "warpCpu": {
+            "archive": "warp-lang-1.19.0-cpu-py312",
+            "moduleVersion": "1.19.0",
+            "package": "warp-lang",
+            "version": "1.19.0"
+          }
+        }
+      },
       "devices": [
         "cpu",
         "gpu"
@@ -1732,31 +1590,24 @@
       "families": {
         "aimnet": [
           "aimnet-0.2.6",
-          "annotated-doc-0.0.6",
           "annotated-types-0.8.0",
           "anyio-4.16.0",
-          "asciitree-1.0.0",
           "ase-3.29.0",
           "certifi-2026.10.23",
           "charset-normalizer-3.5.2",
           "click-8.5.1",
           "colorama-0.4.6",
-          "configargparse-1.9.0",
           "contourpy-1.4.0",
           "cycler-0.12.1",
           "deprecated-3.0.1",
           "e3nn-0.4.4",
-          "fasteners-0.20",
           "filelock-4.2.10",
           "filelock-4.2.4",
           "fonttools-4.68.0",
           "fsspec-2026.9.0",
-          "gitdb-4.0.12",
-          "gitpython-3.2.1",
           "graph-longrange-0.4.4",
           "h11-0.16.0",
           "h5py-3.16.0",
-          "hf-xet-1.8.0",
           "httpcore2-2.16.0",
           "httpx2-2.16.0",
           "huggingface-hub-2.4.0",
@@ -1775,7 +1626,6 @@
           "mpmath-1.3.0",
           "networkx-3.7",
           "ninja-1.13.2",
-          "numcodecs-0.15.2",
           "numpy-2.5.4",
           "opt-einsum-3.4.0",
           "opt-einsum-fx-0.1.4",
@@ -1783,9 +1633,6 @@
           "packaging-26.3",
           "pandas-3.1.1",
           "pillow-13.0.0",
-          "pip-25.0.1",
-          "prettytable-3.18.0",
-          "pyarrow-26.0.1",
           "pydantic-2.14.3",
           "pydantic-core-2.50.4",
           "pygments-2.21.0",
@@ -1799,23 +1646,17 @@
           "scipy-1.18.1",
           "setuptools-78.1.0",
           "setuptools-84.2.1",
-          "shellingham-1.5.4",
-          "smmap-5.0.3",
           "sympy-1.14.0",
           "torch-ema-0.3",
-          "torchani-2.10.0",
           "torchmetrics-1.9.0",
           "tqdm-4.70.1",
           "truststore-0.10.5",
-          "typer-0.29.1",
           "typing-extensions-4.16.0",
           "typing-inspection-0.4.5",
           "tzdata-2026.6",
           "urllib3-2.8.0",
           "warp-lang-1.19.0+cu12",
-          "wcwidth-0.9.4",
-          "wrapt-2.5.2",
-          "zarr-2.18.7"
+          "wrapt-2.5.2"
         ],
         "orb": [
           "anyio-4.16.0",
@@ -1843,7 +1684,6 @@
           "google-resumable-media-2.11.0",
           "googleapis-common-protos-1.76.0",
           "h11-0.16.0",
-          "hf-xet-1.8.0",
           "httpcore-1.0.9",
           "httpx-0.28.1",
           "huggingface-hub-1.33.0",
@@ -1862,7 +1702,6 @@
           "orb-models-0.7.0",
           "packaging-26.3",
           "pillow-13.0.0",
-          "pip-25.0.1",
           "proto-plus-1.29.0",
           "protobuf-7.36.2",
           "pyasn1-0.6.5",
@@ -1937,6 +1776,242 @@
           "sha256": "fab8b8713c832f31a2a853aaa22fd638be8a369cbf5095e6b3e982a18d10e93a",
           "source": "https://github.com/ACEsuit/mace-foundations/releases/tag/mace_polar_1",
           "version": "mace_polar_1"
+        },
+        "pet-mad-1.6-s": {
+          "bytes": 113487103,
+          "fileName": "pet-mad-s-v1.6.0.ckpt",
+          "license": "BSD-3-Clause",
+          "licenseUrl": "https://github.com/lab-cosmo/upet/blob/v0.3.1/LICENSE",
+          "mirrorUrl": "https://hf-mirror.net/lab-cosmo/upet/resolve/06774bd774562c6f801024f380c5af3026c66b60/models/pet-mad-s-v1.6.0.ckpt",
+          "sha256": "3f52e97c459b2a28a94fc49b8a2f9a92551231a0ea4f5b5db2396f12d8ffa1e9",
+          "source": "https://huggingface.co/lab-cosmo/upet/blob/06774bd774562c6f801024f380c5af3026c66b60/models/pet-mad-s-v1.6.0.ckpt",
+          "url": "https://huggingface.co/lab-cosmo/upet/resolve/06774bd774562c6f801024f380c5af3026c66b60/models/pet-mad-s-v1.6.0.ckpt",
+          "version": "1.6.0"
+        },
+        "pet-omol-s": {
+          "bytes": 114495843,
+          "fileName": "pet-omol-s-v1.0.0.ckpt",
+          "license": "BSD-3-Clause",
+          "licenseUrl": "https://github.com/lab-cosmo/upet/blob/v0.3.1/LICENSE",
+          "mirrorUrl": "https://hf-mirror.net/lab-cosmo/upet/resolve/d70dab0dac037efdfd10835ff228fd69877ebdc8/models/pet-omol-s-v1.0.0.ckpt",
+          "sha256": "9a78baeb288751490bb351371fc4df41505b7165b6f74ef2d61125d28fe3d298",
+          "source": "https://huggingface.co/lab-cosmo/upet/blob/d70dab0dac037efdfd10835ff228fd69877ebdc8/models/pet-omol-s-v1.0.0.ckpt",
+          "url": "https://huggingface.co/lab-cosmo/upet/resolve/d70dab0dac037efdfd10835ff228fd69877ebdc8/models/pet-omol-s-v1.0.0.ckpt",
+          "version": "1.0.0"
+        }
+      },
+      "legacySharedViews": {
+        "aimnet2": {
+          "cuda": "12.8",
+          "d3Table": "aimnet/r-4e5c4c53f5a4dc0ecffc/aimnet/dftd3_data.pt",
+          "environmentKey": "b74f7f4d022fce4d4a414da8b17848538e7a379073cf9fcbe5c5c574e7748a13",
+          "environmentSha256": "802c0edf992fd9079f29cb6da141471b7de01a14d105771e4bf17b75661d14cc",
+          "key": "73d31c0c61d612ddd07d7c740e0e0736861820430ebd17d402fc11fbe07051cc",
+          "mounts": {
+            "aimnet": [
+              "aimnet/r-4e5c4c53f5a4dc0ecffc",
+              "shared-aimnet-orb/r-c99288aa08bf0d059c3c",
+              "shared-aimnet-orb-pet-solvent/r-76f56e4f9b08602cbc53",
+              "shared-aimnet-orb-solvent/r-931a70dbd9058e58303e",
+              "shared-aimnet-solvent/r-33fd089a98f2bb8fb021"
+            ],
+            "common": [
+              "common/r-77ca5834ba024e854915",
+              "common-ops/r-bd9a01854ce6d4645a05"
+            ]
+          },
+          "runtimeSha256": "32e8876c0814f9fd5d7371d1935b2114784a13c27fc9ed85557defde786ce7de",
+          "torch": "2.10.0+cu128",
+          "warpArchiveSha256": "2f2b90e1d8efced743a7ecacc2b12679825392d7cf0883f9ff87f97afd87ead0"
+        },
+        "aimnet2-nse": {
+          "cuda": "12.8",
+          "d3Table": "aimnet/r-4e5c4c53f5a4dc0ecffc/aimnet/dftd3_data.pt",
+          "environmentKey": "b74f7f4d022fce4d4a414da8b17848538e7a379073cf9fcbe5c5c574e7748a13",
+          "environmentSha256": "802c0edf992fd9079f29cb6da141471b7de01a14d105771e4bf17b75661d14cc",
+          "key": "3544dd8b1653f5143af87a4d0453ce57798259eea49a63a8eebbfeac37083778",
+          "mounts": {
+            "aimnet": [
+              "aimnet/r-4e5c4c53f5a4dc0ecffc",
+              "shared-aimnet-orb/r-c99288aa08bf0d059c3c",
+              "shared-aimnet-orb-pet-solvent/r-76f56e4f9b08602cbc53",
+              "shared-aimnet-orb-solvent/r-931a70dbd9058e58303e",
+              "shared-aimnet-solvent/r-33fd089a98f2bb8fb021"
+            ],
+            "common": [
+              "common/r-77ca5834ba024e854915",
+              "common-ops/r-bd9a01854ce6d4645a05"
+            ]
+          },
+          "runtimeSha256": "e74d83f9ee6fc003b0de405a97230633023a2583d3bfb23415c8a76ebfece891",
+          "torch": "2.10.0+cu128",
+          "warpArchiveSha256": "2f2b90e1d8efced743a7ecacc2b12679825392d7cf0883f9ff87f97afd87ead0"
+        },
+        "aimnet2-rxn": {
+          "cuda": "12.8",
+          "d3Table": "aimnet/r-4e5c4c53f5a4dc0ecffc/aimnet/dftd3_data.pt",
+          "environmentKey": "b74f7f4d022fce4d4a414da8b17848538e7a379073cf9fcbe5c5c574e7748a13",
+          "environmentSha256": "802c0edf992fd9079f29cb6da141471b7de01a14d105771e4bf17b75661d14cc",
+          "key": "97b52df8bcec97c578d7fa58ab875610babb18fc5967025f57e842969d83213a",
+          "mounts": {
+            "aimnet": [
+              "aimnet/r-4e5c4c53f5a4dc0ecffc",
+              "shared-aimnet-orb/r-c99288aa08bf0d059c3c",
+              "shared-aimnet-orb-pet-solvent/r-76f56e4f9b08602cbc53",
+              "shared-aimnet-orb-solvent/r-931a70dbd9058e58303e",
+              "shared-aimnet-solvent/r-33fd089a98f2bb8fb021"
+            ],
+            "common": [
+              "common/r-77ca5834ba024e854915",
+              "common-ops/r-bd9a01854ce6d4645a05"
+            ]
+          },
+          "runtimeSha256": "90d8f2e5c81e1dce29f35b16406e9b51a63a33e88ab15b1bb6f1557fc13abbd0",
+          "torch": "2.10.0+cu128",
+          "warpArchiveSha256": "2f2b90e1d8efced743a7ecacc2b12679825392d7cf0883f9ff87f97afd87ead0"
+        },
+        "anysolv-compact": {
+          "checkpoint": "solvent/r-0e2e77fd17096cd01cf8/anysolv/models/model_compact.pt",
+          "cuda": "12.8",
+          "environmentKey": "eba62493514b3e69050f9da88efa1143e6c4e12ad9c36fc75169d49814c91fca",
+          "environmentSha256": "78559d150e4eda2950e4c3740052895bfc6fa4b39b127178fed1545b47c6e054",
+          "key": "eba62493514b3e69050f9da88efa1143e6c4e12ad9c36fc75169d49814c91fca",
+          "mounts": {
+            "common": [
+              "common/r-77ca5834ba024e854915"
+            ],
+            "solvent": [
+              "solvent/r-0e2e77fd17096cd01cf8",
+              "shared-aimnet-orb-pet-solvent/r-76f56e4f9b08602cbc53",
+              "shared-aimnet-orb-solvent/r-931a70dbd9058e58303e",
+              "shared-aimnet-solvent/r-33fd089a98f2bb8fb021"
+            ]
+          },
+          "runtimeSha256": "78559d150e4eda2950e4c3740052895bfc6fa4b39b127178fed1545b47c6e054",
+          "torch": "2.10.0+cu128"
+        },
+        "mace-mh-1": {
+          "cuda": "12.8",
+          "d3Table": "aimnet/r-4e5c4c53f5a4dc0ecffc/aimnet/dftd3_data.pt",
+          "environmentKey": "7b476d690ed447fae4edbf91101eaff69466e387fcec41b53ed08b36d40681a9",
+          "environmentSha256": "802c0edf992fd9079f29cb6da141471b7de01a14d105771e4bf17b75661d14cc",
+          "key": "7b476d690ed447fae4edbf91101eaff69466e387fcec41b53ed08b36d40681a9",
+          "mounts": {
+            "aimnet": [
+              "aimnet/r-4e5c4c53f5a4dc0ecffc",
+              "shared-aimnet-orb/r-c99288aa08bf0d059c3c",
+              "shared-aimnet-orb-pet-solvent/r-76f56e4f9b08602cbc53",
+              "shared-aimnet-orb-solvent/r-931a70dbd9058e58303e",
+              "shared-aimnet-solvent/r-33fd089a98f2bb8fb021"
+            ],
+            "common": [
+              "common/r-77ca5834ba024e854915",
+              "common-ops/r-bd9a01854ce6d4645a05"
+            ]
+          },
+          "runtimeSha256": "802c0edf992fd9079f29cb6da141471b7de01a14d105771e4bf17b75661d14cc",
+          "torch": "2.10.0+cu128",
+          "warpArchiveSha256": "2f2b90e1d8efced743a7ecacc2b12679825392d7cf0883f9ff87f97afd87ead0"
+        },
+        "mace-polar-1-m": {
+          "cuda": "12.8",
+          "d3Table": "aimnet/r-4e5c4c53f5a4dc0ecffc/aimnet/dftd3_data.pt",
+          "environmentKey": "7b476d690ed447fae4edbf91101eaff69466e387fcec41b53ed08b36d40681a9",
+          "environmentSha256": "802c0edf992fd9079f29cb6da141471b7de01a14d105771e4bf17b75661d14cc",
+          "key": "7b476d690ed447fae4edbf91101eaff69466e387fcec41b53ed08b36d40681a9",
+          "mounts": {
+            "aimnet": [
+              "aimnet/r-4e5c4c53f5a4dc0ecffc",
+              "shared-aimnet-orb/r-c99288aa08bf0d059c3c",
+              "shared-aimnet-orb-pet-solvent/r-76f56e4f9b08602cbc53",
+              "shared-aimnet-orb-solvent/r-931a70dbd9058e58303e",
+              "shared-aimnet-solvent/r-33fd089a98f2bb8fb021"
+            ],
+            "common": [
+              "common/r-77ca5834ba024e854915",
+              "common-ops/r-bd9a01854ce6d4645a05"
+            ]
+          },
+          "runtimeSha256": "802c0edf992fd9079f29cb6da141471b7de01a14d105771e4bf17b75661d14cc",
+          "torch": "2.10.0+cu128",
+          "warpArchiveSha256": "2f2b90e1d8efced743a7ecacc2b12679825392d7cf0883f9ff87f97afd87ead0"
+        },
+        "orb-v3-omat": {
+          "cuda": "12.8",
+          "d3Table": "aimnet/r-4e5c4c53f5a4dc0ecffc/aimnet/dftd3_data.pt",
+          "environmentKey": "67cd514bda4213ee43478152a9ce453fa7db6e52248bf4ed9065787f255b6760",
+          "environmentSha256": "ca3d99492013dfd54389896d923c0ca64e075d980ae10dfb829861e37d026600",
+          "key": "b406de0110df73cfe3fcc3b3d207a1005189b10afc9a2308c7c0bf2de753359d",
+          "mounts": {
+            "aimnet": [
+              "aimnet/r-4e5c4c53f5a4dc0ecffc",
+              "shared-aimnet-orb/r-c99288aa08bf0d059c3c",
+              "shared-aimnet-orb-pet-solvent/r-76f56e4f9b08602cbc53",
+              "shared-aimnet-orb-solvent/r-931a70dbd9058e58303e",
+              "shared-aimnet-solvent/r-33fd089a98f2bb8fb021"
+            ],
+            "common": [
+              "common/r-77ca5834ba024e854915",
+              "common-ops/r-bd9a01854ce6d4645a05"
+            ],
+            "orb": [
+              "orb/r-42ba26f37f5db7fc8f81",
+              "shared-aimnet-orb/r-c99288aa08bf0d059c3c",
+              "shared-aimnet-orb-pet-solvent/r-76f56e4f9b08602cbc53",
+              "shared-aimnet-orb-solvent/r-931a70dbd9058e58303e"
+            ]
+          },
+          "runtimeSha256": "2f83dba9c67bccf8544ed9c8c8bc9d7fadbeb3f38e02d6300315c3a96b0fc34e",
+          "torch": "2.10.0+cu128",
+          "warpArchiveSha256": "2f2b90e1d8efced743a7ecacc2b12679825392d7cf0883f9ff87f97afd87ead0"
+        },
+        "orbmol-v2": {
+          "cuda": "12.8",
+          "environmentKey": "1fef374e0eb0f05a97fecbfe9d1b90480d642b7b19868e0d846aa776da8d91a4",
+          "environmentSha256": "7087423ac84a3a3f844ed39eab9b7a85f7d7086f7aae70f20d4e53e953a4efc1",
+          "key": "ca5d4940bc2418e216f38fa2ca1a9debe09f1e8d57d1a73be6e88eefdacfcb17",
+          "mounts": {
+            "common": [
+              "common/r-77ca5834ba024e854915",
+              "common-ops/r-bd9a01854ce6d4645a05"
+            ],
+            "orb": [
+              "orb/r-42ba26f37f5db7fc8f81",
+              "shared-aimnet-orb/r-c99288aa08bf0d059c3c",
+              "shared-aimnet-orb-pet-solvent/r-76f56e4f9b08602cbc53",
+              "shared-aimnet-orb-solvent/r-931a70dbd9058e58303e"
+            ]
+          },
+          "runtimeSha256": "7e55cb7dfa249ff27d1464241450de42970fe435adaccef43252ad652a34cd5a",
+          "torch": "2.10.0+cu128",
+          "warpArchiveSha256": "2f2b90e1d8efced743a7ecacc2b12679825392d7cf0883f9ff87f97afd87ead0"
+        },
+        "pet-mad-1.6-xs": {
+          "cuda": "12.8",
+          "d3Table": "aimnet/r-4e5c4c53f5a4dc0ecffc/aimnet/dftd3_data.pt",
+          "environmentKey": "5e741aed2097710e6021e608bc2c3c2353fdaa604c65f76adde78d3af14647cd",
+          "environmentSha256": "d9cf70c44cf0fbada950989049733dc0e44043888fffba60876f7f8fe51608b5",
+          "key": "be8f9d474089c3d158b1ff222579e74da694c2c6c0bed104ac832b2da84f6b1a",
+          "mounts": {
+            "aimnet": [
+              "aimnet/r-4e5c4c53f5a4dc0ecffc",
+              "shared-aimnet-orb/r-c99288aa08bf0d059c3c",
+              "shared-aimnet-orb-pet-solvent/r-76f56e4f9b08602cbc53",
+              "shared-aimnet-orb-solvent/r-931a70dbd9058e58303e",
+              "shared-aimnet-solvent/r-33fd089a98f2bb8fb021"
+            ],
+            "common": [
+              "common/r-77ca5834ba024e854915",
+              "common-ops/r-bd9a01854ce6d4645a05"
+            ],
+            "pet": [
+              "pet/r-216089323efd7ece47c7",
+              "shared-aimnet-orb-pet-solvent/r-76f56e4f9b08602cbc53"
+            ]
+          },
+          "runtimeSha256": "cdb9e57f0311b178cb5a9a204173b44087397b0782fef234eb7cf27e864be9ee",
+          "torch": "2.10.0+cu128",
+          "warpArchiveSha256": "2f2b90e1d8efced743a7ecacc2b12679825392d7cf0883f9ff87f97afd87ead0"
         }
       },
       "legacyViews": {
@@ -2015,15 +2090,19 @@
       "memberFiles": [
         {
           "file": "net-install-members-aimnet.json",
-          "sha256": "2c6c4223308b43357bf9ca84f1fb34da6ead28391ab5f21d69b02ee9948561d6"
+          "sha256": "4252f63304f57ae1dc8b44447391192e7455f2dd10f56d9b6082e1ebe81ce23f"
         },
         {
           "file": "net-install-members-common.json",
           "sha256": "1ccc9a600e8be29c8cdbe471594c04c79f99de73fa702fc6a32b1a08e8371e47"
         },
         {
+          "file": "net-install-members-common-cpu.json",
+          "sha256": "fc244ae36e13e13f41b655b44295302d23f1a58af27f70dc9a053d8218352273"
+        },
+        {
           "file": "net-install-members-orb.json",
-          "sha256": "0a04012d688fc9b14ebdf41bc85bb9658eba7fecd6a8b54fe8abcb19da113718"
+          "sha256": "6c6fdc7a0a4f83f8963cedf980c52172f3a1f9d358151e28ac25314945f05b00"
         },
         {
           "file": "net-install-members-pet.json",
@@ -2068,25 +2147,28 @@
         "orbmol-v2": {
           "assetId": "orbmol-v2"
         },
+        "pet-mad-1.6-s": {
+          "assetId": "pet-mad-1.6-s",
+          "externalDispersion": "r2scan-d3-bj"
+        },
         "pet-mad-1.6-xs": {
           "assetId": "pet-mad-1.6-xs",
           "externalDispersion": "r2scan-d3-bj"
+        },
+        "pet-omol-s": {
+          "assetId": "pet-omol-s"
         }
       },
       "packages": {
         "aimnet": {
-          "ConfigArgParse": "1.9.0",
           "Deprecated": "3.0.1",
-          "GitPython": "3.2.1",
           "Jinja2": "3.1.6",
           "MarkupSafe": "3.0.4",
           "PyYAML": "6.0.3",
           "Pygments": "2.21.0",
           "aimnet": "0.2.6",
-          "annotated-doc": "0.0.6",
           "annotated-types": "0.8.0",
           "anyio": "4.16.0",
-          "asciitree": "1.0.0",
           "ase": "3.29.0",
           "certifi": "2026.10.23",
           "charset-normalizer": "3.5.2",
@@ -2095,15 +2177,12 @@
           "contourpy": "1.4.0",
           "cycler": "0.12.1",
           "e3nn": "0.4.4",
-          "fasteners": "0.20",
           "filelock": "4.2.4",
           "fonttools": "4.68.0",
           "fsspec": "2026.9.0",
-          "gitdb": "4.0.12",
           "graph_longrange": "0.4.4",
           "h11": "0.16.0",
           "h5py": "3.16.0",
-          "hf-xet": "1.8.0",
           "httpcore2": "2.16.0",
           "httpx2": "2.16.0",
           "huggingface_hub": "2.4.0",
@@ -2119,7 +2198,6 @@
           "mpmath": "1.3.0",
           "networkx": "3.7",
           "ninja": "1.13.2",
-          "numcodecs": "0.15.2",
           "numpy": "2.5.4",
           "opt-einsum-fx": "0.1.4",
           "opt_einsum": "3.4.0",
@@ -2127,9 +2205,6 @@
           "packaging": "26.3",
           "pandas": "3.1.1",
           "pillow": "13.0.0",
-          "pip": "25.0.1",
-          "prettytable": "3.18.0",
-          "pyarrow": "26.0.1",
           "pydantic": "2.14.3",
           "pydantic_core": "2.50.4",
           "pyparsing": "3.3.3",
@@ -2140,24 +2215,18 @@
           "safetensors": "0.8.0",
           "scipy": "1.18.1",
           "setuptools": "84.2.1",
-          "shellingham": "1.5.4",
-          "smmap": "5.0.3",
           "sympy": "1.14.0",
           "torch": "2.10.0+cu128",
           "torch-ema": "0.3",
-          "torchani": "2.10.0",
           "torchmetrics": "1.9.0",
           "tqdm": "4.70.1",
           "truststore": "0.10.5",
-          "typer": "0.29.1",
           "typing-inspection": "0.4.5",
           "typing_extensions": "4.16.0",
           "tzdata": "2026.6",
           "urllib3": "2.8.0",
           "warp-lang": "1.19.0+cu12",
-          "wcwidth": "0.9.4",
-          "wrapt": "2.5.2",
-          "zarr": "2.18.7"
+          "wrapt": "2.5.2"
         },
         "orb": {
           "Jinja2": "3.1.6",
@@ -2189,7 +2258,6 @@
           "google-resumable-media": "2.11.0",
           "googleapis-common-protos": "1.76.0",
           "h11": "0.16.0",
-          "hf-xet": "1.8.0",
           "httpcore": "1.0.9",
           "httpx": "0.28.1",
           "huggingface_hub": "1.33.0",
@@ -2206,7 +2274,6 @@
           "orb-models": "0.7.0",
           "packaging": "26.3",
           "pillow": "13.0.0",
-          "pip": "25.0.1",
           "proto-plus": "1.29.0",
           "protobuf": "7.36.2",
           "pyasn1": "0.6.5",
@@ -2287,6 +2354,9 @@
         "version": "0.1.0"
       },
       "torch": "2.10.0+cu128",
+      "torchProbeDependencies": [
+        "typing-extensions-4.16.0"
+      ],
       "warpCuda": {
         "archive": "warp-lang-1.19.0+cu12",
         "minimumDriverCuda": "12.0",
@@ -2334,11 +2404,14 @@
         },
         "orbmol-v2": {
           "bytes": 103552643,
+          "fallbackUrls": [
+            "https://orbitalmaterials-public-models.s3.us-west-1.amazonaws.com/forcefields/orbmol-v2-teqabfhg-20260523.ckpt"
+          ],
           "file": "orb/orbmol-v2-teqabfhg-20260523.ckpt",
           "license": "Apache-2.0",
           "licenseUrl": "https://huggingface.co/Orbital-Materials/orbmol-v2",
           "sha256": "3dbef70b5fdc9124392181b0d8686c79f1c02bf5fefcb878a4eaa51d03e4f5e8",
-          "url": "https://orbitalmaterials-public-models.s3.us-west-1.amazonaws.com/forcefields/orbmol-v2-teqabfhg-20260523.ckpt",
+          "url": "https://huggingface.co/Orbital-Materials/orbmol-v2/resolve/525a046f7959a6f61730c3ba9cd3afe24c4b1af9/orbmol-v2-teqabfhg-20260523.ckpt?download=true",
           "version": "orbmol-v2-teqabfhg-20260523"
         },
         "pet-mad-1.6-xs": {

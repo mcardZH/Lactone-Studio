@@ -31,26 +31,40 @@ def orb_precision():
         torch.set_default_dtype(saved_dtype)
 
 
-def load_calculator(model, weights, device, head, resident_network=None):
+@contextmanager
+def orb_execution(calc):
+    """Build Warp edges on the same ordered stream as their Torch inputs."""
+    with orb_precision():
+        if str(calc.device).startswith('cuda') and getattr(calc, 'edge_method', None) != 'knn_brute_force':
+            import torch
+            import warp as wp
+            stream = wp.stream_from_torch(torch.cuda.current_stream(calc.device))
+            with wp.ScopedStream(stream, sync_enter=False, sync_exit=False):
+                yield
+        else:
+            yield
+
+
+def load_calculator(model, weights, device, head, resident_network=None, *, emulated=False, stress=False):
     if model == ORB:
         if not isinstance(weights, Path) or head is not None:
             raise ValueError('ORB-v3 OMat 需要随包权重及固定模型配置。')
-        if str(device).startswith('cuda'):
-            from pes_net_cuda_failure import require_warp_cuda
-            require_warp_cuda(device)
+        from pes_net_accelerator_orb import orb_neighbor_options
         from orb_models.forcefield.inference.calculator import ORBCalculator
         from orb_models.forcefield.pretrained import orb_v3_conservative_inf_omat
 
-        with orb_precision():
+        with (nullcontext() if stress else orb_precision()):
             network, atoms_adapter = orb_v3_conservative_inf_omat(
-                weights_path=str(weights), device=device, precision='float32-highest', compile=False,
+                weights_path=str(weights), device=device, precision='float64' if stress else 'float32-highest', compile=False,
             )
             # These routes hold the cell fixed and consume only energy and
             # forces. Configure the model before ASE reads its properties.
-            network.disable_stress()
-            return ORBCalculator(network, atoms_adapter=atoms_adapter, device=device)
+            if not stress:
+                network.disable_stress()
+            return ORBCalculator(network, atoms_adapter=atoms_adapter, device=device,
+                                 **orb_neighbor_options(device, emulated))
 
-    if model != POLAR and model not in MACE_HEADS:
+    if model not in MACE_HEADS and (model != POLAR or stress):
         raise ValueError('未知的固定晶胞 NET 模型。')
     if (head != MACE_HEADS.get(model)
             or (not isinstance(weights, BytesIO) if resident_network is None else model not in MACE_HEADS)):
@@ -81,8 +95,8 @@ def load_calculator(model, weights, device, head, resident_network=None):
                               default_dtype='float32', compute_stress=False)
     if head not in getattr(network, 'heads', ()):
         raise ValueError(f'权重缺少固定的 MACE 模型头 {head}。')
-    calc = MACECalculator(models=network, device=device, default_dtype='float32',
-                          head=head, compute_stress=False)
+    calc = MACECalculator(models=network, device=device, default_dtype='float64' if stress else 'float32',
+                          head=head, compute_stress=stress)
     if calc.head != head:
         raise ValueError('MACE 返回的有效模型头与请求不符。')
     return calc
@@ -134,10 +148,15 @@ def evaluate(calc, atoms, model, charge, multiplicity, order, check, mark_start,
 
     if order not in (0, 1):
         raise ValueError('固定晶胞 NET 直接返回能量和一阶梯度。')
-    if not atoms.pbc.all():
-        raise ValueError('固定晶胞 NET 需要完整三维周期结构。')
+    slab = model in MACE_HEADS and atoms.pbc.sum() == 2
+    if not atoms.pbc.all() and not slab:
+        raise ValueError('此模型不支持当前周期方向。')
+    if slab:
+        # The native ASE/MACE neighbor list preserves each individual PBC flag.
+        # The fixed-cell accelerator assumes a fully periodic lattice.
+        try_eg = None
 
-    identity = {'electronicStateMode': 'trained-state', 'stressRequested': False}
+    identity = {'electronicStateMode': 'trained-state', 'stressRequested': False, 'periodicBoundaryFlags':atoms.pbc.tolist()}
     if model == POLAR:
         # MACE-POLAR consumes total_spin as spin multiplicity; its model
         # subtracts one internally before forming spin-channel charges.
@@ -153,7 +172,7 @@ def evaluate(calc, atoms, model, charge, multiplicity, order, check, mark_start,
     calc.reset()
     check()
     try:
-        with orb_precision() if model == ORB else nullcontext():
+        with orb_execution(calc) if model == ORB else nullcontext():
             mark_start()
             if order == 0:
                 energy = _energy_only(calc, atoms, model)

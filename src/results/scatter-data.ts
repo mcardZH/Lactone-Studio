@@ -1,6 +1,6 @@
 import { decimalEnergyValue, formatResultValue, fullPrecisionValue } from './numeric-format';
 import { isEnergyUnit } from './energy';
-import type { ScientificPlotViewport } from './scientific-plot';
+import { paddedPlotRange, type ScientificPlotViewport } from './scientific-plot';
 
 /** Paired source columns. A supplied domain mask is explicit, never inferred from zeros. */
 export interface ScientificScatterData { x: ArrayLike<number>; y: ArrayLike<number>; valid?: ArrayLike<number> }
@@ -20,10 +20,7 @@ export function scatterDataSummary(data: ScientificScatterData): {
     if (data.valid?.[i] === 0) { excluded++; continue; }
     count++; xmin = Math.min(xmin, x); xmax = Math.max(xmax, x); ymin = Math.min(ymin, y); ymax = Math.max(ymax, y);
   }
-  const pad = (low: number, high: number): [number, number] => {
-    const amount = high === low ? Math.max(Math.abs(low) * .01, 1e-6) : (high - low) * .03;
-    return [low - amount, high + amount];
-  };
+  const pad = (low: number, high: number) => paddedPlotRange(low, high, .03, .01, 1e-6);
   return { count, excluded, nonfinite, viewport: count ? { x: pad(xmin, xmax), y: pad(ymin, ymax) } : null };
 }
 

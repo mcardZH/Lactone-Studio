@@ -1,4 +1,4 @@
-"""Fixed serial NDJSON transport for the existing empirical perception function."""
+"""Fixed serial NDJSON transport for the bond perception and structure generation."""
 import json
 import re
 import sys
@@ -60,9 +60,11 @@ def main(*, run, error_payload):
             if not isinstance(request_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", request_id):
                 raise ValueError("Invalid empirical request identity")
             request = envelope["request"]
-            if not isinstance(request, dict) or request.get("operation") != "perceive-bonds":
-                raise ValueError("Worker accepts existing empirical perception only")
+            if not isinstance(request, dict) or request.get("operation") not in ("perceive-bonds", "generate3d"):
+                raise ValueError("Invalid resident chemistry operation")
             compact = envelope.get("mode") == PROJECTION_MODE
+            if compact and request["operation"] != "perceive-bonds":
+                raise ValueError("Projection transport accepts bond perception only")
             if compact:
                 unpack_projection_request(request)
             result = run(request, finite_session=finite_session) if compact else run(request)
@@ -70,7 +72,7 @@ def main(*, run, error_payload):
                 result = pack_projection_result(request, result)
             response = {"id": request_id, "ok": True, "result": result}
         except Exception as error:
-            response = {"id": request_id, "ok": False, "error": error_payload(error, "Empirical perception failed; the source is unchanged.")}
+            response = {"id": request_id, "ok": False, "error": error_payload(error, "Chemistry operation failed; the source is unchanged.")}
         sys.stdout.write(json.dumps(response, ensure_ascii=True, allow_nan=False, separators=(",", ":")) + "\n")
         sys.stdout.flush()
         if not line.endswith(b"\n"):

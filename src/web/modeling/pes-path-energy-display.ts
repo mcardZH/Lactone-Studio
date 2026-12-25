@@ -12,7 +12,7 @@ export function usesPathEnergyMilestones(request: PesRun['request'] | undefined)
   return request?.operation === 'path' && (request.algorithm === 'ci-neb' || request.algorithm === 'fsm');
 }
 
-const ciNebPhase = (record: PesPathRecord) => record.phase === 'ci-neb-ordinary' || record.phase === 'ci-neb-climb';
+const ciNebPhase = (record: PesPathRecord) => ['ci-neb-ordinary','ci-neb-climb','ci-neb-v2-final'].includes(record.phase);
 const hasEnergy = (frame: PesPathRecord['frames'][number]) => typeof frame.energyHartree === 'number' && Number.isFinite(frame.energyHartree);
 
 export function pesPathEnergyMilestones(run: PesRun | undefined, records: readonly PesPathRecord[]): string[] {

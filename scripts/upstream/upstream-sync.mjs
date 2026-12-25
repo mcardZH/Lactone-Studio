@@ -189,7 +189,7 @@ export async function checkUpstreamReleases({ cwd = ROOT, releasesJson = null } 
   const releases = (Array.isArray(rawReleases) ? rawReleases : []).map((rel) => {
     const { version, upstreamTag } = normalizeVersionTag(rel.tag_name || rel.name || 'v0.0.0');
     const shaTable = parseReleaseSha256Table(rel.body || '');
-    const sourceAsset = (rel.assets || []).find((a) => /source-code\.zip$/i.test(a.name || ''));
+    const sourceAsset = (rel.assets || []).find((a) => /(?:app-source|source-code)\.zip$/i.test(a.name || ''));
     const shaInfo = sourceAsset ? shaTable.get(sourceAsset.name) : null;
 
     return {

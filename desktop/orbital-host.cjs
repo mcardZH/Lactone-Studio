@@ -1,4 +1,6 @@
 'use strict';
+const { readUtf8Chunks } = require('./utf8-stream.cjs');
+const { isDeepStrictEqual } = require('node:util');
 const { readManagedResult, publishManagedFields, discardManagedFields, takeCubeExport } = require('./analysis-result-wire.cjs');
 const nativeFS=require('node:fs/promises');
 const path=require('node:path');
@@ -31,7 +33,7 @@ function metadata(raw,session) {
   return {sourceId:session.sourceId,sourceRevision:session.sourceRevision,name:session.name,format:raw.format,structure:{id:session.sourceId,name:session.name,format:raw.format,atoms,charge:Number.isSafeInteger(raw.charge)?raw.charge:null,multiplicity:Number.isSafeInteger(raw.multiplicity)&&raw.multiplicity>0?raw.multiplicity:null,notes:['Wavefunction source geometry; no bond inference.'],dimension:3},basisCount:raw.basisCount,orbitals,messages:[raw.basisConvention].filter(v=>typeof v==='string'),...(effectiveNuclearCharges?{effectiveNuclearCharges}:{})};
 }
 /** One shared scientific worker; each opening metadata inspection owns its child. */
-function createOrbitalHost({spawn,spawnInspect=spawn,resolveRuntime,resolveBackend,resolveResources,snapshotSource,adoptResultFile,releaseResultFile,jobRoot,sendToWindow,sendProgress=()=>{},onAnalysisEvidence,analysisResourceOverrides,fs=nativeFS,limits={},scheduler,timers={setTimeout,clearTimeout}}) {
+function createOrbitalHost({spawn,spawnInspect,resolveRuntime,resolveBackend,resolveResources,snapshotSource,adoptResultFile,releaseResultFile,jobRoot,sendToWindow,sendProgress=()=>{},onAnalysisEvidence,analysisResourceOverrides,fs=nativeFS,limits={},scheduler,timers={setTimeout,clearTimeout}}) {
   assert(analysisResourceOverrides===undefined||(plain(analysisResourceOverrides)&&Object.keys(analysisResourceOverrides).length===2&&Object.keys(analysisResourceOverrides).every(k=>['threads','memoryBudgetBytes'].includes(k))&&Number.isSafeInteger(analysisResourceOverrides.threads)&&analysisResourceOverrides.threads>0&&analysisResourceOverrides.threads<=2147483647&&Number.isSafeInteger(analysisResourceOverrides.memoryBudgetBytes)&&analysisResourceOverrides.memoryBudgetBytes>0),'Invalid trusted numerical-analysis resource overrides');
   const analysisOverrides=analysisResourceOverrides===undefined?undefined:Object.freeze({...analysisResourceOverrides});
   const policy={requestMs:0,fieldMs:0,stopMs:6000,idleMs:30000,...limits};
@@ -124,11 +126,11 @@ function createOrbitalHost({spawn,spawnInspect=spawn,resolveRuntime,resolveBacke
       send(s,progress(s,value));
     }
     child.stdout.on('data',chunk=>{if(w.terminating)return;try{let bytes=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);while(bytes.length){const index=bytes.indexOf(10),part=index<0?bytes:bytes.subarray(0,index);w.parts.push(part);w.bytes+=part.length;if(index<0)break;const line=Buffer.concat(w.parts,w.bytes).toString('utf8');w.parts=[];w.bytes=0;assert(line.length>0,'Empty orbital worker packet');message(JSON.parse(line));bytes=bytes.subarray(index+1);}}catch(error){failAll(error,w);}});
-    child.stderr.on('data',chunk=>{w.stderr=(w.stderr+chunk.toString('utf8')).slice(-8192);});child.stdin.on('error',error=>failAll(error,w));child.on('error',error=>failAll(error,w));
+    readUtf8Chunks(child.stderr,text=>{w.stderr=(w.stderr+text).slice(-8192);});child.stdin.on('error',error=>failAll(error,w));child.on('error',error=>failAll(error,w));
     child.on('close',code=>{w.closed=true;w.finish();clearTimeout(w.killTimer);if(worker!==w)return;if(!w.terminating)failAll(new Error(`Orbital worker exited (${code}): ${w.stderr}`),w);worker=null;for(const s of sessions.values())if(s.worker===w){s.nativeOpen=false;s.state='failed';nativeIdle(s,s.generation);}for(const s of cleanupAfterClose){void clean(s);cleanupAfterClose.delete(s);} });
     return w;
   }
-  function request(operation,s,extra={},gridKey,files) {const createsBinding=operation==='open', readsMetadata=operation==='plan'||operation==='resources';
+  function request(operation,s,extra={},gridKey,files) {const createsBinding=operation==='open', readsMetadata=['plan','resources','inspect'].includes(operation);
     const w=createsBinding||readsMetadata?ensureWorker():s.worker;
     assert(w && w===worker && !w.closed && !w.terminating,'ORBITAL_WORKER_UNAVAILABLE: 原分析会话已结束');
     if(createsBinding)s.worker=w;
@@ -155,11 +157,40 @@ function createOrbitalHost({spawn,spawnInspect=spawn,resolveRuntime,resolveBacke
   }
   async function inspectSource(s){
     const release=await acquireInspect(s);
-    try{return await inspectSourceOwned(s);}finally{release();}
+    try {
+      // Preserve independently cancellable reads while any other source owns
+      // native state. On the common open/plan path one worker inspects once.
+      if (spawnInspect || [...sessions.values()].some(other=>other.nativeOpen||other.planning)) {
+        return await inspectSourceOwned(s);
+      }
+      const signal=s.openController.signal;
+      signal.throwIfAborted();
+      if(worker?.idleClosing)await worker.finished;
+      signal.throwIfAborted();
+      const promise=request('inspect',s,{sourcePath:s.sourcePath},'');
+      const w=worker;
+      const abort=()=>{
+        const requests=[...pending.values()];
+        if(requests.length===1&&requests[0].session===s&&
+          ![...sessions.values()].some(other=>other.nativeOpen||other.planning)) {
+          w.idleClosing=true;
+          failAll(signal.reason||cancelledOpen(),w);
+        }
+      };
+      signal.addEventListener('abort',abort,{once:true});
+      if(signal.aborted)abort();
+      try {
+        const value=await promise;
+        signal.throwIfAborted();
+        return value;
+      } finally {
+        signal.removeEventListener('abort',abort);
+      }
+    } finally { release(); }
   }
   async function inspectSourceOwned(s){
     s.openController.signal.throwIfAborted();assert(!s.closed&&!disposed,'Orbital source owner closed');
-    const runtime=resolveRuntime(),child=spawnInspect(runtime.executable,runtime.args,{cwd:runtime.cwd,windowsHide:true,shell:false,stdio:['pipe','pipe','pipe'],env:{...process.env,PYTHONUTF8:'1',PYTHONDONTWRITEBYTECODE:'1',OMP_NUM_THREADS:'1',OPENBLAS_NUM_THREADS:'1',MKL_NUM_THREADS:'1'}}),
+    const runtime=resolveRuntime(),child=(spawnInspect??spawn)(runtime.executable,runtime.args,{cwd:runtime.cwd,windowsHide:true,shell:false,stdio:['pipe','pipe','pipe'],env:{...process.env,PYTHONUTF8:'1',PYTHONDONTWRITEBYTECODE:'1',OMP_NUM_THREADS:'1',OPENBLAS_NUM_THREADS:'1',MKL_NUM_THREADS:'1'}}),
       id=`orb-inspect-${++requestSequence}`,generation=s.generation,w={child,parts:[],bytes:0,stderr:'',closed:false,stopping:false,killed:false};
     s.inspectOwner=w;inspectWorkers.add(w);w.finished=new Promise(resolve=>{w.finish=resolve;});
     child.stdout.on('data',chunk=>{if(w.stopping||w.closed)return;try{
@@ -172,7 +203,7 @@ function createOrbitalHost({spawn,spawnInspect=spawn,resolveRuntime,resolveBacke
         w.value=value;stopInspect(w);break;
       }
     }catch(error){stopInspect(w,error,true);}});
-    child.stderr.on('data',chunk=>{w.stderr=(w.stderr+chunk.toString('utf8')).slice(-8192);});
+    readUtf8Chunks(child.stderr,text=>{w.stderr=(w.stderr+text).slice(-8192);});
     child.stdin.on('error',error=>stopInspect(w,error,true));child.on('error',error=>stopInspect(w,error,true));
     child.once('close',code=>{w.closed=true;w.exitCode=code;clearTimeout(w.killTimer);clearTimeout(w.requestTimer);inspectWorkers.delete(w);w.finish();});
     const abort=()=>stopInspect(w,s.openController.signal.reason||cancelledOpen(),true);
@@ -242,7 +273,7 @@ function createOrbitalHost({spawn,spawnInspect=spawn,resolveRuntime,resolveBacke
     if(gxtb){
       const effective=s.metadata.effectiveNuclearCharges;
       const spin=independentAlphaBeta?s.metadata.orbitals.reduce((sum,o)=>sum+(o.spin==='alpha'?1:-1)*o.occupation,0):0;
-      assert(Array.isArray(effective)&&JSON.stringify(effective)===JSON.stringify(expectation.effectiveNuclearCharges)
+      assert(Array.isArray(effective)&&isDeepStrictEqual(effective, expectation.effectiveNuclearCharges)
         &&Math.abs(effective.reduce((sum,z)=>sum+z,0)-representedElectronCount-expectation.charge)<1e-6&&Math.abs(spin-expectation.uhf)<1e-6,
       'TRUSTED_SOURCE_BINDING: g-xTB represented electrons, effective nuclei or spin differ from the artifact');
     }
@@ -253,7 +284,7 @@ function createOrbitalHost({spawn,spawnInspect=spawn,resolveRuntime,resolveBacke
     const bound=Object.freeze({kind:expectation.kind,artifactId:expectation.artifactId,sourceSha256:expectation.sourceSha256,charge:expectation.charge,requestedUhf:expectation.uhf,atomElements:Object.freeze([...expectation.atomElements]),representedElectronCount,physicalElectronCount,sourceSpinResolution,independentAlphaBeta,
       ...(gxtb?{effectiveNuclearCharges:Object.freeze([...expectation.effectiveNuclearCharges])}:{})});
     const previous=s.trustedSourceExpectation;
-    if(previous)assert(JSON.stringify(previous)===JSON.stringify(bound),'TRUSTED_SOURCE_BINDING: conflicting immutable source expectation');
+    if(previous)assert(isDeepStrictEqual(previous, bound),'TRUSTED_SOURCE_BINDING: conflicting immutable source expectation');
     else{assert(!s.sourceExpectationUsed,'TRUSTED_SOURCE_BINDING: bind before the first numerical analysis');Object.defineProperty(s,'trustedSourceExpectation',{value:bound,writable:false,configurable:false});Object.defineProperty(s,'analysisPolicy',{value:createGeneratedAnalysisPolicy(s,bound),writable:false,configurable:false});s.metadata.analysisPolicy=s.analysisPolicy;}
     return {sessionId:s.sessionId,sourceRevision:s.sourceRevision,alreadyBound:Boolean(previous),expectation:{...bound,atomElements:[...bound.atomElements]},analysisPolicy:structuredClone(s.analysisPolicy),metadata:structuredClone(s.metadata)};
   }
@@ -392,6 +423,6 @@ function createOrbitalHost({spawn,spawnInspect=spawn,resolveRuntime,resolveBacke
   async function cancelAnalysis(owner,sessionId){owned(owner,sessionId);await analyses.cancel(sessionId);}
   function closeOwner(owner){closedOwners.add(owner);scheduler?.cancelOwner(owner);for(const s of sessions.values())if(s.owner===owner&&!s.parent)void track(closeSession(s)).catch(()=>{});}
   function dispose(){if(disposed)return;disposed=true;cancelIdle();analyses.dispose();const w=worker;for(const s of sessions.values()){s.closed=true;s.openController?.abort(cancelledOpen());s.leaseCycle?.controller.abort();for(const controller of s.allocationControllers??[])controller.abort();if(w)w.finished.then(()=>nativeIdle(s,s.generation));if(!s.parent){if(w)cleanupAfterClose.add(s);else void clean(s);}}sessions.clear();if(w){w.terminating=true;clearTimeout(w.killTimer);for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error('Orbital host closing'));}pending.clear();try{w.child.stdin.end();}catch{}w.killTimer=setTimeout(()=>{if(!w.closed)w.child.kill();},policy.stopMs);w.killTimer.unref?.();}}
-  return {open:(...args)=>sessionTask(open,args,args[1]?.sessionId),bindTrustedSourceExpectation,forkSession:(...args)=>sessionTask(forkSession,args,args[1]),resources:(...args)=>track(resources(...args)),analyze:(...args)=>sessionTask(analyze,args,args[1]),cancelAnalysis:(...args)=>track(cancelAnalysis(...args)),plan:(...args)=>sessionTask((...values)=>allocation(values[0],`orbital-plan:${values[1]}`,(lease,resources)=>plan(...values,lease,resources),values[1]),args,args[1]),reserveViews:(...args)=>sessionTask((...values)=>allocation(values[0],`orbital-views:${values[1]}`,lease=>reserveViews(...values,lease),values[1]),args,args[1]),command:(...args)=>args[2]?.operation==='close'?track(command(...args)):sessionTask(command,args,args[1]),field:(...args)=>sessionTask(field,args,args[1]),cube:(...args)=>sessionTask(cube,args,args[1]),closeOwner,dispose,reservedMemoryBytes,settle:async()=>{while(operationTasks.size||cleanupTasks.size)await Promise.allSettled([...operationTasks,...cleanupTasks]);},sessionCount:()=>sessions.size,activeCount:()=>analyses.activeCount()+starting+[...sessions.values()].filter(s=>s.planning||s.leaseCycle||['running','queued'].includes(s.state)).length,workerCount:()=>(worker&&!worker.closed?1:0)+inspectWorkers.size};
+  return {open:(...args)=>sessionTask(open,args,args[1]?.sessionId),bindTrustedSourceExpectation,forkSession:(...args)=>sessionTask(forkSession,args,args[1]),resources:(...args)=>track(resources(...args)),analyze:(...args)=>sessionTask(analyze,args,args[1]),cancelAnalysis:(...args)=>track(cancelAnalysis(...args)),plan:(...args)=>sessionTask((...values)=>allocation(values[0],`orbital-plan:${values[1]}`,(lease,resources)=>plan(...values,lease,resources),values[1]),args,args[1]),reserveViews:(...args)=>sessionTask((...values)=>allocation(values[0],`orbital-views:${values[1]}`,lease=>reserveViews(...values,lease),values[1]),args,args[1]),command:(...args)=>args[2]?.operation==='close'?track(command(...args)):sessionTask(command,args,args[1]),field:(...args)=>sessionTask(field,args,args[1]),cube:(...args)=>sessionTask(cube,args,args[1]),closeOwner,dispose,reservedMemoryBytes,settle:async()=>{if(disposed)await worker?.finished;while(operationTasks.size||cleanupTasks.size)await Promise.allSettled([...operationTasks,...cleanupTasks]);},sessionCount:()=>sessions.size,activeCount:()=>analyses.activeCount()+starting+[...sessions.values()].filter(s=>s.planning||s.leaseCycle||['running','queued'].includes(s.state)).length,workerCount:()=>(worker&&!worker.closed?1:0)+inspectWorkers.size};
 }
 module.exports={createOrbitalHost};

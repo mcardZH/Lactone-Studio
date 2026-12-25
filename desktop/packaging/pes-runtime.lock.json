@@ -81,11 +81,35 @@
         "bytes": 965449,
         "sha256": "c9be802ea8b6d9bda22ef615295ed76696cc747bd5d2d8a4aa7cbb2c12061202"
       }
+    },
+    {
+      "lockSha256": "c25dc299083359260f136dc02786dd166f0e94fac7a41f2dbd0ddd3e67738d30",
+      "runtimeManifest": {
+        "path": "runtime.json",
+        "bytes": 965606,
+        "sha256": "b0c127ca1e7b343d3321923472e9b3c14fcd46a94fc429dd0460fcd92a224d02"
+      }
+    },
+    {
+      "lockSha256": "0635e2307404ad224375f24267162a03ae9be8f720921b1ebfa42f108893b07c",
+      "runtimeManifest": {
+        "path": "runtime.json",
+        "bytes": 965774,
+        "sha256": "d8f11dd794fe8d7fd46260455965263411d76619f9f8686306051e02819ba58d"
+      }
+    },
+    {
+      "lockSha256": "965f07ab5ee9b40848a305d88fe67fced73d6b12c862a5ffb0cf8aed7ae2d1b2",
+      "runtimeManifest": {
+        "path": "runtime.json",
+        "bytes": 967396,
+        "sha256": "60318f6b2d7e49c270b0bf1dc222e18fc79f157ed0059d3ee41c2fc204e2da09"
+      }
     }
   ],
   "pythonVersion": "3.12.13",
   "pythonSha256": "0d84b0acc6a5a3e7906d07c63a364e19b76410fa726c4412c74d3af7408b08d5",
-  "bootstrapSha256": "53e4ac48e6628f7095d31f21231b63e13546099fc37bcc47c89a936657d4723e",
+  "bootstrapSha256": "d1e07c1eb696511728be9eae24f2bbe6a2d5f8e742617664446a297cc50057d0",
   "pythonToolchain": {
     "path": "desktop/packaging/native-toolchain.lock.json",
     "bytes": 5843,
@@ -397,7 +421,9 @@
     "desktop/chemistry/pes_core.py",
     "desktop/chemistry/pes_periodic.py",
     "desktop/chemistry/pes_libxtb.py",
+    "desktop/chemistry/pes_broyden_restart.py",
     "desktop/chemistry/pes_net.py",
+    "desktop/chemistry/pes_net_cuda_failure.py",
     "desktop/chemistry/pes_net_workload.py",
     "desktop/chemistry/pes_net_identity.py",
     "desktop/chemistry/pes_net_delta_alpb.py",
@@ -405,15 +431,26 @@
     "desktop/chemistry/pes_delta_alpb_worker.py",
     "desktop/chemistry/pes_net_protocol.py",
     "desktop/chemistry/pes_opt.py",
+    "desktop/chemistry/pes_fragment_diagnostics.py",
+    "desktop/chemistry/pes_opt_state.py",
+    "desktop/chemistry/pes_second_order.py",
+    "desktop/chemistry/pes_relay.py",
+    "desktop/chemistry/pes_relay_frames.py",
+    "desktop/chemistry/pes_cell_driver.py",
+    "desktop/chemistry/pes_cell_opt.py",
     "desktop/chemistry/pes_opt_evaluator.py",
     "desktop/chemistry/pes_tric.py",
     "desktop/chemistry/pes_irc.py",
     "desktop/chemistry/pes_coordinates.py",
     "desktop/chemistry/pes_scan_ts.py",
     "desktop/chemistry/pes_paths.py",
+    "desktop/chemistry/pes_path_enm.py",
     "desktop/chemistry/pes_path_ipc.py",
     "desktop/chemistry/pes_path_pool.py",
     "desktop/chemistry/pes_neb.py",
+    "desktop/chemistry/pes_ts_core.py",
+    "desktop/chemistry/pes_partial_hessian.py",
+    "desktop/chemistry/pes_convergence.py",
     "desktop/chemistry/pes_strings.py",
     "desktop/chemistry/advanced_path.py",
     "desktop/chemistry/conformer_gfnff.py",

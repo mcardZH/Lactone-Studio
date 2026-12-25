@@ -139,15 +139,17 @@ export function PesScanAxes({card,scope,update}:{card:PesCard;scope:PesSelection
   </InputSettingsStack>;
 }
 
-export function PesScanOptimization({card,update,periodic=false}:{card:PesCard;update:Change;periodic?:boolean}){
-  const algorithm=effectivePesScanAlgorithm(card.algorithm,periodic);
+export function PesScanOptimization({card,update,periodic=false,structure,mobile}:{card:PesCard;update:Change;periodic?:boolean;structure?:import('../../core/types').Structure;mobile?:number}){
+  const algorithm=effectivePesScanAlgorithm(card.algorithm,periodic,structure,mobile);
+  const selection=card.algorithm==='auto-scan'?'auto-scan':algorithm;
   const stored=card.parametersByAlgorithm[card.algorithm]??{};
   const preset=projectedForcePreset(stored,card.scanConvergencePreset??'loose');
   const values=sellaPresetParameters(algorithm,stored,preset);
   const [touched,setTouched]=useState<Record<string,boolean>>({});
-  const options=periodic?{'lbfgs-scan':'L-BFGS','fire2-scan':'FIRE2'}:PES_ALGORITHMS.scan;
+  const activeOptions=periodic?{'auto-scan':'自动（按体系）','bfgs-scan':'BFGS / Exp','precon-exp-scan':'Exp L-BFGS','sqnm-scan':'SQNM','lbfgs-scan':'L-BFGS','fire2-scan':'FIRE2'}:Object.fromEntries(Object.entries(PES_ALGORITHMS.scan).filter(([id])=>id!=='precon-exp-scan'));
+  const options=selection==='sella-scan'?{...activeOptions,'sella-scan':'Sella（历史）'}:selection==='slsqp'?{...activeOptions,slsqp:'SLSQP（已有设置）'}:activeOptions;
   const fields=pesParameterSections(algorithm,values).flatMap(section=>section.fields)
-    .filter(field=>field.key!=='fmaxHartreePerBohr'||preset==='custom');
+    .filter(field=>!['maxForceHartreePerBohr','rmsForceHartreePerBohr','maxDisplacementBohr','rmsDisplacementBohr'].includes(field.key)||preset==='custom');
   const apply=(nextAlgorithm:string,nextPreset:PesConvergencePreset,patch:PesParameters={})=>update(previous=>{
     const source=previous.parametersByAlgorithm[previous.algorithm]??{};
     const next=sellaPresetParameters(nextAlgorithm,source,nextPreset);
@@ -157,19 +159,19 @@ export function PesScanOptimization({card,update,periodic=false}:{card:PesCard;u
       parametersByAlgorithm:{...previous.parametersByAlgorithm,[nextAlgorithm]:{...next,...patch}}};
   });
   return <PesDetails title="每点优化设置">
-    <InputSettingsRow><PesSelect label="扫描优化器" value={algorithm} options={options} onChange={value=>apply(value,preset)}/>
+    <InputSettingsRow><PesSelect label="扫描优化器" value={selection} options={options} disabledOption="sella-scan" onChange={value=>apply(value,preset)}/>
       {algorithm==='sella-scan'
         ? <PesSelect label="坐标系" value={String(values.coordinateSystem??'ric')} options={{ric:'冗余内坐标（RIC）',xyz:'XYZ'}}
-            onChange={coordinateSystem=>apply(algorithm,preset,{coordinateSystem})}/>
-        : <span className="pes-method-fact">坐标系 XYZ</span>}
+            onChange={coordinateSystem=>apply(selection,preset,{coordinateSystem})}/>
+        : <span className="pes-method-fact">{algorithm.startsWith('tric')?'坐标系 TRIC':'坐标系 XYZ'}</span>}
     </InputSettingsRow>
-    <PesSelect label="每点优化收敛标准" value={preset} options={PES_CONVERGENCE_OPTIONS} onChange={value=>apply(algorithm,value as PesConvergencePreset)}/>
+    <PesSelect label="每点优化收敛标准" value={preset} options={PES_CONVERGENCE_OPTIONS} onChange={value=>apply(selection,value as PesConvergencePreset)}/>
     <InputSettingsRow>{fields.map(field=>{
       const value=values[field.key]??field.initial;
       let invalid=false;
       try{parameterValue(field,value);}catch{invalid=true;}
       return <PesText key={field.key} label={field.label} value={String(value)} unit={field.unit} invalid={!!touched[field.key]&&invalid}
-        long={field.key==='fmaxHartreePerBohr'} onChange={text=>apply(algorithm,preset,{[field.key]:text})}
+        long={field.key==='fmaxHartreePerBohr'} onChange={text=>apply(selection,preset,{[field.key]:text})}
         onBlur={()=>setTouched(previous=>({...previous,[field.key]:true}))}/>;
     })}</InputSettingsRow>
   </PesDetails>;

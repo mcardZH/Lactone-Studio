@@ -26,7 +26,7 @@ export function plotMapping(transforms?: PlotAxisTransforms, spectralUnit?: stri
 
 export function setPlotSeriesStyle(context:PlotEditorContext,id:string,patch:Partial<PlotSeriesStyle>,group?:string) {
   const primary=context.series[0],line=context.seriesStyle(id);
-  context.edit(id===primary?.id&&!primary.pointLabels?{style:{...context.style,line:{...line,...patch}}}
+  context.edit(id===primary?.id&&!primary.pointLabels&&!primary.color?{style:{...context.style,line:{...line,...patch}}}
     :{series:{...context.pane.series,[id]:{...line,...patch}}},group);
 }
 
@@ -199,14 +199,14 @@ export function plotEditorPane({pane, style, range, axisKey, mapping, titles, se
     legend: {content: '', role: 'legend', label: '图例'}, annotation: {content: '', role: 'annotation', label: '帧／峰标注'},
     ...(titles.secondary ? {'secondary-y': {content: titles.secondary, role: 'y', label: '右轴名称'}} : {}),
     ...Object.fromEntries(series.map(line => [`legend:${line.id}`, {content: legacyNames?.[line.id] ?? line.label ?? line.id, role: 'legend', label: line.label ?? line.id}])),
-    ...(!indexedPoints && Object.fromEntries(series.flatMap(line => line.points.flatMap((point, row) => {
-      if (!point.markerLabel && line.kind !== 'stick') return [];
+    ...Object.fromEntries(series.flatMap(line => line.points.flatMap((point, row) => {
+      if (!point.markerLabel && (indexedPoints || line.kind !== 'stick')) return [];
       const id = `peak:${plotPointKey(line.id, row)}`;
       const authored = !point.markerLabel && pane.text?.[id]?.content !== undefined;
       if (!point.markerLabel && !authored) return [];
       const content = point.markerLabel ?? point.label ?? String(point.x);
       return [[id, {content, label: point.markerLabel ?? point.label ?? '峰', role: 'annotation', authored}]];
-    })))),
+    }))),
     ...Object.fromEntries((peaks ?? []).flatMap((point, row) => series[0] && pane.text?.[`peak:${plotPointKey(series[0].id, row)}`]
       ? [[`peak:${plotPointKey(series[0].id, row)}`, {content: point.label ?? String(point.x), label: point.label ?? '峰', role: 'annotation', authored: true}]] : [])),
     ...Object.fromEntries(guides.map(guide => {
@@ -220,7 +220,7 @@ export function plotEditorPane({pane, style, range, axisKey, mapping, titles, se
     if (guide) edit(withPlotGuide(pane, axisKey, {...guide, label: {...guide.label, ...patch}}), group);
     else edit({text: {...pane.text, [id]: {...pane.text?.[id], ...patch}}}, group);
   }
-  const visibleCurves = series.filter(line => line.kind !== 'stick' && !(pane.series?.[line.id]?.hidden ?? style.line.hidden)).length;
+  const visibleCurves = series.filter(line => line.kind !== 'stick' && !(line as { hideFromLegend?: boolean }).hideFromLegend && !(pane.series?.[line.id]?.hidden ?? style.line.hidden)).length;
   const defaultLegend = autoMultiSeriesLegend && visibleCurves >= 2 ? true : style.showLegend;
   return {
     pane, style, coordinates, guides, range, series, ...mapping, edit, endEdit, textDefaults, canAnnotate,

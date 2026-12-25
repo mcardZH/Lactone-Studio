@@ -1,4 +1,5 @@
 import {DismissibleNotice} from '../DismissibleNotice';
+import { EsRangeSlider } from '../SliderNumberInput';
 import OpusInfoBadge from '../OpusInfoBadge';
 import MultiwfnErrorNotice from './MultiwfnErrorNotice';
 import {ProjectUiScope,ProjectNativeDetailsBoundary,useProjectUiScope,projectUiSourceIdentity,useProjectState} from '../../projects/ui-state';
@@ -355,7 +356,7 @@ function InteractionAnalysisControlsInner(p: InteractionAnalysisControlsProps) {
 			if (
 				alive.current &&
 				!controller.signal.aborted &&
-				!(error instanceof Error && error.name === "AbortError")
+				!((error instanceof Error || error instanceof DOMException) && error.name === "AbortError")
 			) {
 				const text = message(error);
 				setFailure({ owner: contextKey, value: text });
@@ -1158,9 +1159,8 @@ function InteractionAnalysisControlsInner(p: InteractionAnalysisControlsProps) {
 											onChange={(visible) => patchDisplay({ visible })}
 										/>
 										<InputSettingsField label="透明度">
-											<input
+											<EsRangeSlider
 												aria-label="相互作用透明度"
-												type="range"
 												{...matchingSliderRange(state.display.opacity,.05,1,.05)}
 												value={state.display.opacity}
 												onChange={(event) =>

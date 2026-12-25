@@ -3,7 +3,7 @@ const path=require('node:path');
 const {isDeepStrictEqual:same}=require('node:util');
 const {StringDecoder}=require('node:string_decoder');
 const {assert,within}=require('./security.cjs');
-const {validateStart}=require('./xtb-security.cjs');
+const {validateStart,assertPeriodicBondOrderUnavailable}=require('./xtb-security.cjs');
 const {cleanTaskDirectory}=require('./task-cache.cjs');
 const {DEFAULT_OUTPUT_BUDGET_BYTES,outputBudget:resourceOutputBudget,boundedLog}=require('./output-budget.cjs');
 
@@ -121,6 +121,7 @@ function createPeriodicXtbHost({spawn,resolveRuntime,resolveXtbRuntime,resolveRe
     }
   }
   async function start(owner,request,id,beforeStart,resourceHints){
+    assertPeriodicBondOrderUnavailable(request);
     assert(!disposed&&!closedOwners.has(owner)&&typeof resolveRuntime==='function','Packaged periodic optimizer runtime is unavailable');
     request=structuredClone(request);
     const s={owner,id,request,seq:0,stdout:'',stderr:'',tail:'',bytes:0,stderrBytes:0,budget:outputBudget(request,id),counts:{},eventCount:0,nativePids:new Set(),lastStep:-1,abort:new AbortController()};s.finished=new Promise((resolve,reject)=>{s.resolve=resolve;s.reject=reject;});void s.finished.catch(()=>{});sessions.set(key(owner,id),s);

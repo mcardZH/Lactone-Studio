@@ -4,7 +4,7 @@
   "structure": {
     "id": "mil-53-al-oh-lp-ortho-core2019",
     "name": "OH-MIL-53(Al) 大孔正交相",
-    "format": "cif",
+    "format": "CIF",
     "atoms": [
       {
         "id": "mil-53-al-oh-lp-ortho-core2019-a0001",

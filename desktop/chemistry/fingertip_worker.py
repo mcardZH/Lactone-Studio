@@ -1,5 +1,11 @@
 """Owned deformation runs and a same-potential lane for fingertip gestures."""
 
+import sys
+
+# CPython 3.12 platform queries can wait indefinitely on Windows WMI.
+if sys.platform == 'win32':
+    sys.modules.setdefault('_wmi', None)
+
 from contextlib import ExitStack, contextmanager
 import importlib
 import json
@@ -8,7 +14,6 @@ import os
 from pathlib import Path
 from queue import Queue
 import stat
-import sys
 import threading
 import time
 import traceback
@@ -148,6 +153,7 @@ class RunContext:
         self.request, self.initial = context.request, context.initial
         self.atom_ids, self.geometry, self.constraints = context.atom_ids, context.geometry, context.constraints
         self.driver_evidence = {}
+        self.frame_resources = ExitStack()
         self.eg_requests = 0
         self.exact_geometry_hits = 0
         self.eg_seconds = 0.
@@ -161,13 +167,29 @@ class RunContext:
         """Whether a newer pointer target is waiting in the owning host."""
         return self.controls.pointer_pending.is_set()
 
-    def evaluate(self, positions):
+    def optimization_point(self):
+        from pes_opt_state import OptimizationPoint
+        return self.frame_resources.enter_context(OptimizationPoint(self))
+
+    def new_node_id(self, label):
+        return self.physical.new_node_id(label)
+
+    def seed_optimization_trial(self, accepted, trial):
+        return self.physical.seed_optimization_trial(accepted, trial)
+
+    def promote_optimization_trial(self, accepted, trial):
+        return self.physical.promote_optimization_trial(accepted, trial)
+
+    def release_node(self, node):
+        self.physical.release_node(node)
+
+    def evaluate(self, positions, *, node_id=None):
         self.check_cancelled()
         self.eg_requests += 1
         before = self.physical.evaluations
         start = time.perf_counter()
         try:
-            result = self.physical.evaluate(positions)
+            result = self.physical.evaluate(positions) if node_id is None else self.physical.evaluate(positions, node_id=node_id)
         finally:
             self.eg_seconds += time.perf_counter() - start
         self.exact_geometry_hits += int(self.physical.evaluations == before)
@@ -210,7 +232,8 @@ def owned_context(request, calculation, runtime, workspace, controls, emit, *, b
 
             card = request['card']
             calculation.update(_netWorkloadKind='fingertip-opt', _netFingertipStages=card['steps'],
-                               _netFingertipRelaxSteps=DEFAULT_RELAX_STEPS,
+                               _netFingertipRelaxSteps=card.get('relax',DEFAULT_RELAX_STEPS),
+                               _netFingertipOptimizer=card.get('optimizer','lbfgs'),
                                _netProjectedFingertip=card.get('loadingSchedule') == STAGED_SCHEDULE or not card.get('walls'))
         elif operation == 'md':
             from ase_md import DT_FS
@@ -281,7 +304,9 @@ def owned_context(request, calculation, runtime, workspace, controls, emit, *, b
             # The libxtb call cannot stop midway. Complete its state update
             # before RunContext discards the late E/G, keeping the warm SCC node.
             defer_cancellation = isinstance(context._evaluator, LibXtbEvaluator)
-        yield RunContext(context, controls)
+        owner = RunContext(context, controls)
+        with owner.frame_resources:
+            yield owner
     finally:
         if borrowed is None:
             context.close()
@@ -336,6 +361,15 @@ def result_provenance(ctx, request, runtime, backend, prepared_profile=None):
     net = runtime.get('net')
     if net is not None:
         observed = evidence.get('netRuntime') or {}
+        # Forward only the masks actually returned by this evaluation. Old
+        # worker records carry no evidence of the effective boundary.
+        boundaries = {}
+        for key in ('sourcePeriodicBoundaryFlags', 'periodicBoundaryFlags'):
+            flags = observed.get(key)
+            if isinstance(flags, list) and len(flags) == 3 and all(type(axis) is bool for axis in flags):
+                boundaries[key] = list(flags)
+        if boundaries:
+            result['netRuntime'] = boundaries
         state = observed.get('electronicStateMode')
         if state is None:
             if net.get('periodic') or net['model'] in ('orb-v3-omat', 'pet-mad-1.6-xs'):
@@ -446,7 +480,7 @@ def execute(init, workspace, fd, pending, prepared_profile=None, prepared_thread
             protocol.write(encoded.encode('ascii') + b'\n')
             protocol.flush()
 
-        status, message = 'completed', None
+        status, message, error_code = 'completed', None, None
         controls = Controls(fd, pending, request, resident=retained is not None)
         ctx = None
         before, reused = {}, False
@@ -487,15 +521,24 @@ def execute(init, workspace, fd, pending, prepared_profile=None, prepared_thread
         except PesCancelled:
             status = 'stopped'
         except Exception as error:
+            from pes_net_cuda_failure import classify_net_gpu_error
+
             traceback.print_exc()
             status, message = 'failed', str(error)
+            error_code = getattr(error, 'code', None)
+            gpu_error = classify_net_gpu_error(error, runtime.get('net', {}).get('device'))
+            if gpu_error is not None:
+                error_code, message = gpu_error
         if controls.error is not None:
             status, message = 'failed', str(controls.error)
+            error_code = getattr(controls.error, 'code', None)
         provenance = result_provenance(ctx, request, runtime, backend, prepared_profile)
         if retained is not None:
             resident_evidence(provenance, before, calculation, reused)
         restart = getattr(ctx, 'restart', None)
         optional = {'restart':restart} if restart is not None else {}
+        if isinstance(error_code, str) and error_code and len(error_code) <= 128:
+            optional['errorCode'] = error_code
         with (workspace / 'fingertip-terminal.json').open('x', encoding='utf-8') as stream:
             json.dump(dict(status=status, backend=backend, provenance=provenance, **optional),
                       stream, ensure_ascii=False, allow_nan=False, default=json_value)

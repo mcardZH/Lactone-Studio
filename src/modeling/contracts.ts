@@ -1,5 +1,7 @@
 /** Shared ports for the desktop modeler. No runtime, DOM or framework imports. */
 import type { BuilderAssignments, BuilderCommand } from '../core/builder-draft';
+import type { PeriodicWrapMode } from '../core/modeling/periodic-wrap';
+import type { PeriodicConnectivity } from '../core/periodic';
 import type { AtomId, AtomRef, BondRef, ObjectRef, AttachmentPort, MeasurementRecord, MeasurementState, MeasurementSession, AuxiliaryRelation, DeletedBond, ModelCoordinate, ModelCoordinateObject, SharedModelConstraints, GaussianBoundCoordinateDefinition, ModelSelection, ModelDocument, DocumentStamp, NativeMDPolicy, FragmentSnapshot, ClipboardPayload, PastePolicy, PasteConflict, ScientificEditRequest, ScientificEditGuard, GaussianBasisState, XtbBondOrders, BondOrderObservation } from '../core/modeling/contracts';
 export type { AtomId, AtomRef, BondRef, ObjectRef, AttachmentPort, MeasurementRecord, MeasurementState, MeasurementSession, AuxiliaryRelation, DeletedBond, ModelCoordinate, ModelCoordinateObject, SharedModelConstraints, GaussianBoundCoordinateDefinition, ModelSelection, ModelDocument, DocumentStamp, NativeMDPolicy, FragmentSnapshot, ClipboardPayload, PastePolicy, PasteConflict, ScientificEditRequest, ScientificEditGuard, GaussianBasisState, BondOrderEntry, XtbBondOrders, BondOrderObservation } from '../core/modeling/contracts';
 import type { Bond, JobRequest, Structure, TwoDStereoSource, Vector3 } from '../core/types';
@@ -8,12 +10,12 @@ import type { DynamicsCommand, DynamicsEvent, DynamicsFrame, DynamicsRequest } f
 import type { XtbRequest, XtbEvent, XtbCoordinateResult, XtbStoppedCoordinateResult, XtbElectronicArtifactBundle } from './xtb/contracts';
 import type { AdvancedPathBridge } from './advanced/path-contracts';
 import type { PesBridge } from './pes/contracts';
-import type { FingertipNativeBridge } from './fingertip/native-port';
+import type { FingertipNativeBridge } from './fingertip/native-contracts';
 import type { ConformerSamplingBridge } from './advanced/sampling-contracts';
 import type { AissBridge } from './advanced/docking-contracts';
 import type { OcrBridge } from './ocr/contracts';
 import type { AdvancedOutputBridge } from './advanced/output-contracts';
-import type { SurfaceDisplayPreferencesBridge } from '../results/platform/surface-display-preferences';
+import type { SurfaceDisplayPreferencesBridge } from '../results/platform/surface-display-contracts';
 import type { ComputeResourceEvidence, ComputeResourcePreferencesBridge } from './resource-preferences';
 import type { FirstRunLicenseBridge } from './first-run-license';
 import type { WorkbenchPreferences, WorkbenchPreferenceSnapshot, WorkbenchPreferenceUpdate } from './workbench-layout';
@@ -77,7 +79,7 @@ export type ModelCommand =
   | { type: 'break-bond'; atomIds: [AtomId, AtomId]; image?: Vector3 }
   | { type: 'transform-fragment'; atomIds: AtomId[]; delta?: Vector3; rotation?: { axis: Vector3; degrees: number; pivot: Vector3 }; unwrapPeriodic?: boolean }
   | { type: 'manual-coordinates'; atoms: { id: AtomId; position: Vector3 }[]; documentId: string; expectedRevision: number }
-  | { type: 'apply-optimization-geometry'; structure: Structure; documentId: string; expectedRevision: number; bondOrderObservation?: BondOrderObservation }
+  | { type: 'apply-optimization-geometry'; structure: Structure; documentId: string; expectedRevision: number; bondOrderObservation?: BondOrderObservation; variableCell?: true }
   | { type: 'infer-bonds'; mode: BondPerceptionMode; aggression: BondAggression; perceivedBonds?: Bond[]; perceivedIssues?: Structure['bondPerceptionIssues']; stamp?: DocumentStamp }
   | { type: 'replace-structure'; structure: Structure; assignments?: Partial<BuilderAssignments> }
   | { type: 'replace-document'; fragment: FragmentSnapshot; electronicState?: 'new-source' }
@@ -100,7 +102,7 @@ export interface ScientificModelOperation {
   readonly source: ModelDocument;
   readonly store: ModelStore;
   isCurrent(): boolean;
-  apply(label: string, onAccepted?: (target: ModelStore) => void): 'applied' | 'pending' | 'retained';
+  apply(label: string, onAccepted?: (target: ModelStore) => void, periodicWrapMode?: PeriodicWrapMode): 'applied' | 'pending' | 'retained';
 }
 export interface ModelStore {
   createScientificOperation?(source: ModelDocument): ScientificModelOperation;
@@ -108,7 +110,9 @@ export interface ModelStore {
   hasTransaction?():boolean;
   getSnapshot(): ModelDocument;
   exportProjectState?(options?:{saved?:boolean}): import('../core/modeling/contracts').ModelStoreProjectState;
-  restoreProjectState?(state: import('../core/modeling/contracts').ModelStoreProjectState, options?:{deferLinkedHistory?:boolean}): void;
+  restoreProjectState?(state: import('../core/modeling/contracts').ModelStoreProjectState, options?: {
+    deferLinkedHistory?: boolean; preserveScientificElectronicState?: boolean;
+  }): void;
   /** Synchronous owner confirmation, before a bound source is invalidated.
    * Missing/declining guards reject the edit without publishing a mutation. */
   setScientificEditGuard?(guard: ScientificEditGuard | null): void;
@@ -152,7 +156,7 @@ export interface ModelStore {
   /** Register an MD-only snapshot permission without changing editor freezes. */
   stampNativeMD(policy: NativeMDPolicy): DocumentStamp;
   acceptCoordinates(result: ChemistryResult, sourceStereo?: TwoDStereoSource): ModelDocument;
-  acceptXtbCoordinates(result:XtbCoordinateResult,sourceDocument?:ModelDocument,optimizedBonds?:ChemistryResult):ModelDocument;
+  acceptXtbCoordinates(result:XtbCoordinateResult,sourceDocument?:ModelDocument,optimizedBonds?:ChemistryResult,periodicBonds?:PeriodicConnectivity):ModelDocument;
   acceptXtbStoppedCoordinates(result:XtbStoppedCoordinateResult,sourceDocument?:ModelDocument):ModelDocument;
   publishBondOrders(result:XtbCoordinateResult,stamp:DocumentStamp,runId:string):ModelDocument;
   clearBondOrders():void;
@@ -168,6 +172,7 @@ export interface ModelStore {
   synchronizeGaussianBoundCoordinates?(definitions:GaussianBoundCoordinateDefinition[]):void;
   setElectronicState(charge: number, multiplicity: number, confirmed?: boolean): void;
   acceptRuntimeFrame(frame: DynamicsFrame,sourceDocument?:ModelDocument): ModelDocument;
+  wrapRuntimeModel?(mode: PeriodicWrapMode): void;
   /** Lock structural edits before the first native frame and across Pause. */
   beginRuntimeSession(options?: { isolated: true }): void;
   isRuntimeSessionActive?(): boolean;
@@ -187,7 +192,7 @@ export interface DisplaySettings {
   /** Missing appearance fields retain the renderer's existing defaults. */
   backgroundColor?: string;
   bondStyle?: { colorMode: 'elements' | 'uniform'; color: string };
-  periodicDisplay?: { boundaryStyle: 'thin' | 'stubs'; outerColor: string; images: boolean; rangeAngstrom: number; showCrossBoxBonds?: boolean };
+  periodicDisplay?: { boundaryStyle: 'thin' | 'stubs'; outerColor: string; images: boolean; rangeAngstrom: number; showCrossBoxBonds?: boolean; wrapMode?: PeriodicWrapMode };
   /** Width is the current-cell stroke diameter in CSS pixels, never Å. */
   cellStyle?: { lineStyle: 'solid' | 'dashed'; color: string; width: number };
   /** Screen-space XYZ widget appearance; lengths do not alter physical axes. */
@@ -339,6 +344,9 @@ export interface DesktopBridge extends Partial<PesBridge>, Partial<import('./adv
   readNetModels?(options?: { verify?: boolean }):Promise<import('./pes/net-model-settings').NetModelSnapshot>;
   importNetModel?(request:import('./pes/net-model-settings').NetModelImportRequest & {sourcePath?:string;mcpRequestId?:string}):Promise<import('./pes/net-model-settings').NetModelSnapshot|null>;
   openNetModelLink?(request:import('./pes/net-model-settings').NetModelLinkRequest):Promise<void>;
+  v221Migration?: import('./v221-migration').V221MigrationBridge;
+  storageMaintenance?: import('./storage-maintenance').StorageMaintenanceBridge;
+  ocrInstall?: import('./ocr-install').OcrInstallBridge;
   portableUpdate?: import('./portable-update').PortableUpdateBridge['portableUpdate'];
   subscribePortableUpdate?: import('./portable-update').PortableUpdateBridge['subscribePortableUpdate'];
   netInstall?: import('./pes/net-install').NetInstallBridge['netInstall'];
@@ -355,12 +363,13 @@ export interface DesktopBridge extends Partial<PesBridge>, Partial<import('./adv
   citationRuntimeInfo?():Promise<{electronVersion?:string;nodeVersion?:string;chromiumVersion?:string}>;
   requestProjectAction?(action:'save'|'save-as'|'open'):Promise<{accepted:boolean}>;
   onWorkbenchFileAction?(listener:(request:{action:'import'|'export-structure'|'export-image';documentId?:string})=>void):()=>void;
-  updateWorkbenchFileState?(state:{canImport:boolean;canExportStructure:boolean;canExportImage:boolean}):Promise<{accepted:boolean}>;
+  updateWorkbenchFileState?(state:{canImport:boolean;canExportStructure:boolean;canExportImage:boolean;closeRevision?:number}):Promise<{accepted:boolean}>;
   onProjectAction?(listener:(action:'save'|'save-as'|'open')=>void):()=>void;
   readProjectWindowPlacements?():Promise<{main:{x:number;y:number;width:number;height:number;maximized:boolean};detached:Record<string,{x:number;y:number;width:number;height:number}>}>;
   restoreProjectWindowPlacement?(bounds:{x:number;y:number;width:number;height:number;maximized?:boolean}):Promise<{restored:boolean}>;
   runCrystalModeling?(request: CrystalRequest): Promise<CrystalResult>;
-  info(): Promise<{ version: string; platform: string; nativeChemistry: boolean; periodicGfn2BondOrders?: boolean; physicalCoreCount?: number | null; logicalCpuCount?: number | null; cpuIdentificationStatus?: 'identified' | 'unavailable' | 'unsupported'; cpuIdentificationError?: string | null }>;
+  info(): Promise<{ version: string; platform: string; nativeChemistry: boolean; periodicGfn2BondOrders?: boolean; periodicBondPerception?: 'empirical'; hostArchitecture?: 'x64' | 'arm64'; emulatedX64OnArm64?: boolean; physicalCoreCount?: number | null; logicalCpuCount?: number | null; cpuIdentificationStatus?: 'identified' | 'unavailable' | 'unsupported'; cpuIdentificationError?: string | null }>;
+  nativeChemistryAvailable?(): Promise<boolean>;
   openModelWindow(request?:WorkspaceMemberAuth): Promise<string>;
   prepareAnalysisWindow?(request: { instanceId: string; title: string; bounds?: AnalysisWindowBounds }): Promise<AnalysisWindowLease>;
   releaseAnalysisWindow?(request: { leaseId: string }): Promise<{ closed: boolean }>;
@@ -388,8 +397,15 @@ export interface DesktopBridge extends Partial<PesBridge>, Partial<import('./adv
   readModelHoldKeyPreferences?(): Promise<ModelHoldKeyPreferences>;
   writeModelHoldKeyPreferences?(request: { baseVersion: string; bindings: ModelHoldKeyPreferences['bindings'] }): Promise<ModelHoldKeyPreferences>;
   restoreModelHoldKeyPreferences?(baseVersion: string): Promise<ModelHoldKeyPreferences>;
-  onApplicationClosePreparation?(listener: (request: { requestId: string; scope?: 'window'|'application' }) => void): () => void;
-  completeApplicationClosePreparation?(response: { requestId: string; status: 'waiting' | 'ready' | 'cancelled' | 'failed'; error?: string; projectHandled?:boolean }): Promise<{ accepted: boolean }>;
+  onApplicationClosePreparation?(listener: (request: {
+    requestId: string; scope?: 'window'|'application';
+    phase?: 'prepare'|'seal'; preparationRequestId?: string;
+  }) => void): () => void;
+  onApplicationClosePreparationCancelled?(listener: (request: { requestId: string; scope: 'window'|'application' }) => void): () => void;
+  completeApplicationClosePreparation?(response: {
+    requestId: string; status: 'waiting' | 'ready' | 'cancelled' | 'failed';
+    error?: string; projectHandled?: boolean; sealedPreparationRequestId?: string;
+  }): Promise<{ accepted: boolean }>;
   openFiles(): Promise<OpenedModelFile[]>;
   /** Capabilities are issued only from a real user-selected File; no path API. */
   registerSelectedOutputSource?(file: File): Promise<{ token: string; name: string; size: number }>;
@@ -530,6 +546,16 @@ export interface McpConnectionInfo {
   httpConfigs?: McpClientConfigBundle | null;
 }
 export interface McpConnectionTestResult { ok: boolean; workbenchOnline?: boolean; reason?: string; info: McpConnectionInfo }
-export interface SaveContext { jobRequest?: JobRequest; orcaJobRequest?: OrcaJobRequest; withCell?: boolean; purpose?:'structure'|'task' }
+export interface SaveContext { jobRequest?: JobRequest; orcaJobRequest?: OrcaJobRequest; withCell?: boolean; purpose?:'structure'|'task'; periodicWrapMode?: PeriodicWrapMode }
+// The desktop preview poll returns only the state needed to stop tailing a file.
+import type {} from '../task-system/application-contracts';
+declare module '../task-system/application-contracts' {
+  interface TaskSystemCommands {
+    'task.status': {
+      input: TaskSystemCommands['task.details']['input'];
+      result: Pick<TaskSystemCommands['task.details']['result']['task'], 'runId' | 'executionState'>;
+    };
+  }
+}
 declare global { interface Window { sciyueDesktop?: DesktopBridge } }
-import type { ProjectCompanionBridge } from '../projects/companion-sources';
+import type { ProjectCompanionBridge } from '../projects/companion-contracts';

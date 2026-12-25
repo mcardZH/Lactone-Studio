@@ -26,10 +26,15 @@ from pes_scan_ts import bounded_move
 _STRETCH, _BEND, _TWIST, _TRANSLATE, _ROTATE = np.sqrt([60., 12., 1.5, 2., 2.])
 _DAMPING = .20
 _LINEAR_SINE = .02
+_RFO_LINEAR_SINE = np.sin(np.deg2rad(5.))
 _DENSE_FREE_LIMIT = 360
 _DENSE_ELEMENTS_LIMIT = 1_000_000
 _GRAM_SCATTER_START = 96
 _GRAM_TRIANGLES = {width: np.tril_indices(width) for width in (6, 9, 12)}
+# Lindh et al., Chem. Phys. Lett. 241, 423 (1995). Distances are in Bohr.
+_LINDH_ALPHA = np.array([[1., .3949, .3949], [.3949, .28, .28], [.3949, .28, .28]])
+_LINDH_RADIUS = np.array([[1.35, 2.10, 2.53], [2.10, 2.87, 3.40], [2.53, 3.40, 3.40]])
+_LINDH_STRENGTH = (.45 * HARTREE_EV / BOHR_ANGSTROM**2, .15 * HARTREE_EV, .005 * HARTREE_EV)
 
 
 class TricError(OptimizerMetricError):
@@ -100,7 +105,15 @@ class TricTopology:
         self.primitives = topology(positions, numbers, declared_bonds)
         bonds, angles, torsions, _ = self.primitives
         self.bonds = bonds
-        self.rest_lengths = covalent_radii[np.asarray(numbers)[bonds]].sum(axis=1)
+        numbers = np.asarray(numbers)
+        self.rest_lengths = covalent_radii[numbers[bonds]].sum(axis=1)
+        periods = np.searchsorted([2, 10], numbers[bonds]).T
+        self.lindh_alpha = _LINDH_ALPHA[tuple(periods)]
+        self.lindh_reference = _LINDH_RADIUS[tuple(periods)]
+        # The published parameters cover rows 1–3. For heavier pairs retain
+        # the last-row decay and use the corresponding covalent distance.
+        heavy = np.any(numbers[bonds] > 18, axis=1)
+        self.lindh_reference[heavy] = self.rest_lengths[heavy] / BOHR_ANGSTROM
         self.scan_lengths = self.lengths(positions) if scan else None
         edges = {tuple(sorted(row)): index for index, row in enumerate(bonds)}
         self.angle_edges = self._edge_indices(angles, edges)
@@ -114,6 +127,11 @@ class TricTopology:
 
     def lengths(self, positions):
         return _length(positions[self.bonds[:, 1]] - positions[self.bonds[:, 0]])
+
+    def lindh_weights(self, positions):
+        lengths = self.lengths(positions) / BOHR_ANGSTROM
+        bond = np.exp(self.lindh_alpha * (self.lindh_reference**2 - lengths**2))
+        return (bond, np.prod(bond[self.angle_edges], axis=1), np.prod(bond[self.torsion_edges], axis=1))
 
     def metric(self, positions, fmax):
         length = self.lengths(positions)
@@ -256,10 +274,47 @@ class FragmentPoses:
         return np.concatenate((translation, angles), axis=1)[self.rows >= 0]
 
 
+    def transpose(self, positions, weights):
+        """Gradient of the weighted fragment pose in the reference chart."""
+        coefficients = np.zeros(self.rows.shape)
+        coefficients[self.rows >= 0] = weights
+        result = coefficients[self.owner, :3] * (_TRANSLATE / np.sqrt(self.counts[self.owner]))[:, None]
+        centered = positions[self.indices] - self._centers(positions)[self.owner]
+        rotvec = np.zeros_like(self.centers)
+        covariance = self._covariance(centered)
+        if np.any(self.linear):
+            axis = self.axes[self.linear, 0]
+            target, _ = _unit(np.einsum('nji,nj->ni', covariance[self.linear], axis))
+            normal = np.cross(axis, target)
+            sine = _length(normal)
+            angle = np.arctan2(sine, _dot(axis, target))
+            rotvec[self.linear] = normal * (angle / np.where(sine > 1e-12, sine, 1.))[:, None]
+        if np.any(self.nonlinear):
+            left, _, right = np.linalg.svd(covariance[self.nonlinear])
+            left[:, :, -1] *= np.linalg.det(left @ right)[:, None]
+            rotvec[self.nonlinear] = Rotation.from_matrix((left @ right).transpose(0, 2, 1)).as_rotvec()
+        rotation = Rotation.from_rotvec(rotvec)
+        fitted = rotation[self.owner].apply(self.reference)
+        outer = np.add.reduceat(fitted[:, :, None] * centered[:, None, :], self.starts, axis=0)
+        stiffness = np.trace(outer, axis1=1, axis2=2)[:, None, None] * np.eye(3) - outer
+        weight = _ROTATE * np.einsum('ij,ij,ijk->ik', coefficients[:, 3:], self.radii, self.axes)
+        cross = np.cross(rotvec, weight)
+        theta = np.linalg.norm(rotvec, axis=1)
+        coefficient = np.full_like(theta, 1./12.)
+        active = theta > 1.e-4
+        coefficient[active] = (1.-.5*theta[active]/np.tan(.5*theta[active])) / theta[active]**2
+        weight += .5*cross + coefficient[:, None]*np.cross(rotvec, cross)
+        response = (np.linalg.pinv(stiffness.transpose(0, 2, 1), rcond=1.e-9) @ weight[:, :, None])[:, :, 0]
+        result += np.cross(response[self.owner], fitted)
+        gradient = np.zeros_like(positions)
+        gradient[self.indices] = result
+        return gradient
+
+
 class TricChart:
     """Wilson rows and an SPD metric at the accepted geometry."""
 
-    def __init__(self, positions, primitives, free, weights=None, damping=_DAMPING):
+    def __init__(self, positions, primitives, free, weights=None, damping=_DAMPING, *, lindh=False):
         bonds, angles, torsions, groups = primitives
         self.reference = positions.copy()
         self.bonds, self.free = bonds, free
@@ -270,16 +325,21 @@ class TricChart:
         dense = (len(free) <= _DENSE_FREE_LIMIT
                  and size * (len(bonds) + 2 * len(angles) + len(torsions) + 6 * len(groups)) <= _DENSE_ELEMENTS_LIMIT)
         bond_weight, angle_weight, twist_weight = weights if weights is not None else (1., 1., 1.)
-        self.stretch = np.broadcast_to(_STRETCH * np.sqrt(bond_weight), len(bonds))
-        bend = np.broadcast_to(_BEND * np.sqrt(angle_weight), len(angles))
-        twist = np.broadcast_to(_TWIST * np.sqrt(twist_weight), len(torsions))
+        stretch, bend, twist = np.sqrt(_LINDH_STRENGTH) if lindh else (_STRETCH, _BEND, _TWIST)
+        self.stretch = np.broadcast_to(stretch * np.sqrt(bond_weight), len(bonds))
+        bend = np.broadcast_to(bend * np.sqrt(angle_weight), len(angles))
+        twist = np.broadcast_to(twist * np.sqrt(twist_weight), len(torsions))
 
         direction, radii = _unit(positions[bonds[:, 0]] - positions[bonds[:, 1]])
         self.linear_step = min(.040, .035 * float(radii.min(initial=1.2)))
         blocks = [_rows(bonds, self.stretch[:, None, None] * np.stack((direction, -direction), axis=1))]
         left, right, lnorm, rnorm = _angle_vectors(positions, angles)
         sine = _length(_cross(left, right))
-        active = sine > _LINEAR_SINE
+        # In a Lindh RFO chart the torsion derivatives grow as 1/sin(angle).
+        # Use the two transverse bend components before a nearly straight
+        # bond makes its torsion plane ill-conditioned.
+        linear_sine = _RFO_LINEAR_SINE if lindh else _LINEAR_SINE
+        active = sine > linear_sine
         self.angles, self.linear_angles = angles[active], angles[~active]
         cosine = _dot(left, right)
         dl = (cosine[active, None] * left[active] - right[active]) / (sine[active] * lnorm[active])[:, None]
@@ -301,8 +361,8 @@ class TricChart:
 
         a, b, c, middle, length, left_cross, right_cross = _torsion_vectors(positions, torsions)
         area_left, area_right = _length(left_cross), _length(right_cross)
-        keep = ((area_left > _LINEAR_SINE * length * _length(a))
-                & (area_right > _LINEAR_SINE * length * _length(c)))
+        keep = ((area_left > linear_sine * length * _length(a))
+                & (area_right > linear_sine * length * _length(c)))
         self.torsions = torsions[keep]
         d0 = -left_cross[keep] * (length[keep] / area_left[keep]**2)[:, None]
         d3 = right_cross[keep] * (length[keep] / area_right[keep]**2)[:, None]
@@ -368,6 +428,42 @@ class TricChart:
                                 self._twist_values(middle, nleft, nright))),
                 self.pose.values(positions) if self.pose is not None else self.origin[1])
 
+    def wilson_transpose(self, positions, coefficients):
+        """Contract fixed-chart primitive derivatives without refactoring the metric."""
+        bonds = self.bonds
+        direction, _ = _unit(positions[bonds[:, 0]] - positions[bonds[:, 1]])
+        blocks = [(bonds, self.stretch[:, None, None] * np.stack((direction, -direction), axis=1))]
+
+        left, right, lnorm, rnorm = _angle_vectors(positions, self.angles)
+        sine = _length(_cross(left, right))
+        cosine = _dot(left, right)
+        dl = (cosine[:, None] * left - right) / (sine * lnorm)[:, None]
+        dr = (cosine[:, None] * right - left) / (sine * rnorm)[:, None]
+        blocks.append((self.angles, self.bend[:, None, None] * np.stack((dl, -(dl + dr), dr), axis=1)))
+
+        left, right, lnorm, rnorm = _angle_vectors(positions, self.linear_angles)
+        dl = self._linear_component(left) / lnorm[:, None, None]
+        dr = self._linear_component(right) * (self.bend_sign / rnorm)[:, None, None]
+        derivatives = np.stack((dl, -(dl + dr), dr), axis=2).reshape(-1, 3, 3)
+        blocks.append((np.repeat(self.linear_angles, 2, axis=0), self.linear_bend[:, None, None] * derivatives))
+
+        a, b, c, _, length, left_cross, right_cross = _torsion_vectors(positions, self.torsions)
+        d0 = -left_cross * (length / _length(left_cross)**2)[:, None]
+        d3 = right_cross * (length / _length(right_cross)**2)[:, None]
+        d1 = -(1. + (_dot(a, b) / length**2)[:, None]) * d0 + (_dot(b, c) / length**2)[:, None] * d3
+        d2 = -(d0 + d1 + d3)
+        blocks.append((self.torsions, self.twist[:, None, None] * np.stack((d0, d1, d2, d3), axis=1)))
+
+        gradient = np.zeros_like(positions)
+        offset = 0
+        for atoms, derivatives in blocks:
+            end = offset + len(atoms)
+            np.add.at(gradient, atoms, coefficients[offset:end, None, None] * derivatives)
+            offset = end
+        if self.pose is not None:
+            gradient += self.pose.transpose(positions, coefficients[offset:])
+        return gradient.ravel()[self.free]
+
     def solve(self, rhs):
         if self.solver == 'dense':
             result = cho_solve(self.factor, rhs, check_finite=False)
@@ -377,6 +473,10 @@ class TricChart:
         if not np.isfinite(result).all():
             raise TricError('Nonfinite TRIC displacement')
         return result
+
+    def multiply(self, vector):
+        return (self.local.T @ (self.local @ vector) + self.rigid.T @ (self.rigid @ vector)
+                + self.damping * vector)
 
     def residual(self, cartesian, goal_local, goal_rigid):
         local, rigid = self.values(cartesian)

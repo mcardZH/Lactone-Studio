@@ -76,6 +76,7 @@ export function generateTwoDFragment(structure: Structure, options: {
     // policy cannot replace the selected 2D source state before native dispatch.
     const temporary = createModelStore(staged);
     const prepared = temporary.getSnapshot(), movableAtomIds = getMovableAtomIds(prepared, 'all');
+    const multiplicity = prepared.draft.structure.multiplicity;
     const sourceStereo=options.sourceStereo&&structuredClone(options.sourceStereo);
     const job = options.port.start({ stamp: temporary.stamp(movableAtomIds), operation: 'generate3d',
       structure: prepared.draft.structure, movableAtomIds,
@@ -89,7 +90,7 @@ export function generateTwoDFragment(structure: Structure, options: {
       guard();
       temporary.acceptCoordinates(result,sourceStereo);
       const completed = temporary.getSnapshot();
-      if (completed.draft.structure.charge !== charge || completed.draft.structure.multiplicity !== staged.multiplicity ||
+      if (completed.draft.structure.charge !== charge || completed.draft.structure.multiplicity !== multiplicity ||
           twoDFormalCharge(completed.draft.structure.atoms) !== charge)
         throw new Error('三维生成结果未保持所选二维组分的电子态来源，未提交结构。');
       return { fragment: { structure: completed.draft.structure, assignments: completed.draft.assignments,

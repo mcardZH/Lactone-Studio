@@ -65,6 +65,7 @@ export function createHirshfeldRun(desktop: HirshfeldDesktopApi, cluster: Hirshf
           } };
       } catch (error) {
         try{await close();}catch(cleanupError){if(error instanceof Error)error.message+='\n清理：'+String(cleanupError);}
+        if (stopped) throw aborted();
         throw error;
       }finally{opening=false;}
   }

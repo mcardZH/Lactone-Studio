@@ -1,7 +1,10 @@
+import { deepJsonEqual } from '../deep-equal';
 import type { Atom, Bond, Structure, Vector3 } from '../types';
-import { electronicStateError, elementSymbol, suggestedMultiplicity } from '../elements';
+import { elementSymbol } from '../elements';
+import { clearStaleElectronicStateSuggestion, editableImportedStructureElectronicState, isCurrentElectronicStateSuggestion } from '../base-electronic-state';
 import { bondEvidenceGeometryKey, clearBondEvidence } from '../bond-semantics';
-import { perceivePeriodicConnections, requireConfirmedPeriodicity } from '../periodic';
+import { cellInverse, perceivePeriodicConnections, requireConfirmedPeriodicity } from '../periodic';
+import { assertSurfaceCellChange, assertSurfaceFrozenAtoms } from './surface-cell';
 import { createBuilderDraft, validateExplicitBonds, commitBuilderTransaction, executeBuilderCommand, type BuilderAssignments, type BuilderDraft } from '../builder-draft';
 import { builderCoordinateValue, builderRotate, builderVector, editBuilderGeometry, transformBuilderSelection } from '../builder-geometry';
 import { assertBuilder2DStereoPreserved, assertBuilderStereoPreserved, refreshBuilderStereoAfterNativeChange, updateBuilderStereo } from '../builder-stereo';
@@ -31,12 +34,13 @@ import { bondOrderObservation, bondOrderStructureKey } from '../../modeling/bond
 import { validateOptimizationBondOrderObservation } from './bond-order-evidence';
 import { isXtbMethod, supportsXtbOperation, XTB_METHOD_LABELS } from '../xtb-capabilities';
 import { reindexStructureAtoms } from './graph-reindex';
-import { mapStructureTransformDocument, mapStructureTransformContext } from './structure-transform-document';
+import { mapStructureTransformDocument, mapStructureTransformContext, PeriodicAuxiliaryImageError } from './structure-transform-document';
+import { wrapPeriodicStructure, type PeriodicWrapMode } from './periodic-wrap';
 import { resolveFinitePeriodicFragment } from './periodic-modeling';
 import { captureCellCheckpoint, removeDocumentCell } from './cell-editor';
 import { retainsSelectedLattice, preparePeriodicAppendFragment, periodicAppendNote, periodicSelectionNote, type PeriodicAppendExtraction } from './periodic-append-fragment';
 import {inheritRuntimePreviewLineage,runtimePreviewSourceCurrent} from './runtime-source-lineage';
-import {electronicStateAfterModelEdit,electronicInventorySignature,reconcileElectronicStateAfterInventoryEdit} from './electronic-state-policy';
+import { applyElectronicStateAfterInventoryEdit, electronicInventorySignature } from './electronic-state-policy';
 import {normalizeRestoredPeriodicProjectState,normalizePeriodicModelContentKey} from './periodic-working-structure';
 import { assertPlainProjectModel, checkProjectHistoryEntry, checkProjectModelContexts, checkProjectModelDocument, modelHistorySaveBudget, prepareRestoredModelStoreHistories, selectProjectHistory } from './project-history-restore';
 
@@ -56,6 +60,10 @@ export class ModelConflictError extends Error {
 
 const assignmentsOf = (partial: Partial<BuilderAssignments> = {}): BuilderAssignments => clone({ layers: [], basis: [], fragments: [], frozenAtomIds: [], ...partial });
 const json = (value: unknown) => JSON.stringify(value);
+const stampKey = (stamp: DocumentStamp) => json([
+  stamp.documentId, stamp.revision, stamp.graphFingerprint, stamp.coordinatesFingerprint, stamp.constraintsFingerprint,
+]);
+type RegisteredStamp = { stamp: DocumentStamp; movable: string[] };
 const physicalStructure = (structure: Structure) => {
   const { revision: _revision, molfile: _molfile, preparation: _preparation, ...rest } = structure;
   return rest;
@@ -101,7 +109,7 @@ interface LinkedStoreAccess {
 const linkedStoreAccess = new WeakMap<ModelStore, LinkedStoreAccess>();
 /** Only a source Store can issue this in-memory acceptance capability. It is
  * neither serialized nor reconstructed by replacing a request's document ID. */
-const scientificResultTargets = new WeakMap<ModelStore, (source: ModelDocument, candidate: ModelDocument, label: string, origin: ModelStore) => ModelDocument>();
+const scientificResultTargets = new WeakMap<ModelStore, (source: ModelDocument, candidate: ModelDocument, label: string, origin: ModelStore, periodicWrapMode?: PeriodicWrapMode) => ModelDocument>();
 const projectReplayStates=new WeakMap<Function,ModelProjectReplayState>();
 const projectPendingTokens=new WeakMap<ModelStore,Map<string,{token:LinkedHistoryToken;data:ModelProjectLinkedToken}>>();
 function linkedProjectIdentity(token:LinkedHistoryToken){return token.projectIdentity??=({id:newModelId(),groupId:token.group!.id});}
@@ -123,7 +131,7 @@ export function restoreModelStoreProjectLinks(stores:readonly ModelStore[],isPre
   const byId=new Map(stores.map(store=>[store.getSnapshot().id,store]));
   const all=new Map<string,{data:ModelProjectLinkedToken;owners:{access:LinkedStoreAccess;token:LinkedHistoryToken}[]}>();
   for(const store of stores)for(const [id,pending] of projectPendingTokens.get(store)??[]){
-    const previous=all.get(id);if(previous&&json(previous.data)!==json(pending.data))throw new Error('关联历史在不同文档间不一致。');
+    const previous=all.get(id);if(previous&&!deepJsonEqual(previous.data, pending.data))throw new Error('关联历史在不同文档间不一致。');
     const value=previous??{data:pending.data,owners:[]};value.owners.push({access:linkedStoreAccess.get(store)!,token:pending.token});all.set(id,value);
   }
   for(const {data,owners} of all.values()){
@@ -328,7 +336,7 @@ function makeNativeMDStamp(document: ModelDocument, policy: NativeMDPolicy): Doc
   if(periodic)requireConfirmedPeriodicity(structure);
   const frozen = periodic?[]:getFrozenAtomIds(document), constraints=periodic?[]:effectiveModelCoordinates(document);
   if (unique(policy.protectedAtomIds).length !== policy.protectedAtomIds.length || policy.protectedAtomIds.length === 1
-    || json([...policy.protectedAtomIds].sort()) !== json([...frozen].sort())) throw new Error('GFN MD保护原子必须恰为当前冻结集合，且为0个或至少2个。');
+    || !deepJsonEqual([...policy.protectedAtomIds].sort(), [...frozen].sort())) throw new Error('GFN MD保护原子必须恰为当前冻结集合，且为0个或至少2个。');
   if(constraints.some(row=>row.action!=='freeze'||row.images?.some(image=>image.some(Boolean)))||policy.internalConstraintMode!==(constraints.length?'native-harmonic':undefined))throw new Error('原生MD内坐标保护与当前定义或周期策略不符。');
   const explicitHydrogen = policy.hydrogenMassAmu !== undefined || policy.shakeHydrogenBonds !== undefined;
   const hydrogen=explicitHydrogen?mdHydrogenSettings(policy.method,policy.shakeHydrogenBonds):undefined;
@@ -345,7 +353,7 @@ function validateNativeMDFrame(frame: DynamicsFrame, policy: NativeMDPolicy): vo
     || metadata.thermostat !== 'Berendsen' || metadata.hydrogenMassAmu !== (policy.hydrogenMassAmu ?? (policy.method === 'gfnff' ? 4 : null))
     || metadata.shakeHydrogenBonds !== (policy.shakeHydrogenBonds ?? (policy.method !== 'gfnff')) || !Array.isArray(metadata.protectedAtomIds)
     || unique(metadata.protectedAtomIds).length !== metadata.protectedAtomIds.length
-    || json([...metadata.protectedAtomIds].sort()) !== json([...policy.protectedAtomIds].sort())
+    || !deepJsonEqual([...metadata.protectedAtomIds].sort(), [...policy.protectedAtomIds].sort())
     || metadata.protection !== (policy.protectedAtomIds.length ? 'pairwise-distance' : 'none')
     || metadata.forceConstantKJMolNm2 !== policy.forceConstantKJMolNm2 || Boolean(metadata.periodic)!==Boolean(policy.periodic)
     || (frame.step>0&&Boolean(metadata.internalConstraints?.length)!==(policy.internalConstraintMode==='native-harmonic'))
@@ -401,19 +409,21 @@ function clippedAssignments(assignments: BuilderAssignments, ids: Set<string>): 
 
 /** The store is one independent model/window. Every physical edit, including
  * its auxiliary objects and deletion intent, is one atomic undo step. */
-function initializePastedElectronicState(next:ModelDocument,source:Structure){
-  const structure=next.draft.structure;
-  const {charge,multiplicity}=source;
-  const compatible=charge!==null&&multiplicity!==null&&!electronicStateError(structure.atoms,charge,multiplicity);
-  structure.charge=compatible?charge:0;
-  structure.multiplicity=compatible?multiplicity:suggestedMultiplicity(structure.atoms,0);
-  next.electronicStateConfirmed=false;
+function initializePastedElectronicState(next: ModelDocument, source: Structure) {
+  const target = next.draft.structure;
+  const { charge, multiplicity, electronicStateSuggestion, notes } = editableImportedStructureElectronicState({
+    ...target, charge: source.charge, multiplicity: source.multiplicity, electronicStateSuggestion: source.electronicStateSuggestion,
+  });
+  Object.assign(target, { charge, multiplicity, electronicStateSuggestion, notes });
+  clearStaleElectronicStateSuggestion(target);
+  next.electronicStateConfirmed = false;
 }
 
 export function createModelStore(initial: Structure | null = null, assignments: Partial<BuilderAssignments> = {}, initialCoordinates?: ModelCoordinate[], extras?:Pick<FragmentSnapshot,'auxiliaryRelations'|'deletedBonds'|'attachmentPorts'|'sharedConstraints'|'coordinateObjects'|'gaussianBoundCoordinates'|'cellCheckpoint'>, analysisBindingId?: string, runtimeSource?: ModelDocument): ModelStore {
   if (analysisBindingId !== undefined && !initial) throw new Error('后处理绑定需要已解析结构。');
   const restoredState = initialCoordinates !== undefined || extras?.sharedConstraints !== undefined || extras?.coordinateObjects !== undefined || extras?.gaussianBoundCoordinates !== undefined;
-  const first = analysisBindingId !== undefined && initial ? analysisSourceDraft(initial, analysisBindingId) : createBuilderDraft(initial, assignmentsOf(assignments));
+  const editable = initial && analysisBindingId === undefined ? editableImportedStructureElectronicState(initial) : initial;
+  const first = analysisBindingId !== undefined && initial ? analysisSourceDraft(initial, analysisBindingId) : createBuilderDraft(editable, assignmentsOf(assignments));
   if (!restoredState && analysisBindingId === undefined) {
     // The builder supplies missing raw atom IDs before the one-time binding.
     first.structure = bindImportedSourceAtomIds(first.structure);
@@ -434,6 +444,7 @@ export function createModelStore(initial: Structure | null = null, assignments: 
   // Reject malformed retained identities before migration replaces row IDs.
   validateSharedConstraints(shared, objects, first.structure);
   let current: ModelDocument = { id: newModelId(), revision: first.revision, draft: first, selection: emptySelection(), auxiliaryRelations: clone(extras?.auxiliaryRelations??[]), deletedBonds: clone(extras?.deletedBonds??[]),attachmentPorts:clone(extras?.attachmentPorts??[]),internalCoordinates: coordinates,...(shared.frozenAtomIds.length||shared.coordinates.length||extras?.sharedConstraints?{sharedConstraints:clone(shared)}:{}),...(objects.length||extras?.coordinateObjects?{coordinateObjects:clone(objects)}:{}), canUndo: false, canRedo: false };
+  if (analysisBindingId === undefined && isCurrentElectronicStateSuggestion(first.structure)) current.electronicStateConfirmed = false;
   if (analysisBindingId !== undefined) current.analysisBindingId = analysisBindingId;
   if (runtimeSource) { current = clone(runtimeSource); current.canUndo = false; current.canRedo = false; }
   let analysisSourceInitialized = analysisBindingId !== undefined;
@@ -586,8 +597,8 @@ export function createModelStore(initial: Structure | null = null, assignments: 
   }
   let baseline = { structure: clone(first.structure), assignments: clone(first.assignments), content: dirtyContentKey(current) };
   const listeners = new Set<() => void>();
-  const stamps = new Map<string, { movable:string[]; nativeMDPolicy?:NativeMDPolicy }>();
-  const sourceStamps=new WeakMap<ModelDocument,Map<string,{movable:string[];nativeMDPolicy?:NativeMDPolicy}>>();
+  const stamps = new Map<string, RegisteredStamp>();
+  const sourceStamps = new WeakMap<ModelDocument, Map<string, RegisteredStamp>>();
   let selectionAtoms: Structure['atoms'] | undefined, selectionBonds: Structure['bonds'] | undefined;
   let selectableAtomIds = new Set<string>(), selectableBondKeys = new Set<string>();
   function normalizeSelection(selection: ModelSelection): ModelSelection {
@@ -636,13 +647,16 @@ export function createModelStore(initial: Structure | null = null, assignments: 
     selectionLineage.set(next, selectionLineage.get(current) ?? current);
     return publish(next);
   }
-  function rememberSourceStamp(result:DocumentStamp,entry:{movable:string[];nativeMDPolicy?:NativeMDPolicy}){
-    let issued=sourceStamps.get(current);if(!issued){issued=new Map();sourceStamps.set(current,issued);}issued.set(json(result),clone(entry));
+  function rememberSourceStamp(result: DocumentStamp, movable: string[]) {
+    const key = stampKey(result), entry = { stamp: clone(result), movable: [...movable] };
+    stamps.set(key, entry);
+    if (stamps.size > 64) stamps.delete(stamps.keys().next().value!);
+    let issued=sourceStamps.get(current);if(!issued){issued=new Map();sourceStamps.set(current,issued);}issued.set(key,entry);
     if(issued.size>64)issued.delete(issued.keys().next().value!);
   }
   function requireRuntimeSourceStamp(source:ModelDocument,submitted:DocumentStamp){
-    const issued=sourceStamps.get(source)?.get(json(submitted));
-    if(!issued||!runtimePreviewSourceCurrent(source,current))throw new Error('旧运行来源、冻结编辑链或已签发范围无效，结果未应用。');
+    const issued=sourceStamps.get(source)?.get(stampKey(submitted));
+    if(!issued||!deepJsonEqual(issued.stamp, submitted)||!runtimePreviewSourceCurrent(source,current))throw new Error('旧运行来源、冻结编辑链或已签发范围无效，结果未应用。');
     return issued;
   }
   function emit(next: ModelDocument, replacementBondOrders?: { observation?: BondOrderObservation }): ModelDocument {
@@ -684,29 +698,39 @@ export function createModelStore(initial: Structure | null = null, assignments: 
   function commit(next: ModelDocument, touched: string[] = [], createdFrom: Record<string, string> = {}, prepared?: BuilderDraft, stereochemistry = true, preserveProvenance=false, preservePreparation=false,contextChanges?:Record<string,Context>,mappedContexts=false, replacementBondOrders?: { observation?: BondOrderObservation }): ModelDocument {
     if (linkedGroup && !linkedBypass) linkedGroup.assertTopology(store, next);
     next.draft.structure.dimension ??= 3;
-    const inventoryEdit=electronicInventorySignature(current.draft.structure)!==electronicInventorySignature(next.draft.structure);
-    if(!preserveProvenance&&inventoryEdit&&current.draft.structure.atoms.length){
-      const state=electronicStateAfterModelEdit(current.draft.structure,next.draft.structure);
-      next.draft.structure.charge=state.charge;next.draft.structure.multiplicity=state.multiplicity;
-      next.electronicStateConfirmed=false;
+    const previous = current.draft.structure;
+    const structure = next.draft.structure;
+    const inventoryEdit = electronicInventorySignature(previous) !== electronicInventorySignature(structure);
+    if (!preserveProvenance) {
+      if (inventoryEdit && previous.atoms.length) {
+        if (structure.atoms.length) applyElectronicStateAfterInventoryEdit(structure, previous);
+        next.electronicStateConfirmed = false;
+      } else if (structure.atoms.length) {
+        const initialized = editableImportedStructureElectronicState(structure);
+        if (initialized !== structure) {
+          next.draft.structure = initialized;
+          next.electronicStateConfirmed = false;
+        }
+      }
     }
     if (!preserveProvenance && !replacementBondOrders?.observation && bondEvidenceGeometryKey(next.draft.structure) !== bondEvidenceGeometryKey(current.draft.structure)) clearBondEvidence(next.draft.structure);
     // A converged no-motion result can still provide a real receipt or a port
     // warning. Publish that metadata without a physical revision or Undo step.
-    if (contentKey(next) === contentKey(current)&&(!contextChanges||json(contextChanges)===json(contexts))) return acceptingRuntime||preservePreparation ? emit(next,replacementBondOrders) : current;
+    if (contentKey(next) === contentKey(current)&&(!contextChanges||deepJsonEqual(contextChanges, contexts))) return acceptingRuntime||preservePreparation ? emit(next,replacementBondOrders) : current;
     const revision = current.revision + 1;
     const input = prepared ?? { ...clone(current.draft), assignments: clone(next.draft.assignments) };
     // Every atom in the current realtime document is an authoritative anchor.
     // Historical ancestry through a replaced H must not bypass memberships
     // assigned later to that atom. Only this transaction's new lineage applies.
     input.createdFrom = {};
-    const intendedCharge = next.draft.structure.charge;
+    const { charge, multiplicity } = next.draft.structure;
     const provenance=preserveProvenance?next.draft.structure:current.draft.structure;
     const coordinatePreparation=acceptingRuntime||preservePreparation?clone(next.draft.structure.preparation):undefined;
     next.draft = commitBuilderTransaction(input, next.draft.structure, touched, createdFrom, stereochemistry,preserveProvenance);
     if(acceptingRuntime||preservePreparation)next.draft.structure.preparation=coordinatePreparation;
     // This transaction owns its total electronic state, including new sources.
-    next.draft.structure.charge = intendedCharge;
+    next.draft.structure.charge = charge;
+    next.draft.structure.multiplicity = multiplicity;
     // Imported files describe their original geometry, not the current model.
     // Keep that evidence and its original center map through actual edits.
     next.draft.structure.gaussianSource=provenance.gaussianSource;next.draft.structure.gaussianSources=provenance.gaussianSources;
@@ -737,24 +761,20 @@ export function createModelStore(initial: Structure | null = null, assignments: 
   }
   function stamp(movableAtomIds = getMovableAtomIds(current, 'all')): DocumentStamp {
     const result = makeDocumentStamp(current, movableAtomIds);
-    stamps.set(json(result), {movable:[...movableAtomIds]});
-    rememberSourceStamp(result,{movable:[...movableAtomIds]});
-    if (stamps.size > 64) stamps.delete(stamps.keys().next().value!);
+    rememberSourceStamp(result, movableAtomIds);
     return result;
   }
   function stampNativeMD(policy: NativeMDPolicy): DocumentStamp {
     const result = makeNativeMDStamp(current, policy);
-    stamps.set(json(result), {movable:current.draft.structure.atoms.map(atom=>atom.id!), nativeMDPolicy:clone(result.nativeMDPolicy!)});
-    rememberSourceStamp(result,{movable:current.draft.structure.atoms.map(atom=>atom.id!),nativeMDPolicy:clone(result.nativeMDPolicy!)});
-    if (stamps.size > 64) stamps.delete(stamps.keys().next().value!);
+    rememberSourceStamp(result, current.draft.structure.atoms.map(atom=>atom.id!));
     return result;
   }
   /** Constraint/object edits own history, but never run structural inheritance,
    * stereo normalization or preparation invalidation through the builder. */
   function commitMetadata(next:ModelDocument,contextChanges?:Record<string,Context>,atomFreezeOnly=false):ModelDocument {
     finishSelectionTransaction();
-    if(json(next.draft.structure)!==json(current.draft.structure))throw new Error('元数据事务不能修改物理结构。');
-    if(contentKey(next)===contentKey(current)&&(!contextChanges||json(contextChanges)===json(contexts)))return current;
+    if(!deepJsonEqual(next.draft.structure, current.draft.structure))throw new Error('元数据事务不能修改物理结构。');
+    if(contentKey(next)===contentKey(current)&&(!contextChanges||deepJsonEqual(contextChanges, contexts)))return current;
     validateExtras(next);
     for(const [scope,context] of Object.entries(contextChanges??contexts))if(scope!==contextScope){
       if(next.sharedConstraints?.frozenAtomIds.length||next.sharedConstraints?.coordinates.length)effectiveModelConstraints({...next,draft:{...next.draft,assignments:context.assignments},internalCoordinates:context.coordinates});else mergeModelCoordinates(context.coordinates,[]);
@@ -768,21 +788,21 @@ export function createModelStore(initial: Structure | null = null, assignments: 
   /** Numbering/electronic metadata has its own history while retaining physical
    * coordinates, source centers and optimization receipts. */
   function commitIdentityMetadata(next: ModelDocument): ModelDocument {
-    if (contentKey(next) === contentKey(current) && json(next.selection) === json(current.selection)) return current;
+    if (contentKey(next) === contentKey(current) && deepJsonEqual(next.selection, current.selection)) return current;
     validateExtras(next); authorizeScientificChange(next); finishSelectionTransaction(); recordStructureHistory();
     next.revision = current.revision + 1; next.draft.revision = next.revision; next.draft.structure.revision = next.revision;
     runtime = null; stamps.clear(); return emit(next);
   }
   function requireStamp(submitted: DocumentStamp): string[] {
-    const registered = stamps.get(json(submitted));
-    if (!registered || registered.nativeMDPolicy || submitted.nativeMDPolicy || json(makeDocumentStamp(current, registered.movable)) !== json(submitted)) throw new Error('文档或约束已变化，过期/异窗结果未应用。');
+    const registered = stamps.get(stampKey(submitted));
+    if (!registered || registered.stamp.nativeMDPolicy || submitted.nativeMDPolicy || !deepJsonEqual(makeDocumentStamp(current, registered.movable), submitted)) throw new Error('文档或约束已变化，过期/异窗结果未应用。');
     return registered.movable;
   }
   const store: ModelStore = {
     createScientificOperation(source) {
       if (source.id !== current.id || source.revision !== current.revision || source.analysisBindingId !== current.analysisBindingId)
         throw new Error('科学帧所属文档或来源已变化，请重新选择完整帧。');
-      if (json(source.draft.structure.atoms.map(atom => [atom.id, atom.element])) !== json(current.draft.structure.atoms.map(atom => [atom.id, atom.element])))
+      if (!deepJsonEqual(source.draft.structure.atoms.map(atom => [atom.id, atom.element]), current.draft.structure.atoms.map(atom => [atom.id, atom.element])))
         throw new Error('科学帧原子身份或顺序与当前文档不一致。');
       // Reuse the complete reference/constraint check without consuming or
       // installing a future synchronous edit's one-shot projected basis.
@@ -793,7 +813,7 @@ export function createModelStore(initial: Structure | null = null, assignments: 
       const isCurrent=()=>runtimePreviewSourceCurrent(owner,current);
       let applied=false;
       return { source:scientific, store:runStore, isCurrent,
-        apply(label,onAccepted) {
+        apply(label,onAccepted,periodicWrapMode) {
           if(applied)throw new Error('本次科学结果已接收，不能重复应用。');
           if(!isCurrent())return 'retained';
           if(runStore.hasTransaction?.()||runStore.isRuntimeSessionActive?.())throw new Error('科学结果尚未完成验证事务。');
@@ -805,7 +825,7 @@ export function createModelStore(initial: Structure | null = null, assignments: 
           const replay=(target:ModelStore,validateCopy?:(document:ModelDocument)=>void)=>{
             if(applied||!isCurrent())throw new Error('科学结果所属来源已变化，原结果保留。');
             const accept=scientificResultTargets.get(target);if(!accept)throw new Error('结果目标不是可接收的本机模型。');
-            const accepted=accept(scientific,candidate,label,store);
+            const accepted=accept(scientific,candidate,label,store,periodicWrapMode);
             validateCopy?.(accepted);
             applied=true;onAccepted?.(target);return accepted;
           };
@@ -862,8 +882,11 @@ export function createModelStore(initial: Structure | null = null, assignments: 
       }
       if(!data.baseline||typeof data.baseline.content!=='string')throw new Error('项目模型保存基线无效。');
       createBuilderDraft(data.baseline.structure,data.baseline.assignments);
-      normalizeRestoredPeriodicProjectState(data);
-      data.baseline.content=normalizePeriodicModelContentKey(data.baseline.content);
+      const initializeElectronicState = !options?.preserveScientificElectronicState;
+      normalizeRestoredPeriodicProjectState(data, initializeElectronicState);
+      data.baseline.content=normalizePeriodicModelContentKey(data.baseline.content, {
+        initializeElectronicState: initializeElectronicState && !data.document.analysisBindingId,
+      });
       // Install only after validation; requests/permissions belong to this run.
       contexts=data.contexts;contextScope=data.contextScope;baseline=data.baseline;
       projectHistoryLimited=data.document.projectHistoryLimited;projectHistoryArchive=retainedArchives;
@@ -987,7 +1010,7 @@ export function createModelStore(initial: Structure | null = null, assignments: 
     getContext(scope) { return scope===contextScope ? clone({assignments:current.draft.assignments,coordinates:current.internalCoordinates??[]}) : clone(contexts[scope]); },
     synchronizeGaussianBasisState(state, assignments) {
       const gaussian=contextScope==='gaussian'?{assignments:current.draft.assignments,coordinates:current.internalCoordinates??[]}:contexts.gaussian;
-      if(json(current.gaussianBasisState)===json(state)&&(assignments===undefined||json(gaussian?.assignments.basis)===json(assignments)))return;
+      if(deepJsonEqual(current.gaussianBasisState, state)&&(assignments===undefined||deepJsonEqual(gaussian?.assignments.basis, assignments)))return;
       if(runtimeEditLock||transaction)throw new Error('请先结束当前动态或几何事务，再同步基组设置。');
       const next=clone(current);next.gaussianBasisState=clone(state);
       if(assignments!==undefined){
@@ -1000,7 +1023,7 @@ export function createModelStore(initial: Structure | null = null, assignments: 
     },
     synchronizeGaussianBoundCoordinates(definitions) {
       validateGaussianBoundCoordinates(definitions,current.coordinateObjects??[],current.draft.structure);
-      if(json(current.gaussianBoundCoordinates??[])===json(definitions))return;
+      if(deepJsonEqual(current.gaussianBoundCoordinates??[], definitions))return;
       if(runtimeEditLock||transaction)throw new Error('请先结束当前动态或几何事务，再同步对象关联定义。');
       const next=clone(current);next.gaussianBoundCoordinates=clone(definitions);emit(next);
     },
@@ -1013,7 +1036,7 @@ export function createModelStore(initial: Structure | null = null, assignments: 
       scientificEditApproval = null;
       finishSelectionTransaction(true);
       if (!transaction) return;
-      if (transactionChanged && contentKey(current) === contentKey(transaction.document)&&json(snapshot().contexts)===json(transaction.contexts)) {
+      if (transactionChanged && contentKey(current) === contentKey(transaction.document)&&deepJsonEqual(snapshot().contexts, transaction.contexts)) {
         const index = past.indexOf(transaction); if (index >= 0) past.splice(index, 1);
       }
       transaction = null; transactionChanged = false; emit(clone(current));
@@ -1035,9 +1058,9 @@ export function createModelStore(initial: Structure | null = null, assignments: 
       finishSelectionTransaction(true);
       assignments={...clone(assignments),layers:assignments.layers.map(checkedInputLayerDraft)};
       if(current.sharedConstraints?.canonical){assignments.frozenAtomIds=[];coordinates=coordinates.filter(row=>row.action!=='freeze');}
-      if (scope === contextScope && json(current.draft.assignments) === json(assignments) && json(current.internalCoordinates ?? []) === json(coordinates)) return;
+      if (scope === contextScope && deepJsonEqual(current.draft.assignments, assignments) && deepJsonEqual(current.internalCoordinates ?? [], coordinates)) return;
       scientificEditApproval = null;
-      if(runtimeEditLock&&(json(current.draft.assignments)!==json(assignments)||json(current.internalCoordinates??[])!==json(coordinates)))throw new Error('动态会话未停止，不能改变模型约束。');
+      if(runtimeEditLock&&(!deepJsonEqual(current.draft.assignments, assignments)||!deepJsonEqual(current.internalCoordinates??[], coordinates)))throw new Error('动态会话未停止，不能改变模型约束。');
       if (transaction) throw new Error('请先暂停动态计算或结束手势，再切换任务约束。');
       const candidate=clone(current);candidate.draft.assignments=clone(assignments);candidate.internalCoordinates=clone(coordinates);validateExtras(candidate);
       contexts[contextScope]={assignments:clone(current.draft.assignments),coordinates:clone(current.internalCoordinates??[])};
@@ -1053,7 +1076,7 @@ export function createModelStore(initial: Structure | null = null, assignments: 
       const beforeRows=new Map(previous.coordinates.map(row=>[modelCoordinateKey(row),row]));
       const afterRows=new Map(constraints.coordinates.map(row=>[modelCoordinateKey(row),row]));
       const removedRows=new Set([...beforeRows.keys()].filter(key=>!afterRows.has(key)));
-      const replacedRows=[...afterRows].filter(([key,row])=>json(row)!==json(beforeRows.get(key)));
+      const replacedRows=[...afterRows].filter(([key,row])=>!deepJsonEqual(row, beforeRows.get(key)));
       const enabledChanged=(previous.enabled!==false)!==(constraints.enabled!==false);
       function mirror(document:ModelDocument,exact=false):ModelDocument {
         const shared=document.sharedConstraints??emptySharedConstraints(),structure=document.draft.structure;
@@ -1090,6 +1113,7 @@ export function createModelStore(initial: Structure | null = null, assignments: 
       if (current.draft.structure.charge === charge && current.draft.structure.multiplicity === multiplicity && (confirmed === undefined || (current.electronicStateConfirmed ?? false) === confirmed)) return;
       if(runtimeEditLock)throw new Error('动态会话未停止，不能修改结构或电子态。');
       const next = clone(current); next.draft.structure.charge = charge; next.draft.structure.multiplicity = multiplicity;
+      clearStaleElectronicStateSuggestion(next.draft.structure);
       if (confirmed !== undefined) next.electronicStateConfirmed = confirmed;
       clearBondEvidence(next.draft.structure);
       if ((analysisSourceInitialized || runtimeActive) && (charge !== current.draft.structure.charge || multiplicity !== current.draft.structure.multiplicity)) { commitIdentityMetadata(next); return; }
@@ -1099,7 +1123,7 @@ export function createModelStore(initial: Structure | null = null, assignments: 
     select(selection) {
       if (linkedGroup && !linkedBypass) return linkedGroup.run(store, () => store.select(selection), 'selection');
       const next = normalizeSelection(selection);
-      if (json(next) === json(current.selection)) return current;
+      if (deepJsonEqual(next, current.selection)) return current;
       if (!selectionTransaction) past.push(selectionSnapshot(current.selection));
       else if (!selectionTransaction.entry) {
         const entry = selectionSnapshot(selectionTransaction.initial);
@@ -1196,6 +1220,7 @@ export function createModelStore(initial: Structure | null = null, assignments: 
         case 'set-electronic-state': {
           if (!Number.isInteger(command.charge) || !Number.isInteger(command.multiplicity) || command.multiplicity < 1 || typeof command.confirmed !== 'boolean') throw new Error('电荷、多重度或确认状态无效。');
           next.draft.structure.charge = command.charge; next.draft.structure.multiplicity = command.multiplicity; next.electronicStateConfirmed = command.confirmed;
+            clearStaleElectronicStateSuggestion(next.draft.structure);
           if (command.charge !== current.draft.structure.charge || command.multiplicity !== current.draft.structure.multiplicity) clearBondEvidence(next.draft.structure);
           return commitIdentityMetadata(next);
         }
@@ -1415,7 +1440,17 @@ export function createModelStore(initial: Structure | null = null, assignments: 
           if(result.atoms.length!==structure.atoms.length||result.atoms.some((atom,index)=>
             atom.id!==structure.atoms[index].id||atom.element!==structure.atoms[index].element||![atom.x,atom.y,atom.z].every(Number.isFinite)))
             throw new Error('优化结果的原子身份、顺序或坐标无效。');
-          if(json(result.cell)!==json(structure.cell))throw new Error('优化结果的固定晶胞与原结构不一致。');
+          if(command.variableCell){
+            const before=structure.cell,after=result.cell;
+            if(!before||!after||!deepJsonEqual(after,{...before,vectors:after.vectors}))
+              throw new Error('变晶结果的周期方向或晶胞来源与原结构不一致。');
+            cellInverse(after);
+            if (!before.pbc.every(Boolean)) {
+              assertSurfaceCellChange(structure, after);
+              assertSurfaceFrozenAtoms(structure, after, result.atoms.map(({x,y,z})=>[x,y,z]), getFrozenAtomIds(current));
+            }
+            structure.cell=clone(after);
+          }else if(!deepJsonEqual(result.cell, structure.cell))throw new Error('优化结果的固定晶胞与原结构不一致。');
           structure.atoms=structure.atoms.map((atom,index)=>{
             const {x,y,z}=result.atoms[index];return {...atom,x,y,z};
           });
@@ -1474,12 +1509,19 @@ export function createModelStore(initial: Structure | null = null, assignments: 
         case 'set-periodic-axes': {
           if(!structure.cell||structure.periodicSource?.completeness==='partial')throw new Error('只有完整真实晶胞才能确认三个周期轴。');
           if(!Array.isArray(command.pbc)||command.pbc.length!==3||!command.pbc.every(value=>typeof value==='boolean'))throw new Error('周期方向必须是三个明确布尔值。');
-          if((structure.bonds??[]).some(bond=>bond.image?.some((value,index)=>value!==0&&!command.pbc[index])))throw new Error('当前连接引用了将关闭的周期轴；请先明确处理这些跨胞连接。');
+          const disabledImage = (image?: Vector3) => image?.some((value,index)=>value!==0&&!command.pbc[index])===true;
+          const inferredPreview = structure.cell.pbcProvenance?.kind==='unconfirmed' && structure.bondSource==='inferred';
+          const inferredEdge = (bond: Bond) => inferredPreview && (bond.perception==='periodic-distance'||bond.perception==='empirical-organic');
+          if((structure.bonds??[]).some(bond=>disabledImage(bond.image)&&!inferredEdge(bond)))throw new Error('当前连接引用了将关闭的周期轴；请先明确处理这些跨胞连接。');
+          if(inferredPreview) structure.bonds=structure.bonds?.filter(bond=>!disabledImage(bond.image));
+          if(structure.bondPerceptionIssues)structure.bondPerceptionIssues=structure.bondPerceptionIssues.filter(issue=>!disabledImage(issue.image));
           structure.cell={...structure.cell,pbc:[...command.pbc],pbcProvenance:{kind:'user-confirmed',evidence:command.evidence?.trim()||'用户明确确认周期轴'}};
           requireConfirmedPeriodicity(structure);touched=structure.atoms.map(atom=>atom.id!);return commit(next,touched,{},undefined,false);
         }
         case 'replace-structure': {
-          const replacement = createBuilderDraft(command.structure, assignmentsOf(command.assignments));
+          const incoming = editableImportedStructureElectronicState(command.structure);
+          const replacement = createBuilderDraft(incoming, assignmentsOf(command.assignments));
+          if (incoming !== command.structure) next.electronicStateConfirmed = false;
           replacement.structure = bindImportedSourceAtomIds(replacement.structure);
           replacement.baseStructure.sourceAtomIds = clone(replacement.structure.sourceAtomIds);
           replacement.assignments = sourceAssignments(replacement.structure, command.assignments ?? {});
@@ -1499,7 +1541,8 @@ export function createModelStore(initial: Structure | null = null, assignments: 
         }
         case 'replace-document': {
           next.cellCheckpoint = clone(command.fragment.cellCheckpoint);
-          const replacement = createBuilderDraft(command.fragment.structure, command.fragment.assignments);
+          const incoming = editableImportedStructureElectronicState(command.fragment.structure);
+          const replacement = createBuilderDraft(incoming, command.fragment.assignments);
           replacement.assignments.layers=replacement.assignments.layers.map(checkedInputLayerDraft);
           if(replacement.structure.modelLayers)replacement.structure.modelLayers=replacement.structure.modelLayers.map(checkedInputLayerDraft);
           next.draft = replacement; next.selection = emptySelection(); next.auxiliaryRelations = clone(command.fragment.auxiliaryRelations); next.deletedBonds = clone(command.fragment.deletedBonds);
@@ -1510,11 +1553,7 @@ export function createModelStore(initial: Structure | null = null, assignments: 
           next.sharedConstraints=clone(command.fragment.sharedConstraints);next.coordinateObjects=clone(command.fragment.coordinateObjects);
           next.gaussianBoundCoordinates=clone(command.fragment.gaussianBoundCoordinates);
           next.gaussianBasisState=undefined;
-          if(command.electronicState==='new-source'){
-            const state=reconcileElectronicStateAfterInventoryEdit(replacement.structure.atoms,replacement.structure);
-            replacement.structure.charge=state.charge;replacement.structure.multiplicity=state.multiplicity;
-            next.electronicStateConfirmed=false;
-          }
+          if (incoming !== command.fragment.structure || command.electronicState === 'new-source') next.electronicStateConfirmed = false;
           migrateCanonicalFreezes(next);
           validateExtras(next);
           return commit(next, replacement.structure.atoms.map(atom => atom.id!), {}, replacement,true,true);
@@ -1703,6 +1742,12 @@ export function createModelStore(initial: Structure | null = null, assignments: 
     isRuntimeSessionActive() { return runtimeActive || runtimeEditLock; },
     isRuntimeEditingAllowed() { return runtimeActive && runtimeIsolated; },
     finishRuntimeSession() { finishSelectionTransaction(true); runtime = null; runtimeEditLock = false; runtimeActive = false; runtimeIsolated = false; scientificEditApproval = null; },
+    wrapRuntimeModel(mode) {
+      if (!transaction) return;
+      const projection = periodicRuntimeProjection(current, mode);
+      if (!projection) return;
+      commit(projection.document, [], {}, undefined, false, true, true, projection.contexts, !!projection.contexts);
+    },
     acceptRuntimeFrame(frame: DynamicsFrame,sourceDocument?:ModelDocument) {
       try {
 
@@ -1713,7 +1758,7 @@ export function createModelStore(initial: Structure | null = null, assignments: 
         const verified=createRuntimeModelStore(sourceDocument);
         const {movable}=requireRuntimeSourceStamp(sourceDocument,frame.stamp);
         const expected=frame.stamp.nativeMDPolicy?verified.stampNativeMD(frame.stamp.nativeMDPolicy):verified.stamp(movable);
-        if(json(expected)!==json(frame.stamp))throw new Error('动态结果的启动来源或可动范围不匹配。');
+        if(!deepJsonEqual(expected, frame.stamp))throw new Error('动态结果的启动来源或可动范围不匹配。');
         verified.beginRuntimeSession();verified.beginTransaction('runtime-source-validation');
         const accepted=verified.acceptRuntimeFrame(frame);verified.endTransaction();verified.finishRuntimeSession();
         const next=clone(current);next.draft.structure=clone(accepted.draft.structure);next.attachmentPorts=clone(accepted.attachmentPorts??[]);
@@ -1721,12 +1766,14 @@ export function createModelStore(initial: Structure | null = null, assignments: 
       }
 
       if(frame.schema!==1 || !frame.sessionId || !Number.isSafeInteger(frame.seq) || frame.seq<0 || !Number.isSafeInteger(frame.step) || frame.step<0 || !Number.isFinite(frame.timeFs) || frame.timeFs<0 || frame.operation!=='md')throw new Error('动态帧协议或数值身份无效。');
-      const nativeMDPolicy = runtime?.nativeMDPolicy ?? stamps.get(json(frame.stamp))?.nativeMDPolicy;
+      const registered = runtime ? undefined : stamps.get(stampKey(frame.stamp));
+      const nativeMDPolicy = runtime?.nativeMDPolicy ?? registered?.stamp.nativeMDPolicy;
       if(nativeMDPolicy)validateNativeMDFrame(frame,nativeMDPolicy);
       else if(frame.nativeMD || frame.stamp.nativeMDPolicy)throw new Error('GFN MD帧缺少当前文档注册的专用许可。');
       const ase=frame.aseMD, structure=current.draft.structure;
+      const periodic=structure.cell?.pbc.some(Boolean)===true;
       if(ase&&(ase.driver!=='ase-bussi'||ase.dtFs!==2||ase.thermostat!=='Bussi'||ase.thermostatTimeConstantFs!==500
-        ||ase.periodic!==Boolean(structure.cell)||!supportsMDIntegrator(ase.method,ase.periodic,'ase')))throw new Error('ASE MD积分器、方法或固定晶胞回执无效。');
+        ||ase.periodic!==periodic||!supportsMDIntegrator(ase.method,ase.periodic,'ase')))throw new Error('ASE MD积分器、方法或固定晶胞回执无效。');
       const dtFs=ase?.dtFs??nativeMDPolicy?.dtFs??1;
       if(frame.timeFs!==frame.step*dtFs)throw new Error(`MD帧时间必须对应${dtFs} fs固定步长。`);
       if(structure.periodicSource?.completeness==='partial')throw new Error('部分平移矢量来源不能接受MD结果。');
@@ -1735,19 +1782,19 @@ export function createModelStore(initial: Structure | null = null, assignments: 
       if (!runtime) {
         let movable:string[];
         if(nativeMDPolicy){
-          if(json(makeNativeMDStamp(current,nativeMDPolicy))!==json(frame.stamp))throw new Error('文档或约束已变化，过期GFN MD结果未应用。');
-          movable=stamps.get(json(frame.stamp))!.movable;
+          if(!registered||!deepJsonEqual(makeNativeMDStamp(current,nativeMDPolicy), frame.stamp))throw new Error('文档或约束已变化，过期GFN MD结果未应用。');
+          movable=registered.movable;
         } else movable=requireStamp(frame.stamp);
         const coordinates=effectiveModelCoordinates(current);
         if(ase){
-          if(structure.cell&&!requireConfirmedPeriodicity(structure).pbc.every(Boolean))throw new Error('固定晶胞 ASE MD需要工作模型启用 XYZ 三个周期轴。');
-          if(json(movable)!==json(getMovableAtomIds(current,'all'))||json(ase.frozenAtomIds)!==json(getFrozenAtomIds(current)))throw new Error('ASE MD固定原子与当前文档冻结定义不符。');
+          if(periodic&&!requireConfirmedPeriodicity(structure).pbc.every(Boolean)&&isXtbMethod(ase.method))throw new Error('固定晶胞 xTB MD 需要 XYZ 周期，请改用周期 NET。');
+          if(!deepJsonEqual(movable, getMovableAtomIds(current,'all'))||!deepJsonEqual(ase.frozenAtomIds, getFrozenAtomIds(current)))throw new Error('ASE MD固定原子与当前文档冻结定义不符。');
           if(coordinates.some(row=>row.action!=='freeze'))throw new Error('ASE MD不能接管扫描定义。');
         }
         runtime={sessionId:frame.sessionId,stamp:clone(frame.stamp),nativeMDPolicy:clone(nativeMDPolicy),aseMethod:ase?.method,operation:frame.operation,seq:-1,step:-1,timeFs:-1,revision:current.revision,movable,original:clone(structure),coordinates:ase?coordinates.map(row=>resolveMDConstraint(structure,row)):coordinates};
       }
       const active=runtime;
-      if(active.sessionId!==frame.sessionId || json(active.stamp)!==json(frame.stamp) || frame.operation!==active.operation || ase?.method!==active.aseMethod || frame.seq<=active.seq || frame.step<active.step || frame.timeFs<active.timeFs || current.revision!==active.revision) throw new Error('动态帧身份、操作、顺序或当前文档已失效。');
+      if(active.sessionId!==frame.sessionId || !deepJsonEqual(active.stamp, frame.stamp) || frame.operation!==active.operation || ase?.method!==active.aseMethod || frame.seq<=active.seq || frame.step<active.step || frame.timeFs<active.timeFs || current.revision!==active.revision) throw new Error('动态帧身份、操作、顺序或当前文档已失效。');
       if(frame.structure.dimension!==3 || graphFingerprint(frame.structure)!==graphFingerprint(active.original)) throw new Error('动态帧改变了原子身份、键图或电子态。');
       createBuilderDraft(frame.structure);
       const movable=new Set(active.movable), points=new Map(frame.structure.atoms.map(a=>[a.id!,a]));
@@ -1783,7 +1830,7 @@ export function createModelStore(initial: Structure | null = null, assignments: 
       finally { acceptingRuntime=false; }
       } catch (error) { scientificEditApproval = null; throw error; }
     },
-    acceptXtbCoordinates(result,sourceDocument,optimizedBonds){
+    acceptXtbCoordinates(result,sourceDocument,optimizedBonds,periodicBonds){
       try {
 
       if(runtimeEditLock)throw new Error('动态会话未停止，不能提交xTB坐标结果。');
@@ -1792,7 +1839,7 @@ export function createModelStore(initial: Structure | null = null, assignments: 
       if(sourceDocument&&sourceDocument.revision!==current.revision){
         if(!runtimePreviewSourceCurrent(sourceDocument,current)||sourceDocument.revision!==result.request.stamp.revision)throw new Error('运行来源除原子冻结外已变化，旧xTB结果未应用。');
         ({movable}=requireRuntimeSourceStamp(sourceDocument,result.request.stamp));
-        if(json(makeDocumentStamp(sourceDocument,movable))!==json(result.request.stamp))throw new Error('xTB结果的启动来源或可动范围不匹配。');
+        if(!deepJsonEqual(makeDocumentStamp(sourceDocument,movable), result.request.stamp))throw new Error('xTB结果的启动来源或可动范围不匹配。');
         const accepted=applyXtbCoordinates(sourceDocument,result,movable);
         next=clone(current);next.draft.structure=clone(accepted.draft.structure);next.attachmentPorts=clone(accepted.attachmentPorts??[]);
       }else{
@@ -1805,7 +1852,13 @@ export function createModelStore(initial: Structure | null = null, assignments: 
         if(!ownerTransaction||request.structure.cell||request.method==='gfnff'||optimizedBonds.operation!=='perceive-bonds'
           ||optimizedBonds.bondPerceptionPolicy!=='composite-v1'||!Array.isArray(structure.bonds)
           ||structure.charge!==request.charge||structure.multiplicity!==request.uhf!+1
-          ||json(structure.atoms)!==json(next.draft.structure.atoms))throw new Error('成键回执与本次xTB优化的事务、电子态或坐标不匹配。');
+          ||!deepJsonEqual(structure.atoms, next.draft.structure.atoms))throw new Error('成键回执与本次xTB优化的事务、电子态或坐标不匹配。');
+      }
+      if(periodicBonds){
+        if(optimizedBonds||!next.draft.structure.cell?.pbc.some(Boolean)||periodicBonds.bonds.some(bond=>bond.mbo!==undefined))
+          throw new Error('周期优化的经验连接与本次坐标接管不符。');
+        next.draft.structure={...next.draft.structure,bonds:clone(periodicBonds.bonds),
+          bondSource:'inferred',bondPerceptionIssues:periodicBonds.issues.length?clone(periodicBonds.issues):undefined,molfile:undefined};
       }
       next.draft.structure=refreshBuilderStereoAfterNativeChange(current.draft.structure,next.draft.structure);
       const accepted=commit(next,movable,{},undefined,false,false,true);
@@ -1826,7 +1879,7 @@ export function createModelStore(initial: Structure | null = null, assignments: 
       if(sourceDocument&&sourceDocument.revision!==current.revision){
         if(!runtimePreviewSourceCurrent(sourceDocument,current)||sourceDocument.revision!==result.request.stamp.revision)throw new Error('运行来源除原子冻结外已变化，旧xTB停止帧未应用。');
         const {movable}=requireRuntimeSourceStamp(sourceDocument,result.request.stamp);
-        if(json(makeDocumentStamp(sourceDocument,movable))!==json(result.request.stamp))throw new Error('xTB停止帧的启动来源或可动范围不匹配。');
+        if(!deepJsonEqual(makeDocumentStamp(sourceDocument,movable), result.request.stamp))throw new Error('xTB停止帧的启动来源或可动范围不匹配。');
         const accepted=applyXtbStoppedCoordinates(sourceDocument,result,movable),next=clone(current);next.draft.structure=clone(accepted.draft.structure);next.attachmentPorts=clone(accepted.attachmentPorts??[]);
         next.draft.structure=refreshBuilderStereoAfterNativeChange(current.draft.structure,next.draft.structure);
         return commit(next,movable,{},undefined,false,false,true);
@@ -1854,7 +1907,7 @@ export function createModelStore(initial: Structure | null = null, assignments: 
       if (result.operation !== 'generate3d') throw new Error('该化学结果不是坐标事务。');
       if (current.draft.structure.cell?.pbc.some(Boolean)) throw new Error('周期结构不进行全体系三维重建。');
       const movable = requireStamp(result.stamp);
-      if (json([...result.movableAtomIds].sort()) !== json([...movable].sort())) throw new Error('内核返回的可动原子集合不匹配。');
+      if (!deepJsonEqual([...result.movableAtomIds].sort(), [...movable].sort())) throw new Error('内核返回的可动原子集合不匹配。');
       const incoming = result.structure, original = current.draft.structure;
       if (incoming.dimension !== 3 || incoming.bonds === undefined || graphFingerprint(incoming) !== graphFingerprint(original)) throw new Error('内核结果未保持完整原子身份、键图、晶胞或电子态。');
       createBuilderDraft(incoming); // finite coordinates, unique identities, structural checks
@@ -1930,7 +1983,11 @@ export function createModelStore(initial: Structure | null = null, assignments: 
         }
         validateAttachmentPorts(fragment.attachmentPorts,fragment.structure);
       }
-      if (!complete) { fragment.structure.charge = null; fragment.structure.multiplicity = null; }
+      if (!complete) {
+        fragment.structure.charge = null;
+        fragment.structure.multiplicity = null;
+        delete fragment.structure.electronicStateSuggestion;
+      }
       return clone({ schema: 'sciyue-model-fragment', version: 1, sourceDocumentId: current.id, fragment });
     },
     paste(payload: ClipboardPayload, policy: PastePolicy = {}) {
@@ -2108,7 +2165,9 @@ export function createModelStore(initial: Structure | null = null, assignments: 
         const frameIdentity=projectedFrame?.identity??(!projectedBase?defaultFrameBondIdentity(current):undefined);
         const commands=method==='execute'?[args[0] as ModelCommand]:method==='executeBatch'?args[0] as ModelCommand[]:undefined;
         const frameSelection=projectedSelection??current.selection;
-        if(commands?.length&&frameIdentity&&commands.every(command=>isFrameBondCommand(command,frameSelection))){
+        // Isolated scientific runs own their candidate graph and issued stamps.
+        // Only a view edit may project to a separate display-only scratch store.
+        if(!runtimeSource&&commands?.length&&frameIdentity&&commands.every(command=>isFrameBondCommand(command,frameSelection))){
           const raw=clone(projectedFrame?.document??current);
           if(projectedBase)raw.draft.structure=clone(projectedBase);
           const shown=clone(applyFrameBondOverride(current,raw,frameIdentity));
@@ -2161,20 +2220,54 @@ export function createModelStore(initial: Structure | null = null, assignments: 
     };
     (store as unknown as Record<string, unknown>)[method] = wrapped;
   }
-  scientificResultTargets.set(store,(source,candidate,label,origin)=>{
+  function periodicRuntimeProjection(document: ModelDocument, mode: PeriodicWrapMode) {
+    if (mode === 'off' || !document.draft.structure.cell?.pbc.some(Boolean)) return undefined;
+    const wrapped = wrapPeriodicStructure(document.draft.structure, mode, { dynamicBonds: true });
+    // A no-motion projection must not replace the working bond graph.
+    if (!wrapped.shifts.some(image => image.some(Boolean))) return undefined;
+    const transform = {
+      documentId: document.id, expectedRevision: document.revision, operation: 'wrap', structure: wrapped.structure,
+      atomMapping: document.draft.structure.atoms.map((atom, i) => ({ sourceAtomId: atom.id!, atomId: atom.id!, image: wrapped.shifts[i] })),
+    };
+    let mapped: ModelDocument;
+    try { mapped = mapStructureTransformDocument(document, transform); }
+    catch (error) {
+      if (!(error instanceof PeriodicAuxiliaryImageError)) throw error;
+      // Keep the already verified endpoint if relabeling its images cannot
+      // represent a working model's explicit auxiliary object.
+      const retained = clone(document), preparation = retained.draft.structure.preparation;
+      if (preparation) preparation.status += '；辅助关系无法表示为跨胞对象，已按原坐标采纳末帧。';
+      return { document: retained };
+    }
+    mapped.selection = clone(document.selection);
+    mapped.selection.bonds = mapped.selection.bonds.flatMap(bond => {
+      const a = document.draft.structure.atoms.findIndex(atom => atom.id === bond.atomIds[0]);
+      const b = document.draft.structure.atoms.findIndex(atom => atom.id === bond.atomIds[1]);
+      if (a < 0 || b < 0) return [];
+      const image = wrapped.shifts[a].map((shift, axis) => (bond.image?.[axis] ?? 0) + shift - wrapped.shifts[b][axis] || 0) as Vector3;
+      return [{ ...bond, image }];
+    });
+    const active = { ...contexts[contextScope], assignments: document.draft.assignments, coordinates: document.internalCoordinates ?? [] };
+    const mappedContexts = Object.fromEntries(Object.entries({ ...contexts, [contextScope]: active }).map(([scope, context]) =>
+      [scope, mapStructureTransformContext(document, transform, context)]));
+    return { document: mapped, contexts: mappedContexts };
+  }
+
+  scientificResultTargets.set(store,(source,candidate,label,origin,periodicWrapMode)=>{
     if(runtimeEditLock||transaction)throw new Error('请先结束目标模型的编辑或独占运行，再接收科学结果。');
-    if(candidate.id!==source.id||json(candidate.draft.structure.atoms.map(atom=>[atom.id,atom.element]))!==json(source.draft.structure.atoms.map(atom=>[atom.id,atom.element])))
+    if(candidate.id!==source.id||!deepJsonEqual(candidate.draft.structure.atoms.map(atom=>[atom.id,atom.element]), source.draft.structure.atoms.map(atom=>[atom.id,atom.element])))
       throw new Error('科学结果原子身份或顺序与已签发来源不一致。');
     if(origin!==store){
       if(current.analysisBindingId||analysisGeometryChanged(source.draft.structure,current.draft.structure))throw new Error('科学结果目标不是原静态帧的独立副本。');
-      if(json(effectiveModelConstraints(origin.getSnapshot()))!==json(effectiveModelConstraints(current)))throw new Error('科学结果目标的当前约束与原文档不一致。');
+      if(!deepJsonEqual(effectiveModelConstraints(origin.getSnapshot()), effectiveModelConstraints(current)))throw new Error('科学结果目标的当前约束与原文档不一致。');
     }
     const checkpoint=access.checkpoint(),next=clone(current);
     next.draft.structure=clone(candidate.draft.structure);next.attachmentPorts=clone(candidate.attachmentPorts??[]);
     const previousAccepting=acceptingScientificResult;acceptingScientificResult=true;publicationDepth++;
     try{
       store.beginTransaction(label);
-      commit(next,next.draft.structure.atoms.map(atom=>atom.id!),{},undefined,true,true,true);
+      const projection = periodicWrapMode ? periodicRuntimeProjection(next, periodicWrapMode) : undefined;
+      commit(projection?.document ?? next,next.draft.structure.atoms.map(atom=>atom.id!),{},undefined,!projection?.contexts,true,true,projection?.contexts,!!projection?.contexts);
       if(candidate.bondOrderObservation){activeBondOrders=clone(candidate.bondOrderObservation);emit(clone(current));}
       store.endTransaction();return current;
     }catch(error){const rejected=rejectedRequest;checkpoint.rollback();rejectedRequest=rejected;throw error;}

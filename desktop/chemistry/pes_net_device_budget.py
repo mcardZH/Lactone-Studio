@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import atexit
 import ctypes
 from dataclasses import dataclass
 from hashlib import sha256
-from importlib import metadata
+from importlib.machinery import PathFinder
+import json
 import os
 from pathlib import Path
 import re
 import sys
-from tempfile import TemporaryFile
+from tempfile import TemporaryDirectory, TemporaryFile
 from time import monotonic_ns
 from typing import Literal
 from uuid import UUID
@@ -250,18 +252,60 @@ class NetDeviceBudget:
             self._dxgi = None
 
 
-def _warp_runtime_scope(archive_sha256):
-    if archive_sha256 is not None:
-        if not re.fullmatch('[0-9a-f]{64}', archive_sha256):
-            raise ValueError('Warp archive identity must be its locked SHA-256')
-        return archive_sha256
-    try:
-        dist = metadata.distribution('warp-lang')
-        wheel = dist.read_text('WHEEL') or ''
-        declaration = dist.read_text('METADATA') or ''
-    except (metadata.PackageNotFoundError, OSError, UnicodeError):
-        return 'warp-unresolved'
-    return sha256((declaration + '\n' + wheel).encode('utf-8')).hexdigest()
+def _legacy_warp_identity():
+    """Identify the installed files without importing Warp or hashing a wheel."""
+    spec = PathFinder.find_spec('warp')
+    if spec is None or not spec.origin:
+        return None
+    package = Path(spec.origin).resolve(strict=True)
+    fingerprints = [str(package)]
+    for member in (package, package.parent, package.parent / 'bin',
+                   package.parent / 'bin' / 'warp.dll', package.parent / 'bin' / 'warp-clang.dll',
+                   package.parent / 'bin' / 'warp.so', package.parent / 'bin' / 'warp-clang.so'):
+        try:
+            stat = member.stat()
+        except FileNotFoundError:
+            continue
+        fingerprints.append((str(member), stat.st_dev, stat.st_ino, stat.st_size,
+                             stat.st_mtime_ns, stat.st_ctime_ns))
+    return sha256(repr(fingerprints).encode('utf8')).hexdigest()
+
+
+def _legacy_warp_location(base, partition, target):
+    location = Path(base)
+    if location.resolve(strict=True) != location:
+        return None
+    for component in ('legacy-runtime', partition, target):
+        location /= component
+        location.mkdir(exist_ok=True)
+        if location.resolve(strict=True) != location:
+            return None
+    with TemporaryFile(dir=location, prefix='.es-warp-write-') as probe:
+        probe.write(b'cache')
+        probe.flush()
+    return location
+
+
+def _previous_warp_location(base, archive_sha256, target):
+    """Reuse a prior portable cache only within the same owned data root."""
+    if (base / archive_sha256 / target).exists():
+        return None
+    if base.resolve(strict=True) != base:
+        return None
+    for version in sorted(base.iterdir()):
+        if not re.fullmatch(r'v\d+\.\d+\.\d+(?:-(?:dev\.?\d+|r\d+))*', version.name):
+            continue
+        candidate = version / archive_sha256 / target
+        receipt = candidate / '.es-warp-cache.json'
+        try:
+            if receipt.resolve(strict=True) != receipt or receipt.stat().st_size > 4096:
+                continue
+            value = json.loads(receipt.read_text(encoding='utf8'))
+            if value == dict(schema=1, archiveSha256=archive_sha256, target=target):
+                return candidate
+        except (OSError, ValueError):
+            continue
+    return None
 
 
 def _warp_cache(identity, archive_sha256):
@@ -271,25 +315,63 @@ def _warp_cache(identity, archive_sha256):
         return WarpCache(target, base, 'unconfigured')
     if 'warp' in sys.modules:
         return WarpCache(target, base, 'already-loaded')
-    scope = _warp_runtime_scope(archive_sha256)
+    if archive_sha256 is not None and not re.fullmatch('[0-9a-f]{64}', archive_sha256):
+        raise ValueError('Warp archive identity must be its locked SHA-256')
     temp = os.environ.get('TEMP')
+    if archive_sha256 is None:
+        try:
+            legacy = _legacy_warp_identity()
+            if legacy:
+                location = _legacy_warp_location(base, legacy, target)
+                if location is not None:
+                    os.environ['WARP_CACHE_PATH'] = str(location)
+                    return WarpCache(target, str(location), 'portable')
+        except OSError:
+            pass
+        private = TemporaryDirectory(prefix='es-warp-', dir=temp if temp and Path(temp).is_absolute() else None)
+        atexit.register(private.cleanup)
+        os.environ['WARP_CACHE_PATH'] = private.name
+        return WarpCache(target, private.name, 'temporary')
+    try:
+        previous = _previous_warp_location(Path(base), archive_sha256, target)
+        if previous is not None:
+            with TemporaryFile(dir=previous, prefix='.es-warp-write-') as probe:
+                probe.write(b'cache')
+                probe.flush()
+            os.environ['WARP_CACHE_PATH'] = str(previous)
+            return WarpCache(target, str(previous), 'portable')
+    except OSError:
+        pass
     choices = [('portable', Path(base))]
     if temp and Path(temp).is_absolute():
         choices.append(('temporary', Path(temp) / 'warp'))
     for status, parent in choices:
-        path = parent / scope / target
+        path = parent / archive_sha256 / target
         try:
-            path.mkdir(parents=True, exist_ok=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.parent.resolve(strict=True) != path.parent:
+                continue
+            try:
+                path.mkdir()
+                made = True
+            except FileExistsError:
+                made = False
             if path.resolve(strict=True) != path:
                 continue
             with TemporaryFile(dir=path, prefix='.es-warp-write-') as probe:
                 probe.write(b'cache')
                 probe.flush()
+            if made and status == 'portable':
+                with (path / '.es-warp-cache.json').open('x', encoding='utf-8') as marker:
+                    json.dump(dict(schema=1, archiveSha256=archive_sha256, target=target), marker)
         except OSError:
             continue
         os.environ['WARP_CACHE_PATH'] = str(path)
         return WarpCache(target, str(path), status)
-    return WarpCache(target, base, 'unavailable')
+    private = TemporaryDirectory(prefix='es-warp-')
+    atexit.register(private.cleanup)
+    os.environ['WARP_CACHE_PATH'] = private.name
+    return WarpCache(target, private.name, 'temporary')
 
 
 def prepare_net_device(torch, requested, *, warp_archive_sha256=None) -> NetDeviceBudget:

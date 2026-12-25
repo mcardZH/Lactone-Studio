@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ButtonHTMLAttributes, type HTMLAttributes, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import {X} from 'lucide-react';
+import { ArrowUpRight, X } from 'lucide-react';
 import './workspace-tab.css';
 
 type TabDataAttributes = { [key: `data-${string}`]: string | number | boolean | undefined };
@@ -12,6 +12,36 @@ export interface WorkspaceTabProps {
 }
 /** Identical artwork and dimensions for document, group and detached tab closes. */
 export function WorkspaceTabCloseIcon(){return <X size={12} className="workspace-tab-close-icon" aria-hidden="true"/>;}
+/**
+ * Unified ES native minimal icon-only detach button paired with drag-to-detach
+ * across all viewport, analysis, and plot tabs (DEC-34 / FE-PLOT-01).
+ */
+export function WorkspaceTabDetachButton({
+  onClick,
+  ariaLabel = '浮出独立窗口',
+  title = '拖出或点击浮出窗口',
+  disabled = false,
+  className = '',
+}: {
+  onClick(event: MouseEvent<HTMLButtonElement>): void;
+  ariaLabel?: string;
+  title?: string;
+  disabled?: boolean;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      className={`workspace-tab-detach ${className}`.trim()}
+      aria-label={ariaLabel}
+      title={title}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <ArrowUpRight size={12} className="workspace-tab-detach-icon" aria-hidden="true" />
+    </button>
+  );
+}
 /** Same title/dirty layout also fits the independent window's existing drag root. */
 export function WorkspaceTabTitle({children,dirty=false,className=''}:{children:ReactNode;dirty?:boolean;className?:string}){
   return <span className={`workspace-tab-title ${className}`}><span className="workspace-tab-title-text" title={typeof children==='string'||typeof children==='number'?String(children):undefined}>{children}</span>{dirty&&<span className="workspace-tab-dirty">{' *'}</span>}</span>;

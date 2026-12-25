@@ -1,6 +1,7 @@
 import type { Structure } from '../../core/types';
 import { compareConformerGeometry } from '../conformers/clustering';
 import { captureAdvancedFrame, assertAdvancedIsolated, assertFixedCellConformerSource, type AdvancedFrameSource } from './frame-source';
+import { inheritAdvancedElectronicConfirmation } from './electronic-confirmation';
 import { graphFingerprint, coordinatesFingerprint } from '../../core/modeling/graph';
 import { isPeriodic } from '../../core/periodic';
 import { sameFixedConformerCell } from '../conformers/sampling-preparation';
@@ -18,7 +19,7 @@ export function captureMixedInitial(source: AdvancedFrameSource, parent: Advance
   if(editableCanonical){
     const structure={...source.structure,charge:parent.structure.charge,multiplicity:parent.structure.multiplicity};
     return {atomMapping:structure.atoms.map(atom=>({sourceAtomId:atom.id!,taskAtomId:atom.id!})),source:captureAdvancedFrame(structure,source.ref,
-      {...source.stamp,graphFingerprint:graphFingerprint(structure)},source.label,source.constraints)};
+      {...source.stamp,graphFingerprint:graphFingerprint(structure)},source.label,source.constraints,inheritAdvancedElectronicConfirmation(source,structure))};
   }
   const canonical = parent.structure.atoms;
   const original = source.structure.atoms;
@@ -39,7 +40,7 @@ export function captureMixedInitial(source: AdvancedFrameSource, parent: Advance
     coordinates: source.constraints.coordinates.map(row => ({ ...structuredClone(row), atomIds: row.atomIds.map(id => mapping.get(id)!) })) };
   return { atomMapping, source: captureAdvancedFrame(structure, source.ref, { ...source.stamp,
     graphFingerprint: graphFingerprint(structure), coordinatesFingerprint: coordinatesFingerprint(structure), constraintsFingerprint: JSON.stringify(constraints) },
-  source.label, constraints) };
+  source.label, constraints, inheritAdvancedElectronicConfirmation(source,structure)) };
 }
 
 /** Old records win; compare geometry and identity only, never energies across methods. */

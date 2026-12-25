@@ -1,10 +1,15 @@
 """NDJSON surface worker, one serialized native operation across all sessions."""
 from __future__ import annotations
 
+import sys
+
+# CPython 3.12 platform queries can wait indefinitely on Windows WMI.
+if sys.platform == 'win32':
+    sys.modules.setdefault('_wmi', None)
+
 from concurrent.futures import ThreadPoolExecutor
 import json
 from analysis_result_wire import managed_result
-import sys
 import threading
 
 from surface_analysis import SurfaceAnalysisSession, SurfaceError

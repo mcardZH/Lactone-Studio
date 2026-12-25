@@ -6,9 +6,11 @@ const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { randomUUID } = require('node:crypto');
 const { isRecord, isSecret, isId, isToolName, newSecret, failure, errorRecord, proof, verifyProof, readMessages, sendMessage } = require('./wire.cjs');
-const { discoveryDirectory, discover, unprotect, clientIdentity, pipeName, sameExecutable, MCP_CONNECT_LAUNCH } = require('./identity.cjs');
+const { discoveryDirectory, legacyDiscoveryDirectory, discover, unprotect, clientIdentity, pipeName, sameExecutable, MCP_CONNECT_LAUNCH } = require('./identity.cjs');
 const { resolvePortableLayout } = require('../portable-layout.cjs');
 const { splitImageResult } = require('./image-result.cjs');
+const { installedConnection, installedDiscoveryDirectory, resolveBridgeInstallation, usesLegacySlots, checkInstalledLauncher } = require('./installed-connection.cjs');
+const { configureBridgeProtection } = require('./dpapi.cjs');
 const { version } = require('../../package.json');
 
 const versions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -33,10 +35,10 @@ function withAdapterTools(workspaceTools) {
 }
 const aborted = () => failure('cancelled', 'ES 操作等待已取消。');
 
-async function openBinding({ target, instance, dir, label, adapterId, signal, onTools, onClose, unseal = unprotect, getClientIdentity = clientIdentity, connectPath = pipeName }) {
+async function openBinding({ target, instance, dir, legacyDirectory, label, adapterId, signal, onTools, onClose, unseal = unprotect, getClientIdentity = clientIdentity, connectPath = pipeName }) {
   const [secret, clientKey] = await Promise.all([
     unseal(Buffer.from(instance.protectedSecret, 'base64')).then(value => value.toString('ascii')),
-    getClientIdentity(dir, label),
+    getClientIdentity(dir, label, undefined, { legacyDirectory }),
   ]);
   if (!isSecret(secret) || !isSecret(clientKey)) throw failure('authentication_failed', '无效的 ES 凭据。');
   if (signal?.aborted) throw aborted();
@@ -132,9 +134,10 @@ function portableConnection(executable = process.execPath, directory = __dirname
   return { executable, launcher: executable };
 }
 
-function launchPortable(launcher) {
+function launchDesktop(launcher, installation) {
+  if (installation?.installRoot) checkInstalledLauncher(launcher, installation.installRoot);
   const stat = fs.lstatSync(launcher);
-  if (!stat.isFile() || stat.isSymbolicLink()) throw failure('launch_unavailable', '找不到这套便携包的启动程序。');
+  if (!stat.isFile() || stat.isSymbolicLink()) throw failure('launch_unavailable', '找不到这套 Lactone Studio 的启动器。');
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'ELECTRON_RUN_AS_NODE'));
   return new Promise((resolve, reject) => {
     const child = spawn(launcher, [MCP_CONNECT_LAUNCH], { cwd: path.dirname(launcher), env, detached: true, windowsHide: true, stdio: 'ignore' });
@@ -143,19 +146,31 @@ function launchPortable(launcher) {
   });
 }
 
-const localInstances = (instances, installation) => installation
-  ? instances.filter(instance => sameExecutable(instance.executable, installation.executable)) : instances;
+function localInstances(instances, installation) {
+  if (installation?.installRoot) return instances.filter(instance => sameExecutable(instance.installRoot, installation.installRoot));
+  if (installation?.executable) return instances.filter(instance => sameExecutable(instance.executable, installation.executable));
+  return instances;
+}
 
-function runStdio({ stdin, stdout, dir, options = {}, discoverInstances = discover, bind = openBinding, launch = launchPortable, startupWaitMs = 30000 }) {
+async function scopedInstances(discoverInstances, dir, { installation, legacyDirectory }) {
+  const filter = { installRoot: installation?.installRoot };
+  const current = localInstances(await discoverInstances(dir, filter), installation);
+  if (current.length || !legacyDirectory || !usesLegacySlots(filter.installRoot)) return current;
+  // Older installed hosts publish to the old user discovery root. Only
+  // inspect it when this installation is still using the old slot layout.
+  return localInstances(await discoverInstances(legacyDirectory, filter), installation);
+}
+
+function runStdio({ stdin, stdout, dir, options = {}, discoverInstances = discover, bind = openBinding, launch = launchDesktop, startupWaitMs = 30000 }) {
   const adapterId = randomUUID();
   const connections = new Map();
   const connecting = new Map();
   const pending = new Map();
   let negotiated, clientLabel, primary, launchPending, initialized = false, ended = false;
-  const discoverLocal = async () => localInstances(await discoverInstances(dir), options.installation);
+  const discoverLocal = () => scopedInstances(discoverInstances, dir, options);
   async function waitForLocalWindow(instances, signal) {
     if (!instances.length) {
-      if (!launchPending) launchPending = Promise.resolve().then(() => launch(options.installation.launcher)).catch(error => {
+      if (!launchPending) launchPending = Promise.resolve().then(() => launch(options.installation.launcher, options.installation)).catch(error => {
         launchPending = undefined;
         throw failure('launch_failed', '无法启动这套 Lactone Studio 应用。', { message: error.message });
       });
@@ -201,7 +216,8 @@ function runStdio({ stdin, stdout, dir, options = {}, discoverInstances = discov
     let connection = connections.get(key);
     if (!connection) {
       if (connecting.has(key)) throw failure('connection_pending', '此 ES 窗口正在等待连接授权。');
-      const opening = bind({ target, instance: instances.find(row => row.instanceId === target.instanceId), dir, label: clientLabel, adapterId, signal,
+      const opening = bind({ target, instance: instances.find(row => row.instanceId === target.instanceId), dir,
+        legacyDirectory: options.legacyDirectory, label: clientLabel, adapterId, signal,
         onTools: binding => { if (binding === primary) changed(); }, onClose });
       connecting.set(key, opening);
       try { connection = await opening; }
@@ -307,26 +323,39 @@ function runStdio({ stdin, stdout, dir, options = {}, discoverInstances = discov
   return { close };
 }
 
-function readOptions(args, env) {
+function readOptions(args, env, stable) {
   const options = { instanceId: env.ES_MCP_INSTANCE_ID, windowId: env.ES_MCP_WINDOW_ID };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--list') options.list = true;
     else if (arg === '--client' && args[i + 1] && !args[i + 1].startsWith('--')) options.client = args[++i];
+    else if (stable && arg === '--install-root' && args[i + 1] && !options.installation) options.installation = installedConnection(args[++i]);
     else throw failure('invalid_option', `不支持的 ES MCP 参数 ${arg}。`);
   }
   return options;
 }
-async function main() {
-  const options = readOptions(process.argv.slice(2), process.env);
-  options.installation = portableConnection();
-  const dir = discoveryDirectory();
+async function main({ stable = false } = {}) {
+  const options = readOptions(process.argv.slice(2), process.env, stable);
+  let dir;
+  if (stable) {
+    options.installation = resolveBridgeInstallation(options.installation);
+    options.legacyDirectory = legacyDiscoveryDirectory();
+    dir = installedDiscoveryDirectory(options.installation.installRoot);
+    configureBridgeProtection(options.installation.installRoot);
+    // Windows holds the inherited working directory open. A client launched
+    // from an old slot must not pin that slot for the lifetime of the bridge.
+    process.chdir(path.dirname(process.execPath));
+  } else {
+    options.installation = portableConnection();
+    const configured = discoveryDirectory();
+    dir = configured && path.resolve(configured);
+  }
   if (options.list) {
-    process.stdout.write(`${JSON.stringify({ windows: windowsOf(localInstances(await discover(dir), options.installation)) }, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ windows: windowsOf(await scopedInstances(discover, dir, options)) }, null, 2)}\n`);
     return;
   }
   runStdio({ stdin: process.stdin, stdout: process.stdout, dir, options });
 }
 if (require.main === module) main().catch(error => { process.stderr.write(`${error.message}\n`); process.exitCode = 1; });
 
-module.exports = { runStdio, openBinding, portableConnection };
+module.exports = { runStdio, openBinding, portableConnection, main };

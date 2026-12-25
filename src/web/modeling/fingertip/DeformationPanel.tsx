@@ -1,3 +1,4 @@
+import {fingertipDefaults} from '../../../modeling/fingertip/presets';
 import { useEffect, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import {
@@ -64,6 +65,7 @@ export default function DeformationPanel(p: Props) {
   const locked = readOnly || busy;
   const scope: ObjectSettingsScope = { ...p, owner: card.id, disabled: locked, onInvalid: locked ? ignoreValidity : report };
   const frozen = sharedConstraints?.frozenAtomIds ?? card.frozen;
+  const routed = card.automaticOptimizer && !locked ? fingertipDefaults(structure,frozen) : card;
   const coordinates = sharedConstraints?.coordinates ?? [];
   const springs = card.springs ?? [];
   const edit = (patch: Partial<FingertipCard>) => {
@@ -124,6 +126,13 @@ export default function DeformationPanel(p: Props) {
         ))}
       </div>
     </div>}
+    {optimize && !(card.loadingSchedule!=='staged-v1' && card.walls.length) && <InputSettingsRow>
+      <ChoiceField label="每格优化器" value={routed.optimizer??'lbfgs'}
+        options={{lbfgs:'L-BFGS',fire2:'FIRE2',sqnm:'SQNM',bfgs:'Exp-BFGS',...(structure?.cell?.pbc.some(Boolean)?{'precon-exp':'Exp L-BFGS'}:{}),...(!structure?.cell?.pbc.some(Boolean)?{'tric-rfo':'TRIC-RFO',tric:'TRIC'}:{})}}
+        disabled={locked} onChange={optimizer=>edit({optimizer,relax:routed.relax,automaticOptimizer:false})}/>
+      <NumberField label="每格最大松弛步数" value={routed.relax??100} max={routed.optimizer==='lbfgs'?15:undefined} unit="步" min={1} integer step={1}
+        disabled={locked} onChange={relax=>edit({relax,optimizer:routed.optimizer,automaticOptimizer:false})}/>
+    </InputSettingsRow>}
     {staged && mdSettings}
     {!staged && !readOnly && !parametersOnly && <InputSettingsRow>
       <InputSettingsAction variant="surface" className="opus-workflow-cta" disabled={locked} onClick={() => dispatch({type:'upgrade-loading',cardId:card.id})}>采用新版加载</InputSettingsAction>

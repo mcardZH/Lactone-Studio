@@ -274,6 +274,19 @@ export default function MoleculeViewer({ atoms, bonds, selected=[], onSelect, in
     else previewMove(start.source,start.indices,{x:0,y:0,z:0});
   };
   const editingOverlay=!!editing&&editing.mode!=='navigate'&&(editing.mode!=='select'||interaction==='click');
+  const editingOverlayRef=useRef<HTMLDivElement|null>(null);
+  useEffect(()=>{
+    const node=editingOverlayRef.current;
+    if(!node||!editingOverlay||fallback||!ready)return;
+    const handleWheel=(event:WheelEvent)=>{
+      event.preventDefault();
+      event.stopPropagation();
+      viewer.current?.zoom(event.deltaY>0?.92:1.08);
+      viewer.current?.render();
+    };
+    node.addEventListener('wheel',handleWheel,{passive:false});
+    return()=>node.removeEventListener('wheel',handleWheel);
+  },[editingOverlay,fallback,ready]);
 
   return <div className={`molecule-stage viewer-highlights-stage${editing?' viewer-builder-stage':''}${builderLegend?' viewer-has-legend':''}`} data-editing-mode={editing?.mode} data-moving={moving} style={editing?{'--viewer-appearance-height':`${appearanceHeight}px`} as CSSProperties:undefined}>
     <div className="viewer-viewport">
@@ -287,7 +300,7 @@ export default function MoleculeViewer({ atoms, bonds, selected=[], onSelect, in
       <button className="viewer-reset-view" aria-label="重置结构视角" onClick={()=>{viewer.current?.zoomTo();viewer.current?.render();}}><RotateCcw size={14}/></button>
     </div>}
     <div ref={container} className="molecule-canvas" data-testid="molecule-canvas" data-cell-edges={cell?12:0} data-periodic-bonds={cell?(bonds??[]).filter(b=>b.image?.some(Boolean)).length:0} data-region-mode={activeRegions.length?'membership':'elements'} data-color-mode={showRegionColors?activeMode:'elements'} data-scan-count={showScan?(highlights.scan?.length??0):0} data-frozen-count={frozenAtoms.length} data-freeze-coordinate-count={showFreeze?(highlights.frozenCoordinates?.length??0):0}/>
-    {editingOverlay&&!fallback&&ready&&<div className="viewer-editing-overlay" data-testid="viewer-editing-overlay" data-mode={editing?.mode} onPointerDown={editingPointerDown} onPointerMove={editingPointerMove} onPointerUp={()=>finishMove(true)} onPointerCancel={()=>finishMove(false)} onLostPointerCapture={()=>finishMove(false)} onWheel={event=>{viewer.current?.zoom(event.deltaY>0?.92:1.08);viewer.current?.render();}}/>}
+    {editingOverlay&&!fallback&&ready&&<div ref={editingOverlayRef} className="viewer-editing-overlay" data-testid="viewer-editing-overlay" data-mode={editing?.mode} style={{overscrollBehavior:'contain'}} onPointerDown={editingPointerDown} onPointerMove={editingPointerMove} onPointerUp={()=>finishMove(true)} onPointerCancel={()=>finishMove(false)} onLostPointerCapture={()=>finishMove(false)}/>}
     {interaction==='box'&&onSelect&&!fallback&&(!editing||editing.mode==='select')&&<div className="selection-overlay" data-testid="selection-overlay" onPointerDown={event=>{const bounds=event.currentTarget.getBoundingClientRect();const x=event.clientX-bounds.left,y=event.clientY-bounds.top;drag.current={x,y,pageX:event.pageX,pageY:event.pageY,add:true};setBox({x,y,endX:x,endY:y});event.currentTarget.setPointerCapture(event.pointerId);}} onPointerMove={event=>{if(!drag.current)return;const bounds=event.currentTarget.getBoundingClientRect();setBox({x:drag.current.x,y:drag.current.y,endX:event.clientX-bounds.left,endY:event.clientY-bounds.top});}} onPointerUp={event=>{if(!drag.current||!viewer.current)return;const start=drag.current;const positions=viewer.current.modelToScreen(atoms);const xmin=Math.min(start.pageX,event.pageX),xmax=Math.max(start.pageX,event.pageX),ymin=Math.min(start.pageY,event.pageY),ymax=Math.max(start.pageY,event.pageY);const indices:number[]=[];positions.forEach((point:any,i:number)=>{if(point.x>=xmin&&point.x<=xmax&&point.y>=ymin&&point.y<=ymax)indices.push(i);});onSelect([...new Set([...selected,...indices])]);drag.current=null;setBox(null);}} onPointerCancel={()=>{drag.current=null;setBox(null);}}>{box&&<div className="selection-rectangle" style={{left:Math.min(box.x,box.endX),top:Math.min(box.y,box.endY),width:Math.abs(box.x-box.endX),height:Math.abs(box.y-box.endY)}}/>}</div>}
     {fallback && <FallbackMolecule atoms={atoms} bonds={bonds} selected={selected} onSelect={onSelect} labels={labels} elements={elements} interaction={interaction} coordinateGuide={coordinateGuide} regions={activeRegions} overlays={overlays} frozenAtoms={frozenAtoms}/>}
     {guide&&<output className="coordinate-guide-value" data-testid="coordinate-guide" data-guide-paths={guide.paths.length} data-guide-renderer={fallback?'projection':'native-3d'} aria-live="polite">{guide.error??guide.label}</output>}

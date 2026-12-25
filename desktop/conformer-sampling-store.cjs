@@ -21,7 +21,9 @@ function atomMetadata(request) {
   const atoms = request?.structure?.atoms;
   return Array.isArray(atoms) ? atoms.map(({ x, y, z, ...metadata }) => {
     const fields = Object.entries(metadata);
-    return { metadata, fields, simple: fields.length === 2 && Object.hasOwn(metadata, 'id') && Object.hasOwn(metadata, 'element') };
+    const simple = fields.length === 2 && Object.hasOwn(metadata, 'id') && Object.hasOwn(metadata, 'element');
+    const packedKeys = simple ? ['id', 'element', 'x', 'y', 'z'] : [...Object.keys(metadata), 'x', 'y', 'z'];
+    return { metadata, fields, simple, packedKeys };
   }) : undefined;
 }
 
@@ -33,9 +35,20 @@ function packFrame(frame, topology) {
   if (velocities !== null && (!Array.isArray(velocities) || velocities.length !== topology.length)) return frame;
   const coordinatesBytes = topology.length * bytesPerTriple;
   const bytes = Buffer.allocUnsafe(coordinatesBytes * (velocities === null ? 1 : 2));
+  let layouts;
   for (const [i, atom] of frame.coordinates.entries()) {
-    const { fields } = topology[i];
-    if (!atom || Object.keys(atom).length !== fields.length + 3 || fields.some(([key, value]) => !Object.hasOwn(atom, key) || !same(atom[key], value))) return frame;
+    if (!atom) return frame;
+    const { fields, packedKeys } = topology[i];
+    const atomKeys = Object.keys(atom);
+    // Nested metadata is retained verbatim in an ordinary JSON frame.
+    if (atomKeys.length !== packedKeys.length || fields.some(([key, value]) => value !== null && typeof value === 'object'
+      || !Object.hasOwn(atom, key) || !same(atom[key], value))) return frame;
+    if (atomKeys.some((key, index) => key !== packedKeys[index])) {
+      const identity = JSON.stringify(atomKeys);
+      layouts ??= new Map();
+      if (!layouts.has(identity)) layouts.set(identity, [atomKeys, []]);
+      layouts.get(identity)[1].push(i);
+    }
     const { x, y, z } = atom;
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return frame;
     const offset = i * bytesPerTriple;
@@ -50,8 +63,29 @@ function packFrame(frame, topology) {
       bytes.writeDoubleLE(velocity[2], coordinatesBytes + offset + 16);
     }
   }
-  const { coordinates, velocitiesAngstromPerFs, ...metadata } = frame;
+  // Overwrite the coordinate slots in place. Older readers already replace
+  // both slots on unpacking and can still open the same two-element tuple.
+  const metadata = { ...frame, coordinates: layouts ? [...layouts.values()] : null, velocitiesAngstromPerFs: null };
   return [metadata, bytes.toString('base64')];
+}
+
+function atomLayouts(metadata, topology) {
+  const layouts = metadata.coordinates;
+  if (layouts === undefined || layouts === null) return undefined;
+  assert(Array.isArray(layouts), 'Invalid packed sampling atom layouts');
+  const byAtom = new Map();
+  for (const layout of layouts) {
+    assert(Array.isArray(layout) && layout.length === 2 && layout.every(Array.isArray), 'Invalid packed sampling atom layout');
+    const [keys, indices] = layout;
+    const keySet = new Set(keys);
+    for (const index of indices) {
+      assert(Number.isSafeInteger(index) && index >= 0 && index < topology.length && !byAtom.has(index)
+        && keys.length === keySet.size && keys.length === topology[index].packedKeys.length
+        && topology[index].packedKeys.every(key => keySet.has(key)), 'Invalid packed sampling atom fields');
+      byAtom.set(index, keys);
+    }
+  }
+  return byAtom;
 }
 
 function unpackFrame(frame, topology, encoding) {
@@ -62,11 +96,14 @@ function unpackFrame(frame, topology, encoding) {
     'Packed sampling geometry length differs');
   const bytes = Buffer.from(encoded, 'base64');
   assert(bytes.length === coordinatesBytes || bytes.length === 2 * coordinatesBytes, 'Packed sampling geometry dimensions differ');
+  const layouts = atomLayouts(metadata, topology);
   const coordinates = new Array(topology.length), velocities = bytes.length === coordinatesBytes ? null : new Array(topology.length);
   for (const [i, { metadata, simple }] of topology.entries()) {
     const offset = i * bytesPerTriple;
     const x = bytes.readDoubleLE(offset), y = bytes.readDoubleLE(offset + 8), z = bytes.readDoubleLE(offset + 16);
-    coordinates[i] = simple ? { id: metadata.id, element: metadata.element, x, y, z } : { ...metadata, x, y, z };
+    const atom = simple ? { id: metadata.id, element: metadata.element, x, y, z } : { ...metadata, x, y, z };
+    const keys = layouts?.get(i);
+    coordinates[i] = keys ? Object.fromEntries(keys.map(key => [key, atom[key]])) : atom;
     if (velocities) velocities[i] = [bytes.readDoubleLE(coordinatesBytes + offset), bytes.readDoubleLE(coordinatesBytes + offset + 8), bytes.readDoubleLE(coordinatesBytes + offset + 16)];
   }
   return { ...metadata, coordinates, velocitiesAngstromPerFs: velocities };

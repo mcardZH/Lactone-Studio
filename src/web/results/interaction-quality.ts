@@ -2,6 +2,11 @@ import type { InteractionGridQuality, InteractionMethod } from '../../results/in
 import { validateInteractionGridQuality } from '../../results/interaction-field';
 import type { CalculationQualityTier } from './AnalysisTaskLayout';
 
+/**
+ * @deprecated Legacy Multiwfn interaction grid presets (32768 / 125k / 512k / 1728k / 4096k).
+ * Native L2 / periodic engines must use `QualityProfile[]` & `GridDomainSpec` from
+ * `src/web/results/compute-quality-profiles.ts` (DEC-34 / J-13 FOUND-06).
+ */
 export const INTERACTION_QUALITY_OPTIONS = (['toy', 'coarse', 'medium', 'fine', 'artistic', 'custom'] as const).map(tier => ({ value: tier, tier }));
 export function interactionQualityTier(quality: InteractionGridQuality): CalculationQualityTier {
   return quality.mode==='target-points'?(quality.targetPoints===32768?'toy':'artistic'):quality.mode === 'low' ? 'coarse' : quality.mode === 'medium' ? 'medium' : quality.mode === 'high' ? 'fine' : 'custom';

@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import type { GaussianSettings, Structure } from '../../core/types';
 import type { OrcaSettings } from '../../core/orca/types';
 import { defaultTaskOptions, coordinateAtoms } from '../../core/tasks';
@@ -18,7 +19,7 @@ export function rebaseCachedGaussianSettings(source:Structure|null,current:Struc
     frozenAtoms:members(options.frozenAtoms),inactiveFrozenAtoms:members(options.inactiveFrozenAtoms??[]),
     fragmentStatesConfirmed:false,irc:{...options.irc,confirmed:false},stable:{...options.stable,confirmed:false}};
   if(next.oniom){const known=new Set(current?.atoms.map(atom=>atom.id)??[]);next.oniom={...next.oniom,qmAtomIds:next.oniom.qmAtomIds.filter(id=>known.has(id)),statesConfirmed:false,topologyConfirmed:false};}
-  const inventoryChanged=JSON.stringify(source?.atoms.map(atom=>[atom.id,atom.element]))!==JSON.stringify(current?.atoms.map(atom=>[atom.id,atom.element]));
+  const inventoryChanged=!deepJsonEqual(source?.atoms.map(atom=>[atom.id,atom.element]), current?.atoms.map(atom=>[atom.id,atom.element]));
   if(inventoryChanged&&next.inheritedRoute?.basisTail){next.inheritedRoute={...next.inheritedRoute,basisTail:undefined,basisKeyword:undefined};next.inheritanceIssues=[...(next.inheritanceIssues??[]),{code:'builder-source-basis',field:'basis',severity:'missing',message:'原子中心已改变，请重新分配来源Gen基组或选择当前基组；旧中心段未沿用。'}];}
   return next;
 }

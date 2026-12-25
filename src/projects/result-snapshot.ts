@@ -225,7 +225,7 @@ async function encodeAttachment(attachment: PostprocessAttachment, writer: Proje
   }
   if(rawOutputHash&&rawOutputHash.digest()!==rawOutput!.revision)throw new Error('保存OUT原字节与候选绑定SHA不符。');
   if (inspected && attachment.readSourceText) { const current = await attachment.readSourceText(); if (current.sourceId !== inspected.sourceId || current.sourceRevision !== inspected.sourceRevision) throw new Error('原始来源在保存时改变。'); }
-  if (json(result.source) !== json(identity)) throw new Error('保存期间后处理来源身份已变化。');
+  if (!deepJsonEqual(clone(result.source), identity)) throw new Error('保存期间后处理来源身份已变化。');
   const companionBundles=await captureProjectCompanionBundles(attachment,writer);
   const rawCompanionCandidates=await captureRawProjectCompanionCandidates(attachment,writer);
   const sourceRevision=inspected?.sourceRevision??rawOutput?.revision;
@@ -318,7 +318,7 @@ export async function encodePostprocessFileDocument(document: PostprocessFileDoc
     hash.update(bytes); chunks.push({ ...await writer.write('sources', identity.name, bytes), bytes: bytes.length });
   }
   const revision = hash.digest();
-  if (identity.sha256 && identity.sha256 !== revision || json(identity) !== json(source.identity)) throw Error('科学文件在读取或保存后变化；上一有效项目保持。');
+  if (identity.sha256 && identity.sha256 !== revision || !deepJsonEqual(identity, clone(source.identity))) throw Error('科学文件在读取或保存后变化；上一有效项目保持。');
   const memo = new Map<TrajectoryResult, Promise<TrajectoryResultSnapshot>>();
   const pair = document.pair;
   if (pair && (!document.wavefunction || pair.wavefunction !== document.wavefunction.source || pair.primary.result.id !== source.selectedJobId || !postprocessFileJobSource(source))) throw Error('科学文件配对证明与所保存job不一致。');
@@ -397,3 +397,4 @@ export function decodePostprocessFileDocument(snapshot: PostprocessFileDocumentS
 }
 export const encodeResult = encodeTrajectoryResult;
 export const decodeResult = decodeTrajectoryResult;
+import { deepJsonEqual } from '../core/deep-equal';

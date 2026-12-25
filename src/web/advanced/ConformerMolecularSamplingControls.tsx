@@ -1,3 +1,4 @@
+import { NetPeriodicityNote } from '../modeling/NetPeriodicityNote';
 import { NetDispersionFields } from '../modeling/NetDispersionFields';
 import { NetSolvationFields } from '../modeling/NetSolvationFields';
 import { netMethodSupportsSolvation } from '../../modeling/pes/net-solvation';
@@ -54,9 +55,11 @@ export default function ConformerMolecularSamplingControls(p:{value:SamplingDraf
         onChange={method=>p.onChange(changeSamplingMethod(d,method as SamplingDraft['method'],periodic))}/>
       {net?<ConformerDeviceField device={device} onChange={device=>update({device})} ariaLabel="采样设备"/>:
         !periodic&&conformerAlpbPresets(d.method).length>0&&<ConformerSolventField method={d.method} value={d} onChange={value=>update(value)} ariaLabel="采样溶剂"/>}
+      {net&&<NetDispersionFields variant="toggle" method={d.method} value={d.dispersion} onChange={dispersion=>update({dispersion})}/>}
     </InputSettingsRow>
     {net&&<>
-      <NetDispersionFields method={d.method} value={d.dispersion} onChange={dispersion=>update({dispersion})}/>
+      <NetPeriodicityNote structure={p.source?.structure}/>
+      <NetDispersionFields variant="settings" method={d.method} value={d.dispersion} onChange={dispersion=>update({dispersion})}/>
       <NetSolvationFields method={d.method} periodic={periodic} value={netSolvation} onChange={netSolvation=>update({netSolvation})}/>
     </>}
     <InputSettingsRow>

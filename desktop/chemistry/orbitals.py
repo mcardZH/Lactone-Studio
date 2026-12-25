@@ -428,7 +428,7 @@ class MultiwfnSession:
     requesting the next. stop() may be called from another thread. Continuing
     generate() reuses completed entries and restarts the native process if needed.
     """
-    def __init__(self, executable, source_path, grid, threads, memory_budget_bytes, workspace_path, mode='all',expected_settings_revision=None,progress_callback=None,native_start_callback=None,expected_native_binary=None):
+    def __init__(self, executable, source_path, grid, threads, memory_budget_bytes, workspace_path, mode='all',expected_settings_revision=None,progress_callback=None,native_start_callback=None,expected_native_binary=None,verified_metadata=None):
         self.progress_callback=progress_callback
         self.native_start_callback=native_start_callback
         self.executable=Path(executable).resolve()
@@ -436,13 +436,26 @@ class MultiwfnSession:
         self.resources,settings=resolve_resources(self.executable,threads,memory_budget_bytes)
         if expected_native_binary is not None: require_native_binary_grant(self.resources, {'nativeBinaryIdentity':expected_native_binary})
         if expected_settings_revision is not None and self.resources['settingsRevision']!=expected_settings_revision: raise OrbitalError('resource-changed','Multiwfn settings changed after planning; refresh the resource configuration.')
-        self.metadata=inspect_wavefunction(source_path); self.grid=grid; self.threads=self.resources['threads']
+        self.metadata=verified_metadata if verified_metadata is not None else inspect_wavefunction(source_path); self.grid=grid; self.threads=self.resources['threads']
         self.mode=mode; self.plan=plan_grid(self.metadata,grid,self.resources['memoryBudgetBytes'],mode,native_static_image_bytes=self.resources['nativeStaticImageBytes'])
         self.cache={}; self.cube_header=None; self.process=None; self._job=None; self.closed=False; self.stopped=threading.Event(); self._lock=threading.Lock(); self._lifecycle=threading.RLock()
         root=Path(workspace_path).resolve(); root.mkdir(parents=True,exist_ok=True)
         self.work=Path(tempfile.mkdtemp(prefix='orbital-session-',dir=root)); self.backend=None
         self.input_path=self.work/('source.fchk' if self.metadata['format']=='fchk' else 'source.molden')
-        shutil.copyfile(self.metadata['sourcePath'],self.input_path)
+        if verified_metadata is None:
+            shutil.copyfile(self.metadata['sourcePath'],self.input_path)
+        else:
+            digest=hashlib.sha256()
+            try:
+                with Path(source_path).open('rb') as source, self.input_path.open('xb') as target:
+                    for block in iter(lambda: source.read(1024*1024),b''):
+                        digest.update(block)
+                        target.write(block)
+                if digest.hexdigest()!=self.metadata['sourceSha256']:
+                    raise OrbitalError('source-changed','Source changed while preparing the native input.')
+            except Exception:
+                self.close()
+                raise
         (self.work/'settings.ini').write_bytes(settings)
         self._queue=queue.Queue()
         self._output_tail=''; self._native_phase='idle'; self._memory={}; self.last_diagnostics=None

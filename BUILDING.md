@@ -74,6 +74,76 @@ globally, change PATH, execute a downloaded installer, or run scientific jobs.
 Self-built output need not be bit identical to the maintained binary; it remains
 unvalidated until separately tested.
 
+## Offline Windows Setup and its corresponding source archive
+
+Windows Setup builds use the existing portable-shaped assembly as a staging
+input. The installer is a single Inno Setup executable, while the source ZIP is
+built from the exact corresponding source snapshot. Setup asks for one folder.
+It places program slots in `app/`, the persistent client bridge in
+`mcp/es-mcp-bridge.exe`, and user data in `data/` under the chosen root.
+The Advanced option can point to an external shared data folder. The separate
+import page reads a signed public 2.2.1 portable root or a signed installed
+root with a supported version up to the current program. Use a distinct
+destination for an independent import. Existing installations using `apps/` retain their slot directory in place.
+
+Build the top-level launcher with the materialized Zig toolchain:
+
+```text
+node scripts/release/build-installed-launcher.mjs --version 2.2.2 --toolchain ABS_TOOLCHAIN_DIRECTORY --output ABS_NEW_LAUNCHER_DIRECTORY
+```
+
+Supply `assemble-setup.py` with an exact manifest-bearing candidate, the
+compiled launcher and a fresh output directory. Pass the `es-worker-job.exe`,
+`es-mcp-dpapi.node`, standalone `es-mcp-bridge.exe` and its corresponding Node.js
+license as `--worker`, `--dpapi-addon`, `--bridge` and `--bridge-license`. Pass the frozen source export
+directory as `--source`. The tool hashes each payload member and verifies the
+source archive against the source export manifest. `--all-layers --published-at`
+also produces the complete layer archives and unsigned feed manifest for signing.
+
+The Windows process-identity helper is an AnyCPU (MSIL) app-core DLL that
+loads in both x64 and native ARM64 Windows PowerShell.
+The source archive includes the reviewed binary and its corresponding
+`desktop/task-system/platform/windows-process-identity.cs`. Normal application
+queries load that assembly. The packaged application does not compile it.
+
+To rebuild a local development copy, run the Windows Framework x64 C#
+compiler from the project root. The Framework compiler may produce different
+module IDs on a repeat build. Release staging requires the reviewed binary
+and corresponding source hashes in `assemble-setup.py`.
+
+```powershell
+$csc = Join-Path $env:SystemRoot 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+& $csc /nologo /target:library /optimize+ /platform:anycpu /out:windows-process-identity.dll desktop\task-system\platform\windows-process-identity.cs
+```
+
+For the final installer, supply the explicit Inno compiler path as `--iscc`,
+and provide the signed channel envelope as `--signatures`. The assembler verifies
+the envelope against the selected channel trust key and against the staged files
+before compiling. Its output is `Ester-Studio-v2.2.2-Setup.exe` and
+`Ester-Studio-v2.2.2-source-code.zip` (the Beta installer has `-Beta-Setup.exe`
+in its name). Engineering builds with `--test` require an explicit `/DIR` and
+`/ES_TEST=1`, skip desktop shortcuts, and use the same local program layout.
+The optional `/ES_SHARED_DATA` argument overrides the default `data/` directory.
+
+For a Dev machine version such as `2.2.2-dev2`, select the Beta channel
+and an empty revision. The resulting installer is named after that version.
+A public 2.2.1 portable user starts with Setup. Installed users may also import
+from a different supported installation. Import follows the source installation's
+actual data location and leaves its program and data in place.
+In installed Dev builds the chosen shared data root can contain
+`dev-update-source.json`, for example
+`{"schemaVersion":1,"source":"http://192.168.1.20:8765/update.json"}`.
+Use the actual host serving the signed Dev manifest and its named layer archives.
+The same setting accepts HTTPS, an absolute local path or a Windows share.
+The Stable installation checks official GitHub releases. A Dev installation checks
+its configured Dev source and official releases and selects the highest eligible
+version. Each source authenticates with its own keys. The installed root keeps
+its original channel and data location when a Dev installation adopts Stable code.
+Checking a new installation reads release metadata. Downloading the signed
+program layers requires the user's action until automatic downloads are enabled.
+Keep both channel-specific public keys when packaging and keep private signing
+keys outside all product and source artifacts.
+
 ## 1. Frontend and locked Electron bootstrap
 
 ```text

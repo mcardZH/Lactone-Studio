@@ -8,6 +8,7 @@ export interface FirstRunLicenseSnapshot {
   prompt: boolean;
 }
 export interface FirstRunLicenseBridge {
+  confirmWorkbenchReady?(): Promise<boolean>;
   readFirstRunLicense(): Promise<FirstRunLicenseSnapshot>;
   acknowledgeFirstRunLicense(request: { licenseSha256: string }): Promise<FirstRunLicenseSnapshot>;
 }

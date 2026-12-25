@@ -1,11 +1,12 @@
 'use strict';
+const { isDeepStrictEqual } = require('node:util');
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
 const { randomUUID, createHash } = require('node:crypto');
 const { normalizeWorkbenchPreferences, createDefaultWorkbenchPreferences } = require('./workbench-layout-runtime.cjs');
 const LIMIT = 1024 * 1024;
-const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const equal = (a, b) => isDeepStrictEqual(a, b);
 const identity = stat => [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
 const version = (name, bytes) => createHash('sha256').update(name + '\0').update(bytes).digest('hex');
 function request(value) {

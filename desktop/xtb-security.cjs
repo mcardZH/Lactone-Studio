@@ -17,6 +17,10 @@ const SOLVATION_SOLVENTS=Object.freeze(Object.fromEntries(['alpb','gbsa'].map(mo
 const INTERNAL_CONSTRAINT_POLICY = Object.freeze({ forceConstant: 20, forceConstantUnit: 'hartree/bohr^2', bondToleranceAngstrom: 0.001, angleToleranceDegree: 0.1 });
 const NATIVE_RF_PRESETS = Object.freeze({ loose: 'loose', medium: 'normal', tight: 'tight' });
 const ELEMENTS = 'H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc Lv Ts Og'.split(' ');
+function assertPeriodicBondOrderUnavailable(request) {
+  assert(request.calculation!=='singlepoint'||!isPeriodic(request),
+    '周期结构使用经验距离判键，旧周期 GFN2 键级入口已停用。能量单点请使用势能面单点任务。');
+}
 function sessionIdentity(value) { assert(string(value,100) && /^[A-Za-z0-9_-]+$/.test(value),'Invalid xTB session identity'); return value; }
 function validateStart(value, cpuResources = cpuResourceSnapshot()) {
   boundedJSON(value);assert(plain(value),'Invalid xTB request');
@@ -35,6 +39,7 @@ function validateStart(value, cpuResources = cpuResourceSnapshot()) {
   assert(value.structure.periodicSource?.completeness!=='partial','xTB requires a complete cell, not partial translation vectors');
   if(value.structure.cell!==undefined){const cell=value.structure.cell;assert(plain(cell)&&Array.isArray(cell.pbc)&&cell.pbc.length===3&&cell.pbc.every(flag=>typeof flag==='boolean')&&Array.isArray(cell.vectors)&&cell.vectors.length===3&&cell.vectors.every(vector=>Array.isArray(vector)&&vector.length===3&&vector.every(number=>Number.isFinite(number)&&Math.abs(number)<=1e6)),'xTB requires a finite complete cell');assert(cell.origin===undefined||Array.isArray(cell.origin)&&cell.origin.length===3&&cell.origin.every(Number.isFinite),'Invalid box origin');const [a,b,c]=cell.vectors,det=a[0]*(b[1]*c[2]-b[2]*c[1])-a[1]*(b[0]*c[2]-b[2]*c[0])+a[2]*(b[0]*c[1]-b[1]*c[0]);assert(!cell.pbc.some(Boolean)||Number.isFinite(det)&&Math.abs(det)>1e-8,'xTB requires a nonsingular periodic cell');}
   const periodic=isPeriodic(value);assert(periodic||!value.structure.bonds?.some(bond=>bond.image?.some(number=>number!==0)),'Image bonds require a periodic cell');
+  assertPeriodicBondOrderUnavailable(value);
   assert(value.nativeOptimizationPreset===undefined||calculation==='optimize'&&!periodic&&value.optimizationPool&&Object.values(NATIVE_RF_PRESETS).includes(value.nativeOptimizationPreset),'Explicit native RF preset requires an isolated managed conformer optimization');
   if(value.solvation!==undefined){const solvation=value.solvation;assert(plain(solvation)&&Object.keys(solvation).length===2&&Object.keys(solvation).every(key=>['model','solvent'].includes(key))&&solvation.model==='alpb'&&typeof solvation.solvent==='string','Invalid xTB solvation request');assert(!periodic,'Implicit solvation is restricted to isolated structures');assert(supportsXtbAlpb(value.method,solvation.solvent,periodic),'Solvation model/solvent is not parametrized for the selected xTB method');}
   assert(value.electronicProperties===undefined||typeof value.electronicProperties==='boolean','Invalid xTB electronic properties option');
@@ -266,4 +271,4 @@ function nativeBondOrders(text,request){
   }
   const result={definition:'mayer-ao',sourceField:'wbo',threshold:.1,entries};boundedJSON(result);return result;
 }
-module.exports={METHODS,LIMITS,SOLVATION_SOLVENTS,INTERNAL_CONSTRAINT_POLICY,NATIVE_RF_PRESETS,sessionIdentity,validateStart,xyzInput,xcontrolInput,invocation,nativeSolvation,optimizedCoordinates,convergence,singlepointConvergence,gxtbSpin,nativeBondOrders,sccIterationLimit,measure,constraintResiduals,validateNativeConstraints,nativeOptimizationFailure,optimizerFor,createTrajectoryParser,isPeriodic};
+module.exports={METHODS,LIMITS,SOLVATION_SOLVENTS,INTERNAL_CONSTRAINT_POLICY,NATIVE_RF_PRESETS,sessionIdentity,validateStart,assertPeriodicBondOrderUnavailable,xyzInput,xcontrolInput,invocation,nativeSolvation,optimizedCoordinates,convergence,singlepointConvergence,gxtbSpin,nativeBondOrders,sccIterationLimit,measure,constraintResiduals,validateNativeConstraints,nativeOptimizationFailure,optimizerFor,createTrajectoryParser,isPeriodic};

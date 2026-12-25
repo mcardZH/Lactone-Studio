@@ -1,4 +1,5 @@
 "use strict";
+const { isDeepStrictEqual } = require('node:util');
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
@@ -38,6 +39,7 @@ async function recoverHostLibrary({
 	settings,
 	dependencies,
 	protocol,
+	supportedCapabilities,
 	probe,
 	owners,
 	jobs,
@@ -83,10 +85,7 @@ async function recoverHostLibrary({
 		targetDirectory: target,
 		libraryId: expected.libraryId,
 		protocol,
-		supportedCapabilities: require("./library/markers.cjs").CAPABILITIES.concat(
-			"es:task-postprocess-cache-v1",
-			"es:task-environment-sites-v1"
-		)
+		supportedCapabilities
 	});
 	const transport = createLocalTransport({ environmentId: "es-recovery-local" });
 	let targetStore;
@@ -127,10 +126,7 @@ async function recoverHostLibrary({
 			protocol,
 			processIdentity: context.identity,
 			probeProcessIdentity: probe,
-			supportedCapabilities: require("./library/markers.cjs").CAPABILITIES.concat(
-				"es:task-postprocess-cache-v1",
-				"es:task-environment-sites-v1"
-			)
+			supportedCapabilities
 		});
 		const acquired = await targetStore.acquireManager();
 		if (!acquired.acquired) throw fail("RECOVERY_MANAGER_UNAVAILABLE");
@@ -141,7 +137,7 @@ async function recoverHostLibrary({
 				const records = targetStore.list(kind, { limit: 1000, offset });
 				for (const record of records) {
 					const value = mapLocations(record, kind, expected.root, target, copied);
-					if (JSON.stringify(value) === JSON.stringify(record)) continue;
+					if (isDeepStrictEqual(value, record)) continue;
 					value.revision = record.revision + 1;
 					mutations.push({
 						kind,

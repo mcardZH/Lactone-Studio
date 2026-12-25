@@ -5,10 +5,15 @@ Mappings describe source lineage, never frozen/group state or accepted history.
 """
 from __future__ import annotations
 
+import sys
+
+# CPython 3.12 platform queries can wait indefinitely on Windows WMI.
+if sys.platform == 'win32':
+    sys.modules.setdefault('_wmi', None)
+
 import copy
 import json
 import math
-import sys
 import warnings
 
 import numpy as np

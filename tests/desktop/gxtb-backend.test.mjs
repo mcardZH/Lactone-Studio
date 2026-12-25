@@ -218,7 +218,8 @@ test('g-xTB backend validates POSIX executable permissions, injects library/XTBP
     });
     await uncheckSymStore.select(noLibDist.executable);
     const uncheckInfo = await uncheckSymStore.info();
-    assert.equal(uncheckInfo.status, 'program-unavailable');
+    assert.equal(uncheckInfo.status, 'unchecked');
+    await assert.rejects(() => uncheckSymStore.resolve(), /链接|symlink|ordinary/i);
   });
 });
 

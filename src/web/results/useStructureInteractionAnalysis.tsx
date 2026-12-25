@@ -150,6 +150,7 @@ export function useStructureInteractionAnalysis(options: StructureInteractionAna
       <InteractionAnalysisInstance analysisId={value.id} context={value.context} document={null} structure={value.document.draft.structure}
         draftState={value.draftState} contextPool={value.pool}
         modelDocument={value.document} wavefunctionAvailable={false} active={analysisActive && !surfaceSelected && value === owner}
+        computeActive={analysisActive && value === owner}
         available={value === owner} desktop={options.desktop} capturePort={value === owner ? options.capturePort ?? capture.selectionPort : undefined}
         onProjection={value.publish} onMeshObserverReady={value.bind} onInteractionReady={value.bindInteraction} onOpenScatter={options.onOpenScatter ?? (snapshot => {
           if (!sameSurfaceContext(snapshot.context, value.context)) return;
@@ -175,7 +176,7 @@ export function useStructureInteractionAnalysis(options: StructureInteractionAna
         interactionControls={instance.kind==='interaction'?content:undefined}
         surfaceControls={instance.kind==='surface'?owners.filter(value=>value.hirshfeldAvailable).map(value=><div key={value.id} hidden={value!==owner}>
           <HirshfeldAnalysisInstance analysisId={instance.id+':'+value.id} mcpOwnerId={instance.id} context={value.context} structure={value.document.draft.structure}
-            active={active&&value===owner} available={value===owner} capturePort={value===owner?options.capturePort??capture.selectionPort:undefined}
+            active={active&&value===owner} computeActive={analysisActive&&value===owner} available={value===owner} capturePort={value===owner?options.capturePort??capture.selectionPort:undefined}
             onProjection={value.publishHirshfeld} onMeshObserverReady={observer=>{value.hirshfeldObserver=observer??undefined;}}
             onColorbarLayoutReady={setter=>{value.hirshfeldColorbar=setter??undefined;}} onExportImage={options.onExportImage} onError={options.onError}/>
         </div>):undefined}/>}/></ResultsMcpPlotScope>

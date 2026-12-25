@@ -204,3 +204,57 @@
 }
 .model-simulation-card.xtb-optimization-panel .xtb-electronic-fields>label {flex-direction:row;align-items:center;}
 .model-simulation-card.xtb-optimization-panel .xtb-electronic-fields>label select {width:auto;}
+
+.xtb-optimization-panel .compact-opt-fields .optimization-primary-row {grid-template-columns:minmax(0,1.35fr) minmax(0,.85fr) auto}
+.xtb-optimization-panel .compact-opt-fields .optimization-primary-row .model-simulation-actions {grid-column:auto}
+.xtb-optimization-panel.model-simulation-card .optimization-primary-row .model-simulation-actions>button {
+  width:auto; min-inline-size:54px; min-width:54px; max-width:none; padding-inline:8px; align-self:end;
+}
+.xtb-optimization-panel .model-simulation-actions .opt-start:not(:disabled) {
+  background:var(--ui-action-primary-bg)!important; border-color:var(--ui-action-primary-bg)!important; color:white!important; font-weight:600;
+}
+.xtb-optimization-panel .model-simulation-actions .opt-start:hover:not(:disabled) {background:var(--ui-action-primary-hover)!important}
+.xtb-optimization-panel .compact-flags {display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px}
+.xtb-optimization-panel .compact-flags .shared-input-checkbox {width:auto; white-space:nowrap; display:inline-flex; align-items:center; gap:5px}
+.xtb-optimization-panel .compact-flags .shared-input-checkbox span {color:var(--ui-control-ink)!important}
+.xtb-optimization-panel .compact-opt-fields .xtb-electronic-fields,
+.xtb-optimization-panel .compact-opt-fields .opus-curve-shell {margin-top:0}
+.xtb-optimization-panel .compact-opt-fields>.shared-input-stack {row-gap:6px}
+.xtb-optimization-panel .xtb-run-settings {margin-block:1px; border:0; padding-top:0}
+.xtb-optimization-panel .xtb-run-settings .opt-summary {font-size:var(--ui-small-size); color:var(--ui-label-ink); margin-right:4px}
+.xtb-optimization-panel .xtb-run-settings>.opus-accordion-header {position:relative}
+.xtb-optimization-panel .xtb-run-settings>.opus-accordion-header .opus-accordion-actions {pointer-events:none;max-inline-size:calc(100% - 98px)}
+.xtb-optimization-panel .xtb-run-settings .opt-summary {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.xtb-optimization-panel .xtb-run-settings>.opus-accordion-header .opus-accordion-toggle:after {position:absolute; inset:0; content:''}
+.xtb-optimization-panel .xtb-run-settings>.opus-accordion-header,
+.xtb-optimization-panel .xtb-run-settings>.opus-accordion-header .opus-accordion-toggle {min-block-size:30px!important; padding-block:0!important}
+.xtb-optimization-panel .xtb-run-settings .optimization-limit-row {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; align-items:end}
+.xtb-optimization-panel .optimization-limit-row>label {display:grid; min-width:0; gap:3px}
+.xtb-optimization-panel .optimization-limit-row :is(input:not([type=checkbox]),select,.numeric-adaptive) {width:100%!important; min-width:0!important}
+.xtb-optimization-panel .compact-opt-fields .xtb-optimization-status {color:var(--ui-label-ink);font-size:var(--ui-small-size);margin:0;line-height:1.45}
+@container(max-width:345px){
+  .xtb-optimization-panel .compact-opt-fields .optimization-primary-row {grid-template-columns:minmax(0,1fr) max(68px,34%)}
+  .xtb-optimization-panel .xtb-run-settings .optimization-limit-row {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .xtb-optimization-panel .compact-opt-fields .optimization-primary-row .model-simulation-actions {grid-column:1/-1;justify-self:end}
+  .xtb-optimization-panel .compact-flags {gap:4px 8px}
+}
+@container(max-width:230px){
+  .xtb-optimization-panel .xtb-run-settings .opt-summary {display:none}
+}
+.xtb-optimization-panel .opus-curve-foot {flex-wrap:wrap}
+.xtb-optimization-panel .opus-curve-foot select[aria-label="变晶曲线指标"] {
+  width:auto;max-width:100%;height:var(--ui-control-primary-height);font-size:var(--ui-small-size);margin-inline-start:auto;
+}
+.xtb-optimization-panel .cell-curve-replay {display:flex;align-items:center;gap:6px}
+.xtb-optimization-panel .cell-curve-replay input[type=range] {flex:1;min-width:0;accent-color:var(--opus-accent)}
+.xtb-optimization-panel .cell-changes .opus-accordion-body {padding-inline:0}
+
+.xtb-optimization-panel .xtb-optimization-status:has(+.opus-curve-shell[data-cell-result][data-expanded=true]) {
+  position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);
+}
+@container(max-width:250px) {
+  .xtb-optimization-panel .opus-curve-kpis {grid-template-columns:minmax(0,1fr)}
+  .xtb-optimization-panel .opus-curve-kpi {flex-direction:row;align-items:center;justify-content:space-between;gap:3px}
+  .xtb-optimization-panel .opus-curve-kpi small {white-space:normal}
+  .xtb-optimization-panel .opus-curve-kpi strong {flex-shrink:0}
+}

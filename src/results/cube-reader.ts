@@ -1,4 +1,5 @@
 import type { Vector3 } from '../core/types';
+import { CompleteByteLines } from './byte-text-lines';
 import { assertResultNotAborted, type ResultInputFile } from './contracts';
 import { SCIENTIFIC_NUMBER, scientificRoundingInterval } from './scientific-contracts';
 import type { CubeAtom, SurfaceFieldPrecision, SurfaceGrid, SurfaceLengthUnit, SurfaceScalarField, SurfaceValidDomain } from './surface-contracts';
@@ -257,7 +258,41 @@ export type CubeDatasetStreamOptions = CubeDatasetReadOptions & Pick<CubeStreamO
 async function readCubeParser(file: CubeStreamSource, options: CubeDatasetStreamOptions, headerOnly: boolean, advanced = false, observeBytes?: (bytes: Uint8Array) => void): Promise<CubeParser> {
   assertResultNotAborted(options.signal);
   if (!Number.isSafeInteger(file.size) || file.size < 1) fail('limit', 'Cube文件须非空且字节数可精确表示。');
-  const parser = new CubeParser(options, advanced), reader = file.stream().getReader(), decoder = new TextDecoder('utf-8', { fatal: true });
+  const parser = new CubeParser(options, advanced), reader = file.stream().getReader(), scanner = new CompleteByteLines();
+  const rows: string[] = [];
+  let bodyDecoder: TextDecoder | undefined, damagedBody = false, scanned = 0, bodyBytes = 0, bodyMayCarry = false;
+  function flush(final = false) {
+    parser.push(rows.join(''), headerOnly, final);
+    rows.length = 0;
+  }
+  const receive = ({text}: {text: string}) => rows.push(text + '\n');
+  // Header comments may use a Windows legacy encoding. Once in the numeric
+  // data, keep the existing chunked fast path. On a corrupt suffix, commit
+  // only tokens whose terminating whitespace preceded the damaged bytes.
+  function readBody(page: Uint8Array, final = false) {
+    if (damagedBody) return;
+    const width = scanner.textEncoding === 'utf-16le' ? 2 : 1;
+    let text: string;
+    try { text = bodyDecoder!.decode(page, { stream: !final }); }
+    catch {
+      damagedBody = true;
+      let safe = 0;
+      while (!bodyMayCarry && safe + width <= page.length) {
+        const code = width === 2 ? page[safe] | page[safe + 1] << 8 : page[safe];
+        if (code === 0) fail('invalid', 'Cube文本包含NUL，可能是二进制文件。');
+        if (code > 0x7f) break;
+        safe += width;
+      }
+      text = new TextDecoder(scanner.textEncoding).decode(page.subarray(0, safe));
+      final = false;
+    }
+    if (text.includes('\0')) fail('invalid', 'Cube文本包含NUL，可能是二进制文件。');
+    parser.push(text, headerOnly, final);
+    bodyBytes += page.length;
+    bodyMayCarry = width === 1
+      ? page.length > 0 && page[page.length - 1] > 0x7f
+      : bodyBytes % 2 !== 0 || page[page.length - 1] >= 0xd8;
+  }
   let bytes = 0, complete = false, lastYield = performance.now();
   const abort = () => { void reader.cancel().catch(() => {}); };
   options.signal?.addEventListener('abort', abort, { once: true });
@@ -265,12 +300,27 @@ async function readCubeParser(file: CubeStreamSource, options: CubeDatasetStream
     while (true) {
       assertResultNotAborted(options.signal);
       const next = await reader.read(); assertResultNotAborted(options.signal);
-      if (next.done) { complete = true; parser.push(decoder.decode(), headerOnly, true); break; }
+      if (next.done) {
+        complete = true;
+        if (bodyDecoder) readBody(new Uint8Array(), true);
+        else { scanner.final(receive); flush(true); }
+        break;
+      }
       bytes += next.value.byteLength; if (bytes > file.size) fail('invalid', 'Cube来源超过声明字节数。');
       for (let offset = 0; offset < next.value.length; offset += 65536) {
         const page = next.value.subarray(offset, offset + 65536);
         observeBytes?.(page);
-        parser.push(decoder.decode(page, { stream: true }), headerOnly);
+        if (bodyDecoder) readBody(page);
+        else {
+          scanner.append(page, receive);
+          flush();
+          if (scanner.damageReason === 'NUL') fail('invalid', 'Cube文本包含NUL，可能是二进制文件。');
+          if (parser.headerComplete && !headerOnly && !scanner.damageReason) {
+            bodyDecoder = new TextDecoder(scanner.textEncoding, { fatal: true });
+            readBody(page.subarray(scanner.consumedByteEnd - scanned));
+          }
+        }
+        scanned += page.length;
         if (headerOnly && parser.headerComplete) return parser;
         if (options.yieldToHost && performance.now() - lastYield >= 10) {
           await new Promise<void>(resolve => setTimeout(resolve, 0));
@@ -280,6 +330,7 @@ async function readCubeParser(file: CubeStreamSource, options: CubeDatasetStream
       }
     }
     if (bytes !== file.size) fail('invalid', 'Cube来源大小与导入时声明不一致。');
+    if (scanner.damageReason === 'NUL') fail('invalid', 'Cube文本包含NUL，可能是二进制文件。');
     return parser;
   } finally {
     options.signal?.removeEventListener('abort', abort);

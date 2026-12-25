@@ -39,7 +39,13 @@ def gradient_workload(request, model, *, periodic=False, active_dofs=0):
         steps = _integer(request.get('_netFingertipRelaxSteps'))
         if not stages or not steps:
             return GradientWorkload()
-        ceiling = 1 + stages * (1 + 25 * steps) if request.get('_netProjectedFingertip') is True else 0
+        optimizer = request.get('_netFingertipOptimizer','lbfgs')
+        # Trial isolation can evaluate a seed in addition to the per-frame
+        # projected start. TRIC may enter its Cartesian fallback once.
+        trials = 28 if optimizer in ('bfgs','sqnm') else 25
+        retry = 25 if optimizer == 'tric' else 0
+        seed = int(optimizer in ('bfgs','sqnm','tric','tric-rfo'))
+        ceiling = 1 + stages * (1 + seed + trials * steps + retry) if request.get('_netProjectedFingertip') is True else 0
         return GradientWorkload(ceiling, 1 + stages * (1 + steps), 'fingertip-stages-and-relaxation')
     if scope == 'md':
         steps = _integer(request.get('_netBussiSteps'))
@@ -65,7 +71,7 @@ def gradient_workload(request, model, *, periodic=False, active_dofs=0):
         steps = _integer(params.get('maxSteps', 500))
         # The native projected optimizer attempts at most 25 line-search
         # trials per step and a stationary-energy check per recorded point.
-        if steps and algorithm in ('lbfgs', 'precon-exp', 'tric'):
+        if steps and algorithm in ('lbfgs', 'precon-exp', 'tric', 'tric-rfo', 'bfgs', 'sqnm'):
             # A failed TRIC line search gets one Cartesian retry. It uses
             # the same accepted E/G and does not spend another outer step.
             retry = 25 if algorithm == 'tric' else 0
@@ -81,9 +87,12 @@ def gradient_workload(request, model, *, periodic=False, active_dofs=0):
             return GradientWorkload()
         count = prod(points)
         ceiling = 0
-        if algorithm in ('lbfgs-scan', 'tric-scan'):
+        if algorithm in ('lbfgs-scan', 'tric-scan', 'tric-rfo-scan', 'sqnm-scan', 'bfgs-scan', 'precon-exp-scan'):
             retry = 25 if algorithm == 'tric-scan' else 0
-            ceiling = count * (1 + 25 * steps + retry)
+            # A periodic second-order failure can start FIRE2 in the same
+            # outer step. Include its force evaluations in the upper bound.
+            trials = 28 if algorithm in ('sqnm-scan','bfgs-scan') else 25
+            ceiling = count * (1 + trials * steps + retry)
         return GradientWorkload(ceiling, count * (1 + steps), 'scan-points-and-outer-steps')
     if operation == 'ts':
         steps = _integer(params.get('maxSteps', 500))
@@ -97,7 +106,9 @@ def gradient_workload(request, model, *, periodic=False, active_dofs=0):
 
 
 def _path_workload(algorithm, params):
-    beads = _integer(params.get('beads', 12), minimum=3 if algorithm == 'ci-neb' else 2)
+    from pes_core import default_path_beads
+
+    beads = _integer(params.get('beads', default_path_beads({'algorithm':algorithm,'parameters':params})), minimum=3 if algorithm == 'ci-neb' else 2)
     if not beads:
         return GradientWorkload()
     if algorithm == 'de-gsm':

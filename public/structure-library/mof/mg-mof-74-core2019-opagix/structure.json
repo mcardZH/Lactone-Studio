@@ -4,7 +4,7 @@
   "structure": {
     "id": "mg-mof-74-core2019-opagix",
     "name": "Mg-MOF-74",
-    "format": "cif",
+    "format": "CIF",
     "atoms": [
       {
         "id": "mg-mof-74-core2019-opagix-a0001",

@@ -1,4 +1,5 @@
 import { ELEMENTS } from '../core/elements';
+import { validateLibraryAttribution } from '../core/structure-library-provenance';
 import { cellInverse, cellParameters, perceivePeriodicConnections, validatePeriodicEndpointImages } from '../core/periodic';
 import type { Structure } from '../core/types';
 
@@ -20,6 +21,7 @@ export interface StructureLibrarySource extends StructureLibraryReference {
   recordId: string; license: string; licenseUrl: string;
   structureKind: 'experimental' | 'computed' | 'curated' | 'derived';
   version?: string; conditions?: string; retrievedAt?: string;
+  authors?: string[]; datasets?: string[]; attributionVerifiedAt?: string;
 }
 export interface StructureLibraryEntry {
   id: string; category: StructureLibraryCategory; name: string; nameEn: string; formula: string; aliases: string[]; phase: string;
@@ -83,6 +85,7 @@ export function validateStructureLibraryManifest(raw: unknown, category: Structu
     if (entry.categories !== undefined && (!Array.isArray(entry.categories) || entry.categories.some(id => !STRUCTURE_LIBRARY_CATEGORIES.some(item => item.id === id)) || new Set(entry.categories).size !== entry.categories.length)) throw new Error('交叉分类无效。');
     if (entry.legacyIds !== undefined) texts(entry.legacyIds, '历史条目标识');
     const source = reference(entry.source); text(source.recordId, '来源记录号'); text(source.license, '来源许可'); webUrl(source.licenseUrl, '许可链接');
+    validateLibraryAttribution(source);
     if (!['experimental', 'computed', 'curated', 'derived'].includes(String(source.structureKind))) throw new Error('缺少可靠的来源结构类型。');
     for (const key of ['version', 'conditions', 'retrievedAt']) if (source[key] !== undefined) text(source[key], `来源${key}`);
     const normalization = object(entry.normalization, '规范化方法'); text(normalization.method, '规范化方法');

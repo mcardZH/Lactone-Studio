@@ -1,4 +1,5 @@
 import { FchkReader, fchkGeometryFields, type FchkTrackedField } from '../fchk-reader';
+import { readChemistryText } from '../chemistry-text';
 import { fchkTextRecords, fchkRecordText, looksLikeFchk, streamFchkRecords } from '../fchk-records';
 import { atomicNumber } from '../elements';
 import { GaussianOutputReader } from '../gaussian-reader';
@@ -144,6 +145,15 @@ export async function readVibronicText(file:Blob,signal?:AbortSignal):Promise<st
     return records.join('');
   }
   const decoder=new TextDecoder('utf-8',{fatal:true}),chunks:string[]=[],chunkSize=256*1024;
-  for(let offset=0;offset<file.size;offset+=chunkSize){checkCancelled(signal);const bytes=await file.slice(offset,Math.min(file.size,offset+chunkSize)).arrayBuffer();checkCancelled(signal);chunks.push(decoder.decode(bytes,{stream:true}));if(offset+chunkSize<file.size)await new Promise(resolve=>setTimeout(resolve,0));}
-  chunks.push(decoder.decode());checkCancelled(signal);return chunks.join('');
+  function legacyText() {
+    chunks.length = 0;
+    return readChemistryText(file, { allowDamagedTail: true }, signal);
+  }
+  for(let offset=0;offset<file.size;offset+=chunkSize){
+    checkCancelled(signal);const bytes=await file.slice(offset,Math.min(file.size,offset+chunkSize)).arrayBuffer();checkCancelled(signal);
+    try { chunks.push(decoder.decode(bytes,{stream:true})); } catch { return legacyText(); }
+    if(offset+chunkSize<file.size)await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  try { chunks.push(decoder.decode()); } catch { return legacyText(); }
+  checkCancelled(signal);return chunks.join('');
 }

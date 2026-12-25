@@ -1,18 +1,26 @@
 """Read signed portable metadata and expand only the verified update inventory."""
 
+import sys
+
+# CPython 3.12 platform queries can wait indefinitely on Windows WMI.
+if sys.platform == 'win32':
+    sys.modules.setdefault('_wmi', None)
+
 import base64
 import hashlib
 import json
 import os
 from pathlib import Path
 import stat
-import sys
 import zipfile
 
+sys.path.insert(0, str(Path(__file__).absolute().parent / 'chemistry'))
+from net_install import native_file, ordinary
 
 MANIFEST = "runtime/provenance/update-manifest.json"
 SIGNATURE = "runtime/provenance/update-manifest.sig"
 MANIFEST_LIMIT = 32 * 1024 * 1024
+ENVELOPE_LIMIT = ((MANIFEST_LIMIT + 2) // 3) * 4 + 2048
 
 
 def require(valid, message):
@@ -21,11 +29,10 @@ def require(valid, message):
 
 
 def ordinary_windows_path(path, directory):
-    item = path.lstat()
-    reparse_point = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
-    is_right_type = stat.S_ISDIR(item.st_mode) if directory else stat.S_ISREG(item.st_mode)
-    require(is_right_type and not (getattr(item, "st_file_attributes", 0) & reparse_point),
-            "更新准备目录包含链接或已被替换。")
+    try:
+        item = ordinary(path, directory)
+    except ValueError as error:
+        raise ValueError("更新准备目录包含链接或已被替换。") from error
     require(directory or item.st_nlink == 1, "更新准备文件为硬链接。")
 
 
@@ -82,7 +89,7 @@ def expected_inventory(root, rows):
     return files, dirs
 
 
-def prepare_member_inventory(archive, root, rows):
+def prepare_member_inventory(archive, root, rows, legacy):
     files, dirs = expected_inventory(root, rows)
     seen = set()
     members = []
@@ -101,7 +108,7 @@ def prepare_member_inventory(archive, root, rows):
     require(len(members) == len(files), "更新 ZIP 缺少清单指定的文件。")
     # Verify the manifest and its signature again before opening payloads. The
     # user may have selected writable media and replaced the ZIP since preview.
-    for name in (MANIFEST, SIGNATURE):
+    for name in ((MANIFEST, SIGNATURE) if legacy else ()):
         item = archive.getinfo(root + name)
         row = files[root + name]
         content = metadata_bytes(archive, item, MANIFEST_LIMIT if name == MANIFEST else 88)
@@ -109,12 +116,14 @@ def prepare_member_inventory(archive, root, rows):
     return members
 
 
-def extract_verified(archive, stage, proof):
+def extract_verified(archive, stage, proof, legacy=True):
     require(stage.is_absolute(), "更新准备目录需要绝对路径。")
+    stage = native_file(stage)
     for ancestor in (stage, *stage.parents):
         ordinary_windows_path(ancestor, True)
-    require(next(stage.iterdir(), None) is None, "更新准备目录已有内容。")
-    members = prepare_member_inventory(archive, proof["zipRoot"], proof["files"])
+    if legacy:
+        require(next(stage.iterdir(), None) is None, "更新准备目录已有内容。")
+    members = prepare_member_inventory(archive, proof["zipRoot"], proof["files"], legacy)
     for item, row in members:
         destination = stage.joinpath(*row["path"].split("/"))
         require(stage in destination.parents, "更新文件超出准备目录。")
@@ -124,27 +133,73 @@ def extract_verified(archive, stage, proof):
             folder = folder / part
             folder.mkdir(exist_ok=True)
             ordinary_windows_path(folder, True)
-        digest = hashlib.sha256()
-        count = 0
-        with archive.open(item) as source, destination.open("xb") as output:
-            while chunk := source.read(1024 * 1024):
-                count += len(chunk)
-                require(count <= row["bytes"], "更新文件大小超过清单。")
-                digest.update(chunk)
-                output.write(chunk)
-        require(count == row["bytes"] and digest.hexdigest() == row["sha256"],
-                f"更新文件校验未通过: {row['path']}")
+        extract_member(archive, item, destination, row)
     return {"members": len(members)}
+
+
+def extract_member(archive, item, destination, row):
+    digest = hashlib.sha256()
+    count = 0
+    with archive.open(item) as source, native_file(destination).open("xb") as output:
+        while chunk := source.read(1024 * 1024):
+            count += len(chunk)
+            require(count <= row["bytes"], "更新文件大小超过清单。")
+            digest.update(chunk)
+            output.write(chunk)
+    require(count == row["bytes"] and digest.hexdigest() == row["sha256"],
+            f"更新文件校验未通过: {item.filename}")
+
+
+def offline_inventory(archive):
+    members = {}
+    for item in archive.infolist():
+        name = item.filename
+        require(name and "/" not in name and "\\" not in name and ":" not in name
+                and name.lower() not in members and member_type(item, False),
+                "离线分层包包含无效或重复成员。")
+        members[name.lower()] = item
+    require("update.json" in members and members["update.json"].filename == "update.json",
+            "离线分层包缺少根目录 update.json 签名清单。")
+    return members
+
+
+def extract_offline_layer(archive, destination, proof):
+    members = offline_inventory(archive)
+    require(all(item.filename in proof["assets"] or item.filename == "update.json" for item in members.values()),
+            "离线分层包包含未签名的成员。")
+    envelope = metadata_bytes(archive, members["update.json"], ENVELOPE_LIMIT)
+    require(hashlib.sha256(envelope).hexdigest() == proof["envelopeSha256"], "离线分层包的清单已变化。")
+    row = proof["layer"]
+    item = members.get(row["asset"].lower())
+    require(item is not None and item.filename == row["asset"] and item.file_size == row["bytes"],
+            "离线分层包缺少当前安装所需的更新层。")
+    require(destination.is_absolute(), "更新准备目录需要绝对路径。")
+    for ancestor in destination.parents:
+        ordinary_windows_path(ancestor, True)
+    extract_member(archive, item, destination, row)
+    return {"members": 1}
 
 
 def main():
     command, filename, *arguments = sys.argv[1:]
-    with Path(filename).open("rb") as source, zipfile.ZipFile(source) as archive:
+    with native_file(filename).open("rb") as source, zipfile.ZipFile(source) as archive:
         if command == "read":
             print(json.dumps(read_metadata(archive)))
         elif command == "extract":
             proof = json.loads(sys.stdin.buffer.read().decode("utf-8"))
             print(json.dumps(extract_verified(archive, Path(arguments[0]), proof)))
+        elif command == "extract-layer":
+            proof = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+            print(json.dumps(extract_verified(archive, Path(arguments[0]), proof, legacy=False)))
+        elif command == "read-offline":
+            members = offline_inventory(archive)
+            envelope = metadata_bytes(archive, members["update.json"], ENVELOPE_LIMIT)
+            inventory = [{"name": item.filename, "size": item.file_size}
+                         for name, item in members.items() if name != "update.json"]
+            print(json.dumps({"envelope": base64.b64encode(envelope).decode("ascii"), "inventory": inventory}))
+        elif command == "extract-offline-layer":
+            proof = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+            print(json.dumps(extract_offline_layer(archive, Path(arguments[0]), proof)))
         else:
             raise ValueError("无效的 ZIP 校验操作。")
 

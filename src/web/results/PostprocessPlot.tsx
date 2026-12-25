@@ -83,7 +83,7 @@ function ScfPlot({ snapshot, compact }: PostprocessPlotProps) {
           const nextZero=zeroChoice==='point'?{sourceLine:point!.sourceLine,iteration:point!.iteration,index:patch.pointIndex!}:zeroChoice;
           if(nextZero!==undefined||patch.unit!==undefined)changeScf({...(nextZero!==undefined?{zero:nextZero}:{}),...(patch.unit!==undefined?{unit:patch.unit}:{})});
         }}}
-      title="SCF Convergence" xLabel="SCF Iteration" yLabel={`${relative ? 'Relative Energy' : 'Energy'} / ${unitLabel}`}
+      title="SCF Convergence" xLabel="SCF Iteration" yLabel={`${relative ? 'Relative Energy' : 'Energy'} / ${unitLabel}`} integerXAxis
       pointReadout={{ kind: 'Iteration', yUnit: unitLabel }} testId="scf-energy-svg"
       series={[{ id: 'scf', label: 'Energy', showPoints: true, points: cycle.points.map((point, i) => ({
         x: point.iteration, y: point.energy === null ? null : point.energy - (zeroValue ?? 0),

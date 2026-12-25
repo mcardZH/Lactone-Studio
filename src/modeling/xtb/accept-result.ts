@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import { createBuilderDraft } from '../../core/builder-draft';
 import { builderCoordinateValue } from '../../core/builder-geometry';
 import { isPeriodic } from '../../core/periodic';
@@ -15,7 +16,7 @@ const sorted = (ids: readonly string[]) => [...ids].sort().join('\0');
 const delta = (type: string, value: number) => type === 'D' ? ((value + 180) % 360 + 360) % 360 - 180 : value;
 function validCoordinateChart(chart:XtbPeriodicCoordinateChartEvidence|undefined, atoms?:readonly {id?:string}[]):boolean {
   if(!chart||chart.schema!=='ester-xtb-periodic-coordinate-chart/v1'||chart.projection!=='source-atom-lattice-images'
-    ||JSON.stringify(chart.nativeOriginAngstrom)!=='[0,0,0]'||!(/^[a-f0-9]{64}$/.test(chart.sourceImagesSha256))
+    ||!deepJsonEqual(chart.nativeOriginAngstrom,[0,0,0])||!(/^[a-f0-9]{64}$/.test(chart.sourceImagesSha256))
     ||!Number.isSafeInteger(chart.nonzeroAtomImageCount)||chart.nonzeroAtomImageCount<0
     ||atoms&&chart.nonzeroAtomImageCount>atoms.length)return false;
   const images=chart.sourceImages;
@@ -85,7 +86,7 @@ export function isXtbPreparationProvenance(value:unknown,after:unknown,unit:unkn
 export function validateXtbPeriodicity(request:XtbRequest,evidence:XtbPeriodicEvidence|undefined):void{
   const cell=request.structure.cell,periodic=isPeriodic(request.structure);
   if(!periodic){requireValue(evidence===undefined,'非周期xTB结果混入周期运行元数据。');return;}
-  requireValue(evidence&&JSON.stringify(evidence.sourceCell)===JSON.stringify(cell)&&JSON.stringify(evidence.sourcePbc)===JSON.stringify(cell!.pbc)&&JSON.stringify(evidence.effectivePbc)==='[true,true,true]'&&evidence.fixedCell===true,'周期xTB的原始晶胞或原始/有效周期轴不符。');
+  requireValue(evidence&&deepJsonEqual(evidence.sourceCell, cell)&&deepJsonEqual(evidence.sourcePbc, cell!.pbc)&&deepJsonEqual(evidence.effectivePbc,[true,true,true])&&evidence.fixedCell===true,'周期xTB的原始晶胞或原始/有效周期轴不符。');
   if(request.calculation==='singlepoint'){
     requireValue(evidence.backend==='tblite-api'&&evidence.bondOrderScope==='atom-pair-periodic-aggregate'&&evidence.imageResolved===false&&typeof evidence.version==='string'&&evidence.version.length>0&&typeof evidence.libraryVersion==='string'&&evidence.libraryVersion.length>0&&evidence.parameters?.method==='GFN2-xTB'&&evidence.parameters.accuracy===1&&evidence.parameters.maxIterations===(request.maxSccIterations??250)&&evidence.parameters.electronicTemperatureHartree===.00095,'周期GFN2原子对聚合键级的来源或参数不符。');
     return;
@@ -121,7 +122,7 @@ export function applyXtbStoppedCoordinates(document:ModelDocument,result:XtbStop
   const {request,frame}=result,original=document.draft.structure;
   requireValue((request.calculation??'optimize')==='optimize'&&frame.stepKind===xtbOptimizationStepKind(request,frame.periodic)&&typeof frame.sessionId==='string'&&frame.sessionId.length>0&&Number.isSafeInteger(frame.seq)&&frame.seq>=0&&Number.isSafeInteger(frame.step)&&frame.step>=0,'xTB停止快照缺少可靠原生帧身份。');
   validateXtbPeriodicity(request,frame.periodic);
-  requireValue(request.stamp.documentId===document.id&&request.stamp.revision===document.revision&&JSON.stringify(frame.stamp)===JSON.stringify(request.stamp),'xTB停止帧已不属于当前模型修订。');
+  requireValue(request.stamp.documentId===document.id&&request.stamp.revision===document.revision&&deepJsonEqual(frame.stamp, request.stamp),'xTB停止帧已不属于当前模型修订。');
   requireValue(graphFingerprint(request.structure)===graphFingerprint(original)&&coordinatesFingerprint(request.structure)===coordinatesFingerprint(original),'xTB停止请求与原始模型不一致。');
   const constraints=effectiveModelConstraints(document),ids=new Set(original.atoms.map(atom=>atom.id!)),movable=new Set(movableAtomIds);
   requireValue(movable.size>0&&movable.size===movableAtomIds.length&&movableAtomIds.every(id=>ids.has(id))&&constraints.frozenAtomIds.every(id=>!movable.has(id)),'xTB停止帧可动范围或已有冻结无效。');

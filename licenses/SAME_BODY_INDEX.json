@@ -1,6 +1,6 @@
 {
   "schema": "ester-original-material-identity/v2",
-  "version": "2.2.1",
+  "version": "2.2.7",
   "scope": "Only byte-identical copied originals; generated notices and attribution corrections are not asserted unchanged",
   "files": [
     {
@@ -2074,6 +2074,24 @@
       "originalTextUnchanged": true
     },
     {
+      "path": "fonts/freefont/COPYING",
+      "bytes": 18045,
+      "sha256": "e6b03ed9b8a6169dc6d5c8cff5588ee9758a15be18d59a31fc968e41a4f47a6a",
+      "originalTextUnchanged": true
+    },
+    {
+      "path": "fonts/freefont/DEBIAN-COPYRIGHT.txt",
+      "bytes": 1174,
+      "sha256": "bb096c596b17cba1889dcf21ee34b648036a07ed4e0d42cc4be3bbefcb9ab9a0",
+      "originalTextUnchanged": true
+    },
+    {
+      "path": "fonts/freefont/UPSTREAM-README",
+      "bytes": 6475,
+      "sha256": "4490ed0bd974a167e912f73a16b4696ba23e8525ed8d94a82151031138d26b18",
+      "originalTextUnchanged": true
+    },
+    {
       "path": "frontend/3dmol/LICENSE",
       "bytes": 4283,
       "sha256": "4c6eaaed856f3f28a3b1a98e74f4a8a71618de7d51ea4155c29f6f793bcef861",
@@ -3916,6 +3934,12 @@
       "originalTextUnchanged": true
     },
     {
+      "path": "openblas-0.3.30-source/LICENSE",
+      "bytes": 1548,
+      "sha256": "190b5a9c8d9723fe958ad33916bd7346d96fab3c5ea90832bb02d854f620fcff",
+      "originalTextUnchanged": true
+    },
+    {
       "path": "openblas-0.3.33/LICENSE",
       "bytes": 1548,
       "sha256": "190b5a9c8d9723fe958ad33916bd7346d96fab3c5ea90832bb02d854f620fcff",
@@ -5017,12 +5041,6 @@
       "path": "xtb/xtb-COPYING.LESSER-LGPL-3.0.txt",
       "bytes": 7652,
       "sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
-      "originalTextUnchanged": true
-    },
-    {
-      "path": "openblas-0.3.30-source/LICENSE",
-      "bytes": 1548,
-      "sha256": "190b5a9c8d9723fe958ad33916bd7346d96fab3c5ea90832bb02d854f620fcff",
       "originalTextUnchanged": true
     }
   ]

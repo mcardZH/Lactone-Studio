@@ -1,4 +1,5 @@
 'use strict';
+const { readUtf8Chunks } = require('./utf8-stream.cjs');
 const { readManagedResult, packedFieldLength, publishManagedFields, discardManagedFields, takeCubeExport } = require('./analysis-result-wire.cjs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -145,7 +146,7 @@ function createSurfaceAnalysisHost({spawn,resolveRuntime,resolveBackend,resolveR
       else entry.resolve(packet.result);
     }
     child.stdout.on('data',chunk=>{if(w.terminating)return;try{let bytes=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);while(bytes.length){const index=bytes.indexOf(10),part=index<0?bytes:bytes.subarray(0,index);w.parts.push(part);w.bytes+=part.length;if(index<0)break;const line=Buffer.concat(w.parts,w.bytes).toString('utf8');w.parts=[];w.bytes=0;message(JSON.parse(line));bytes=bytes.subarray(index+1);}}catch(error){failWorker(error,w);}});
-    child.stderr.on('data',chunk=>{w.stderr=(w.stderr+chunk.toString('utf8')).slice(-8192);});
+    readUtf8Chunks(child.stderr,text=>{w.stderr=(w.stderr+text).slice(-8192);});
     child.stdin.on('error',error=>failWorker(error,w));child.on('error',error=>failWorker(error,w));
     child.on('close',(code,signal)=>{w.closed=true;clearTimeout(w.timer);if(worker===w){for(const s of sessions.values())if(s.worker===w)s.failed=true;if(!w.terminating)failWorker(new Error(`Surface worker exited (code=${code}, signal=${signal??'none'}): ${w.stderr}`),w);worker=null;}w.finish(code);});
     return w;

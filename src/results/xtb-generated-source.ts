@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../core/deep-equal';
 import type { Structure } from '../core/types';
 import { atomicNumber, electronicStateError } from '../core/elements';
 import type { XtbElectronicArtifactBundle, XtbRequest, XtbSolvation, XtbSolvationEvidence } from '../modeling/xtb/contracts';
@@ -239,7 +240,7 @@ export async function validateGeneratedXtbBundle(bundle: XtbElectronicArtifactBu
   if(gxtbParsed&&conversion&&derived){
     const converted=parseMoldenStructure(derived.text,derived.name,`xtb-${bundle.artifactId}:molden`,{effectiveNuclei:true});
     const effective=geometry.effectiveNuclearCharges??[];
-    if(JSON.stringify(converted.effectiveNuclearCharges)!==JSON.stringify(effective)||JSON.stringify(conversion.effectiveNuclearCharges)!==JSON.stringify(effective)
+    if(!deepJsonEqual(converted.effectiveNuclearCharges, effective)||!deepJsonEqual(conversion.effectiveNuclearCharges, effective)
       || converted.structure.atoms.length!==atoms.length||converted.structure.atoms.some((atom,i)=>atom.element!==atoms[i].element||(['x','y','z'] as const).some(axis=>atom[axis]!==geometry.structure.atoms[i][axis]))
       || gxtbParsed.charge!==metadata.charge||gxtbParsed.uhf!==metadata.uhf||gxtbParsed.spin!==(conversion.spinResolution==='alpha-beta'?'unrestricted':'restricted')
       || gxtbParsed.electronCount===null||Math.abs(gxtbParsed.electronCount-conversion.representedElectrons)>1e-7
@@ -265,7 +266,7 @@ export async function validateGeneratedXtbBundle(bundle: XtbElectronicArtifactBu
       if (row.length !== 3 || !Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a < 1 || a >= b || b > atoms.length || value === null || value <= .1 || seen.has(`${a}:${b}`)) fail('GFN2原生键级原子或数值无效。');
       seen.add(`${a}:${b}`); entries.push({ atomIds: [atoms[a - 1].id, atoms[b - 1].id], value: value! });
     }
-    if (JSON.stringify(entries) !== JSON.stringify(bondOrders!.entries)) fail('GFN2原生键级文本与宿主稳定原子映射不一致。');
+    if (!deepJsonEqual(entries, bondOrders!.entries)) fail('GFN2原生键级文本与宿主稳定原子映射不一致。');
   }
   return { molden, analysisMolden:derived??molden, stdout, parsed, coordinateTolerance };
 }
@@ -283,7 +284,7 @@ export async function readGeneratedXtbSource(bundle: XtbElectronicArtifactBundle
   if(metadata.analysisPolicy!==undefined&&(!isGeneratedXtbAnalysisPolicy(metadata.analysisPolicy,molden.sha256)||metadata.analysisPolicy.requestedUhf!==snapshot.metadata.uhf))fail('宿主分析许可与自产波函数身份或请求UHF不一致。');
   const conversion=snapshot.metadata.moldenConversion;
   if(isGxtb&&(!conversion||metadata.basisCount!==conversion.basisCount||metadata.orbitals.length!==conversion.orbitalCount
-    || JSON.stringify(metadata.effectiveNuclearCharges)!==JSON.stringify(conversion.effectiveNuclearCharges)
+    || !deepJsonEqual(metadata.effectiveNuclearCharges, conversion.effectiveNuclearCharges)
     || metadata.orbitals.some(orbital=>orbital.spin==='beta')!==(conversion.spinResolution==='alpha-beta')))
     fail('g-xTB波函数后端的有效核、轨道或自旋身份与转换记录不一致。');
   let closed = false;

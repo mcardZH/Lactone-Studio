@@ -1,3 +1,4 @@
+import { deepJsonEqual } from './deep-equal';
 import type { Atom, GaussianQstSettings, InputStructureSource, JobRequest, Structure } from './types';
 import { ELEMENTS, electronicStateError } from './elements';
 import { inputStructureSourceIsCurrent } from './input-structure-source';
@@ -66,7 +67,7 @@ export function qstInputErrors(request:JobRequest):string[]{
   for(const [label,source]of slots)if(!inputStructureSourceIsCurrent(source,catalog))errors.push(`QST ${label}来源已改变/关闭或缺少当前注册快照，请显式刷新并重新核对。`);
   if(/^def2(?:SVP|SVPP|TZVP|TZVPP|QZVP)$/i.test(s.basis)&&slots.some(([,source])=>source!.structure.atoms.some(atom=>ELEMENTS.indexOf(atom.element)>=36)))errors.push('QST首批未核需要GenECP附加段的重元素def2组合。');
   const r=q.reactantSource!,p=q.product!,t=s.task==='qst3'?q.tsGuess:null;
-  if(JSON.stringify(structureIdentity(r.structure))!==JSON.stringify(structureIdentity(request.structure))||r.charge!==request.charge||r.multiplicity!==request.multiplicity)errors.push('QST反应物来源必须与当前主结构/电子态逐项一致，请显式刷新来源。');
+  if(!deepJsonEqual(structureIdentity(r.structure), structureIdentity(request.structure))||r.charge!==request.charge||r.multiplicity!==request.multiplicity)errors.push('QST反应物来源必须与当前主结构/电子态逐项一致，请显式刷新来源。');
   for(const [label,source]of slots)if(source!.charge!==request.charge||source!.multiplicity!==request.multiplicity)errors.push(`QST ${label}必须采用相同目标电荷和多重度；不据奇偶猜物理态。`);
   if(!Array.isArray(q.mapping)||q.mapping.some(pair=>!object(pair)||!nonempty(pair.reactantId)||!nonempty(pair.productId)||t&&!nonempty(pair.tsGuessId)))return [...errors,'QST逐原子映射声明无效。'];
   const ra=r.structure.atoms,pa=p.structure.atoms,ta=t?.structure.atoms;

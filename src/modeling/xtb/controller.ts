@@ -1,8 +1,9 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import type { BondPerceptionMode, ChemistryJob, ChemistryPort, ChemistryResult, ModelDocument, ModelStore, ScientificModelOperation } from '../contracts';
 import { effectiveModelConstraints } from '../constraints';
-import { bondOrderObservation, periodicBondOrderConnections, validateBondOrderEvidence } from '../bond-orders';
+import { bondOrderObservation, validateBondOrderEvidence } from '../bond-orders';
 import { DEFAULT_EMPIRICAL_BOND_PARAMETERS, validateEmpiricalBondParameters, type EmpiricalBondPerceptionParameters } from '../../core/bond-perception-parameters';
-import { isPeriodic, perceivePeriodicConnections } from '../../core/periodic';
+import { isPeriodic, rebuildPeriodicGeometryBonds, type PeriodicConnectivity } from '../../core/periodic';
 import type { XtbBondOrders, XtbBridge, XtbCoordinateResult, XtbEvent, XtbMetadata, XtbMethod, XtbRequest, XtbPreviewFrame, XtbOptimizationScope } from './contracts';
 import { XTB_METHOD_LABELS } from './contracts';
 import { applyXtbCoordinates, applyXtbStoppedCoordinates, validateXtbPeriodicity, xtbOptimizationStepKind, xtbPreoptimizationSolvationIssue, type XtbPreoptimizationSolvation } from './accept-result';
@@ -36,7 +37,7 @@ export interface XtbControllerDependencies {
   assertCurrent(): void;
 }
 const initialState = (): XtbState => ({ running: false, phase: 'idle', status: '', error: '' });
-const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+const same = (left: unknown, right: unknown) => deepJsonEqual(left, right);
 export const XTB_PLAYBACK_INTERVAL_MS = 16;
 export const XTB_PLAYBACK_MAX_TAIL_MS = 750;
 export const XTB_PLAYBACK_MAX_QUEUED_FRAMES = 48;
@@ -266,7 +267,7 @@ export class XtbController {
       if(this.cancelRequested||this.gone)throw new Error('成键判断已停止，原连接未替换。');
       let receipt:ChemistryResult|undefined,status:string;
       if(structure.cell?.pbc.some(Boolean)){
-        const result=perceivePeriodicConnections({...structure,bonds:[]},{parameters:validated,preserveExisting:false,allowUnconfirmedPreview:true});
+        const result=rebuildPeriodicGeometryBonds(structure,validated);
         store.execute({type:'infer-bonds',mode,aggression:'standard',perceivedBonds:result.bonds,perceivedIssues:result.issues});
         status=structure.cell.pbcProvenance?.kind==='unconfirmed'?'已按来源候选周期轴生成连接预览。':'周期经验成键完成。';
       }else{
@@ -293,15 +294,20 @@ export class XtbController {
   async run(options: XtbOptions, calculation:'optimize'|'singlepoint'='optimize', perceptionMode:BondPerceptionMode='rebuild',observer?:XtbRunObserver,capturedSource?:ModelDocument) {
     if (this.state.running) throw new Error('当前xTB任务尚未结束。');
     const { store:owner, bridge } = this.deps;
+    const singlepoint=calculation==='singlepoint';
+    const bondSource=singlepoint?(capturedSource??this.deps.captureSource?.()??owner.getSnapshot()):undefined;
+    if(singlepoint&&options.method!=='gfn2')throw new Error('辅助成键使用GFN2-xTB。');
+    if(bondSource&&isPeriodic(bondSource.draft.structure)){
+      if(observer)throw new Error('周期结构使用经验距离判键，周期 GFN2 键级任务不可用。');
+      return this.perceiveEmpirical(undefined,perceptionMode,options.empiricalBondParameters,bondSource);
+    }
     if (!bridge?.startXtb || !bridge.commandXtb || !bridge.onXtbEvent) throw new Error('当前环境没有随包xTB运行入口。');
     this.deps.assertCurrent();
     if (owner.hasTransaction?.()||owner.isRuntimeSessionActive?.()) throw new Error('请先结束当前模型编辑或优化。');
-    const singlepoint=calculation==='singlepoint';
     if(options.empiricalBondParameters)validateEmpiricalBondParameters(options.empiricalBondParameters);
-    if(singlepoint&&options.method!=='gfn2')throw new Error('辅助成键使用GFN2-xTB。');
     const ownerDocument=owner.getSnapshot();
     if(capturedSource&&(capturedSource.id!==ownerDocument.id||capturedSource.revision!==ownerDocument.revision))throw Error('封存的优化来源已不属于当前文档修订。');
-    const operation=(capturedSource||this.deps.captureSource||observer?.deferApplication)&&owner.createScientificOperation?.(capturedSource??(this.continuing||!this.deps.captureSource?ownerDocument:this.deps.captureSource()));
+    const operation=(capturedSource||this.deps.captureSource||observer?.deferApplication)&&owner.createScientificOperation?.(capturedSource??(this.continuing||!this.deps.captureSource?ownerDocument:bondSource??this.deps.captureSource()));
     if(observer?.deferApplication&&!operation)throw Error('当前模型不支持隔离优化结果接管。');
     const store=operation?.store??owner,document=operation?.source??capturedSource??ownerDocument,structure=structuredClone(document.draft.structure);
     if (structure.dimension !== 3 || !structure.atoms.length || structure.periodicSource?.completeness==='partial') throw new Error('xTB预优化需要三维结构及完整晶胞。');
@@ -399,7 +405,13 @@ export class XtbController {
       if (this.cancelRequested || this.gone) throw new Error('xTB结果已取消，未应用坐标。');
       store.finishRuntimeSession();
       if(!operation&&!(singlepoint?this.sourceStillCurrent():this.previewSourceStillCurrent())){this.update({metadata:result.metadata,retainedResult:structuredClone(result),status:'xTB任务完成；工作结构已修改，结果保留在原任务。'});return;}
-      let bondFailure:string|undefined;
+      let bondFailure:string|undefined, periodicBonds:PeriodicConnectivity|undefined;
+      if(!singlepoint&&periodic&&result.metadata.converged&&options.rebuildBonds){
+        try{
+          const candidate=applyXtbCoordinates(this.sourceDocument??store.getSnapshot(),result,movable).draft.structure;
+          periodicBonds=rebuildPeriodicGeometryBonds({...candidate,bonds:request.structure.bonds},options.empiricalBondParameters,{preserveExplicit:true});
+        }catch(error){bondFailure=error instanceof Error?error.message:String(error);}
+      }
       if(!singlepoint&&result.metadata.converged&&!periodic&&options.rebuildBonds&&options.method!=='gfnff'){
         this.update({phase:'bonding',status:options.method==='gfn2'?'正在按本次MBO更新成键…':'正在按本次优化坐标进行经验判键…'});
         try{
@@ -415,12 +427,8 @@ export class XtbController {
       if(singlepoint){
         if(!same(stamp,store.stamp(movable)))throw new Error('MBO结果已不属于当前模型。');
         bondOrderObservation(result,store.getSnapshot().draft.structure,sessionId);
-        if(periodic&&options.rebuildBonds&&structure.cell!.pbc.some(Boolean)&&structure.cell!.pbcProvenance?.kind!=='unconfirmed'){
-          const perceived=periodicBondOrderConnections(structure,result.metadata.bondOrders!,options.empiricalBondParameters);
-          store.execute({type:'infer-bonds',mode:perceptionMode,aggression:'standard',perceivedBonds:perceived.bonds,perceivedIssues:perceived.issues});
-        }
       }else {
-        store.acceptXtbCoordinates(result,this.sourceDocument,optimizedBonds);
+        store.acceptXtbCoordinates(result,this.sourceDocument,optimizedBonds,periodicBonds);
       }
       accepted = true;
       if(this.deps.allowWorkingEdits&&!operation){store.endTransaction();transaction=false;}
@@ -445,8 +453,8 @@ export class XtbController {
       }
       if(optimizedBonds)this.update({status:options.method==='gfn2'?'GFN2-xTB优化及MBO分档成键完成。':`${XTB_METHOD_LABELS[options.method]}优化及经验判键完成。`});
       if(bondFailure)this.update({error:`优化坐标已保留，原连接未替换：${bondFailure}`,status:'xTB优化完成，成键重建未完成。'});
-      if(periodic&&!singlepoint&&options.rebuildBonds)this.update({error:'周期优化未计算辅助原子对键级，原连接已保留。'});
-      if(result.metadata.bondOrders&&!this.cancelRequested&&!this.gone){
+      if(periodicBonds)this.update({status:periodicBonds.preview?'优化完成，已按候选周期轴更新连接预览。':'优化完成，已按实际周期轴更新经验连接。'});
+      if(!periodic&&result.metadata.bondOrders&&!this.cancelRequested&&!this.gone){
         if(!operation)this.deps.assertCurrent();
         store.publishBondOrders(result,store.stamp(),sessionId);
       }

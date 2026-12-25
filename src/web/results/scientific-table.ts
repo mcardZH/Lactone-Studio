@@ -16,7 +16,12 @@ export interface ScientificTableColumn {
   /** Original energies/thermochemistry keep their source token and unit. */
   precision?: 'source' | 'adjustable';
 }
-export interface ScientificTableRow { key: string; cells: readonly string[] }
+export interface ScientificTableRow {
+  key: string;
+  cells: readonly string[];
+  /** Optional numeric-table tooltips in column order. Copy and export use cells. */
+  cellTitles?: readonly (string | undefined)[];
+}
 export interface ScientificTableProjection { columns: readonly ScientificTableColumn[]; rows: readonly ScientificTableRow[] }
 /** Energy columns and mixed-unit value rows share exact decimal screen/copy text. */
 export function decimalEnergyTable(projection: ScientificTableProjection): ScientificTableProjection {
@@ -72,13 +77,13 @@ export function scientificTableHeader(column: ScientificTableColumn): string {
 }
 /** Default numeric columns share a width and fill half the card. The content
  * opt-in retains individual readable minima without stretching identifiers. */
-export function scientificTableDefaultWidths(minima: readonly number[], numeric: readonly boolean[], availableWidth: number, actionWidth = 0, initialMinima?: readonly number[], numericColumnWidths:'uniform'|'content'='uniform'): number[] {
+export function scientificTableDefaultWidths(minima: readonly number[], numeric: readonly boolean[], availableWidth: number, actionWidth = 0, initialMinima?: readonly number[], numericColumnWidths:'uniform'|'content'='uniform', fillWidth = false): number[] {
   const suggested = minima.map((value,index)=>Number.isFinite(initialMinima?.[index]) ? Math.max(value,initialMinima![index]) : value);
   if(numericColumnWidths==='content')return suggested;
   const shared = Math.max(0, ...suggested.filter((_, index) => numeric[index]));
   const widths = suggested.map((value, index) => numeric[index] ? shared : value);
   const natural = widths.reduce((sum, value) => sum + value, 0);
-  const target = Math.max(natural, availableWidth / 2 - actionWidth - 2);
+  const target = Math.max(natural, (fillWidth ? Math.max(0, availableWidth - 8) : availableWidth / 2) - actionWidth - 2);
   return widths.map(value => natural ? value * target / natural : value);
 }
 export function scientificTableRetainedWidths(layout: ScientificTableLayoutState, keys: readonly string[], defaults: readonly number[]): number[] | undefined {

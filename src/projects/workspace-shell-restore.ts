@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../core/deep-equal';
 import { decodeDiagnostic, type DiagnosticProjectSnapshot } from './diagnostic-snapshot';
 import type { ProjectAssetReader } from './result-snapshot';
 import type { ResultDiagnostic } from '../results/contracts';
@@ -50,7 +51,7 @@ export function projectWorkspaceShell(value: unknown, reader: ProjectAssetReader
   const diagnostics: ResultDiagnostic[] = [];
   function invalid(path: string, raw: unknown, reason = '保存状态无效，已暂时停用。') {
     const values = Array.isArray(retained[path]) ? retained[path] as unknown[] : [];
-    if (!values.some(value => JSON.stringify(value) === JSON.stringify(raw))) retained[path] = [...values, structuredClone(raw)];
+    if (!values.some(value => deepJsonEqual(value, raw))) retained[path] = [...values, structuredClone(raw)];
     issues.push({ assetId: path, message: reason });
   }
   function field(name: string, validate: (value: unknown) => boolean) {

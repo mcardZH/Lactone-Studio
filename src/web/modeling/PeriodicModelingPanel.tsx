@@ -88,6 +88,7 @@ export interface PeriodicModelingDraft {
 	center: boolean;
 	position: string;
 	keepCell: boolean;
+	wrapMode?: "molecule" | "atom";
 	axes: string;
 	signs: string;
 }
@@ -107,6 +108,7 @@ export function initialPeriodicModelingDraft(_structure: Structure): PeriodicMod
 		center: true,
 		position: "5",
 		keepCell: false,
+		wrapMode: "molecule",
 		axes: "1 2 3",
 		signs: "1 1 1"
 	};
@@ -163,7 +165,7 @@ export function buildPeriodicModelingRequest(
 	}
 	if (draft.tab === "slab")
 		return { type: "crystal", operation: "slab", parameters: periodicSlabParameters(draft) };
-	if (draft.tab === "wrap") return { type: "wrap" };
+	if (draft.tab === "wrap") return { type: "wrap", mode: draft.wrapMode ?? "molecule" };
 	if (draft.tab === "finite-cluster") return { type: "finite-cluster", keepCell: draft.keepCell };
 	const order = vector(draft.axes, "晶胞轴顺序"),
 		signs = vector(draft.signs, "晶胞轴方向");
@@ -793,6 +795,21 @@ export default function PeriodicModelingPanel(props: PeriodicModelingPanelProps)
 								{preview.displayCandidate?.structure.cell && <p className="structure-transform-muted">{previewStatus}预览晶胞：{cellParameters(preview.displayCandidate.structure.cell).map((value, index) => `${["a", "b", "c", "α", "β", "γ"][index]} ${value.toFixed(3)}${index < 3 ? " Å" : "°"}`).join(" · ")}</p>}
 								</InputSettingsCard>
 							</InputSettingsStack></InputSettingsLayout>
+						)}
+						{operation === "wrap" && (
+							<div className="structure-transform-row">
+								<label>
+									回卷方式
+									<select
+										aria-label="回卷晶胞方式"
+										value={draft.wrapMode ?? "molecule"}
+										onChange={(event) => set("wrapMode", event.target.value as "molecule" | "atom")}
+									>
+										<option value="molecule">按分子（保持整分子完整）</option>
+										<option value="atom">按原子（逐原子落入单胞）</option>
+									</select>
+								</label>
+							</div>
 						)}
 						{operation === "finite-cluster" && (
 							<>

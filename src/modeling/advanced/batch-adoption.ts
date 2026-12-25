@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import type { Structure } from '../../core/types';
 import { graphFingerprint } from '../../core/modeling/graph';
 import { XTB_METHOD_LABELS } from '../xtb/contracts';
@@ -114,7 +115,7 @@ export async function readConformerBatch(
     throw new ConformerBatchIntegrityError('后台批终态统计与规范记录不一致。');
 }
 
-const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+const same = (left: unknown, right: unknown) => deepJsonEqual(left, right);
 
 export function validateConformerBatchEntry(entry: ConformerBatchEntry, source: AdvancedFrameSource, stageId: string,
   method: AdvancedOptimizationMethod, expectedRequest?: ConformerOptimizationRequest, originalInput=source):

@@ -151,6 +151,25 @@ export const netModelProfiles: Readonly<Record<string, NetModelProfile>> = {
     dispersionRule: '默认外加 r²SCAN-D3(BJ)（软件内默认开，可按需手关）',
     citation: 'Mazitov et al., Nat. Commun. 2025（引 201）；Malosso et al., arXiv:2603.02089（引 30）',
   },
+  'pet-mad-1.6-s': {
+    fullName: 'PET-MAD-1.6 S', date: '2026-03 MAD-1.6', size: '108.2 MiB',
+    dataset: 'OMat 预训练和 MAD-1.6', functional: '全电子 r²SCAN', speedTier: '中',
+    speedHint: '分子与周期可选进阶档', chargeAccepted: false, chargeText: '使用训练电子态',
+    spinAccepted: false, spinText: '使用训练电子态', elements: NET_ELEMENTS_H_TO_NO,
+    elementSummary: '102 元素（H–No）', scopeSummary: '适用于中性闭壳分子、体相、表面与界面，可用于变晶优化。',
+    systemTags: ['中性分子', '体相', '表面与界面'], dispersionRule: '默认外加 r²SCAN-D3(BJ)，可关闭',
+    citation: 'Malosso 等，arXiv:2603.02089。',
+  },
+  'pet-omol-s': {
+    fullName: 'PET-OMol-S', date: 'v1.0.0', size: '109.2 MiB', dataset: 'OMol25',
+    functional: 'ωB97M-V/def2-TZVPD', speedTier: '快',
+    speedHint: 'RTX 5080 热态约 7–19 ms（19–343 原子代表构型）',
+    chargeAccepted: true, chargeText: '接受总电荷', spinAccepted: true, spinText: '接受自旋多重度',
+    elements: NET_ELEMENTS_H_TO_BI, elementSummary: '83 元素（H–Bi）',
+    scopeSummary: '非周期分子，支持带电与开壳层。可选 AnySolv 或 Δ-ALPB。',
+    systemTags: ['分子', '离子', '自由基'], dispersionRule: '训练包含 VV10，禁叠加 D3',
+    citation: 'Lab-COSMO UPET 与 Levine 等 OMol25，arXiv:2505.08762。',
+  },
   'orb-v3-omat': {
     fullName: 'ORB-v3 Conservative OMat (orb-v3-omat)',
     date: '2025-04 预印本',
@@ -236,6 +255,8 @@ export const anysolvLeadProfile = {
 
 export const netAssetToPrimaryProfile: Readonly<Record<string, NetModelProfile>> = {
   'pet-mad-1.6-xs': netModelProfiles['pet-mad-1.6-xs'],
+  'pet-mad-1.6-s': netModelProfiles['pet-mad-1.6-s'],
+  'pet-omol-s': netModelProfiles['pet-omol-s'],
   'orb-v3-omat': netModelProfiles['orb-v3-omat'],
   'mace-polar-1-m': netModelProfiles['mace-polar-1-m'],
   'mace-mh-1': netModelProfiles['mace-mh1-omat-pbe'],
@@ -246,6 +267,10 @@ export const netAssetToPrimaryProfile: Readonly<Record<string, NetModelProfile>>
 };
 
 const modelFacts: Record<string, { training: string; input: string; parameters: string; citation: string }> = {
+  'pet-omol-s': {training:'OMol25 分子数据，ωB97M-V/def2-TZVPD。',input:'非周期分子，传总电荷和多重度。',
+    parameters:'S 档，权重 109.2 MiB',citation:'Lab-COSMO UPET；OMol25 arXiv:2505.08762。'},
+  'pet-mad-1.6-s': {training:'OMat 预训练和 MAD-1.6 全电子 r²SCAN 微调。',
+    input:'周期晶胞或中性闭壳分子，使用训练态。',parameters:'S 档，权重 108.2 MiB',citation:'Malosso 等，arXiv:2603.02089。'},
   'aimnet2-auto': { training: '沿用通用或 NSE 权重。', input: '气相分子，传总电荷与多重度，按多重度选择权重。',
     parameters: '与实际选中的权重相同', citation: 'Anstine 等，Chem. Sci. 2025 或 Kalita 等，Angew. Chem. 2026。' },
   'aimnet2-wb97m-d3': { training: '约 2,000 万个闭壳中性及带电结构，14 种主族元素，ωB97M-D3/def2-TZVPP。',
@@ -282,6 +307,12 @@ export const netModelPublicationFacts: Readonly<Record<string, string>> = {
 };
 
 const evidence: Record<string, { group: string; chemistry: string; tasks: string; reference: string; timing: string; isolated?: true }> = {
+  'pet-omol-s': {group:'mixed',chemistry:'分子、离子和自由基，使用总电荷与自旋多重度。',
+    tasks:'单点能 · OPT · 构象 · 数值 Hessian',reference:'OMol25 ωB97M-V/def2-TZVPD，包含 VV10。',
+    timing:'RTX 5080 热态约 7–19 ms（19–343 原子代表构型）。'},
+  'pet-mad-1.6-s': {group:'bulk',chemistry:'中性分子、体相、表面与界面，覆盖 H–No。',
+    tasks:'单点能 · OPT · 变晶优化 · SCAN · 数值 Hessian',reference:'MAD-1.6 全电子 r²SCAN，可加 r²SCAN-D3(BJ)。',
+    timing:'可选 S 档；根据原子数和晶胞计算，XS 仍为快档。'},
   'aimnet2-auto': { group: 'organic', chemistry: '按多重度在 AIMNet2 通用与 NSE 间自动分流。', tasks: 'OPT · 构象 · ASE 高温 MD',
     reference: '实际求值权重按运行快照记录。', timing: 'RTX 5080 热态 E/G 1.1–6.2 ms（10→1200 原子）。' },
   'aimnet2-wb97m-d3': { group: 'organic', chemistry: '闭壳有机分子极速主力（中性及带电）。', tasks: 'OPT · 构象 · SCAN · 完整解析 Hessian / Freq',
@@ -310,7 +341,31 @@ const evidence: Record<string, { group: string; chemistry: string; tasks: string
 
 type Method = { assetId: string; scope: string; label: string; head?: string; openShellAssetId?: string; retired?: boolean };
 const methods: Readonly<Record<string, Method>> = catalog.methods;
-export const netModelAssets: Readonly<Record<string, { label: string; bytes: number; distribution: string; license: string; source?: string; licenseUrl?: string }>> = catalog.assets;
+type CatalogWeight = {
+  label: string; bytes: number; distribution: string; license: string; source?: string; licenseUrl?: string;
+  downloadUrl?: string;
+  weightVariants?: readonly { source: string; downloadUrl: string }[];
+};
+export const netModelAssets: Readonly<Record<string, CatalogWeight>> = catalog.assets;
+
+const mh1Variant = netModelAssets['mace-mh-1'].weightVariants?.find(
+  variant => new URL(variant.downloadUrl).origin === 'https://huggingface.co',
+);
+export const netModelMirrorSources: Readonly<Record<string, { label: string; shortHost: string; pageUrl: string; directUrl: string }>> = mh1Variant ? {
+  'mace-mh-1': {
+    label: '国内镜像 (hf-mirror)',
+    shortHost: 'hf-mirror.com/mace-foundations/mace-mh-1',
+    pageUrl: 'https://hf-mirror.com' + new URL(mh1Variant.source).pathname,
+    directUrl: 'https://hf-mirror.com' + new URL(mh1Variant.downloadUrl).pathname,
+  },
+} : {};
+
+export const netOverseasDirectAssets: ReadonlySet<string> = new Set([
+  'orb-v3-omat',
+  'aimnet2',
+  'aimnet2-nse',
+  'aimnet2-rxn',
+]);
 
 export function formatShortSourceUrl(url?: string): string {
   if (!url) return '';

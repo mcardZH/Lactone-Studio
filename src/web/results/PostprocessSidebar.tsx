@@ -13,7 +13,7 @@ import { WORKFLOW_TASK_GROUPS, workflowTaskDisplay } from '../task-choice-presen
 import { WorkflowContentCard, WorkflowHeader, WorkflowSteps } from '../WorkflowPresentation';
 import { type PostprocessNumericBookProps, type PostprocessMetadata } from './PostprocessNumericBook';
 import {PostprocessSourceCard,PostprocessSourceInformation,PostprocessSourceFeedback} from './PostprocessSourcePanels';
-import {PostprocessReadWarning,scientificReadWarningFields} from './PostprocessSourceFeedback';
+import {PostprocessReadWarning,resultNotice,scientificReadWarningFields} from './PostprocessSourceFeedback';
 import './Postprocess.css';
 
 export type PostprocessEngine = 'gaussian' | 'orca' | 'cp2k' | 'xtb' | 'unknown';
@@ -145,11 +145,17 @@ export default function PostprocessSidebar(p: PostprocessSidebarProps) {
   const engineName = p.engine === 'gaussian' ? 'Gaussian' : p.engine === 'orca' ? 'ORCA' : p.engine==='cp2k'?'CP2K':p.engine==='xtb'?'GFN2-xTB':'生产软件未确认';
   const waveOnly=p.slots.some(slot=>slot.role==='wavefunction'&&slot.name)&&!p.slots.some(slot=>slot.role==='output'&&slot.name);
   const attachedSlots=p.slots.some(slot=>slot.name);
-  const scientific=p.fileDocument?(attachedSlots?postprocessFileJob(p.fileDocument.output.source)?.scientific:undefined):p.result?.scientific;
+  const job=p.fileDocument?(attachedSlots?postprocessFileJob(p.fileDocument.output.source):undefined):p.result;
+  const scientific=job?.scientific;
+  const notice=useMemo(()=>job?resultNotice(job):null,[job,job?.status,job?.scientific,job?.kind==='diagnostic'?0:job?.frames.length]);
   const fileSlots=postprocessVisibleFileSlots(p.engine,p.task,p.slots,scientific?.tasks);
   const hasSource = attachedSlots||Boolean(!p.fileDocument&&p.result);
   const step = stages.indexOf(p.stage), selectedTask = POSTPROCESS_TASK_CHOICES.find(task => task.id === p.task);
-  const tasks = scientific?.tasks.filter(id=>id!=='unknown').map(id => {const choice=POSTPROCESS_TASK_CHOICES.find(task=>task.id===id);return choice?`${choice.label} ${choice.code}`:id==='md'?'分子动力学 MD':id.toUpperCase();});
+  const tasks = [...new Set(scientific?.tasks.filter(id=>id!=='unknown'))].map(id => {
+    const choice=POSTPROCESS_TASK_CHOICES.find(task=>task.id===id);
+    if(!choice)return id==='md'?'分子动力学 MD':id.toUpperCase();
+    return choice.label.split(/\s+/).includes(choice.code)?choice.label:`${choice.label} ${choice.code}`;
+  });
   const sourceDescription = waveOnly && p.engine!=='xtb' ? `${p.engine==='unknown'?'Molden（生产软件未确认）':engineName} / 已保存波函数` : `${engineName} / ${tasks?.length ? tasks.join(' + ') : '任务未确认'}`;
   return <aside className="postprocess-sidebar workflow-panel-content" aria-label="后处理文件与数值" data-testid="postprocess-sidebar"
     data-postprocess-file-drop={p.onDropFiles?'true':undefined} onDrop={event=>{
@@ -168,6 +174,7 @@ export default function PostprocessSidebar(p: PostprocessSidebarProps) {
         })}/>
     </InputSettingsLayout></div>}
     {p.stage === 'files' && <div className="postprocess-file-content engine-step-content">
+      {notice&&<p className="postprocess-result-notice" role={notice.error?'alert':'status'}>{notice.message}</p>}
       <div className="postprocess-files-grid">{fileSlots.map((slot,index) => {
         const role=slot.role;
         const displayedSlot = role === 'output' && !slot.name && p.task === 'trajectory' ? { ...slot, format: 'xyz' as const } : slot;

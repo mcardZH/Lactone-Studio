@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ClipboardCopy, Download, ExternalLink, Grip, PanelBottom, PanelRight, TerminalSquare } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ClipboardCopy, Download, ExternalLink, Grip, PanelBottom, PanelRight, RefreshCw, TerminalSquare } from 'lucide-react';
+import { applicationVersion } from '../../application-version';
 import { copyPlainText } from '../clipboard-text';
 import { useWorkbenchFloat } from '../useWorkbenchFloat';
 import AgentAssistant from './AgentAssistant';
 import { agentPanelError, readAgentPanelBridge, type AssistantAttachmentPort, type ExternalConnectionBridge, type ExternalConnectionState } from './agent-panel-bridge';
-import { ES_MCP_SETUP_PROMPT } from './setup-prompt';
+import { createMcpSkillSyncPrompt, ES_MCP_SETUP_PROMPT } from './setup-prompt';
 import './AgentPanel.css';
 
 const AgentTerminal = lazy(() => import('./AgentTerminal'));
@@ -38,17 +39,20 @@ function savedLayout(value?: Partial<Layout>): Layout {
 function Connections({ bridge, state, prompt }: { bridge: ExternalConnectionBridge; state?: ExternalConnectionState; prompt: string }) {
   const [notice, setNotice] = useState('');
   const [showPrompt, setShowPrompt] = useState(false);
+  const [activePromptText, setActivePromptText] = useState(prompt);
   const [savingSkill, setSavingSkill] = useState(false);
   const promptBox = useRef<HTMLTextAreaElement>(null);
+  const skillSyncPrompt = createMcpSkillSyncPrompt(applicationVersion.displayVersion);
   useEffect(() => {
     if (showPrompt) { promptBox.current?.focus(); promptBox.current?.select(); }
-  }, [showPrompt]);
+  }, [showPrompt, activePromptText]);
 
-  async function copy() {
+  async function copyText(text: string, successLabel: string) {
+    setActivePromptText(text);
     try {
-      await copyPlainText(prompt);
+      await copyPlainText(text);
       setShowPrompt(false);
-      setNotice('已复制');
+      setNotice(successLabel);
     } catch {
       setShowPrompt(true);
       promptBox.current?.select();
@@ -72,15 +76,17 @@ function Connections({ bridge, state, prompt }: { bridge: ExternalConnectionBrid
 
   return <div className="es-agent-connections">
     <div className="es-dock-setup">
-      <button type="button" className="es-agent-primary" onClick={() => void copy()}><ClipboardCopy size={15} aria-hidden="true" />复制配置提示词</button>
+      <button type="button" className="es-agent-primary" onClick={() => void copyText(prompt, '已复制')}><ClipboardCopy size={15} aria-hidden="true" />复制配置提示词</button>
       <small>粘贴到你的 Agent，填写 ES 位置。首次连接时请在 ES 确认。</small>
-      {bridge.savePublicSkill && <>
-        <button type="button" className="es-dock-skill-save" disabled={savingSkill} onClick={() => void saveSkill()}><Download size={15} aria-hidden="true" />另存 Skill ZIP</button>
-        <small>供外部 Agent 选装。解压后安装整个 ester-studio 文件夹。</small>
-      </>}
+      <div className="es-dock-skill-row">
+        {bridge.savePublicSkill && <button type="button" className="es-dock-skill-save" disabled={savingSkill} onClick={() => void saveSkill()}><Download size={15} aria-hidden="true" />另存 Skill ZIP</button>}
+        <button type="button" className="es-dock-skill-sync" onClick={() => void copyText(skillSyncPrompt, '已复制 Skill 同步提示词')}><RefreshCw size={14} aria-hidden="true" />复制 Skill 同步提示词</button>
+        <span className="es-dock-skill-version">随包 Skill · {applicationVersion.label}</span>
+      </div>
+      <small>升级 ES 后不会自动改写外部客户端目录；可另存 ZIP 或复制同步提示词让外部 Agent 一键自同步。</small>
       {notice && <span className="es-agent-notice" role="status">{notice}</span>}
       {showPrompt && <div className="es-agent-configuration">
-        <textarea aria-label="通用 MCP 配置提示词" readOnly spellCheck={false} rows={5} ref={promptBox} value={prompt} />
+        <textarea aria-label="通用 MCP 配置提示词" readOnly spellCheck={false} rows={5} ref={promptBox} value={activePromptText} />
         <button type="button" onClick={() => { setShowPrompt(false); setNotice(''); }}>收起提示词</button>
       </div>}
     </div>
@@ -120,10 +126,10 @@ export function AgentPanel({ children, onOpenImage }: {
   const [rect, setRect] = useState({ width: 1000, height: 550 });
   const [gesture, setGesture] = useState<'dock' | 'resize' | null>(null);
   const [candidate, setCandidate] = useState<Side | null>(null);
-  const [opened, setOpened] = useState<Partial<Record<Tab, boolean>>>({ [layout.tab]: true });
+  const [opened, setOpened] = useState<Partial<Record<Tab, boolean>>>(() => (layout.expanded ? { [layout.tab]: true } : {}));
   const [externalState, setExternalState] = useState<ExternalConnectionState>();
   const [connectionError, setConnectionError] = useState('');
-  const wide = rect.width >= 700;
+  const wide = rect.width >= 1180;
   const side = wide ? layout.side : 'bottom';
   function dropSide(x: number, y: number): Side | null {
     const bounds = layoutRoot.current?.getBoundingClientRect();
@@ -143,8 +149,13 @@ export function AgentPanel({ children, onOpenImage }: {
   const panelExpanded = layout.expanded || float.floating;
   const dockExpanded = layout.expanded && !float.floating;
   const visible = (tab: Tab) => panelExpanded && layout.tab === tab;
-  const room = (dock: Side) => dock === 'right' ? rect.width - 345 : Math.max(48, rect.height - 175);
-  const clamp = (next: number, dock = side) => Math.min(Math.max(dock === 'right' ? 288 : 196, next), room(dock));
+  useEffect(() => {
+    if (panelExpanded) {
+      setOpened(prev => (prev[layout.tab] ? prev : { ...prev, [layout.tab]: true }));
+    }
+  }, [panelExpanded, layout.tab]);
+  const room = (dock: Side) => dock === 'right' ? Math.max(240, rect.width - 420) : Math.max(160, rect.height - 175);
+  const clamp = (next: number, dock = side) => Math.min(Math.max(dock === 'right' ? 240 : 180, next), room(dock));
   const size = clamp(side === 'right' ? layout.width : layout.height);
 
   useEffect(() => {
@@ -286,10 +297,10 @@ export function AgentPanel({ children, onOpenImage }: {
             }}>{tabs[tab]}{tab === 'connections' && connected > 0 && <span className="es-dock-count" aria-label={`${connected} 个连接`}>{connected}</span>}</button>)}
         </div>
         <div className="es-agent-pane" id={`${id}-terminal-pane`} role="tabpanel" aria-labelledby={`${id}-terminal`} hidden={!visible('terminal')}>
-          {opened.terminal && <Suspense fallback={<span>正在加载终端…</span>}><AgentTerminal bridge={agent} visible={visible('terminal')} floating={float.floating} /></Suspense>}
+          {(opened.terminal || visible('terminal')) && <Suspense fallback={<span>正在加载终端…</span>}><AgentTerminal bridge={agent} visible={visible('terminal')} floating={float.floating} /></Suspense>}
         </div>
         <div className="es-agent-pane" id={`${id}-assistant-pane`} role="tabpanel" aria-labelledby={`${id}-assistant`} hidden={!visible('assistant')}>
-          {opened.assistant && <AgentAssistant bridge={agent} onOpenImage={onOpenImage} floating={float.floating} />}
+          {(opened.assistant || visible('assistant')) && <AgentAssistant bridge={agent} onOpenImage={onOpenImage} floating={float.floating} />}
         </div>
         <div className="es-agent-pane" id={`${id}-connections-pane`} role="tabpanel" aria-labelledby={`${id}-connections`} hidden={!visible('connections')}>
           {external && <Connections bridge={external} state={externalState} prompt={ES_MCP_SETUP_PROMPT} />}

@@ -1,3 +1,4 @@
+import { netBoundaryLabel } from '../../modeling/pes/net-boundaries';
 import type {AdvancedCalculationResult, AdvancedTaskRecord, AdvancedTaskRun} from '../../modeling/advanced/contracts';
 import {isPesNetMethod} from '../../modeling/pes/contracts';
 import {netDispersionLabel} from '../../modeling/pes/dispersion';
@@ -40,6 +41,7 @@ export function SinglepointResultCard({task,run,result,saving,onExport}:Singlepo
   const method=value.method && (isPesNetMethod(value.method)?netMethods[value.method]??netModelChoiceLabel(value.method)
     :isXtbMethod(value.method)?XTB_METHOD_LABELS[value.method]:value.method);
   const effective=value.net?.effective;
+  const observedAxes = netBoundaryLabel(effective);
   const runtime=effective?.netRuntime as Record<string,unknown>|undefined;
   const dispersion=(effective?.netDispersion??runtime?.netDispersion) as Record<string,unknown>|undefined;
   const solvation=effective?.netSolvation as Record<string,unknown>|undefined;
@@ -48,6 +50,7 @@ export function SinglepointResultCard({task,run,result,saving,onExport}:Singlepo
     <p className="singlepoint-energy-hero" data-testid="singlepoint-total-energy">{value.energyHartree} Eh</p>
     <p className="singlepoint-meta-line">{method}{typeof effective?.head==='string'?' · '+effective.head:''}{value.method==='aimnet2-auto'&&typeof effective?.engine==='string'?' → '+effective.engine:''}{value.net?' · '+value.net.requested.device.toUpperCase():''}</p>
     <p className="singlepoint-meta-line">来源 {value.sourceLabel}{source.sourceFrameIndex===undefined?'':' · 帧 '+(source.sourceFrameIndex+1)}</p>
+    {observedAxes&&<p className="singlepoint-meta-line">{observedAxes}</p>}
     {typeof dispersion?.modelEnergyHartree==='number'&&<p className="singlepoint-breakdown-line">模型能 {dispersion.modelEnergyHartree} Eh</p>}
     {typeof dispersion?.dispersionEnergyHartree==='number'&&<p className="singlepoint-breakdown-line">{netDispersionLabel({netDispersion:dispersion}) ?? '外加色散'} {dispersion.dispersionEnergyHartree} Eh</p>}
     {typeof solvation?.correctionEnergyHartree==='number'&&<p className="singlepoint-breakdown-line">{netSolvationLabel(solvation)} · {solvation.correctionEnergyHartree} Eh</p>}

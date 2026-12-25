@@ -106,6 +106,7 @@ function createSubmission({
 	onOperationRegistered = () => {},
 	launchBackground = (promise) => promise.catch(() => {})
 }) {
+	const preparingInputs = new Set();
 	const sources = (dependencyRegistry.sources ||= new Map()),
 		previews = (dependencyRegistry.previews ||= new Map()),
 		stages = (dependencyRegistry.stages ||= new Map()),
@@ -1238,7 +1239,15 @@ function createSubmission({
 				});
 			previews.delete(prepared.preview.key);
 			previews.delete(prepared.preview.submissionPlanId);
-			onRegistered?.({ taskId, runId, operationId });
+			// Result adoption may schedule its first inspection before mkdir or
+			// execution.prepare. Keep this host-local gap visible to all its readers.
+			preparingInputs.add(runId);
+			try {
+				onRegistered?.({ taskId, runId, operationId });
+			} catch (error) {
+				preparingInputs.delete(runId);
+				throw error;
+			}
 			launchBackground(
 				(async () => {
 					let stage = "control-prepare";
@@ -1250,6 +1259,7 @@ function createSubmission({
 							permit: registered.permit,
 							request: executionRequest(run, "prepare", operationId, { files, manifest })
 						});
+						preparingInputs.delete(runId);
 						if (response.responseState !== "completed") return;
 						const preparedTask = store.read("task", taskId), preparedOperation = store.operationPermit(registered.permit);
 						store.commitOperation({ permit: registered.permit, expectedRevision: preparedOperation.revision, operation: { ...preparedOperation, revision: preparedOperation.revision + 1 }, mutations: [mutation("task", taskId, { ...preparedTask, revision: preparedTask.revision + 1, workFileState: "present" }, preparedTask)] });
@@ -1325,6 +1335,8 @@ function createSubmission({
 							}
 						}
 						throw error;
+					} finally {
+						preparingInputs.delete(runId);
 					}
 				})()
 			);
@@ -1378,6 +1390,7 @@ function createSubmission({
 		};
 	}
 	return {
+		isPreparingInput: runId => preparingInputs.has(runId),
 		resubmitDraft,
 		submissionReceipt,
 		overwritePreview,

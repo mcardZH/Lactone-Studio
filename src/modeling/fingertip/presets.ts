@@ -1,9 +1,10 @@
+import {mobileAtomCount} from '../pes/optimizer-routing';
 import { cellInverse, isPeriodic, minimumImage } from '../../core/periodic';
 import type { Structure, Vector3 } from '../../core/types';
 import type { FingertipCard, FingertipDeformationMode, FingertipGroup, FingertipLoad, FingertipPreset, FingertipSettings, FingertipWall } from './contracts';
 import {
   FINGERTIP_DEFAULT_FINAL_RELAX_STEPS, FINGERTIP_DEFAULT_HYDROGEN_TREATMENT, FINGERTIP_DEFAULT_INTEGRATION_STEP_FS,
-  FINGERTIP_DEFAULT_INTERACTIVE_BUDGET_MS, FINGERTIP_DEFAULT_INTERACTIVE_RELAX_STEPS, FINGERTIP_DEFAULT_OPTIMIZER_STEP_ANGSTROM,
+  FINGERTIP_DEFAULT_INTERACTIVE_BUDGET_MS, FINGERTIP_DEFAULT_OPTIMIZER_STEP_ANGSTROM,
 } from './contracts';
 import {
   fingertipCentroid, fingertipUnit, fingertipVector, projectFingertipMotion, resolveFingertipAtoms,
@@ -18,12 +19,19 @@ const temperature = 300;
 const duration = 4;
 const intervalFs = 2;
 
-export function defaultFingertipSettings(): FingertipSettings {
+export function fingertipDefaults(structure?: Structure, frozen?: readonly string[]) {
+  const periodic = !!structure && isPeriodic(structure);
+  const n = periodic ? mobileAtomCount(structure, frozen) : structure?.atoms.length ?? 0;
+  const optimizer = n > 500 ? 'sqnm' : periodic ? 'bfgs' : n > 250 ? 'tric' : 'tric-rfo';
+  return {optimizer, relax: n > 500 ? 6 : periodic || n > 250 ? 8 : 5, adaptiveBudget: true, automaticOptimizer: true} as const;
+}
+
+export function defaultFingertipSettings(structure?: Structure, frozen?: readonly string[]): FingertipSettings {
   return {
     follow: 'fixed', motion: 'move', guide: 'free', axis: 'x',
-    step: 0.2, angle: 5, relax: FINGERTIP_DEFAULT_INTERACTIVE_RELAX_STEPS,
+    step: 0.2, angle: 5,
     interactiveBudgetMs: FINGERTIP_DEFAULT_INTERACTIVE_BUDGET_MS, grip: [], stiffness: 4,
-    optimizer: 'lbfgs', convergencePreset: 'loose', maxOptimizerStep: FINGERTIP_DEFAULT_OPTIMIZER_STEP_ANGSTROM,
+    ...fingertipDefaults(structure,frozen), convergencePreset: 'loose', maxOptimizerStep: FINGERTIP_DEFAULT_OPTIMIZER_STEP_ANGSTROM,
     finalRelax: FINGERTIP_DEFAULT_FINAL_RELAX_STEPS,
     coordinate: 'B', target: 1.54, coordinateIds: [], ccd: false,
   };
@@ -291,6 +299,7 @@ export function createFingertipPreset(
   const { all, movable, frozen, anchors } = selection(structure, options);
   const card: FingertipCard = {
     id: existingId ?? newId('card'), preset, frozen, groups: [], loads: [], walls: [],
+    ...fingertipDefaults(structure, frozen),
     temperature, duration, integrationStepFs: FINGERTIP_DEFAULT_INTEGRATION_STEP_FS, intervalFs,
     hydrogenTreatment: FINGERTIP_DEFAULT_HYDROGEN_TREATMENT,
   };
@@ -343,10 +352,11 @@ export function createFingertipPreset(
   return card;
 }
 
-export function createEmptyFingertipCard(mode: FingertipDeformationMode = 'md'): FingertipCard {
+export function createEmptyFingertipCard(mode: FingertipDeformationMode = 'md', structure?:Structure, frozen?:readonly string[]): FingertipCard {
   return {
     id: newId('card'), preset: 'pull', mode, loadingSchedule: 'staged-v1', thermostat: 'v-rescale',
     groups: [], loads: [], walls: [], springs: [], restraints: [], frozen: [],
+    ...fingertipDefaults(structure, frozen),
     temperature, duration, integrationStepFs: FINGERTIP_DEFAULT_INTEGRATION_STEP_FS, intervalFs,
     hydrogenTreatment: FINGERTIP_DEFAULT_HYDROGEN_TREATMENT,
   };

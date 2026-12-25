@@ -3,19 +3,28 @@
 const { randomBytes } = require('node:crypto');
 const { addAbortListener } = require('node:events');
 const { createReadStream, existsSync } = require('node:fs');
+const { lstat, realpath } = require('node:fs/promises');
 const { createConnection } = require('node:net');
 const { freemem } = require('node:os');
-const { dirname, isAbsolute, join } = require('node:path');
+const { dirname, isAbsolute, join, relative, toNamespacedPath } = require('node:path');
 const { createInterface } = require('node:readline');
+const { StringDecoder } = require('node:string_decoder');
+const { setImmediate: yieldTurn } = require('node:timers/promises');
 const { METHODS, PERIODIC_METHODS, createNetModelRegistry, NetError } = require('./net-model-registry.cjs');
 const { pythonEnvironment } = require('./pes-runtime.cjs');
-const { installationPaths, requireOrdinary } = require('./net-install-paths.cjs');
+const { isolatedPythonArgs } = require('./python-spawn.cjs');
+const { installationPaths, ordinaryPathSpelling, requireOrdinary } = require('./net-install-paths.cjs');
+const { holdStoragePaths, tryAcquireStorageMutation } = require('./storage-activity.cjs');
+const { defaultNetDevice, readCpuResources } = require('./cpu-resources.cjs');
 
 const GPU_BATCH_MODELS = new Set(['aimnet2', 'aimnet2-nse', 'aimnet2-rxn', 'orb-v3-omat', 'mace-mh1-omat-pbe', 'mace-mh1-oc20']);
 const CPU_BATCH_MODELS = new Set(['aimnet2']);
 const GPU_SHORT_STAGE_ATOM_LIMITS = new Map([['aimnet2', 80], ['orb-v3-omat', 8]]);
 const COMPACT_SHA256 = 'f1983178f6987a74870044b9077d9f49bd5138aab532765841dabe0b3bf19b2d';
 const CUDA_CONTEXT_LOST = 'PES_NET_DEVICE_LOST';
+const BROKER_STALLED = 'PES_NET_BROKER_STALLED';
+const BROKER_STARTUP_TIMEOUT_MS = 30_000;
+const BROKER_CANCEL_GRACE_MS = 1500;
 const PREWARM_MIN_FREE_RAM = 3 * 2 ** 30;
 const PREWARM_TIMEOUT_MS = 45_000;
 const RUNTIME_FILES_TIMEOUT_MS = 2500;
@@ -35,7 +44,7 @@ const PREWARM_BACKEND_FILES = {
   'mace-torch': ['mace/__init__.py', 'mace/calculators/mace.py', 'mace/tools/__init__.py', 'mace/tools/train.py'],
   'orb-models': ['orb_models/__init__.py', 'orb_models/forcefield/pretrained.py',
     'orb_models/forcefield/inference/calculator.py', 'orb_models/forcefield/inference/d3_model.py'],
-  upet: ['upet/__init__.py', 'upet/_models.py', 'upet/ase.py', 'metatomic_ase/_neighbors.py'],
+  upet: ['upet/__init__.py', 'upet/_models.py', 'upet/ase/__init__.py', 'upet/ase/calculator.py', 'metatomic_ase/_neighbors.py'],
 };
 function isNetMethod(method) { return METHODS.has(method); }
 function usesNetCpuCorrection(request) {
@@ -88,6 +97,12 @@ function waitForBroker(ready, signal) {
   });
 }
 
+function retireBroker(entry) {
+  if (entry.retiring || entry.stopped) return;
+  entry.retiring = true;
+  entry.child.kill('SIGKILL');
+}
+
 function netWorkerEnvironment(python, platform = process.platform) {
   const env = pythonEnvironment(python, platform);
   // An owned QA runner can move compilation into its private scratch even
@@ -131,8 +146,19 @@ async function prefetchRuntimeFiles(weight, signal, availableMemory, platform = 
       signal.throwIfAborted();
       const file = join(directory, name);
       let size;
-      try { size = requireOrdinary(file, false).size; }
-      catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+      try {
+        const ordinary = ordinaryPathSpelling(file);
+        const location = toNamespacedPath(ordinary);
+        const stat = await lstat(location);
+        if (!stat.isFile() || stat.isSymbolicLink() || relative(ordinary, ordinaryPathSpelling(await realpath(location)))) {
+          throw new Error('NET 安装位置经过链接或不属于预定目录。');
+        }
+        size = stat.size;
+      } catch (error) {
+        if (error.code === 'ENOENT') continue;
+        throw error;
+      }
+      signal.throwIfAborted();
       if (!size) break;
       if (availableMemory() < PREWARM_MIN_FREE_RAM) return { state: 'deferred', reason: 'system-memory' };
       const isTorchCpu = name.endsWith('torch_cpu.dll') || name.endsWith('libtorch_cpu.dylib') || name.endsWith('libtorch_cpu.so');
@@ -140,6 +166,7 @@ async function prefetchRuntimeFiles(weight, signal, availableMemory, platform = 
       const count = Math.min(size, maxBytes, 40 * MIB - bytesRead);
       for await (const block of createReadStream(file, { signal, end: count - 1 })) bytesRead += block.length;
       filesRead++;
+      await yieldTurn(undefined, { signal });
       break;
     }
     if (bytesRead === 40 * MIB) break;
@@ -152,12 +179,17 @@ function createNetRuntime({ root, managedRoot, cacheRoot, python, pythonError, s
   chemistryRoot,
   managedRuntime = managedRoot && installationPaths(managedRoot),
   periodicWorker = join(__dirname, 'chemistry/pes_net_periodic.py'), availableMemory = freemem,
-  prewarmTimeoutMs = PREWARM_TIMEOUT_MS, platform = process.platform, arch = process.arch, probeLocalRuntime, managedInstallSupported }) {
+  prewarmTimeoutMs = PREWARM_TIMEOUT_MS, startupTimeoutMs = BROKER_STARTUP_TIMEOUT_MS,
+  sharedDataRoot, readOnlyManagedRoot, readOnlyWeightRoot, readOnlyLegacyWeightRoot, acquireStorageMutation = () => () => {},
+  readHostCpu = readCpuResources,
+  platform = process.platform, arch = process.arch, probeLocalRuntime, managedInstallSupported }) {
   const resolvedChemistryRoot = chemistryRoot ?? (root && existsSync(join(dirname(root), 'chemistry'))
     ? join(dirname(root), 'chemistry')
     : join(__dirname, 'chemistry'));
+  const readOnlyRuntime = readOnlyManagedRoot && installationPaths(readOnlyManagedRoot);
   const registry = createNetModelRegistry({
     root, cacheRoot, python, pythonError, periodicWorker, managedRuntime, importManagedWeight,
+    readOnlyRuntime, readOnlyWeightRoot, readOnlyLegacyWeightRoot,
     platform, arch, probeLocalRuntime, managedInstallSupported,
   });
   const brokers = new Map();
@@ -165,25 +197,62 @@ function createNetRuntime({ root, managedRoot, cacheRoot, python, pythonError, s
   const ownedSignal = signal => signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
   let closed = false, closing, warming, lastPrefetch;
 
-  const brokerKey = (weight, device) => JSON.stringify([weight.runtimeRoot, weight.family, weight.assetId, weight.sha256, device]);
+  const brokerKey = (weight, device) => JSON.stringify([weight.runtimeRoot, weight.pythonPaths, weight.family, weight.assetId,
+    weight.sha256, device, weight.warpArchiveSha256, weight.d3Table]);
 
-  function start(key, weight, model, device) {
+  async function holdStorage(signal) {
+    const unlock = sharedDataRoot ? await tryAcquireStorageMutation(sharedDataRoot, { signal, resolvingPaths: true }) : await acquireStorageMutation(signal);
+    if (!unlock) throw new NetError('PES_NET_STORAGE_BUSY', '正在回收共享存储空间，请稍后重试。');
+    return unlock;
+  }
+
+  async function start(key, weight, model, device, signal) {
     if (!python) {
       throw new NetError('PES_NET_RUNTIME', pythonError
         ? `未找到可用于神经网络势的 Python 运行环境。${pythonError}`
         : '未找到可用于神经网络势的 Python 运行环境。请在环境中使用 SCIYUE_PYTHON 或 SCIYUE_NET_PYTHON 指定包含 PyTorch 与模型后端的 Python。');
     }
+    const { emulatedX64OnArm64 } = await readHostCpu();
+    const paths = weight.pythonPaths ?? [weight.runtimeRoot];
+    const archive = weight.warpArchiveSha256;
+    const release = sharedDataRoot ? await holdStoragePaths(sharedDataRoot, [
+      ...paths, weight.runtimeRoot, weight.weightPath, weight.d3Table,
+      ...(archive ? [join(sharedDataRoot, 'cache', 'warp', archive)] : []),
+    ], signal) : () => {};
+    if (!release) throw new NetError('PES_NET_STORAGE_BUSY', '正在回收共享存储空间，请稍后重试。');
+    try {
+      signal.throwIfAborted();
+      if (closed) throw new NetError('PES_NET_RUNTIME', 'NET 组件正在关闭。');
+      const existing = brokers.get(key);
+      if (existing) return existing;
+      if (sharedDataRoot) {
+        for (const location of paths) requireOrdinary(location, true);
+        if (weight.weightPath) requireOrdinary(weight.weightPath, false);
+        if (weight.d3Table) requireOrdinary(weight.d3Table, false);
+      }
+      return spawnBroker(key, weight, model, device, release, emulatedX64OnArm64);
+    } finally {
+      if (brokers.get(key)?.releaseStorage !== release) release();
+    }
+  }
+
+  function spawnBroker(key, weight, model, device, releaseStorage, emulatedX64OnArm64) {
     const { family, sha256: weightSha256, runtimeRoot, weightPath, pythonPaths, d3Table, localPython } = weight;
     const token = randomBytes(32).toString('hex');
-    const periodic = Object.fromEntries(Array.from(PERIODIC_METHODS, ([method, { asset, head }]) => [method, {
-      assetId: asset.assetId, label: asset.label, family: asset.family, sha256: asset.sha256, bytes: asset.bytes, head,
-      distribution: asset.distribution, backend: asset.package, backendVersion: asset.runtimeVersion,
-      weightPath: asset.assetId === weight.assetId
-        ? weightPath
-        : (asset.distribution === 'user' || localPython)
-          ? cacheRoot && join(cacheRoot, `${asset.assetId}-${asset.sha256}.model`)
-          : join(runtimeRoot, 'weights', asset.file),
-    }]));
+    const available = new Map(PERIODIC_METHODS);
+    if (model === 'pet-omol-s') available.set(model, METHODS.get(model));
+    const periodic = Object.fromEntries(Array.from(available, ([method, { asset, head }]) => {
+      const selected = asset.assetId === weight.assetId;
+      return [method, {
+        assetId: asset.assetId, label: asset.label, scope: asset.scope ?? METHODS.get(method).scope, family: asset.family, sha256: selected ? weightSha256 : asset.sha256,
+        bytes: selected ? weight.bytes : asset.bytes, head, distribution: asset.distribution,
+        backend: asset.package, backendVersion: asset.runtimeVersion,
+        weightPath: selected ? weightPath
+          : (asset.distribution === 'user' || localPython)
+            ? cacheRoot && join(cacheRoot, `${asset.assetId}-${asset.sha256}.model`)
+            : join(runtimeRoot, 'weights', asset.file),
+      }];
+    }));
     const molecularModels = localPython
       ? Object.fromEntries(Array.from(METHODS).flatMap(([methodId, entry]) => {
           if (entry.scope !== 'molecule') return [];
@@ -208,39 +277,51 @@ function createNetRuntime({ root, managedRoot, cacheRoot, python, pythonError, s
     const workerCwd = runtimeRoot && existsSync(runtimeRoot)
       ? runtimeRoot
       : (resolvedChemistryRoot && existsSync(resolvedChemistryRoot) ? resolvedChemistryRoot : dirname(python));
-    const child = spawn(python, ['-I', '-B', '-X', 'utf8', worker, runtimeRoot, family, device, String(process.pid)], {
+    const child = spawn(python, isolatedPythonArgs(worker, runtimeRoot, family, device, String(process.pid)), {
       cwd: workerCwd, windowsHide: true, shell: false, stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...netWorkerEnvironment(python, platform), ES_NET_TOKEN: token, ES_NET_MODEL: model, ES_NET_WEIGHT_SHA256: weightSha256,
+        SCIYUE_WINDOWS_X64_ON_ARM64: emulatedX64OnArm64 ? '1' : '',
         ES_NET_PERIODIC_MODELS: JSON.stringify(periodic), ES_NET_CHEMISTRY_ROOT: resolvedChemistryRoot,
         ES_NET_LOCAL_PYTHON: localPython ? '1' : '0',
         ...(molecularModels ? { ES_NET_MODELS: JSON.stringify(molecularModels) } : {}),
         ES_NET_SOLVENT_ROOT: '', ES_NET_PYTHON_PATHS: pythonPaths ? JSON.stringify(pythonPaths) : '',
         ES_NET_WEIGHT_PATH: (pythonPaths || localPython) ? (weightPath ?? '') : '', ES_NET_D3_TABLE: d3Table ?? '',
+        ES_NET_WARP_ARCHIVE_SHA256: weight.warpArchiveSha256 ?? '',
         HF_HUB_OFFLINE: '1', OMP_NUM_THREADS: '1', OPENBLAS_NUM_THREADS: '1' },
     });
-    const entry = { child, claimed: false };
+    const entry = { child, claimed: false, startWaiters: 0, releaseStorage, extraLeases: new Map() };
+    entry.closed = new Promise(resolve => { child.once('close', () => {
+      entry.stopped = true;
+      releaseStorage();
+      for (const release of entry.extraLeases.values()) release();
+      entry.extraLeases.clear();
+      if (brokers.get(key) === entry) brokers.delete(key);
+      resolve();
+    }); });
     let diagnostics = '';
+    const stderr = new StringDecoder('utf8');
     const record = detail => { diagnostics = (diagnostics + detail).slice(-4000); };
-    child.stderr.on('data', record);
+    child.stderr.on('data', chunk => record(stderr.write(chunk)));
+    child.stderr.once('end', () => record(stderr.end()));
     child.stderr.on('error', error => {
       record(`\nstderr: ${error.message}`);
       if (!closed) report('PES_NET_STDERR_FAILED', error.message);
     });
     child.stdin.on('error', error => record(`\nstdin: ${error.message}`));
-    entry.closed = new Promise(resolve => { child.once('close', () => {
-      if (brokers.get(key) === entry) brokers.delete(key);
-      resolve();
-    }); });
     entry.ready = new Promise((resolve, reject) => {
       const output = createInterface({ input: child.stdout });
       let awaitingPort = true;
+      const startupTimer = setTimeout(() => fail(
+        new NetError(BROKER_STALLED, 'NET 工作进程启动后没有响应。请重试或检查 NET 运行环境。')), startupTimeoutMs);
+      startupTimer.unref?.();
       function fail(error) {
         if (!awaitingPort) return;
         awaitingPort = false;
+        clearTimeout(startupTimer);
         reject(error);
         // Only the failed bootstrap owns this shutdown. Aborting a waiter
         // never closes a broker that may serve other documents.
-        try { child.kill(); } catch (cause) { record(`\nshutdown: ${cause.message}`); }
+        try { retireBroker(entry); } catch (cause) { record(`\nshutdown: ${cause.message}`); }
       }
       child.on('error', fail);
       // The stream persists after readline closes. Handle its error at the
@@ -251,35 +332,41 @@ function createNetRuntime({ root, managedRoot, cacheRoot, python, pythonError, s
         if (awaitingPort) fail(error);
         else if (!closed) report('PES_NET_STDOUT_FAILED', error.message);
       });
-      child.once('close', code => reject(new Error(diagnostics.trim() || `NET 工作进程退出 (${code})`)));
+      child.once('close', code => {
+        clearTimeout(startupTimer);
+        if (awaitingPort) {
+          awaitingPort = false;
+          if (diagnostics.trim()) report('PES_NET_BROKER_STARTUP', diagnostics.trim());
+          reject(new NetError('PES_NET_RUNTIME', `NET 工作进程启动失败（退出码 ${code ?? '未知'}）。请检查 NET 运行环境。`));
+        }
+      });
       output.on('line', line => {
         let reply;
         try { reply = JSON.parse(line); } catch { return; }
         if (awaitingPort && reply?.ready && Number.isInteger(reply.port) && reply.port > 0 && reply.port < 65536) {
           awaitingPort = false;
+          clearTimeout(startupTimer);
           entry.started = true;
           resolve({ port: reply.port, token });
           return;
         }
-        if (entry.started && !closed && !entry.retiring && device === 'gpu' && brokers.get(key) === entry &&
-            reply?.event === 'fatal' && reply.code === CUDA_CONTEXT_LOST && reply.token === token) {
-          entry.retiring = true;
+        if (entry.started && !closed && !entry.retiring && brokers.get(key) === entry &&
+            reply?.event === 'fatal' && reply.token === token &&
+            (reply.code === BROKER_STALLED || device === 'gpu' && reply.code === CUDA_CONTEXT_LOST)) {
           // The worker has sent the owned request's failure. Retire only this
           // process, and hold its exact key until Windows releases the context.
-          try { child.kill(); } catch (error) { report('PES_NET_BROKER_SHUTDOWN', error.message); }
+          try { retireBroker(entry); } catch (error) { report('PES_NET_BROKER_SHUTDOWN', error.message); }
         }
       });
     });
+    void entry.ready.catch(() => {});
     brokers.set(key, entry);
     return entry;
   }
 
   async function discardPrewarmBroker(entry) {
     if (entry.claimed) return;
-    if (!entry.retiring && !closed) {
-      entry.retiring = true;
-      if (!entry.child.killed) entry.child.kill();
-    }
+    if (!closed) retireBroker(entry);
     await entry.closed;
   }
 
@@ -291,9 +378,13 @@ function createNetRuntime({ root, managedRoot, cacheRoot, python, pythonError, s
       const lines = createInterface({ input: client });
       let settled = false;
       const abort = addAbortListener(signal, () => finish(reject, signal.reason));
+      const startupTimer = setTimeout(() => finish(reject,
+        new NetError(BROKER_STALLED, 'NET 运行环境准备长时间没有响应。请重试。')), PREWARM_TIMEOUT_MS);
+      startupTimer.unref?.();
       function finish(settle, value) {
         if (settled) return;
         settled = true;
+        clearTimeout(startupTimer);
         abort[Symbol.dispose]();
         lines.close();
         client.destroy();
@@ -318,7 +409,15 @@ function createNetRuntime({ root, managedRoot, cacheRoot, python, pythonError, s
   }
 
   async function configureSolvent(entry, endpoint, solventRoot, solventPaths, signal) {
-    if (entry.solvent?.root !== solventRoot) {
+    const key = JSON.stringify([solventRoot, solventPaths]);
+    if (entry.solvent?.key !== key) {
+      if (sharedDataRoot && !entry.extraLeases.has(key)) {
+        const release = await holdStoragePaths(sharedDataRoot, [solventRoot, ...(solventPaths ?? [])], signal);
+        if (!release) throw new NetError('PES_NET_STORAGE_BUSY', '正在回收溶剂组件，请稍后重试。');
+        if (entry.stopped || entry.extraLeases.has(key)) release();
+        else entry.extraLeases.set(key, release);
+      }
+      if (entry.solvent?.key === key) return waitForBroker(entry.solvent.done, signal);
       // The broker owns this one registration. A cancelled calculation must
       // not interrupt another waiter using the same resident model.
       const previous = entry.solvent?.done.catch(() => {}) ?? Promise.resolve();
@@ -329,30 +428,37 @@ function createNetRuntime({ root, managedRoot, cacheRoot, python, pythonError, s
         }
         return { root: reply.solventRoot, weightSha256: reply.weightSha256 };
       });
-      const registration = { root: solventRoot, done };
+      const registration = { key, done };
       entry.solvent = registration;
       void done.catch(() => { if (entry.solvent === registration) entry.solvent = null; });
     }
     await waitForBroker(entry.solvent.done, signal);
   }
 
-  async function resolveBroker(request, signal) {
+  async function resolveBroker(request, signal, preparation) {
     if (closed) throw new NetError('PES_NET_RUNTIME', 'NET 组件正在关闭。');
     signal.throwIfAborted();
     if (!isNetMethod(request.method)) throw new NetError('PES_NET_INPUT', 'NET 计算级别无效。');
-    const device = request.parameters?.device ?? 'gpu';
-    if (!['gpu', 'cpu'].includes(device)) throw new NetError('PES_NET_INPUT', 'NET 设备无效。');
+    const requestedDevice = request.parameters?.device;
+    if (requestedDevice != null && !['gpu', 'cpu'].includes(requestedDevice)) throw new NetError('PES_NET_INPUT', 'NET 设备无效。');
     if (warming?.mode === 'runtime-files') warming.abort.abort('calculation-started');
     const model = resolvedNetModel(request.method, request.multiplicity ?? ((request.uhf ?? 0) + 1));
+    let storage;
     try {
       const isPeriodicStructure = request.structure?.cell?.pbc?.some(Boolean) ?? false;
       const scope = METHODS.get(request.method)?.scope;
       if (scope !== 'both' && (scope === 'periodic') !== isPeriodicStructure) {
         throw new NetError('PES_NET_INPUT', '此 NET 模型与当前结构的周期性不匹配。');
       }
-      const weight = await registry.resolveConfigured(request.method, isPeriodicStructure ? undefined : model,
-        { device, solvation: request.solvation, dispersion: request.dispersion });
+      storage = await holdStorage(signal);
+      signal.throwIfAborted();
+      const device = requestedDevice ?? await defaultNetDevice(readHostCpu);
+      signal.throwIfAborted();
       const source = request.expectedNetModel;
+      const lookupStart = performance.now();
+      const weight = await registry.resolveConfigured(request.method, isPeriodicStructure ? undefined : model,
+        { device, solvation: request.solvation, dispersion: request.dispersion, expectedSha256: source?.weightSha256 });
+      if (preparation) preparation.lookupMs = performance.now() - lookupStart;
       if (source && (source.engine !== model || source.weightSha256 !== weight.sha256 || source.head !== (weight.head ?? null))) {
         throw new NetError('PES_NET_ASSET', '当前 NET 权重或模型头与原运行不同。可从保留帧开始新计算。');
       }
@@ -361,16 +467,33 @@ function createNetRuntime({ root, managedRoot, cacheRoot, python, pythonError, s
       // Exact asset identity and device own residency. A model head belongs to
       // the evaluation request, so both MH-1 heads use the same loaded weights.
       const key = brokerKey(weight, device);
+      const brokerStart = performance.now();
       let entry, endpoint;
       do {
         signal.throwIfAborted();
-        entry = brokers.get(key) ?? start(key, weight, model, device);
+        entry = brokers.get(key) ?? await start(key, weight, model, device, signal);
         if (!entry.retiring) {
           entry.claimed = true;
-          endpoint = await waitForBroker(entry.ready, signal);
+          entry.startWaiters++;
+          try {
+            endpoint = await waitForBroker(entry.ready, signal);
+          } finally {
+            entry.startWaiters--;
+            if (signal.aborted && !entry.started && entry.startWaiters === 0) {
+              const timer = setTimeout(() => {
+                if (entry.started || entry.startWaiters !== 0) return;
+                try { retireBroker(entry); } catch (error) { report('PES_NET_BROKER_SHUTDOWN', error.message); }
+              }, BROKER_CANCEL_GRACE_MS);
+              timer.unref?.();
+            }
+          }
         }
         if (entry.retiring) await waitForBroker(entry.closed, signal);
       } while (brokers.get(key) !== entry);
+      if (preparation) {
+        preparation.brokerWaitMs = performance.now() - brokerStart;
+        preparation.entry = entry;
+      }
       if (weight.solventRoot) await configureSolvent(entry, endpoint, weight.solventRoot, weight.solventPaths, signal);
       signal.throwIfAborted();
       if (closed) throw new NetError('PES_NET_RUNTIME', 'NET 组件正在关闭。');
@@ -383,7 +506,7 @@ function createNetRuntime({ root, managedRoot, cacheRoot, python, pythonError, s
       signal.throwIfAborted();
       if (error instanceof NetError) throw error;
       throw new NetError('PES_NET_RUNTIME', `NET 运行组件不可用。${error.message}`, { cause: error });
-    }
+    } finally { storage?.(); }
   }
 
   function resolve(request, signal) {
@@ -392,27 +515,58 @@ function createNetRuntime({ root, managedRoot, cacheRoot, python, pythonError, s
 
   async function prepare(request, signal) {
     signal = ownedSignal(signal);
-    const descriptor = await resolveBroker(request, signal);
+    const started = performance.now();
+    const preparation = {};
+    const descriptor = await resolveBroker(request, signal, preparation);
     const { model, weightSha256, device } = descriptor;
+    const { entry, lookupMs, brokerWaitMs } = preparation;
+    const timing = { lookupMs, brokerWaitMs };
+    signal.throwIfAborted();
+    // Recheck configuration and owner lifetime on every call. A head is reusable
+    // only after that exact broker acknowledged loading it.
+    if (entry.preparedModels?.has(model) && !entry.retiring && !entry.stopped &&
+        entry.child.exitCode == null && entry.child.signalCode == null && !entry.child.killed) {
+      return { model, weightSha256, device, weightCached: true, reusedPreparation: true,
+        timing: { ...timing, totalMs: performance.now() - started } };
+    }
+    const controlStart = performance.now();
     const reply = await control(descriptor, { model, weightSha256, action: 'prepare' }, signal);
     if (reply?.ready !== true) throw new NetError(reply?.code ?? 'PES_NET_EVALUATION', reply?.error || 'NET 模型准备失败。');
-    return { model, weightSha256, device, weightCached: reply.weightCached };
+    (entry.preparedModels ??= new Set()).add(model);
+    return { model, weightSha256, device, weightCached: reply.weightCached, reusedPreparation: false,
+      timing: { ...timing, controlMs: performance.now() - controlStart,
+        totalMs: performance.now() - started, worker: reply.timing } };
   }
 
   async function warmWeights(method, model, weight, device, signal) {
     const key = brokerKey(weight, device);
     // Hold speculative work off a lane used by a real document, even if it has
     // not yet loaded the checkpoint. Foreground resolves may claim this broker.
-    if (brokers.has(key)) return { state: 'deferred', reason: 'already-started' };
-    const entry = start(key, weight, model, device);
-    let retained = false;
+    const existing = brokers.get(key);
+    if (existing && (existing.claimed || existing.retiring || !existing.warmReply)) {
+      return { state: 'deferred', reason: 'already-started' };
+    }
+    const entry = existing ?? await start(key, weight, model, device, signal);
+    if (entry.claimed || entry.retiring) return { state: 'deferred', reason: 'already-started' };
+    if (entry.warmReply?.ready === true && (!weight.solventRoot ||
+        entry.solvent?.key === JSON.stringify([weight.solventRoot, weight.solventPaths]))) {
+      return { state: 'deferred', reason: 'already-started' };
+    }
+    let retained = !!existing?.warmReply?.ready;
     try {
       const endpoint = await waitForBroker(entry.ready, signal);
-      const reply = await control(endpoint, { action: 'prewarm-weights', model, weightSha256: weight.sha256 }, signal);
+      if (entry.claimed) return { state: 'deferred', reason: 'already-started' };
+      const reply = entry.warmReply?.ready === true ? entry.warmReply :
+        await control(endpoint, { action: 'prewarm-weights', model, weightSha256: weight.sha256 }, signal);
+      entry.warmReply = reply;
       if (reply?.ready === true) {
         retained = true;
+        if (!entry.claimed && weight.solventRoot) {
+          await configureSolvent(entry, endpoint, weight.solventRoot, weight.solventPaths, signal);
+        }
         return { state: 'ready', mode: 'with-weights', method, model, device, headroomBytes: reply.headroomBytes };
       }
+      retained = reply?.reason === 'gpu-memory';
       return { state: 'deferred', reason: reply?.reason ?? 'unavailable', headroomBytes: reply?.headroomBytes,
         requiredBytes: reply?.requiredBytes };
     } finally {
@@ -421,45 +575,51 @@ function createNetRuntime({ root, managedRoot, cacheRoot, python, pythonError, s
   }
 
   async function performPrewarm(input, signal) {
-    const { method, mode, device, multiplicity } = input;
+    const { method, mode, multiplicity, solvation, dispersion } = input;
+    const device = input.device ?? await defaultNetDevice(readHostCpu);
+    signal.throwIfAborted();
     if (availableMemory() < PREWARM_MIN_FREE_RAM) return { state: 'deferred', reason: 'system-memory' };
     if (mode === 'with-weights' && (device !== 'gpu' || input.allowGpuWake !== true)) {
       return { state: 'deferred', reason: 'gpu-opt-in-required' };
     }
     const model = resolvedNetModel(method, multiplicity);
-    const weight = await registry.resolveConfigured(method, METHODS.get(method)?.scope === 'molecule' ? model : undefined, { device });
-    signal.throwIfAborted();
-    if (availableMemory() < PREWARM_MIN_FREE_RAM) return { state: 'deferred', reason: 'system-memory' };
-    if (mode === 'runtime-files') {
-      if (brokers.has(brokerKey(weight, device))) return { state: 'deferred', reason: 'already-started' };
-      const key = JSON.stringify([weight.pythonPaths ?? weight.runtimeRoot, weight.backend]);
-      if (lastPrefetch?.key === key && performance.now() < lastPrefetch.until) {
-        return { state: 'ready', mode, bytesRead: 0, filesRead: 0, recentlyRead: true };
+    const storage = await holdStorage(signal);
+    try {
+      signal.throwIfAborted();
+      const weight = await registry.resolveConfigured(method, METHODS.get(method)?.scope === 'molecule' ? model : undefined, { device, solvation, dispersion });
+      signal.throwIfAborted();
+      if (availableMemory() < PREWARM_MIN_FREE_RAM) return { state: 'deferred', reason: 'system-memory' };
+      if (mode === 'runtime-files') {
+        if (brokers.has(brokerKey(weight, device))) return { state: 'deferred', reason: 'already-started' };
+        const key = JSON.stringify([weight.pythonPaths ?? weight.runtimeRoot, weight.backend]);
+        if (lastPrefetch?.key === key && performance.now() < lastPrefetch.until) {
+          return { state: 'ready', mode, bytesRead: 0, filesRead: 0, recentlyRead: true };
+        }
+        const result = await prefetchRuntimeFiles(weight, signal, availableMemory, platform);
+        if (result.state === 'ready') lastPrefetch = { key, until: performance.now() + 60_000 };
+        return result;
       }
-      const result = await prefetchRuntimeFiles(weight, signal, availableMemory, platform);
-      if (result.state === 'ready') lastPrefetch = { key, until: performance.now() + 60_000 };
-      return result;
-    }
-    return warmWeights(method, model, weight, device, signal);
+      return await warmWeights(method, model, weight, device, signal);
+    } finally { storage(); }
   }
 
   function prewarm(owner, input) {
-    const { method, mode = 'runtime-files', device = 'gpu', multiplicity = 1, allowGpuWake } = input ?? {};
+    const { method, mode = 'runtime-files', device, multiplicity = 1, allowGpuWake, solvation, dispersion } = input ?? {};
     if (!Number.isSafeInteger(owner) || owner < 0 || !isNetMethod(method) ||
-        !['runtime-files', 'with-weights'].includes(mode) || !['gpu', 'cpu'].includes(device) ||
+        !['runtime-files', 'with-weights'].includes(mode) || device !== undefined && !['gpu', 'cpu'].includes(device) ||
         !Number.isSafeInteger(multiplicity) || multiplicity < 1 ||
         allowGpuWake !== undefined && typeof allowGpuWake !== 'boolean') {
       throw new NetError('PES_NET_INPUT', 'NET 预热参数无效。');
     }
     if (closed) return Promise.resolve({ state: 'deferred', reason: 'closed' });
-    const key = JSON.stringify([owner, method, mode, device, multiplicity, allowGpuWake === true]);
+    const key = JSON.stringify([owner, method, mode, device, multiplicity, allowGpuWake === true, solvation, dispersion]);
     if (warming) return warming.key === key ? warming.done : Promise.resolve({ state: 'deferred', reason: 'busy' });
     const abort = new AbortController();
     const limit = mode === 'runtime-files' ? Math.min(RUNTIME_FILES_TIMEOUT_MS, prewarmTimeoutMs) : prewarmTimeoutMs;
     const timeout = setTimeout(() => abort.abort('timeout'), limit);
     timeout.unref();
     const signal = ownedSignal(abort.signal);
-    const done = performPrewarm({ method, mode, device, multiplicity, allowGpuWake }, signal).catch(error => {
+    const done = performPrewarm({ method, mode, device, multiplicity, allowGpuWake, solvation, dispersion }, signal).catch(error => {
       if (!signal.aborted && !(error instanceof NetError)) report('PES_NET_PREWARM_FAILED', error.message);
       return { state: 'deferred', reason: abort.signal.reason ?? (closed ? 'closed' : 'unavailable') };
     }).finally(() => { clearTimeout(timeout); warming = undefined; });

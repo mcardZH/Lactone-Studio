@@ -46,9 +46,11 @@ export default function ComparisonWorkspace(props: ComparisonWorkspaceProps) {
     && superposition.movingDocumentId === right.document.id && superposition.referenceDocumentId === left.document.id
     && superposition.movingRevision === right.document.revision && superposition.referenceRevision === left.document.revision);
   const accepted = bound && superposition?.result.ok ? superposition.result : null;
-  const canSuggest = left.document.id !== right.document.id
+  const periodicModels = Boolean(left.document.draft.structure.cell?.pbc.some(Boolean) || right.document.draft.structure.cell?.pbc.some(Boolean));
+  const canSuggest = !periodicModels && left.document.id !== right.document.id
     && suggestSequentialAtomPairs(right.document.draft.structure.atoms, left.document.draft.structure.atoms).length > 0;
-  const unavailable = left.document.id === right.document.id ? '请选择两个不同的模型。'
+  const unavailable = periodicModels ? '周期性体系不执行分子刚体叠合（保持晶胞取向不变）。'
+    : left.document.id === right.document.id ? '请选择两个不同的模型。'
     : !left.document.draft.structure.atoms.length || !right.document.draft.structure.atoms.length ? '两个模型都需要原子才能显示叠合。'
     : !canSuggest ? '两侧原子数、逐序元素或原子ID不符合按编号叠合条件。' : null;
   function requestSuperposition() {

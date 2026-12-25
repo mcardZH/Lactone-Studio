@@ -1,4 +1,5 @@
 'use strict';
+const { isDeepStrictEqual } = require('node:util');
 const { randomUUID } = require('node:crypto');
 const security = require('./security.cjs');
 const { copyWorkspaceSnapshotJSON, copyWorkspaceCommandJSON } = require('./workspace-snapshot-codec.mjs');
@@ -144,7 +145,7 @@ function createWorkspaceDocuments({ send, nonce = randomUUID, setTimer = setTime
     const snapshot = checkedSnapshot(request);
     assert(snapshot.documentEpoch === document.snapshot.documentEpoch, 'Workspace document epoch mismatch');
     const newer = snapshot.publicationSerial > document.snapshot.publicationSerial;
-    const same = allowCurrent && snapshot.publicationSerial === document.snapshot.publicationSerial && JSON.stringify(snapshot) === JSON.stringify(document.snapshot);
+    const same = allowCurrent && snapshot.publicationSerial === document.snapshot.publicationSerial && isDeepStrictEqual(snapshot, document.snapshot);
     assert(newer || same, 'Workspace publication serial is stale or inconsistent');
     if (newer) { document.snapshot = snapshot; document.revision = request.revision; broadcast(document, includeOwner); }
     return snapshot;
@@ -192,6 +193,17 @@ function createWorkspaceDocuments({ send, nonce = randomUUID, setTimer = setTime
       const snapshot = checkedSnapshot(request);
       const document = { id: request.documentId, owner, revision: request.revision, snapshot, members: new Map([[owner, nonce()]]), pending: null, uncertain: false };
       documents.set(documentKey(owner, document.id), document); return envelope(document, owner);
+    },
+    readCloseState(owner) {
+      if (!attachedWindows.has(owner)) return [];
+      return [...documents.values()].filter(document => document.members.has(owner)).map(({ id, owner: author, snapshot }) => ({
+        documentId: id, ownerWindowId: String(author), isOwner: author === owner,
+        snapshot: {
+          documentEpoch: snapshot.documentEpoch, publicationSerial: snapshot.publicationSerial,
+          document: { revision: snapshot.document.revision, draft: { dirty: snapshot.document.draft.dirty } },
+          metadata: snapshot.metadata, runtime: { phase: snapshot.runtime?.phase },
+        },
+      }));
     },
     read(owner) { windowActive(owner); return [...documents.values()].filter(document => document.members.has(owner)).map(document => envelope(document, owner)); },
     presentationTarget(owner, documentId) {
@@ -253,9 +265,10 @@ function createWorkspaceDocuments({ send, nonce = randomUUID, setTimer = setTime
       return promise;
     },
     authorizeCloseConfirmation(owner, raw) {
-      const request = jsonCopy(raw); keys(request, ['documentId', 'membershipNonce', 'requestId']); const document = ownerOnly(owner, request), pending = document.closePending;
+      const request = jsonCopy(raw); keys(request, ['documentId', 'membershipNonce', 'requestId'], ['impactLabels']); const document = ownerOnly(owner, request), pending = document.closePending;
+      assert(request.impactLabels === undefined || Array.isArray(request.impactLabels) && request.impactLabels.every(label => string(label, 512)), '无效的受影响标签名称。');
       assert(pending && pending.requestId === request.requestId, 'WORKSPACE_CLOSE_STALE: 关闭请求已结束或已变化，模型未关闭。');
-      return { requesterWindowId: String(pending.requester), label: (document.snapshot.metadata?.label || document.snapshot.document.draft.structure.name || '未命名模型').slice(0, 512) };
+      return { requesterWindowId: String(pending.requester), label: (document.snapshot.metadata?.label || document.snapshot.document.draft.structure.name || '未命名模型').slice(0, 512), ...(request.impactLabels ? {impactLabels: request.impactLabels} : {}) };
     },
     authorizeScientificEditConfirmation(owner, raw) {
       const request = jsonCopy(raw); keys(request, ['documentId', 'membershipNonce', 'expectedRevision'], ['copyOnly','purpose','problem']);

@@ -1,7 +1,12 @@
 """Bounded serial transport for the unchanged crystal_modeling.run function."""
+import sys
+
+# CPython 3.12 platform queries can wait indefinitely on Windows WMI.
+if sys.platform == 'win32':
+    sys.modules.setdefault('_wmi', None)
+
 import json
 import re
-import sys
 import warnings
 
 import crystal_modeling

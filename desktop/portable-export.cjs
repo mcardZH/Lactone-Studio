@@ -42,6 +42,16 @@ function assertUnmanagedDestination(file, { root, managedRoots = [], application
   if (/^(?:workbench-layout-v\d+|model-display-preferences-v\d+|personal-fragments-v\d+|import-receipt|\.portable-run|portable-native-binding|portable-profile|portable-events)\.json$/i.test(basename)) throw error('不能覆盖运行偏好、个人库或内部身份回执。');
   const protectedRoots = ['resources', 'provenance', 'data', 'cache', 'temp', 'logs'].map(name => path.join(root, name));
   const layoutRoots = layout?.layoutVersion === 2 ? [layout.runtimeRoot] : [];
+  if (layout?.layoutVersion === 3) {
+    const ownHarness = path.join(layout.stateRoot, 'harness');
+    const writable = ['exports', 'work'].some(name => {
+      const base = path.join(ownHarness, name);
+      return within(base, absolute) && path.relative(base, absolute) !== '' && basename !== '.keep';
+    });
+    const sharedManaged = ['data', 'cache', 'channels'].map(name => path.join(layout.sharedDataRoot, name));
+    if (!writable && [layout.installRoot, ...sharedManaged].some(base => within(base, absolute)))
+      throw error('不能覆盖已安装的版本槽、共享运行环境或通道档案。');
+  }
   const harness = path.join(root, 'harness');
   if (within(harness, absolute) && (basename.toLowerCase() === '.keep' || !['exports', 'work'].some(name => {
     const writable = path.join(harness, name);

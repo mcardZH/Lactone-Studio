@@ -1,9 +1,10 @@
 "use strict";
+const { isDeepStrictEqual } = require('node:util');
 const crypto = require("node:crypto");
 const { executionRequest } = require("./submission.cjs");
 const { base } = require("./management.cjs");
 const { fail } = require("./platform/global-settings.cjs");
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const same = (a, b) => isDeepStrictEqual(a, b);
 const terminal = (state) => ["succeeded", "failed", "cancelled"].includes(state);
 function createQueuedStops({ settings, probe, now = () => new Date().toISOString() }) {
 	const flights = new Map();

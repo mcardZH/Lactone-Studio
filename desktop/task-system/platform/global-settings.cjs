@@ -1,4 +1,5 @@
 "use strict";
+const { isDeepStrictEqual } = require('node:util');
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
@@ -176,7 +177,7 @@ function createGlobalSettings(options) {
 			noLinks(root);
 			const resolved = fs.realpathSync.native(root),
 				current = store.read();
-			if (JSON.stringify(current.value.pointer) !== JSON.stringify(expected))
+			if (!isDeepStrictEqual(current.value.pointer, expected))
 				throw fail("LIBRARY_POINTER_CONFLICT");
 			return (
 				await store.update(current.revision, (value) => ({
@@ -213,7 +214,7 @@ function createGlobalSettings(options) {
 		},
 		async freezeMetadata(expected, operationId, details = {}) {
 			const current = store.read();
-			if (JSON.stringify(current.value.pointer) !== JSON.stringify(expected))
+			if (!isDeepStrictEqual(current.value.pointer, expected))
 				throw fail("LIBRARY_POINTER_CONFLICT");
 			await store.update(current.revision, (value) => ({
 				...value,
@@ -228,7 +229,7 @@ function createGlobalSettings(options) {
 		async thawMetadata(expected, operationId) {
 			const current = store.read();
 			if (
-				JSON.stringify(current.value.pointer) !== JSON.stringify(expected) ||
+				!isDeepStrictEqual(current.value.pointer, expected) ||
 				current.value.freeze?.operationId !== operationId
 			)
 				throw fail("LIBRARY_POINTER_CONFLICT");

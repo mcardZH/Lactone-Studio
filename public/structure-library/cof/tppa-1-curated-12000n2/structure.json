@@ -4,7 +4,7 @@
   "structure": {
     "id": "tppa-1-curated-12000n2",
     "name": "TpPa-1",
-    "format": "cif",
+    "format": "CIF",
     "atoms": [
       {
         "id": "tppa-1-curated-12000n2-a0001",

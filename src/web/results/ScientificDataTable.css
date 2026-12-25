@@ -1,8 +1,9 @@
 /* Numeric tables own their toolbar and data frame. Legacy orbital/Hirshfeld tables
    keep their original stylesheet and interaction contract. */
 .scientific-data-table[data-variant=numeric]{position:relative;display:flex;flex-direction:column;width:100%;max-width:100%;max-height:none;min-width:0;min-height:0;box-sizing:border-box;outline:none;border:0;border-radius:0;background:transparent;vertical-align:top;margin:0;font:400 var(--ui-control-font)/var(--ui-control-line) var(--ui-font-family);color:var(--ui-control-ink);font-variant-numeric:tabular-nums}
-.scientific-data-table[data-variant=numeric] .scientific-table-frame{position:relative;min-width:0;max-width:100%;box-sizing:border-box;border:1px solid var(--ui-control-border,#cadfd1);border-radius:4px;background:#fff;align-self:flex-start}
+.scientific-data-table[data-variant=numeric] .scientific-table-frame{position:relative;min-width:0;max-width:100%;box-sizing:border-box;border:1px solid var(--ui-control-border,#cbd5e1);border-radius:4px;background:var(--ui-table-body-bg,#fff);align-self:flex-start}
 .scientific-data-table[data-variant=numeric] .scientific-table-viewport{overflow:scroll;min-height:0;min-width:0;flex:none}
+.scientific-data-table[data-variant=numeric][data-fill-width=true] .scientific-table-viewport{overflow-x:auto;overflow-y:auto}
 .scientific-data-table[data-variant=numeric] .scientific-table.analysis-comparison-table{width:max-content;table-layout:auto;margin:0;border-collapse:collapse;box-sizing:border-box;user-select:none;font:inherit;font-variant-numeric:tabular-nums}
 .scientific-data-table[data-variant=numeric] .scientific-table.analysis-comparison-table :is(th,td){position:relative;box-sizing:border-box;min-width:48px;height:32px;padding:6px 8px;border:1px solid var(--ui-table-line);text-align:center;vertical-align:middle;white-space:nowrap;overflow:visible;text-overflow:clip;font:inherit}
 .scientific-data-table[data-variant=numeric] .scientific-table.analysis-comparison-table th{font-weight:500}
@@ -10,10 +11,10 @@
 .scientific-data-table[data-variant=numeric][data-layout=metrics] .scientific-table :is(th,td):first-child{white-space:normal;overflow-wrap:normal;max-width:none}
 .scientific-data-table[data-variant=numeric] .scientific-cell-content{display:inline-block;max-width:none}
 .scientific-data-table[data-variant=numeric][data-layout=metrics] td:first-child .scientific-cell-content{white-space:normal}
-.scientific-data-table[data-variant=numeric] td[data-missing=true]{color:var(--ui-control-muted,#607a6e)}
-.scientific-data-table[data-variant=numeric] tbody tr:hover{background:var(--ui-control-hover-bg,#edf7f1)}
-.scientific-data-table[data-variant=numeric] :is(td[data-cell-selected=true],th[data-column-selected=true]){background:var(--ui-control-selected-bg,#e1f1e7)}
-.scientific-data-table[data-variant=numeric] td[data-cell-selected=true]::after{content:'';position:absolute;inset:0;pointer-events:none;border:0 solid var(--ui-control-accent,#548f74)}
+.scientific-data-table[data-variant=numeric] td[data-missing=true]{color:var(--ui-control-muted,#64748b)}
+.scientific-data-table[data-variant=numeric] tbody tr:hover{background:var(--ui-control-hover-bg,#eff5fe)}
+.scientific-data-table[data-variant=numeric] :is(td[data-cell-selected=true],th[data-column-selected=true]){background:var(--ui-control-selected-bg,#e8f0fe)}
+.scientific-data-table[data-variant=numeric] td[data-cell-selected=true]::after{content:'';position:absolute;inset:0;pointer-events:none;border:0 solid var(--ui-control-accent,#2563eb)}
 .scientific-data-table[data-variant=numeric] td[data-selection-edge~=top]::after{border-top-width:2px}
 .scientific-data-table[data-variant=numeric] td[data-selection-edge~=bottom]::after{border-bottom-width:2px}
 .scientific-data-table[data-variant=numeric] td[data-selection-edge~=left]::after{border-left-width:2px}
@@ -39,6 +40,6 @@
 .scientific-data-table[data-variant=numeric] .scientific-table-resizer-top{top:0}
 .scientific-data-table[data-variant=numeric] .scientific-table-resizer-bottom{bottom:0}
 .scientific-data-table[data-variant=numeric] .scientific-table-resizer-corner{right:0;bottom:0;width:12px;height:12px;cursor:nwse-resize}
-.scientific-data-table[data-variant=numeric] .scientific-table-resizer-corner::before{inset:3px;border-right:2px solid var(--ui-control-accent,#2d8a68);border-bottom:2px solid var(--ui-control-accent,#2d8a68);background:transparent;border-radius:0;opacity:.75}
+.scientific-data-table[data-variant=numeric] .scientific-table-resizer-corner::before{inset:3px;border-right:2px solid var(--ui-control-accent,#2563eb);border-bottom:2px solid var(--ui-control-accent,#2563eb);background:transparent;border-radius:0;opacity:.75}
 
 .scientific-data-table[data-variant=numeric] :is(th,td).scientific-row-action{padding:1px!important}

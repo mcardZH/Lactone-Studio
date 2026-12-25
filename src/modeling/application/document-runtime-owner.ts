@@ -3,12 +3,14 @@ import { DynamicsController, createStoreDynamicsDependencies } from '../dynamics
 import type { DynamicsPort } from '../dynamics/port';
 import { XtbController } from '../xtb/controller';
 import type { XtbBridge } from '../xtb/contracts';
+import type { PeriodicWrapMode } from '../../core/modeling/periodic-wrap';
 
 interface DocumentRuntimeOptions {
   xtbBridge: Partial<XtbBridge> | null;
   chemistry: ChemistryPort;
   dynamicsPort: DynamicsPort;
   assertCurrent(): void;
+  getPeriodicWrapMode?(): PeriodicWrapMode;
   waitForNativeClose?(dynamicsSessionId?: string): Promise<void>;
 }
 
@@ -57,7 +59,7 @@ export function createDocumentRuntimeOwner(store: ModelStore, options: DocumentR
     assertCanStart();
     lastDynamicsSessionId = sessionId;
     return dynamicsPort.start(request, sessionId);
-  } }, createStoreDynamicsDependencies(store, { isolated: true, captureSource }));
+  } }, createStoreDynamicsDependencies(store, { isolated: true, captureSource, getPeriodicWrapMode: options.getPeriodicWrapMode }));
 
   function isBusy() {
     const state = dynamics.getSnapshot();

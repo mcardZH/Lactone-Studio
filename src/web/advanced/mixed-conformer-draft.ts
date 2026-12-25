@@ -105,13 +105,13 @@ export function createMixedSamplingCard(
 		activeTorsionId: torsions[0]?.id ?? ""
 	};
 }
-export function compileConformerStageMethod(draft: ConformerOptimizationDraft["method"], threads: number, periodic = false): AdvancedOptimizationMethod {
+export function compileConformerStageMethod(draft: ConformerOptimizationDraft["method"], threads: number, periodic = false, structure?:import('../../core/types').Structure, frozenAtomIds?:readonly string[]): AdvancedOptimizationMethod {
 	if (draft.retiredMethod) throw Error("请为此构象优化级重新选择计算级别。");
 	if (!Number.isSafeInteger(threads) || threads < 1) throw Error("线程数须为正整数。");
-	const optimizer={algorithm:draft.optimizer??defaultConformerOptimizer(draft.method,periodic,draft.convergencePreset),convergencePreset:draft.convergencePreset??DEFAULT_CONFORMER_CONVERGENCE,
+	const optimizer={algorithm:draft.optimizer??defaultConformerOptimizer(draft.method,periodic,draft.convergencePreset,structure,frozenAtomIds),convergencePreset:draft.convergencePreset??DEFAULT_CONFORMER_CONVERGENCE,
 		...(draft.convergencePreset==='custom'&&draft.convergenceLimits?{convergenceLimits:draft.convergenceLimits}:{})};
 	if(!validConformerOptimizer(optimizer))throw Error('请填写有效的构象优化收敛限度。');
-	const maxSteps=draft.maxSteps??500;
+	const maxSteps=draft.maxSteps??Math.max(500,2*(structure?.atoms.length??0));
 	if(!Number.isSafeInteger(maxSteps)||maxSteps<1)throw Error('最大优化步数须为正整数。');
 	if(!conformerOptimizerAvailable(draft.method,periodic,optimizer.algorithm))throw Error('所选计算级别或优化算法不适用于当前体系。');
 	if(isPesNetMethod(draft.method)){
@@ -144,7 +144,7 @@ export function compileConformerStageMethod(draft: ConformerOptimizationDraft["m
 export function compileMixedStages(
 	stages: readonly ConformerOptimizationDraft[],
 	threads: number,
-	periodic = false
+	periodic = false, structure?:import('../../core/types').Structure, frozenAtomIds?:readonly string[]
 ): AdvancedOptimizationStageConfig[] {
 	return stages.map((stage,index) => {
 		if(index&&(!Number.isSafeInteger(stage.inputClusterCount??10)||(stage.inputClusterCount??10)<1))throw Error('选取上一级簇数须为正整数。');
@@ -165,7 +165,7 @@ export function compileMixedStages(
 					"hartree"
 				)!
 			},
-			method: compileConformerStageMethod(stage.method, threads, periodic)
+			method: compileConformerStageMethod(stage.method, threads, periodic,structure,frozenAtomIds)
 		};
 	});
 }
@@ -337,7 +337,7 @@ export function createMixedTaskSpec(
 		// A mixed task validates and runs its own cards against the captured source.
 		sampling: historicalSamplingSlot,
 		mixedSampling,
-		optimizationStages: compileMixedStages(draft.stages, resources.threads, isPeriodic(source.structure)),
+		optimizationStages: compileMixedStages(draft.stages, resources.threads, isPeriodic(source.structure),source.structure),
 		checkpointAfterSampling: true
 	};
 }

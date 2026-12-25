@@ -11,7 +11,7 @@ function compatibleHost(version, host) {
   return host === hostName(version) || host === 'SY-Studio-host.exe' && (major > 0 || minor >= 65);
 }
 function layoutDescriptor(version, host = hostName(version)) {
-  if (!/^\d+\.\d+\.\d+(?:-dev\.[1-9]\d*)?$/.test(version)) throw new Error('Invalid portable layout version');
+  if (!/^\d+\.\d+\.\d+(?:-dev(?:\.[1-9]\d*|[1-9]\d{0,7}))?$/.test(version)) throw new Error('Invalid portable layout version');
   if (!compatibleHost(version, host)) throw new Error('Invalid portable layout host');
   return { schema: LAYOUT_SCHEMA, layoutVersion: 2, version, runtime: 'runtime', host, state: 'state', provenance: 'provenance' };
 }

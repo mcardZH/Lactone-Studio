@@ -1,4 +1,5 @@
 "use strict";
+const { isDeepStrictEqual } = require('node:util');
 function canonical(value) {
 	if (Array.isArray(value)) return value.map(canonical);
 	if (value && typeof value === "object")
@@ -9,7 +10,7 @@ function canonical(value) {
 		);
 	return value;
 }
-const same = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+const same = (a, b) => isDeepStrictEqual(canonical(a), canonical(b));
 function launchProof(receipt) {
 	const tree = receipt?.payload?.processTree;
 	return tree?.identity || tree?.evidence?.identity || receipt?.payload?.identity || null;

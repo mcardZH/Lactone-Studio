@@ -1,4 +1,5 @@
 "use strict";
+const { isDeepStrictEqual } = require('node:util');
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
@@ -129,7 +130,7 @@ function management(previous, recycled = false) {
 function compareManagement(a, b) {
 	if (!a && !b) return "same";
 	if (!a || !b) return "conflict";
-	if (a.changeId === b.changeId && JSON.stringify(a) === JSON.stringify(b)) return "same";
+	if (a.changeId === b.changeId && isDeepStrictEqual(a, b)) return "same";
 	if (a.parentChangeId === b.changeId && a.revision === b.revision + 1) return "left-newer";
 	if (b.parentChangeId === a.changeId && b.revision === a.revision + 1) return "right-newer";
 	return "conflict";

@@ -19,58 +19,72 @@ def wrap_degrees(delta):
     return (delta + 180.0) % 360.0 - 180.0
 
 
-def unit_vector(vector, jacobian):
-    norm = np.linalg.norm(vector)
-    require(norm > 1e-10, 'Coincident coordinate endpoints')
-    unit = vector / norm
-    return unit, (jacobian - np.outer(unit, unit @ jacobian)) / norm
+def _dot3(a, b):
+    return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
 
 
-def dot(a, da, b, db):
-    return a @ b, b @ da + a @ db
+def _cross3(a, b):
+    return (a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0])
+
+
+def _local_primitive(kind, points):
+    """Wilson row on two to four atoms, before scattering into Cartesian space."""
+    first, center = points[:2]
+    a = tuple(x-y for x, y in zip(first, center))
+    if kind == 'B':
+        distance = math.sqrt(_dot3(a, a))
+        require(distance > 1e-10, 'Coincident coordinate endpoints')
+        left = tuple(x/distance for x in a)
+        return distance, (left, tuple(-x for x in left))
+
+    b = tuple(x-y for x, y in zip(points[2], center))
+    length = math.sqrt(_dot3(b, b))
+    require(length > 1e-10, 'Coincident coordinate endpoints')
+    axis = tuple(x/length for x in b)
+    if kind == 'A':
+        length_a = math.sqrt(_dot3(a, a))
+        require(length_a > 1e-10, 'Coincident coordinate endpoints')
+        unit = tuple(x/length_a for x in a)
+        cosine = _dot3(unit, axis)
+        require(abs(cosine) < 1 - 1e-12, 'Linear bond angle has singular derivatives')
+        scale = math.degrees(1.) / math.sqrt(1. - cosine*cosine)
+        scale_a, scale_b = scale/length_a, scale/length
+        left = tuple((cosine*u-v)*scale_a for u, v in zip(unit, axis))
+        right = tuple((cosine*v-u)*scale_b for u, v in zip(unit, axis))
+        return math.degrees(math.acos(cosine)), (left, tuple(-x-y for x, y in zip(left, right)), right)
+
+    c = tuple(x-y for x, y in zip(points[3], points[2]))
+    av, cw = _dot3(a, axis), _dot3(c, axis)
+    v = tuple(x-av*u for x, u in zip(a, axis))
+    w = tuple(x-cw*u for x, u in zip(c, axis))
+    v2, w2 = _dot3(v, v), _dot3(w, w)
+    require(v2*w2 > 1e-24, 'Linear or coincident dihedral plane')
+    normal = _cross3(axis, v)
+    value = math.degrees(math.atan2(_dot3(normal, w), _dot3(v, w)))
+    # Central-axis motion contributes its two axial lever arms.
+    scale_v, scale_w = -math.degrees(1.)/v2, math.degrees(1.)/w2
+    left = tuple(x*scale_v for x in normal)
+    right = tuple(x*scale_w for x in _cross3(axis, w))
+    arm_v, arm_w = av/length-1., cw/length
+    middle = tuple(arm_v*x + arm_w*y for x, y in zip(left, right))
+    return value, (left, middle, tuple(-x-y-z for x, y, z in zip(left, middle, right)), right)
 
 
 def primitive(positions, kind, indices, offsets=None):
-    """Return a value and Cartesian derivative in Å or degrees.
-
-    The signed dihedral follows the existing modeling and xTB convention.
-    """
+    """Return a B/A/D value in Å or degrees and its full Cartesian derivative."""
     points = np.asarray(positions, dtype=float)
-    local = points[list(indices)]
+    indices = list(indices)
+    local = points[indices]
     if offsets is not None:
         local += offsets
-    derivatives = np.eye(3 * len(indices)).reshape(len(indices), 3, -1)
-    a, da = local[0] - local[1], derivatives[0] - derivatives[1]
-    if kind == 'B':
-        normal, _ = unit_vector(a, da)
-        value, row = np.linalg.norm(a), normal @ da
-    else:
-        b, db = local[2] - local[1], derivatives[2] - derivatives[1]
-        axis, d_axis = unit_vector(b, db)
-        if kind == 'A':
-            normal, d_normal = unit_vector(a, da)
-            cosine, d_cosine = dot(normal, d_normal, axis, d_axis)
-            require(abs(cosine) < 1 - 1e-12, 'Linear bond angle has singular derivatives')
-            value = math.degrees(math.acos(cosine))
-            row = -np.rad2deg(d_cosine) / np.sqrt(1 - cosine**2)
-        else:
-            c, dc = local[3] - local[2], derivatives[3] - derivatives[2]
-            av, d_av = dot(a, da, axis, d_axis)
-            cw, d_cw = dot(c, dc, axis, d_axis)
-            v, dv = a - av * axis, da - av * d_axis - np.outer(axis, d_av)
-            w, dw = c - cw * axis, dc - cw * d_axis - np.outer(axis, d_cw)
-            normal = np.cross(axis, v)
-            d_normal = (np.cross(d_axis.T, v) + np.cross(axis, dv.T)).T
-            x, dx = dot(v, dv, w, dw)
-            y, dy = dot(normal, d_normal, w, dw)
-            denominator = x*x + y*y
-            require(denominator > 1e-24, 'Linear or coincident dihedral plane')
-            value = math.degrees(math.atan2(y, x))
-            row = np.rad2deg((x * dy - y * dx) / denominator)
+    value, rows = _local_primitive(kind, local.tolist())
     gradient = np.zeros_like(points)
-    # Images share their base atom's Cartesian displacement in a fixed cell.
-    np.add.at(gradient, list(indices), row.reshape(-1, 3))
-    return float(value), gradient
+    if len(set(indices)) == len(indices):
+        gradient[indices] = rows
+    else:
+        # Different periodic images may name the same physical atom.
+        np.add.at(gradient, indices, rows)
+    return value, gradient
 
 
 _NORMALIZE = str.maketrans({'×': '*', '÷': '/', '−': '-', '＋': '+', '（': '(', '）': ')'})
@@ -499,13 +513,42 @@ class _ScanPointConstraintSpace(ConstraintSpace):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._point_positions = self._point_equations = self._point_row_basis = None
+        self._local_rows = []
+        locations = {}
+        for _, expression, target in self.equations:
+            if (type(expression) is not CoordinateExpression or expression.root[0] != 'ref'
+                    or expression.anchors or expression.offsets):
+                self._local_rows.clear()
+                break
+            kind, indices = expression.definitions[expression.root[1]]
+            if len(set(indices)) != len(indices):
+                self._local_rows.clear()
+                break
+            local = tuple(locations.setdefault(index, len(locations)) for index in indices)
+            self._local_rows.append((kind, list(indices), local, target))
+        self._local_sites = np.fromiter(locations, dtype=int)
+
+    def _primitive_equations(self, positions):
+        # All these rows are direct, unwrapped atom references. Gather their
+        # shared atoms once; scatter each local Wilson row into its own slice.
+        points = positions[self._local_sites].tolist()
+        residual = np.empty(len(self._local_rows))
+        derivative = np.zeros((len(residual), *positions.shape))
+        for i, (kind, indices, local, target) in enumerate(self._local_rows):
+            value, components = _local_primitive(kind, [points[j] for j in local])
+            delta = value-target
+            residual[i] = wrap_degrees(delta) if kind == 'D' else delta
+            derivative[i, indices] = components
+        require(np.isfinite(residual).all() and np.isfinite(derivative).all(),
+                'Nonfinite coordinate expression value/derivative')
+        return residual, derivative.reshape(len(residual), positions.size)
 
     def equations_at(self, positions):
         current = np.ascontiguousarray(positions)
         previous = self._point_positions
         if (previous is None or previous.dtype != current.dtype
                 or not np.array_equal(previous.view(np.uint8), current.view(np.uint8))):
-            equations = super().equations_at(positions)
+            equations = self._primitive_equations(current) if self._local_rows else super().equations_at(positions)
             for values in equations:
                 values.flags.writeable = False
             self._point_positions = current.copy()

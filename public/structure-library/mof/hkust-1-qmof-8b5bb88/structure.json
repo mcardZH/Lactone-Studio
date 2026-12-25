@@ -4,7 +4,7 @@
   "structure": {
     "id": "hkust-1-qmof-8b5bb88",
     "name": "HKUST-1",
-    "format": "cif",
+    "format": "CIF",
     "atoms": [
       {
         "id": "hkust-1-qmof-8b5bb88-a0001",

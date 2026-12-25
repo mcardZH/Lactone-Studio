@@ -115,3 +115,44 @@ def is_cuda_context_lost(error, device='cuda'):
 def raise_if_cuda_context_lost(error, device='cuda'):
     if isinstance(error, WarpCudaUnavailable) or is_cuda_context_lost(error, device):
         raise error
+
+
+_CUDA_DRIVER = re.compile(
+    r'NVIDIA driver .*too old|(?:no|found no) NVIDIA driver|driver version is insufficient|'
+    r'(?:CUDA|NVIDIA) driver.*(?:not found|incompatible|not installed)|CUDA driver version is too old', re.I)
+_CUDA_JIT = re.compile(
+    r'CUDA kernel build failed|\bNVRTC\b|\bNVRTC_ERROR_\w+|no kernel image is available|unsupported toolchain', re.I)
+_CUDA_DEVICE = re.compile(
+    r'CUDA (?:error:|driver\b|initialization\b|(?:is )?unavailable\b)|'
+    r'CUBLAS_STATUS_\w+|CUDNN_STATUS_\w+|\bno CUDA (?:GPUs?|devices?)\b', re.I)
+
+
+def classify_net_gpu_error(error, device, torch=None):
+    """Return a bounded Chinese diagnostic and its existing NET protocol code."""
+    code = getattr(error, 'code', None)
+    if code == 'PES_NET_DEVICE_LOST':
+        return code, 'GPU 计算上下文已丢失，工作进程将重建。请重试或手动选择 CPU。'
+    if device not in ('cuda', 'gpu') and code != 'PES_NET_DEVICE':
+        return None
+    if is_cuda_context_lost(error):
+        return 'PES_NET_DEVICE_LOST', 'GPU 计算上下文已丢失，工作进程将重建。请重试或手动选择 CPU。'
+    seen = set()
+    while isinstance(error, BaseException) and id(error) not in seen:
+        seen.add(id(error))
+        message = str(error).partition('\n')[0]
+        if isinstance(error, WarpCudaUnavailable):
+            return 'PES_NET_DEVICE', message.partition('（')[0]
+        if isinstance(error, getattr(torch, 'OutOfMemoryError', ())) or 'cuda out of memory' in message.lower():
+            return 'PES_NET_DEVICE', 'GPU 显存不足。可关闭其他占用显存的程序、缩小批量，或手动选择 CPU。'
+        if _CUDA_DRIVER.search(message):
+            return 'PES_NET_DEVICE', 'NVIDIA 驱动过旧或未安装。请更新驱动后重试，或手动选择 CPU。'
+        if _CUDA_JIT.search(message) or type(error).__module__ == 'warp._src.codegen':
+            return 'PES_NET_DEVICE', 'GPU 内核编译失败。请检查 NVIDIA 驱动与 NET 运行环境，或手动选择 CPU。'
+        if getattr(error, 'code', None) == 'PES_NET_DEVICE' and re.search('[\u4e00-\u9fff]', message):
+            return 'PES_NET_DEVICE', message[:512]
+        if _CUDA_DEVICE.search(message):
+            return 'PES_NET_DEVICE', 'CUDA 设备无法完成求值。请检查 NVIDIA 驱动和设备状态，或手动选择 CPU。'
+        error = error.__cause__ or (error.__context__ if not error.__suppress_context__ else None)
+    if code == 'PES_NET_DEVICE':
+        return code, 'GPU 设备无法完成求值。请检查 NVIDIA 驱动和设备状态，或手动选择 CPU。'
+    return None

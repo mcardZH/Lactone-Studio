@@ -3,12 +3,14 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { assert, string } = require('./security.cjs');
+const { decodeChemistryBytes } = require('./task-system/chemistry-text.cjs');
 // Compatibility exports describe addressable sizes, not an import budget.
 const MAX_MODEL_FILE_BYTES = Number.MAX_SAFE_INTEGER;
 const MAX_STREAM_FILE_BYTES = Number.MAX_SAFE_INTEGER;
 const FILE_CHUNK_BYTES = 256 * 1024;
 const FILE_STREAM_IDLE_MS = 120_000;
 const STREAM_EXTENSIONS = new Set(['.log', '.out', '.fch', '.fchk']);
+const CHEMISTRY_EXTENSIONS = new Set(['.xyz', '.extxyz', '.gjf', '.com', '.inp', '.restart', '.mol', '.sdf', '.pdb', '.cif', '.vasp', '.poscar', '.contcar', '.cube', '.cub', '.hess', '.molden']);
 const identity = stat => [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
 
 function createFileReader({ now = Date.now } = {}) {
@@ -40,7 +42,18 @@ function createFileReader({ now = Date.now } = {}) {
         const item = { handle, path: filePath, identity: identity(stat) };
         await verify(item);
         assert(bytes.length === stat.size, 'FILE_CHANGED: 文件大小在读取时改变，请重新选择。');
-        return { ...metadata, text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) };
+        const name = metadata.name.toLowerCase();
+        if (CHEMISTRY_EXTENSIONS.has(path.extname(name)) || name === 'poscar' || name === 'contcar') {
+          try {
+            return { ...metadata, text: decodeChemistryBytes(bytes) };
+          } catch (error) {
+            // The trajectory reader can keep complete frames ahead of a bad tail.
+            if (!/\.(xyz|extxyz)$/.test(name)) throw error;
+            decodeChemistryBytes(bytes, { allowDamagedTail: true });
+          }
+        } else {
+          return { ...metadata, text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) };
+        }
       }
       assert(Number.isSafeInteger(stat.size) && stat.size >= 0, '文件大小无法安全表示。');
       await expire();
@@ -91,6 +104,7 @@ function createFileReader({ now = Date.now } = {}) {
   }
   async function disposeOwner(owner) { await Promise.all([...streams].filter(([, item]) => item.owner === owner).map(([token]) => release(token))); }
   async function dispose() { await Promise.all([...streams.keys()].map(release)); }
-  return { openFiles, readChunk, closeStream, disposeOwner, dispose, expire, activeCount: () => streams.size };
+  return { openFiles, readChunk, closeStream, disposeOwner, dispose, expire, activeCount: () => streams.size,
+    busyCount: () => [...streams.values()].filter(item => item.busy).length };
 }
 module.exports = { createFileReader, MAX_MODEL_FILE_BYTES, MAX_STREAM_FILE_BYTES, FILE_CHUNK_BYTES, FILE_STREAM_IDLE_MS, STREAM_EXTENSIONS };

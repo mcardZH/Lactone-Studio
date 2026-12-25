@@ -1,6 +1,7 @@
+import { deepJsonEqual } from './deep-equal';
 import type { Atom, PeriodicCell, Structure, Vector3 } from './types';
 import { elementSymbol } from './elements';
-import { cartesianToFractional, cellFromParameters, cellInverse, cross3, dot3, fractionalToCartesian, minimumImage } from './periodic';
+import { cartesianToFractional, cellFromParameters, cellInverse, cross3, dot3, fractionalToCartesian, minimumImage, norm3 } from './periodic';
 import cifSpaceGroups from '../data/cif-space-groups.json';
 import { readXyzElectronicState } from './xyz-electronic-state';
 
@@ -11,6 +12,32 @@ function base(name:string,format:string,index=0):Structure {return {id:`${name}-
 function add(s:Structure,element:string,p:Vector3,id?:string,sourceIndex?:number):void {s.atoms.push({element:elementSymbol(element),x:p[0],y:p[1],z:p[2],id:id??`${s.id}:atom:${s.atoms.length+1}`,sourceIndex:sourceIndex??s.atoms.length+1});}
 function finish(s:Structure):Structure {if(!s.atoms.length)throw new Error('结构中没有原子。');if(s.cell)cellInverse(s.cell);if(new Set(s.atoms.map(a=>a.id)).size!==s.atoms.length)throw new Error('来源含重复原子ID。');return s;}
 function pbc(value:string):[boolean,boolean,boolean] {const values=value.trim().split(/\s+/);if(values.length===1&&/^(XYZ|XY|XZ|YZ|X|Y|Z|NONE)$/i.test(values[0]))return ['X','Y','Z'].map(a=>values[0].toUpperCase().includes(a)) as [boolean,boolean,boolean];if(values.length!==3||values.some(x=>! /^(T|F|true|false|0|1)$/i.test(x)))throw new Error('周期方向声明无效。');return values.map(x=>/^(T|true|1)$/i.test(x)) as [boolean,boolean,boolean];}
+const pbcAuditPrefix='Ester Studio pbc=';
+const provenanceKinds = ['source-explicit', 'format-defined', 'user-confirmed', 'unconfirmed'] as const;
+
+/** Use the standard CIF audit field or the free-form POSCAR title. Other
+ * readers consume ordinary CIF/POSCAR geometry and ignore this statement. */
+export function periodicAxesAudit(cell: PeriodicCell): string | undefined {
+  const provenance = cell.pbcProvenance;
+  if (!provenance && cell.pbc.every(Boolean)) return undefined;
+  if (provenance && (!provenanceKinds.includes(provenance.kind) || !provenance.evidence.trim())) throw new Error('周期轴来源声明无效。');
+  const mask = cell.pbc.map(axis => axis ? 'T' : 'F').join('');
+  const evidence = encodeURIComponent(provenance?.evidence ?? '导出文件中的显式周期方向。').replace(/'/g, '%27');
+  return pbcAuditPrefix + [mask, provenance?.kind ?? 'source-explicit', evidence].join('|');
+}
+
+function readPeriodicAxesAudit(value: string): Pick<PeriodicCell, 'pbc' | 'pbcProvenance'> | undefined {
+  const index = value.indexOf(pbcAuditPrefix);
+  if (index === -1) return undefined;
+  const [mask, label, encoded, ...extra] = value.slice(index + pbcAuditPrefix.length).trim().split('|');
+  const kind = provenanceKinds.find(entry => entry === label);
+  if (!kind || !/^[TF]{3}$/.test(mask) || !encoded || extra.length) throw new Error('文件的 Ester Studio 周期方向声明无效。');
+  let evidence: string;
+  try { evidence = decodeURIComponent(encoded); }
+  catch { throw new Error('文件的周期方向依据编码无效。'); }
+  if (!evidence.trim()) throw new Error('文件的周期方向依据为空。');
+  return { pbc: pbc(mask.split('').join(' ')), pbcProvenance: { kind, evidence } };
+}
 function attrs(comment:string):Record<string,string> {const out:Record<string,string>={};for(const m of comment.matchAll(/([A-Za-z_][\w]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|(\S+))/g))out[m[1].toLowerCase()]=m[2]??m[3]??m[4];return out;}
 /** Existing file readers/writers share this check; it does not confirm axes. */
 export function validatePeriodicSourceMetadata(s:Structure):void {
@@ -39,7 +66,7 @@ function restorePeriodicity(s:Structure,encoded:string|undefined):void {
   if(meta.pbcProvenance!==undefined)s.cell!.pbcProvenance={...meta.pbcProvenance};
   if(meta.periodicSource!==undefined){s.periodicSource={...meta.periodicSource,translationVectors:meta.periodicSource.translationVectors.map(row=>[...row] as Vector3)};s.notes.push('保留来源部分Tv平移信息；缺少完整晶胞，不能作为有限分子或完整周期来源运行。');}
 }
-export const periodicXyzComment = (comment:string):boolean => /\b(?:Lattice|Properties|pbc|builder_atoms)\s*=/i.test(comment);
+export const periodicXyzComment = (comment:string):boolean => /\b(?:Lattice|Properties|pbc|builder_atoms|builder_periodic|cell_omitted)\s*=/i.test(comment);
 
 export function periodicXyzFrame(name:string,comment:string,n:number,index:number) {
     const meta=attrs(comment),s=base(name,'extended XYZ',index),scale=meta.units?.toLowerCase()==='bohr'?BOHR:1;if(meta.units&&!/^(bohr|angstrom|ang|a)$/i.test(meta.units))throw new Error('未知XYZ坐标单位。');
@@ -210,14 +237,14 @@ interface StandardSpaceGroup {number:number;symbol:string;fullSymbol:string;stan
 const standardGroups=cifSpaceGroups.groups as Record<string,StandardSpaceGroup>;
 const normalizedGroup=(name:string)=>name.replace(/[\s_]/g,'').replace(/−/g,'-').toLowerCase();
 const normalizedHall=(name:string)=>name.trim().replace(/\s+/g,' ').toLowerCase();
-function standardCifOperations(tags:Record<string,string>,s:Structure):string[] {
+function standardCifOperations(tags:Record<string,string>,s:Structure):string[]|undefined {
   const present=(value:string|undefined)=>value&&!['.','?'].includes(value)?value:undefined;
   const name=present(tags['_space_group_name_h-m_alt'])??present(tags['_symmetry_space_group_name_h-m'])??present(tags['_space_group_name_h-m_ref']);
   const number=present(tags._space_group_it_number)??present(tags._symmetry_int_tables_number);
   const hall=present(tags._space_group_name_hall)??present(tags._symmetry_space_group_name_hall);
   const settings=Object.entries(tags).filter(([key,value])=>/coordinate_system_code|origin_choice|space_group_setting/.test(key)&&!['.','?'].includes(value));
   if(settings.length)throw new Error('CIF带自定义晶轴/原点设置，但未提供显式对称操作；当前标准设置表不能推测该变换。');
-  if(!name&&!number&&!hall){if(Object.keys(tags).some(key=>/space_group_name|space_group_it_number|symmetry_int_tables_number/.test(key)))throw new Error('CIF声明的空间群未知且没有显式对称操作；不能假定P1。');return ['x,y,z'];}
+  if(!name&&!number&&!hall){if(Object.keys(tags).some(key=>/space_group_name|space_group_it_number|symmetry_int_tables_number/.test(key)))throw new Error('CIF声明的空间群未知且没有显式对称操作；不能假定P1。');return undefined;}
   let candidates=Object.values(standardGroups);
   if(number){const n=num(number);if(!Number.isInteger(n)||n<1||n>230)throw new Error('CIF International空间群号须为1–230。');candidates=candidates.filter(g=>g.number===n);}
   if(name)candidates=candidates.filter(g=>g.nameAliases.some(alias=>normalizedGroup(alias)===normalizedGroup(name)));
@@ -234,6 +261,38 @@ function standardCifOperations(tags:Record<string,string>,s:Structure):string[] 
   s.notes.push(`未给出显式对称操作；按指定空间群${group.symbol}（IT ${group.number}）采用pymatgen ${cifSpaceGroups.provenance.pymatgenVersion}默认常规设置${group.number>=143&&group.number<=167?'（菱方群使用六方设置）':''}；非原子自动对称性识别。`);
   return group.operations;
 }
+
+/** A wide empty band makes 3D inference ambiguous even in a P1 CIF with
+ * explicit symops. Measure the circular gap in the expanded cell along each
+ * reciprocal normal so a slab across a cell boundary or in a skew cell is
+ * treated consistently. The gap is a reason to ask, not an axis declaration. */
+function cifEmptyBands(cell: PeriodicCell, images: readonly CifImage[]): string[] {
+  if (!images.length) return [];
+  return cellInverse(cell).flatMap((reciprocal, axis) => {
+    const height = 1 / norm3(reciprocal);
+    if (height < 5) return [];
+    const positions = images.map(({ fraction }) => fraction[axis] - Math.floor(fraction[axis])).sort((a, b) => a - b);
+    let gap = 1 + positions[0] - positions[positions.length - 1];
+    for (let i = 1; i < positions.length; i++) gap = Math.max(gap, positions[i] - positions[i - 1]);
+    const width = gap * height;
+    return width >= 8 || (width >= 5 && gap >= 0.75) ? [`${'abc'[axis]} 轴 ${width.toFixed(1)} Å`] : [];
+  });
+}
+
+function inferCifPeriodicity(cell: PeriodicCell, images: readonly CifImage[], symmetryEvidence: string | undefined): void {
+  if (cell.pbcProvenance) return;
+  if (symmetryEvidence) {
+    const bands = cifEmptyBands(cell, images);
+    if (!bands.length) {
+      cell.pbcProvenance = { kind: 'format-defined', evidence: `按 CIF ${symmetryEvidence}及完整晶胞采用三维晶体周期约定。` };
+      return;
+    }
+    cell.pbcProvenance = { kind: 'unconfirmed', evidence: `CIF 晶胞有较宽的无原子层（${bands.join('、')}），请确认实际周期方向。` };
+    return;
+  }
+  cell.pbcProvenance = { kind: 'unconfirmed', evidence: 'CIF 已给出晶胞，但缺少明确周期轴掩码和晶体对称性声明，请确认实际周期方向。' };
+}
+
 function parseCif(text:string,name:string):Structure[] {
   const tokens=cifTokens(text),starts=tokens.flatMap((t,i)=>!t.quoted&&/^data_/i.test(t.value)?[i]:[]);if(!starts.length)starts.push(0);
   return starts.map((start,index)=>{const {tags,loops}=cifData(tokens.slice(start,starts[index+1]??tokens.length)),s=base(name,'CIF',index);const lengths=['a','b','c'].map(k=>tags[`_cell_length_${k}`]),angles=['alpha','beta','gamma'].map(k=>tags[`_cell_angle_${k}`]);
@@ -241,14 +300,19 @@ function parseCif(text:string,name:string):Structure[] {
     if(tags._builder_cell_vectors){const vals=tags._builder_cell_vectors.split(/\s+/).map(num);if(vals.length!==9||!s.cell)throw new Error('CIF精确晶胞向量不完整。');s.cell.vectors=[vals.slice(0,3),vals.slice(3,6),vals.slice(6,9)] as [Vector3,Vector3,Vector3];if(tags._builder_cell_origin)s.cell.origin=vec(tags._builder_cell_origin.split(/\s+/));if(tags._builder_cell_pbc)s.cell.pbc=pbc(tags._builder_cell_pbc);cellInverse(s.cell);}
     if(s.cell){
       const audit=tags._audit_creation_method??'',cp2k=/^\s*CP2K version\s+\d+/im.test(audit),mask=cp2k?audit.match(/^\s*-\s*Periodicity of cell:\s*((?:[TF]\s+){2}[TF])\s*$/im)?.[1]:undefined;
-      if(mask&&tags._builder_cell_pbc&&JSON.stringify(pbc(mask))!==JSON.stringify(pbc(tags._builder_cell_pbc)))throw new Error('CIF周期轴来源声明相互冲突，未自动选择。');
-      if(mask||tags._builder_cell_pbc){s.cell.pbc=pbc(mask??tags._builder_cell_pbc);s.cell.pbcProvenance={kind:'source-explicit',evidence:mask?`CP2K CIF _audit_creation_method：Periodicity of cell: ${mask}`:'CIF _builder_cell_pbc显式周期轴声明。'};}
-      else s.cell.pbcProvenance={kind:'unconfirmed',evidence:'CIF已给出晶胞，但未保存明确周期轴掩码；当前轴仅作预览，运行前须确认。'};
+      const exportedAxes = readPeriodicAxesAudit(audit);
+      if(mask&&tags._builder_cell_pbc&&!deepJsonEqual(pbc(mask), pbc(tags._builder_cell_pbc)))throw new Error('CIF周期轴来源声明相互冲突，未自动选择。');
+      if(exportedAxes){
+        if([mask,tags._builder_cell_pbc].some(value=>value&&!deepJsonEqual(exportedAxes.pbc,pbc(value))))throw new Error('CIF周期轴来源声明相互冲突，未自动选择。');
+        Object.assign(s.cell,exportedAxes);
+      }
+      else if(mask||tags._builder_cell_pbc){s.cell.pbc=pbc(mask??tags._builder_cell_pbc);s.cell.pbcProvenance={kind:'source-explicit',evidence:mask?`CP2K CIF _audit_creation_method：Periodicity of cell: ${mask}`:'CIF _builder_cell_pbc显式周期轴声明。'};}
       if(cp2k)s.notes.push('生成来源：CP2K（CIF _audit_creation_method）；文件角色为结构，不作为CP2K结果OUT解析。');
     }
     restorePeriodicity(s,tags._builder_periodic_metadata);
-    const opTag=['_space_group_symop_operation_xyz','_symmetry_equiv_pos_as_xyz'],opLoop=loops.find(l=>l.headers.some(h=>opTag.includes(h))),ops=opLoop?opLoop.rows.map(row=>row[opLoop.headers.findIndex(h=>opTag.includes(h))]):opTag.flatMap(k=>tags[k]?[tags[k]]:[]);
-    if(!ops.length)ops.push(...standardCifOperations(tags,s));
+    const opTag=['_space_group_symop_operation_xyz','_symmetry_equiv_pos_as_xyz'],opLoop=loops.find(l=>l.headers.some(h=>opTag.includes(h))),explicitOps=opLoop?opLoop.rows.map(row=>row[opLoop.headers.findIndex(h=>opTag.includes(h))]):opTag.flatMap(k=>tags[k]?[tags[k]]:[]);
+    const standardOps = explicitOps.length ? undefined : standardCifOperations(tags, s);
+    const ops = explicitOps.length ? explicitOps : (standardOps ?? ['x,y,z']);
     const loop=loops.find(l=>l.headers.includes('_atom_site_fract_x')||l.headers.includes('_atom_site_cartn_x'));if(!loop)throw new Error('CIF缺少原子坐标loop。');const col=(key:string)=>loop.headers.indexOf(`_atom_site_${key}`),get=(row:string[],key:string)=>row[col(key)];
     const fractional=col('fract_x')>=0;if(fractional&&!s.cell)throw new Error('CIF分数坐标需要真实晶胞。');if(!s.cell&&ops.some(op=>op.replace(/\s/g,'')!=='x,y,z'))throw new Error('无晶胞CIF不能展开对称操作。');const useExact=!!tags._builder_cell_vectors&&col('cartn_x')>=0;
     const coordinateNotices=new Set<string>();
@@ -259,7 +323,7 @@ function parseCif(text:string,name:string):Structure[] {
       operationKeys.add(key);operations.push({op,matrix,sourceOperation:opIndex});
     }
     if(!explicitIds)s.notes.push('CIF原始位点标签以可逆编码保留在原行/对称像稳定ID中；sourceIndex保留原始位点行号。');
-    loop.rows.forEach((row,sourceIndex)=>{const occupancy=get(row,'occupancy');if(occupancy&&(['.','?'].includes(occupancy)||Math.abs(num(occupancy)-1)>1e-8))throw new Error('CIF含未知/部分占位或无序，需先明确选定完整构型。');for(const key of ['disorder_group','disorder_assembly']){const d=get(row,key);if(d&&!['.','?','0'].includes(d))throw new Error('CIF含无序组，不能自动选择或合并构型。');}
+    loop.rows.forEach((row,sourceIndex)=>{const occupancy=get(row,'occupancy');if(occupancy&&occupancy!=='.'&&(occupancy==='?'||Math.abs(num(occupancy)-1)>1e-8))throw new Error('CIF含未知/部分占位或无序，需先明确选定完整构型。');for(const key of ['disorder_group','disorder_assembly']){const d=get(row,key);if(d&&!['.','?','0'].includes(d))throw new Error('CIF含无序组，不能自动选择或合并构型。');}
       const label=get(row,'label')??`site${sourceIndex+1}`,raw=get(row,'type_symbol')??label.match(/^[A-Z][a-z]?/)?.[0];if(!raw)throw new Error('CIF原子缺少可靠元素。');const element=cifElement(raw);
       let rowFractional=fractional,coordinateTokens=['x','y','z'].map(k=>get(row,`${fractional?'fract':'cartn'}_${k}`)),coords:Vector3;
       let exactCartesian:Vector3|undefined;
@@ -297,16 +361,97 @@ function parseCif(text:string,name:string):Structure[] {
         const provenance=get(row,'builder_source_index');const sourceNumber=provenance?num(provenance):sourceIndex+1;if(!Number.isSafeInteger(sourceNumber)||sourceNumber<1)throw new Error('CIF来源原子序号无效。');
         add(s,element,p,explicitIds?label:`${s.id}:site:${sourceIndex+1}:${encodeURIComponent(label)}:sym:${sourceOperation+1}`,sourceNumber);positions.add(image,images.length);images.push(image);
       }
-    });if(coordinateNotices.size)s.notes.push(`${name}：CIF坐标来源说明：${[...coordinateNotices].join('；')}。原始坐标声明仍保留在来源文件中。`);if(ops.length>1)s.notes.push(`已按${ops.length}个对称操作展开并去重；sourceIndex保留原始位点，ID区分映像。`);return finish(s);
+    });if(coordinateNotices.size)s.notes.push(`${name}：CIF坐标来源说明：${[...coordinateNotices].join('；')}。原始坐标声明仍保留在来源文件中。`);if(ops.length>1)s.notes.push(`已按${ops.length}个对称操作展开并去重；sourceIndex保留原始位点，ID区分映像。`);
+    if (s.cell && images.length) inferCifPeriodicity(s.cell, images, explicitOps.length ? '显式对称操作' : standardOps && '标准空间群字段');
+    return finish(s);
   });
 }
 
-function parsePoscar(text:string,name:string):Structure[] {const lines=text.split('\n');if(lines.length<8)throw new Error('POSCAR内容截断。');const s=base(name,'POSCAR'),scales=lines[1].trim().split(/\s+/).map(num);if(![1,3].includes(scales.length)||scales.some(x=>x===0)||(scales.length===3&&scales.some(x=>x<0)))throw new Error('POSCAR缩放因子须为一个非零值或三个正值。');const raw=[2,3,4].map(i=>vec(lines[i].trim().split(/\s+/))) as [Vector3,Vector3,Vector3];let scale:Vector3=scales.length===3?scales as Vector3:[scales[0],scales[0],scales[0]];if(scales.length===1&&scales[0]<0){const volume=Math.abs(dot3(raw[0],cross3(raw[1],raw[2])));if(volume<1e-10)throw new Error('POSCAR晶胞奇异。');const x=Math.cbrt(-scales[0]/volume);scale=[x,x,x];}s.cell={vectors:raw.map(v=>v.map((x,i)=>x*scale[i])) as [Vector3,Vector3,Vector3],pbc:[true,true,true],source:name};cellInverse(s.cell);
-  let i=5;const symbols=lines[i++].trim().split(/\s+/);if(symbols.every(x=>/^\d+$/.test(x)))throw new Error('VASP4 POSCAR没有元素标签；请提供带元素行的POSCAR，不能猜测POTCAR。');symbols.forEach(elementSymbol);const counts=lines[i++]?.trim().split(/\s+/).map(Number);if(!counts||counts.length!==symbols.length||counts.some(n=>!Number.isInteger(n)||n<0)||!Number.isSafeInteger(counts.reduce((a,b)=>a+b,0))||!counts.some(Boolean))throw new Error('POSCAR元素数量声明无效。');const selective=/^s/i.test(lines[i]?.trim()??'');if(selective)i++;const mode=lines[i++]?.trim();if(!mode||! /^[dck]/i.test(mode))throw new Error('POSCAR缺少Direct/Cartesian坐标类型。');const direct=/^d/i.test(mode);const ids:string[]=[];const flags:string[]=[];
-  symbols.forEach((element,k)=>{for(let j=0;j<counts[k];j++){const row=lines[i++]?.trim().split(/\s+/);if(!row||row.length<(selective?6:3))throw new Error('POSCAR坐标段截断。');const p=vec(row);if(selective){if(row.slice(3,6).some(v=>! /^[TF]$/i.test(v)))throw new Error('Selective dynamics约束标记无效。');flags.push(row.slice(3,6).join(' '));}const id=row.find(v=>v.startsWith('id='));ids.push(id?decodeURIComponent(id.slice(3)):`${s.id}:atom:${s.atoms.length+1}`);add(s,element,direct?fractionalToCartesian(s.cell!,p):p.map((x,k)=>x*scale[k]) as Vector3,ids.at(-1));}});
-  if(selective)s.notes.push(`来源Selective dynamics标记（仅结构记录，不应用为优化约束）：${flags.join('; ')}。`);
-  const metadata=lines.slice(i).find(line=>line.startsWith('# builder_metadata '));if(metadata){let m:{origin?:Vector3;pbc?:[boolean,boolean,boolean];sourceIndices?:number[];periodicMetadata?:string};try{m=JSON.parse(metadata.slice(19));}catch{throw new Error('POSCAR builder元数据损坏。');}if(m.origin)s.cell.origin=vec(m.origin.map(String));if(m.pbc)s.cell.pbc=pbc(m.pbc.map(x=>x?'T':'F').join(' '));restorePeriodicity(s,m.periodicMetadata);if(m.sourceIndices){if(m.sourceIndices.length!==s.atoms.length||m.sourceIndices.some(x=>!Number.isSafeInteger(x)))throw new Error('POSCAR来源序号元数据损坏。');s.atoms.forEach((a,k)=>a.sourceIndex=m.sourceIndices![k]);}}
-  return [finish(s)];}
+function parsePoscar(text: string, name: string): Structure[] {
+  const lines = text.split('\n');
+  if (lines.length < 8) throw new Error('POSCAR内容截断。');
+  const fields = (index: number) => (lines[index] ?? '').split(/[#!]/, 1)[0].trim().split(/\s+/).filter(Boolean);
+  const s = base(name, 'POSCAR');
+  const scales = fields(1).map(num);
+  if (![1, 3].includes(scales.length) || scales.some(value => value === 0) || scales.length === 3 && scales.some(value => value < 0)) {
+    throw new Error('POSCAR缩放因子须为一个非零值或三个正值。');
+  }
+  const raw = [vec(fields(2)), vec(fields(3)), vec(fields(4))];
+  let scale: Vector3 = scales.length === 3 ? scales as Vector3 : [scales[0], scales[0], scales[0]];
+  if (scales.length === 1 && scales[0] < 0) {
+    const volume = Math.abs(dot3(raw[0], cross3(raw[1], raw[2])));
+    if (volume < 1e-10) throw new Error('POSCAR晶胞奇异。');
+    const factor = Math.cbrt(-scales[0] / volume);
+    scale = [factor, factor, factor];
+  }
+  const exportedAxes = readPeriodicAxesAudit(lines[0]);
+  const cell: PeriodicCell = {
+    vectors: raw.map(vector => vector.map((value, axis) => value * scale[axis])) as PeriodicCell['vectors'],
+    pbc: [true, true, true], source: name, ...exportedAxes,
+  };
+  cellInverse(cell);
+  s.cell = cell;
+
+  let current = 5;
+  const species = fields(current++);
+  if (species.length && species.every(value => /^\d+$/.test(value))) {
+    throw new Error('VASP4 POSCAR没有元素标签；请提供带元素行的POSCAR，不能猜测POTCAR。');
+  }
+  const elements = species.map(value => elementSymbol(value.split('_', 1)[0]));
+  const counts = fields(current++).map(Number);
+  const atomCount = counts.reduce((total, value) => total + value, 0);
+  if (counts.length !== elements.length || counts.some(value => !Number.isSafeInteger(value) || value < 0)
+    || !Number.isSafeInteger(atomCount) || !atomCount) {
+    throw new Error('POSCAR元素数量声明无效。');
+  }
+  const selective = /^s/i.test(fields(current)[0] ?? '');
+  if (selective) current++;
+  const mode = fields(current++)[0] ?? '';
+  if (!/^[dck]/i.test(mode)) throw new Error('POSCAR缺少Direct/Cartesian坐标类型。');
+  if (atomCount > lines.length - current) throw new Error('POSCAR元素数量声明超出坐标段长度。');
+  const direct = /^d/i.test(mode);
+  let partialCount = 0;
+  elements.forEach((element, index) => {
+    for (let atomIndex = 0; atomIndex < counts[index]; atomIndex++) {
+      const row = fields(current++);
+      if (row.length < (selective ? 6 : 3)) throw new Error('POSCAR坐标段截断。');
+      const position = vec(row);
+      const legacyId = row.slice(selective ? 6 : 3).find(value => value.startsWith('id='));
+      add(s, element, direct ? fractionalToCartesian(cell, position) : position.map((value, axis) => value * scale[axis]) as Vector3,
+        legacyId && decodeURIComponent(legacyId.slice(3)));
+      if (selective) {
+        const flags = row.slice(3, 6);
+        if (flags.some(value => !/^(?:T|F|\.TRUE\.|\.FALSE\.)$/i.test(value))) throw new Error('Selective dynamics约束标记无效。');
+        const axes = flags.map(value => /^(?:T|\.TRUE\.)$/i.test(value)) as NonNullable<Atom['selectiveDynamics']>;
+        s.atoms[s.atoms.length - 1].selectiveDynamics = axes;
+        if (axes.some(Boolean) && !axes.every(Boolean)) partialCount++;
+      }
+    }
+  });
+  if (partialCount) s.notes.push(`POSCAR 中 ${partialCount} 个原子的 Selective dynamics 逐轴标记已保留供再次导出；ES 求解器只将 F F F 应用为整原子冻结。`);
+
+  // Existing ES-exported files can carry a private trailer and stable IDs.
+  const legacyPrefix = '# builder_metadata ';
+  const metadata = lines.slice(current).map(line => line.trimStart()).find(line => line.startsWith(legacyPrefix));
+  if (metadata) {
+    let retained: { origin?: Vector3; pbc?: PeriodicCell['pbc']; sourceIndices?: number[]; periodicMetadata?: string };
+    try { retained = JSON.parse(metadata.slice(legacyPrefix.length)); }
+    catch { throw new Error('POSCAR builder元数据损坏。'); }
+    if (retained.origin) cell.origin = vec(retained.origin.map(String));
+    if (retained.pbc) {
+      const mask = pbc(retained.pbc.map(value => value ? 'T' : 'F').join(' '));
+      if (exportedAxes && !deepJsonEqual(exportedAxes.pbc,mask)) throw new Error('POSCAR周期轴来源声明相互冲突，未自动选择。');
+      cell.pbc = mask;
+    }
+    restorePeriodicity(s, retained.periodicMetadata);
+    if (retained.sourceIndices) {
+      const { sourceIndices } = retained;
+      if (sourceIndices.length !== s.atoms.length || sourceIndices.some(value => !Number.isSafeInteger(value))) throw new Error('POSCAR来源序号元数据损坏。');
+      s.atoms.forEach((atom, index) => { atom.sourceIndex = sourceIndices[index]; });
+    }
+  }
+  return [finish(s)];
+}
 
 export function periodicPdbHeader(lines: readonly string[],name:string) {
   const crystal=lines.find(line=>line.startsWith('CRYST1')),notes:string[]=[];

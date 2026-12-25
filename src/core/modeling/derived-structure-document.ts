@@ -1,6 +1,7 @@
 import type { FragmentSnapshot, ModelDocument, StructureTransformCandidate } from './contracts';
 import { mapStructureTransformContext, mapStructureTransformDocument } from './structure-transform-document';
 import type { WorkspaceContext } from '../../modeling/workspace-contracts';
+import { clearBondEvidence } from '../bond-semantics';
 
 /** Pure preflight: all mapping validation finishes before a new tab is created. */
 export function prepareDerivedStructure(document:ModelDocument,candidate:StructureTransformCandidate,contexts:Partial<Record<'gaussian'|'orca',WorkspaceContext>>={}) {
@@ -13,7 +14,7 @@ export function prepareDerivedStructure(document:ModelDocument,candidate:Structu
   // become defaults, restored freezes, or valid calculation data in the child.
   delete structure.gaussianSource;delete structure.gaussianSources;delete structure.orcaSource;
   delete structure.sourceRoute;delete structure.molfile;delete structure.preparation;
-  structure.bonds=structure.bonds?.map(({mbo,...bond})=>bond);
+  clearBondEvidence(structure);
   const fragment:FragmentSnapshot={structure,assignments:mapped.draft.assignments,
     internalCoordinates:mapped.internalCoordinates??[],auxiliaryRelations:mapped.auxiliaryRelations,deletedBonds:mapped.deletedBonds,
     sharedConstraints:mapped.sharedConstraints,coordinateObjects:mapped.coordinateObjects,

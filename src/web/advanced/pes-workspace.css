@@ -33,6 +33,8 @@
 .pes-source-actions { display: inline-flex; flex: 0 0 auto; flex-wrap: nowrap; gap: var(--input-gap,8px); align-items: center; }
 .pes-local-failures { position: relative; color: #916d12; }
 .pes-local-failures > summary { display: grid; place-items: center; inline-size: 24px; block-size: 24px; border: 1px solid #bd8b2c; border-radius: 50%; background: #fff3cc; font-weight: 600; cursor: pointer; list-style: none; }
+:root[data-interface-paradigm="dark-studio"] .pes-local-failures { color: #f6d58e; }
+:root[data-interface-paradigm="dark-studio"] .pes-local-failures > summary { border-color: rgba(245, 193, 92, 0.55); background: rgba(217, 155, 48, 0.22); color: #fde68a; }
 .pes-local-failures > summary::-webkit-details-marker { display: none; }
 .pes-local-failures > [role=note] { position: absolute; z-index: 50; inset-inline-end: 0; inline-size: min(30rem,70vw); padding: 10px 12px; border: 1px solid var(--ui-surface-border); border-radius: var(--ui-subcard-radius); background: var(--ui-popover-bg, var(--ui-surface-bg)); backdrop-filter: var(--ui-popover-blur, none); color: var(--ui-field-ink); box-shadow: var(--ui-popover-shadow); }
 .pes-local-failures > [role=note] p { overflow-wrap: anywhere; }

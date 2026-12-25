@@ -30,7 +30,7 @@ import {scientificTableText} from './scientific-table';
 import {hirshfeldAppearance} from './surface-appearance';
 import {objectSchema} from '../mcp/types';
 
-export interface HirshfeldAnalysisInstanceProps { analysisId: string; mcpOwnerId?:string; context: SurfaceContext; structure: Structure; active: boolean; available?: boolean;
+export interface HirshfeldAnalysisInstanceProps { analysisId: string; mcpOwnerId?:string; context: SurfaceContext; structure: Structure; active: boolean; computeActive?: boolean; available?: boolean;
   capturePort?: AnalysisSelectionPort; desktop?: HirshfeldDesktopApi | null; sourceError?: string;
   onProjection(value: HirshfeldProjection | null): void; onExportImage?(): void | Promise<void>; onOpenFingerprint?(snapshot: HirshfeldFingerprintSnapshot): string|void; onError(message: string): void;
   onColorbarLayoutReady?(setter: ((layout: AnalysisColorbarLayout) => void) | null): void;
@@ -129,12 +129,13 @@ export default function HirshfeldAnalysisInstance(p: HirshfeldAnalysisInstancePr
       for (const entry of completed.current.values()) void entry.close().catch(error => latest.current.onError(String(error)));
       completed.current.clear(); stores.current.clear(); pendingAppearance.current.clear(); };
   }, [lifetime, desktop]);
+  const computeActive = (p.computeActive ?? p.active) && p.available !== false;
   useEffect(() => {
-    if (!p.active || p.available === false || activeRun.current && activeRun.current.key !== key) stop();
+    if (!computeActive || activeRun.current && activeRun.current.key !== key) stop();
     let changed = false; for (const [entryKey, value] of stores.current) if ((entryKey !== key || !p.active || p.available === false) && value.result && value.grantPresentation !== 'previous') {
       stores.current.set(entryKey, { ...value, grantPresentation: 'previous' }); changed = true;
     } if (changed) render(value => value + 1);
-  }, [key, p.active, p.available, stop]);
+  }, [key, p.active, computeActive, p.available, stop]);
   useEffect(() => desktop?.onMultiwfnProgress?.(snapshot => { const run = activeRun.current;
     if (run && snapshot.identity.sessionId === run.run.sessionId && snapshot.identity.analysisId === p.analysisId
       && snapshot.identity.runId === run.token) { if (progressRun.current?.identity.runId !== run.token) progressRun.current = createMultiwfnProgressTracker(snapshot.identity, value => { if (alive.current) setProgress(value); });
@@ -169,8 +170,14 @@ export default function HirshfeldAnalysisInstance(p: HirshfeldAnalysisInstancePr
       activeRun.current = null; setRunningKey(null); setOpenInfo(null); render(value => value + 1);
       if (previous) void previous.close().catch(error => latest.current.onError(String(error)));
     } catch (error) {
-      if (activeRun.current?.token === token && !activeRun.current.stopping) { activeRun.current = null; setRunningKey(null); setOpenInfo(null); progressRun.current?.failed('native-settled', error instanceof Error ? error.message : String(error));
-        const message = error instanceof Error ? error.message : String(error); change({ error: message }); }
+      if (activeRun.current?.token === token && !activeRun.current.stopping) {
+        activeRun.current = null; setRunningKey(null); setOpenInfo(null);
+        if (!((error instanceof Error || error instanceof DOMException) && error.name === 'AbortError')) {
+          const message = error instanceof Error ? error.message : String(error);
+          progressRun.current?.failed('native-settled', message);
+          change({ error: message });
+        }
+      }
     }
   };
   const exportCube = (role: 'shape' | 'mapping') => { const owner = completed.current.get(key); if (!owner) {

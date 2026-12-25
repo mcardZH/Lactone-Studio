@@ -297,13 +297,40 @@ function TextFields({context, id, allowContent = false, focusContent = false}: {
   const fallback = context.textDefaults[id], guide = id.startsWith('guide:')
     ? context.guides.find(item => item.id === id.slice(6)) : undefined;
   const note = (guide ? guide.label : context.pane.text?.[id]) ?? {};
-  const role = fallback?.role ?? 'annotation', font = {...context.style.fonts[role], ...note.font};
+  const isPeak = id.startsWith('peak:');
+  const sharedPeakFont = isPeak ? context.pane.text?.annotation?.font : undefined;
+  const role = fallback?.role ?? 'annotation';
+  const defaultPeakSize = isPeak && sharedPeakFont?.size === undefined && note.font?.size === undefined
+    ? { size: Math.min(context.style.fonts[role].size, 8) }
+    : {};
+  const font = {...context.style.fonts[role], ...defaultPeakSize, ...sharedPeakFont, ...note.font};
   const update = (change: Partial<PlotNote>, group?: string) => context.editText(id, change, group && `text-${id}-${group}`);
+  const applyToAllPeaks = () => {
+    const nextText: Record<string, PlotNote> = { ...(context.pane.text ?? {}) };
+    nextText.annotation = { ...nextText.annotation, font: { ...font } };
+    for (const [key, item] of Object.entries(nextText)) {
+      if (key.startsWith('peak:') && item?.font) {
+        const { font: _drop, ...rest } = item;
+        nextText[key] = rest;
+      }
+    }
+    context.edit({ text: nextText });
+  };
   return <>
     {allowContent && id !== 'ticks' && id !== 'legend' && id !== 'annotation' &&
       <label>文字内容<input aria-label="文字内容" autoFocus={focusContent} value={note.content ?? fallback?.content ?? ''}
         onChange={event => update({content: event.target.value}, 'content')}/></label>}
     <FontFields font={font} onChange={(changes, group) => update({font: {...note.font, ...changes}}, group)}/>
+    {isPeak && (
+      <button
+        type="button"
+        className="plot-edit-batch-peak-btn"
+        data-testid="plot-apply-all-peak-fonts"
+        onClick={applyToAllPeaks}
+      >
+        应用字体与字号到全部峰标
+      </button>
+    )}
     {id !== 'ticks' && !allowContent && <details className="plot-edit-position"><summary>位置</summary><div className="plot-edit-fields">
       <PlotNumber label="X 偏移 / %" value={Math.round((note.position?.x ?? 0) * 1000) / 10} step={.5} onChange={value => update({position: {x: value / 100, y: note.position?.y ?? 0}}, 'x')}/>
       <PlotNumber label="Y 偏移 / %" value={Math.round((note.position?.y ?? 0) * 1000) / 10} step={.5} onChange={value => update({position: {x: note.position?.x ?? 0, y: value / 100}}, 'y')}/>

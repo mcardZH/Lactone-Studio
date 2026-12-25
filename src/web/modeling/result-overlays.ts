@@ -8,12 +8,26 @@ import {formatResultValue} from '../../results/numeric-format';
 export interface ViewportResultBondValue {atomIds:[string,string];value:number;label:string;measurementLabel?:string;color?:string;length?:number;comparisonVisible?:boolean;decimals?:number}
 export interface ViewportResultAtomLabel {atomId:string;label:string}
 export interface ViewportResultHighlights {atomIds:readonly string[];bondPairs:readonly [string,string][]}
+const atomIndexCache=new WeakMap<readonly Structure['atoms'][number][],ReadonlyMap<string,number>>();
+function indexAtoms(atoms:readonly Structure['atoms'][number][]):ReadonlyMap<string,number>{
+ const cached=atomIndexCache.get(atoms);
+ if(cached)return cached;
+ const map=new Map<string,number>();
+ for(let i=0;i<atoms.length;i++){
+  const id=atoms[i]?.id;
+  if(id!==undefined)map.set(id,i);
+ }
+ atomIndexCache.set(atoms,map);
+ return map;
+}
+
 /** Match current visible atom numbering by stable ID, independently of global
  * number/element switches. sourceIndex remains provenance, never a guess at a
  * current displayed ordinal. Pair direction is canonical in display order. */
 export function resultTargetLabel(structure:Structure,atomIds:readonly string[],body:string):string|null{
  if(atomIds.length<1||atomIds.length>2||new Set(atomIds).size!==atomIds.length)return null;
- const indices=atomIds.map(id=>structure.atoms.findIndex(atom=>atom.id===id));
+ const byId=indexAtoms(structure.atoms);
+ const indices=atomIds.map(id=>byId.get(id)??-1);
  if(indices.some(index=>index<0))return null;
  const identity=indices.sort((a,b)=>a-b).map(index=>`${index+1}${structure.atoms[index].element}`).join('–');
  return identity+(body?'\n'+body:'');
@@ -50,7 +64,8 @@ export function sameResultProjectionInputs(previous:ResultProjectionInputs|null,
 }
 export function projectResultHighlights(structure:Structure,value:ViewportResultHighlights,project:(position:Vector3)=>ScreenPoint,offset:ScreenPoint){
  const ids=[...new Set([...value.atomIds,...value.bondPairs.flat()])];
- const atoms=ids.flatMap(id=>{const atom=structure.atoms.find(atom=>atom.id===id);if(!atom)return[];const p=project([atom.x,atom.y,atom.z]);return Number.isFinite(p.x)&&Number.isFinite(p.y)?[{id,x:p.x-offset.x,y:p.y-offset.y}]:[];});
+ const byId=indexAtoms(structure.atoms);
+ const atoms=ids.flatMap(id=>{const idx=byId.get(id);const atom=idx!==undefined?structure.atoms[idx]:undefined;if(!atom)return[];const p=project([atom.x,atom.y,atom.z]);return Number.isFinite(p.x)&&Number.isFinite(p.y)?[{id,x:p.x-offset.x,y:p.y-offset.y}]:[];});
  return{atoms,bonds:projectResultBondHighlights(structure,value.bondPairs,project,offset)};
 }
 export function projectResultBondColors(structure:Structure,values:readonly ViewportResultBondValue[],project:(position:Vector3)=>ScreenPoint,offset:ScreenPoint){
@@ -66,7 +81,8 @@ function atomLabelAnchor(point:ScreenPoint,offset:ScreenPoint):ScreenPoint|null{
  return Number.isFinite(point.x)&&Number.isFinite(point.y)?{x:point.x-offset.x+13,y:point.y-offset.y+15}:null;
 }
 export function projectResultLabelAnchor(structure:Structure,ids:readonly string[],project:(position:Vector3)=>ScreenPoint,offset:ScreenPoint):ScreenPoint|null{
- if(ids.length===1){const atom=structure.atoms.find(atom=>atom.id===ids[0]);return atom?atomLabelAnchor(project([atom.x,atom.y,atom.z]),offset):null;}
+ const byId=indexAtoms(structure.atoms);
+ if(ids.length===1){const idx=byId.get(ids[0]);const atom=idx!==undefined?structure.atoms[idx]:undefined;return atom?atomLabelAnchor(project([atom.x,atom.y,atom.z]),offset):null;}
  if(ids.length!==2||ids[0]===ids[1])return null;
  const ordered=[...ids].sort();
  const record:MeasurementRecord={id:'result-distance:'+JSON.stringify(ordered),mode:'distance',atomIds:ordered,color:MEASUREMENT_COLOR};
@@ -75,8 +91,8 @@ export function projectResultLabelAnchor(structure:Structure,ids:readonly string
 }
 /** Result-owned distance labels share the real pair midpoint. User measurement
  * records keep their existing guide anchors, even with an identical record id. */
-export function projectResultMeasurementLabels(structure:Structure,records:readonly MeasurementRecord[],project:(position:Vector3)=>ScreenPoint,offset:ScreenPoint){
- return projectMeasurementLabels(structure.atoms,records,project,offset,structure).flatMap(label=>{
+export function projectResultMeasurementLabels(structure:Structure,records:readonly MeasurementRecord[],project:(position:Vector3)=>ScreenPoint,offset:ScreenPoint,valueStructure?:Structure){
+ return projectMeasurementLabels(structure.atoms,records,project,offset,structure,undefined,valueStructure).flatMap(label=>{
   if(label.error)return [{...label,analysis:true as const}];
   try {
    const framed=builderExplicitGeometryFrame(structure,'B',label.record.atomIds).structure.atoms;

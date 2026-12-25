@@ -5,6 +5,7 @@ import { borrowProjectCubeMaterial, type ProjectCubeMaterialEntry } from '../../
 import { cubeFieldSymbol, cubeMolecularFormula } from '../../results/grid-processing/cube-presentation';
 import WorkspaceChoiceDialog from '../WorkspaceChoiceDialog';
 import { DismissibleNotice } from '../DismissibleNotice';
+import { useTransientLayer } from '../TransientLayer';
 import { InputSettingsRow } from '../InputSettingsFields';
 import { InputSettingsAction, InputSettingsCheckbox, InputSettingsSection } from '../InputSettingsLayout';
 
@@ -82,10 +83,40 @@ function MaterialHoverInfo({ row, badge, sources }: {
 }) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const closeTimerRef = useRef<number | null>(null);
   const [pos, setPos] = useState<{ top: number; left: number }>();
   const detail = useMemo(() => (open ? materialDetail(row, sources) : undefined), [open, row, sources]);
 
+  const cancelClose = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
+  const scheduleClose = () => {
+    cancelClose();
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      setOpen(false);
+    }, 140);
+  };
+  useEffect(() => () => cancelClose(), []);
+
+  useTransientLayer({
+    open,
+    triggerRef,
+    contentRef: cardRef,
+    peerGroup: 'grid-material-info',
+    onDismiss: (reason) => {
+      cancelClose();
+      setOpen(false);
+      if (reason === 'escape') triggerRef.current?.focus();
+    },
+  });
+
   const show = () => {
+    cancelClose();
     const rect = triggerRef.current?.getBoundingClientRect();
     if (rect) {
       const cardW = 296;
@@ -96,12 +127,13 @@ function MaterialHoverInfo({ row, badge, sources }: {
     setOpen(true);
   };
 
-  return <span className="grid-material-info-wrap" onMouseEnter={show} onMouseLeave={() => setOpen(false)}>
+  return <span className="grid-material-info-wrap" onMouseEnter={show} onMouseLeave={scheduleClose}>
     <button ref={triggerRef} type="button" className="grid-icon-button" aria-label={badge + ' 详情'} aria-expanded={open}
-      onFocus={show} onBlur={() => setOpen(false)} onClick={() => (open ? setOpen(false) : show())}>
+      onFocus={show} onClick={() => (open ? setOpen(false) : show())}>
       <Info size={14}/>
     </button>
-    {open && detail && pos && <div className="grid-material-hover-card" role="tooltip"
+    {open && detail && pos && <div ref={cardRef} className="grid-material-hover-card" role="tooltip"
+      onMouseEnter={cancelClose} onMouseLeave={scheduleClose}
       style={{ top: pos.top, left: pos.left }}>
       <strong className="grid-material-hover-title">{row.field ? row.field.alias + ' · ' : ''}{row.name}</strong>
       <dl className="grid-material-details">

@@ -26,6 +26,8 @@ import {ResultsMcpPlotRegistration,type PlotExportFormat} from './results-mcp-co
 import {ScientificImageCopyButton} from '../ScientificImageCopyButton';
 import NumericInput from '../NumericInput';
 import {getOpusPlotAccent, useOpusVisualEdition} from '../opus-review-edition';
+import {useInterfaceParadigm} from '../interface-paradigm-preferences';
+import {scientificPlotPalette} from './scientific-plot-theme';
 import {objectSchema} from '../mcp/types';
 import {settingArray,settingBool,settingColor,settingEnum,settingNumber,settingNumberFormat,settingText} from './analysis-mcp-settings';
 import {ANALYSIS_COLORBAR_LIMITS} from './analysis-colorbar-layout';
@@ -106,6 +108,9 @@ export function ScientificScatterPlot({title,xLabel,yLabel,data,colorForX,colorF
     return style;
   },[family,presetId,appearance.stored,pointSize,localSize]);
   const plotAccent=getOpusPlotAccent(useOpusVisualEdition());
+  const [interfaceParadigm]=useInterfaceParadigm();
+  const darkPreview=interfaceParadigm==='dark-studio';
+  const scatterPalette=scientificPlotPalette(darkPreview);
   const style=figure.style??baseline, size=style.line.point.size*4/3, alpha=style.scatterOpacity??opacity??localOpacity;
   const summary=useMemo(()=>{
     try{return {...scatterDataSummary(data),error:''};}
@@ -428,7 +433,7 @@ export function ScientificScatterPlot({title,xLabel,yLabel,data,colorForX,colorF
     </span>
   </div>;
   const graphics=<div className="scientific-plot-viewport"><div ref={connectStage}
-    className="scientific-scatter-stage scientific-plot-stage" style={{...sizing.style(stageHeight),backgroundColor:SCATTER_PAPER_FILL}}>
+    className="scientific-scatter-stage scientific-plot-stage" style={{...sizing.style(stageHeight),backgroundColor:darkPreview?scatterPalette.paper:SCATTER_PAPER_FILL}}>
     <canvas ref={canvas} aria-hidden="true"/>
     <svg ref={svg} xmlns="http://www.w3.org/2000/svg" width={layout.width} height={layout.height}
       viewBox={'0 0 '+layout.width+' '+layout.height} role="group" tabIndex={0} aria-label={ariaLabel}
@@ -444,12 +449,12 @@ export function ScientificScatterPlot({title,xLabel,yLabel,data,colorForX,colorF
       <metadata>{JSON.stringify({metadata,appearance:style,viewport:range,pointSize:size,opacity:alpha,colorLegend:scale,
         pointCount:summary.count,sampled:false,svgPointLayer:raster?'raster':'vector'})}</metadata>
       <ScientificPlotDrawing id={'scatter-'+id} part="main" geometry={layout} range={range} edits={figure} style={style}
-        title={titles.title} xLabel={titles.x} yLabel={titles.y} series={series} showLegend={false}
+        title={titles.title} xLabel={titles.x} yLabel={titles.y} series={series} showLegend={false} darkPreview={darkPreview}
         editable showResizeHandles={gesture.resizePart === 'main'} gripScale={displayScale} transparentPaper selectionMode="x" spectrum={false} decimals={decimals}
         guides={context.guides.map(guide=>({...guide,displayValue:guide.value}))}
         activeText={selected?.target.kind==='text'?selected.target.id:undefined}/>
       {picked&&insidePlot({x:layout.x(picked.x),y:layout.y(picked.y)},layout)&&
-        <circle cx={layout.x(picked.x)} cy={layout.y(picked.y)} r={Math.max(4,size)} fill="none" stroke="#1e293b" pointerEvents="none" data-export-exclude="true"/>}
+        <circle cx={layout.x(picked.x)} cy={layout.y(picked.y)} r={Math.max(4,size)} fill="none" stroke={darkPreview?'#f8fafc':'#1e293b'} pointerEvents="none" data-export-exclude="true"/>}
       {showScale&&scale&&<ScientificScatterColorScale value={scale} frame={layout} onChange={updateScale}
         titleSelected={selected?.target.kind==='text'&&selected.target.id==='color-legend'}
         onOpenSettings={pos=>{setSelected(undefined);setPanel('series');setScalePopup(scaleAt(pos));}}

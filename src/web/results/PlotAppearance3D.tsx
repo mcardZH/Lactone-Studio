@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { EsRangeSlider } from '../SliderNumberInput';
 import type { Atom } from '../../core/types';
 import type { DisplaySettings } from '../../modeling/contracts';
 import { createDefaultModelDisplay } from '../../modeling/platform/display-preferences';
@@ -104,7 +105,7 @@ function SurfacePresets({ active = true, ownerDocument }: { active?: boolean; ow
               colors[index] = event.currentTarget.value;
               edit({ colors });
             }}/></label>)}
-          <label>不透明度<input aria-label="等值面不透明度" type="range" min={0} max={1} step={.01} value={appearance.opacity ?? 1}
+          <label>不透明度<EsRangeSlider aria-label="等值面不透明度" min={0} max={1} step={.01} value={appearance.opacity ?? 1}
             onChange={event => edit({ opacity: event.currentTarget.valueAsNumber })}/></label>
         </div>
         <MeshFinishControls inline labelPrefix="等值面" value={appearance.finish} onChange={finish => edit({ finish })}/>

@@ -1,4 +1,5 @@
 import { copyPlainText } from './clipboard-text';
+import { EsRangeSlider } from './SliderNumberInput';
 import {DismissibleNotice} from './DismissibleNotice';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type SetStateAction } from 'react';
 import {createPortal,flushSync} from 'react-dom';
@@ -21,7 +22,7 @@ import { defaultAdvanced } from '../core/advanced';
 import { taskStem } from '../core/naming';
 import { electronicStateParameterError, electronicStateWarning, molecularFormula, suggestedMultiplicity } from '../core/elements';
 import {useModelElectronicDraft} from './useModelElectronicDraft';
-import { initialBaseElectronicState, retainBaseElectronicStateConfirmation } from '../core/base-electronic-state';
+import { baseElectronicStateParameterError, initialBaseElectronicState, retainBaseElectronicStateConfirmation } from '../core/base-electronic-state';
 import { taskSelectionRowSignature, validateInputCaptureContext, validateInputCaptureResult, rebaseInputCaptureContext, orcaFreezeCaptureObjectId } from '../core/input-capture-binding';
 import { inputSelectionIndices } from '../core/input-selection';
 import type { TaskSelectionIntent, TaskSelectionHandle, SelectionCaptureRequest, SelectionCaptureResult } from '../modeling/contracts';
@@ -75,6 +76,7 @@ import './inheritance-nine.css';
 import ModelWorkspace from './modeling/ModelWorkspace';
 import { builderCommittedCharge, captureBuilderAssignments } from '../core/builder-integration';
 import {electronicInventorySignature,reconcileElectronicStateAfterInventoryEdit} from '../core/modeling/electronic-state-policy';
+import {canInheritConfirmedElectronicState} from './advanced/electronic-state-sync';
 import { applySharedGaussianConstraints, captureDesktopAssignments, captureGaussianCoordinates, captureGaussianBoundCoordinates, invalidateGaussianObjectBindings, integrateDesktopBuilderResult, restoreGaussianModelSettings } from '../modeling/application/gaussian-bridge';
 import { modelCoordinateKey } from '../modeling/constraints';
 import { gaussianFreezeDefinitions, orcaFreezeDefinitions, projectCanonicalGaussianFreezes, projectCanonicalOrcaFreezes, freezeDefinitionSignature, preserveCanonicalFreezeTargets } from '../modeling/application/canonical-freezes';
@@ -137,6 +139,10 @@ const STEP_NAMES = WORKFLOW_STEPS;
 function Formula({ value }: { value: string }) { return <>{value.split(/(\d+)/).map((part, i) => /^\d+$/.test(part) ? <sub key={i}>{part}</sub> : <span key={i}>{part}</span>)}</>; }
 interface ModelHistoryEntry { structure:Structure|null;settings:GaussianSettings;files:FileSettings;charge:number;multiplicity:number;stateConfirmed:boolean;frequencyConfirmed:boolean;selection:number[] }
 
+function renderWorkspaceDocument(surface: DocumentWorkspaceSurface) {
+  return <AppContent workspaceSurface={surface}/>;
+}
+
 export default function App() {
   useTrajectoryObservationController();
  // This is the desktop application entry, including local development without IPC.
@@ -145,7 +151,7 @@ export default function App() {
  const nativeBridge=window.sciyueDesktop?.readWorkspaceDocuments?window.sciyueDesktop as typeof window.sciyueDesktop&WorkspaceDesktopBridge:null;
  const [membership,setMembership]=useState<WorkspaceMembership|null>(null),[checking,setChecking]=useState(Boolean(multiDocument&&nativeBridge)),[identityError,setIdentityError]=useState('');
  useEffect(()=>{if(!multiDocument||!nativeBridge)return;let alive=true;void nativeBridge.readWorkspaceDocuments().then(rows=>{if(!alive)return;setMembership(sharedWindowMembership(rows));setChecking(false);}).catch(cause=>{if(alive){setIdentityError(cause instanceof Error?cause.message:String(cause));setChecking(false);}});return()=>{alive=false;};},[multiDocument,nativeBridge]);
- return <WorkbenchLayoutProvider>{identityError?<DismissibleNotice className="workspace-global-error">{identityError}</DismissibleNotice>:checking?<div role="status">正在连接模型文档…</div>:membership&&nativeBridge?<SharedModelWindow membership={membership} bridge={nativeBridge}/>:multiDocument?<WorkspaceShell renderDocument={surface=><AppContent workspaceSurface={surface}/>}/>:<AppContent/>}</WorkbenchLayoutProvider>;
+ return <WorkbenchLayoutProvider>{identityError?<DismissibleNotice className="workspace-global-error">{identityError}</DismissibleNotice>:checking?<div role="status">正在连接模型文档…</div>:membership&&nativeBridge?<SharedModelWindow membership={membership} bridge={nativeBridge}/>:multiDocument?<WorkspaceShell renderDocument={renderWorkspaceDocument}/>:<AppContent/>}</WorkbenchLayoutProvider>;
 }
 
 function AppContent({workspaceSurface}:{workspaceSurface?:DocumentWorkspaceSurface}) {
@@ -163,9 +169,25 @@ function AppContent({workspaceSurface}:{workspaceSurface?:DocumentWorkspaceSurfa
   const [orcaGeneratedDrafts,setOrcaGeneratedDrafts]=useState<OrcaGeneratedDrafts>(()=>savedOrca?.generatedDrafts??{});
   const acceptOrcaGeneratedDraft=useCallback((task:OrcaJobRequest['settings']['task'],draft:OrcaGeneratedDraft)=>{inputDraftTouched.current=true;setOrcaGeneratedDrafts(previous=>({...previous,[task]:draft}));},[]);
   const inputDraftTouched=useRef(false);
-  const sharedConstraintKey=useSyncExternalStore(sessionStore.subscribe,()=>JSON.stringify(sessionStore.getSnapshot().sharedConstraints??null));
+  const sharedConstraintCache=useRef<{value:unknown;key:string}|null>(null);
+  const readSharedConstraintKey=useCallback(()=>{
+    const raw=sessionStore.getSnapshot().sharedConstraints??null;
+    if(sharedConstraintCache.current&&sharedConstraintCache.current.value===raw)return sharedConstraintCache.current.key;
+    const key=JSON.stringify(raw);
+    sharedConstraintCache.current={value:raw,key};
+    return key;
+  },[sessionStore]);
+  const sharedConstraintKey=useSyncExternalStore(sessionStore.subscribe,readSharedConstraintKey,readSharedConstraintKey);
   const sharedConstraints=useMemo(()=>sharedConstraintKey==='null'?undefined:JSON.parse(sharedConstraintKey) as import('../modeling/contracts').SharedModelConstraints,[sharedConstraintKey]);
-  const coordinateObjectKey=useSyncExternalStore(sessionStore.subscribe,()=>JSON.stringify(sessionStore.getSnapshot().coordinateObjects??[]));
+  const coordinateObjectCache=useRef<{value:unknown;key:string}|null>(null);
+  const readCoordinateObjectKey=useCallback(()=>{
+    const raw=sessionStore.getSnapshot().coordinateObjects??null;
+    if(coordinateObjectCache.current&&coordinateObjectCache.current.value===raw)return coordinateObjectCache.current.key;
+    const key=JSON.stringify(raw??[]);
+    coordinateObjectCache.current={value:raw,key};
+    return key;
+  },[sessionStore]);
+  const coordinateObjectKey=useSyncExternalStore(sessionStore.subscribe,readCoordinateObjectKey,readCoordinateObjectKey);
   const initialStructure=useRef(workspaceSurface?.entry.store.getSnapshot().draft.structure.atoms.length?workspaceSurface.entry.store.getSnapshot().draft.structure:null);
   const initialInput=useRef(workspaceSurface?.entry.initialInput);
   // Immutable source-to-ID anchor. Edited coordinates never redefine source
@@ -185,7 +207,12 @@ function AppContent({workspaceSurface}:{workspaceSurface?:DocumentWorkspaceSurfa
   const exportLifetime=useRef({alive:true,generation:0});
   useEffect(()=>{exportLifetime.current.alive=true;return()=>{exportLifetime.current.alive=false;exportLifetime.current.generation++;};},[]);
   const [engine,setEngine]=useState<'gaussian'|'orca'>(()=>savedGaussian||savedOrca||Object.keys(savedInput.issues).length?savedInput.activeEngine:initialInput.current?.engine??(new URLSearchParams(window.location.search).get('engine')==='orca'?'orca':'gaussian'));
-  const [orcaRequest,setOrcaRequest]=useState<OrcaJobRequest>(()=>savedOrca?restoredOrcaProjectRequest(savedOrca,initialStructure.current):{structure:initialStructure.current,settings:projectCanonicalOrcaFreezes(initialStructure.current,initialInput.current?.orca??createOrcaCommonSettings('optfreq'),sessionStore.getSnapshot().sharedConstraints??{frozenAtomIds:[],coordinates:[]}),charge:initialStructure.current?.charge??0,multiplicity:initialStructure.current?.multiplicity??1,electronicStateConfirmed:false,name:batchInputSession?orcaImportSystemStem(initialStructure.current?.name??'molecule'):initialInput.current?.engine==='orca'?'molecule-irc':'molecule-optdft-freq',title:initialInput.current?.engine==='orca'?'Molecule - IRC':'Molecule - optimization and frequencies',cores:1,memoryGB:1,resourcesConfirmed:false,assets:[]});
+  const [orcaRequest,setOrcaRequest]=useState<OrcaJobRequest>(()=>{
+    if(savedOrca)return restoredOrcaProjectRequest(savedOrca,initialStructure.current);
+    const snap=sessionStore.getSnapshot();
+    const inheritedConfirmed=canInheritConfirmedElectronicState({structure:snap.draft.structure,confirmed:snap.electronicStateConfirmed===true},initialStructure.current);
+    return {structure:initialStructure.current,settings:projectCanonicalOrcaFreezes(initialStructure.current,initialInput.current?.orca??createOrcaCommonSettings('optfreq'),snap.sharedConstraints??{frozenAtomIds:[],coordinates:[]}),charge:initialStructure.current?.charge??0,multiplicity:initialStructure.current?.multiplicity??1,electronicStateConfirmed:inheritedConfirmed,name:batchInputSession?orcaImportSystemStem(initialStructure.current?.name??'molecule'):initialInput.current?.engine==='orca'?'molecule-irc':'molecule-optdft-freq',title:initialInput.current?.engine==='orca'?'Molecule - IRC':'Molecule - optimization and frequencies',cores:1,memoryGB:1,resourcesConfirmed:false,assets:[]};
+  });
   const [orcaEffectiveRequest, setOrcaEffectiveRequest] = useState<OrcaJobRequest>(orcaRequest);
   const orcaEffectiveLive = useRef(orcaEffectiveRequest);
   const workspaceOrcaRequest=useMemo(()=>workspaceSurface?{...orcaRequest,inputSources:workspaceSurface.sources}:orcaRequest,[orcaRequest,workspaceSurface?.sources]);
@@ -242,8 +269,12 @@ function AppContent({workspaceSurface}:{workspaceSurface?:DocumentWorkspaceSurfa
   const [charge, setCharge] = useState(fingertipElectronic?.draft.structure.charge??savedGaussian?.charge??(initialStructure.current?initialBaseElectronicState(initialStructure.current).charge:0));
   const [multiplicity, setMultiplicity] = useState(fingertipElectronic?.draft.structure.multiplicity??savedGaussian?.multiplicity??(initialStructure.current?initialBaseElectronicState(initialStructure.current).multiplicity:1));
   const sharedElectronicDraft=useModelElectronicDraft(sessionStore,{charge,multiplicity},structure?.atoms);
-  const [stateConfirmed, setStateConfirmed] = useState(()=>fingertipElectronic?fingertipElectronic.electronicStateConfirmed===true:
-    savedGaussian?.stateConfirmed??Boolean(workspaceSurface?.entry.derivation&&sessionStore.getSnapshot().electronicStateConfirmed));
+  const [stateConfirmed, setStateConfirmed] = useState(()=>{
+    if(fingertipElectronic)return fingertipElectronic.electronicStateConfirmed===true;
+    if(savedGaussian?.stateConfirmed!==undefined)return savedGaussian.stateConfirmed;
+    const snap=sessionStore.getSnapshot();
+    return canInheritConfirmedElectronicState({structure:snap.draft.structure,confirmed:snap.electronicStateConfirmed===true},initialStructure.current);
+  });
   const spinLocked = useRef(false);
   const [frequencyConfirmed, setFrequencyConfirmed] = useState(savedGaussian?.frequencyConfirmed??false);
   const [cores, setCores] = useState(savedGaussian?.cores??0);
@@ -339,7 +370,15 @@ const builderAssignments=useMemo(()=>{const base=(desktopMode?captureDesktopAssi
         const projectedElectronic=analysisOrigin?analysisSourceElectronicState(document.draft.structure):electronicChanged?{charge:document.draft.structure.charge??live.charge,multiplicity:document.draft.structure.multiplicity??live.multiplicity}:projectSessionElectronicState(previousIdentity,document,live.structure,integrated.structure,live,spinLocked.current||live.stateConfirmed);
         const sharedDraft=sharedElectronicDraft.read();
         const {charge:q,multiplicity:m}=sharedElectronicDraft.has()&&sharedDraft.deferred?{charge:/^[+-]?\d+$/.test(sharedDraft.chargeText)?Number(sharedDraft.chargeText):NaN,multiplicity:/^\+?\d+$/.test(sharedDraft.multiplicityText)?Number(sharedDraft.multiplicityText):NaN}:projectedElectronic;
-        const confirmed = electronicInventorySignature(live.structure)!==electronicInventorySignature(integrated.structure)?false:electronicChanged?(document.electronicStateConfirmed??false):retainBaseElectronicStateConfirmation(live.stateConfirmed,integrated.structure,{charge:q,multiplicity:m});
+        const inventoryChanged = electronicInventorySignature(live.structure)!==electronicInventorySignature(integrated.structure);
+        const storeConfirmed = document.electronicStateConfirmed===true
+          && !(sharedElectronicDraft.has()&&sharedDraft.deferred)
+          && q===document.draft.structure.charge
+          && m===document.draft.structure.multiplicity
+          && !baseElectronicStateParameterError(integrated.structure,{charge:q,multiplicity:m});
+        const confirmed = electronicChanged||inventoryChanged
+          ? storeConfirmed
+          : retainBaseElectronicStateConfirmation(live.stateConfirmed,integrated.structure,{charge:q,multiplicity:m});
         const shared = { ...integrated.structure, charge:analysisOrigin?document.draft.structure.charge:q, multiplicity:analysisOrigin?document.draft.structure.multiplicity:m };
         if(document.draft.structure.gaussianSource){shared.gaussianSource=structuredClone(document.draft.structure.gaussianSource);shared.gaussianSources=structuredClone(document.draft.structure.gaussianSources);shared.sourceRoute=document.draft.structure.sourceRoute;setSourcePanelDismissed(false);}
         const orcaContext=sessionStore.getContext('orca');
@@ -553,13 +592,15 @@ const builderAssignments=useMemo(()=>{const base=(desktopMode?captureDesktopAssi
   },[structure,desktopMode,sessionStore]);
   useEffect(() => {
     if(!desktopMode)return;
-    const model=sessionStore.getSnapshot().draft.structure;
+    const snapshot=sessionStore.getSnapshot(),model=snapshot.draft.structure;
+    // Never mirror stale React form state over a newer ModelStore snapshot (e.g. Undo/Redo).
+    if(sessionProjectionKey(snapshot)!==projectedRevision.current||(projectedStructure.current&&structure!==projectedStructure.current))return;
     // Suggested form defaults are not evidence that an imported calculation
     // had q/M. Only explicit edits below may replace a bound source's values.
     if(!mayMirrorElectronicState(ownsSourceElectronicState(workspaceLive.current?.entry),model,{charge,multiplicity}))return;
     try {
       if(!sessionStore.isRuntimeSessionActive?.()&&!sharedElectronicDraft.read().deferred){
-        if(model.charge!==charge||model.multiplicity!==multiplicity||(sessionStore.getSnapshot().electronicStateConfirmed??false)!==stateConfirmed)sessionStore.setElectronicState(charge,multiplicity,stateConfirmed);
+        if(model.charge!==charge||model.multiplicity!==multiplicity||(snapshot.electronicStateConfirmed??false)!==stateConfirmed)sessionStore.setElectronicState(charge,multiplicity,stateConfirmed);
         if(model.charge!==charge || model.multiplicity!==multiplicity)runtimeController.current?.beforeExternalEdit('共享基础电子态已变化');
       }
     } catch (cause) {
@@ -989,7 +1030,7 @@ const builderAssignments=useMemo(()=>{const base=(desktopMode?captureDesktopAssi
   }
   function showSourceLevelResult(apply:()=>void){
     try{apply();}catch(cause){const error=cause as Error&{data?:{issues?:{message:string}[]}};const message=error.message??String(error);
-      setErrors(error.data?.issues?.map(issue=>issue.message)??[message]);if(error.data?.issues)notify(message,'error');}
+      setErrors(error.data?.issues?.map(issue=>issue.message)??[message]);}
   }
   function inheritImportedSource(){showSourceLevelResult(applyImportedGaussianLevel);}
   function inheritOrcaLevel(){showSourceLevelResult(applyImportedOrcaLevel);}
@@ -1495,7 +1536,7 @@ const builderAssignments=useMemo(()=>{const base=(desktopMode?captureDesktopAssi
   inputController.current={history:inputResetHistory,canUndo:()=>canResetHistory('undo'),canRedo:()=>canResetHistory('redo'),reset:resetStartedInputTask,cancel:cancelInputDraftOperations,isBusy:()=>busy||batchSavingRef.current||delivery.isBusy(),getAdvancedInputTemplate};
   useEffect(()=>{const publish=workspaceLive.current?.onInputController;if(!publish)return;publish({history:kind=>inputController.current.history(kind),canUndo:()=>inputController.current.canUndo(),canRedo:()=>inputController.current.canRedo(),reset:()=>inputController.current.reset(),cancel:()=>inputController.current.cancel(),isBusy:()=>inputController.current.isBusy(),getAdvancedInputTemplate:()=>inputController.current.getAdvancedInputTemplate()});return()=>publish(null);},[workspaceSurface?.onInputController]);
   const atSoftwareChoice=(engine==='orca'?orcaStep:step)===0;
-  const workflowFooter=<>{desktopMode&&!atSoftwareChoice&&<EngineInputPreview engine="gaussian" exportPage={step===3} parameterStep={step===2} gaussianRequest={step===3?undefined:request} capabilityError={step===3?undefined:gaussianLayerError} text={step===3?output:previewText} atomCount={files.geometry==='explicit'?structure?.atoms.length??0:0} issues={step===3?[]:previewResult.errors.map(issue=>humanizeValidation(issue,request))} foldCoordinates={foldCoordinates} onFoldCoordinates={setFoldCoordinates} manualText={editorDirty} dockHost={workspaceSurface?.inputPreviewHost} dockActive={Boolean(workspaceSurface?.inputActive&&engine==='gaussian'&&!atSoftwareChoice&&step!==3)}/>}
+  const workflowFooter=<>{desktopMode&&!atSoftwareChoice&&step!==3&&<EngineInputPreview engine="gaussian" exportPage={false} parameterStep={step===2} gaussianRequest={request} capabilityError={gaussianLayerError} text={previewText} atomCount={files.geometry==='explicit'?structure?.atoms.length??0:0} issues={previewResult.errors.map(issue=>humanizeValidation(issue,request))} foldCoordinates={foldCoordinates} onFoldCoordinates={setFoldCoordinates} manualText={editorDirty} dockHost={workspaceSurface?.inputPreviewHost} dockActive={Boolean(workspaceSurface?.inputActive&&engine==='gaussian'&&!atSoftwareChoice&&step!==3)}/>}
 {!atSoftwareChoice&&<WorkflowNavigation engine="gaussian" step={step} busy={generationBusy} onBack={()=>{validation.reset();setStep(previous=>Math.max(0,previous-1));setErrors([]);}} onNext={proceed} onGenerate={()=>void generate()}/>} </>;
   const gaussianDisplayStep=atSoftwareChoice?0:step;
   const sharedFreezeCounts={atoms:sharedConstraints?.frozenAtomIds.length??0,coordinates:sharedConstraints?.coordinates.length??0};
@@ -1602,7 +1643,7 @@ const builderAssignments=useMemo(()=>{const base=(desktopMode?captureDesktopAssi
             <section className={'work-card preview-card sticky-structure-card '+(mobilePreview?'mobile-preview-open':'')}>
               {!desktopMode&&<div className="preview-card-heading"><h2><AtomIcon size={16}/>{files.geometry==='explicit'?'结构预览':'参考结构预览'}</h2>
                 <button className="mobile-preview-toggle text-button" onClick={()=>setMobilePreview(value=>!value)}>{mobilePreview?'收起模型':'查看模型'}</button>
-                {!desktopMode&&<label className="workspace-width-control">参数区<input aria-label="参数区宽度" type="range" min="25" max="50" step="1" value={formWidth} onChange={event=>setFormWidth(Number(event.target.value))}/></label>}
+                {!desktopMode&&<label className="workspace-width-control">参数区<EsRangeSlider aria-label="参数区宽度" min="25" max="50" step="1" value={formWidth} onChange={event=>setFormWidth(Number(event.target.value))}/></label>}
                 <button className="text-button" aria-expanded={summaryOpen} onClick={()=>{const open=!summaryOpen;setSummaryOpen(open);requestAnimationFrame(()=>{const card=document.querySelector<HTMLElement>(open?`[data-engine-summary="${engine}"]`:'.sticky-structure-card');card?.scrollIntoView({block:'start',behavior:'smooth'});if(open)card?.focus({preventScroll:true});});}}>输入预览</button>
               </div>}
               {!desktopMode&&structure&&<StructureSummary structure={structure} reference={files.geometry!=='explicit'}/>}

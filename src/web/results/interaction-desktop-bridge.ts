@@ -55,7 +55,14 @@ export function createInteractionDesktopBridge(options: InteractionDesktopBridge
     if (operation) return Promise.reject(new Error('此相互作用实例已有操作，请先完成或停止。'));
     assert(id, '相互作用操作缺少请求身份。'); const op: Operation = { requestId: id, epoch, abort: new AbortController(), readOnly }; operation = op;
     const abort = () => { void cancelOperation(op).catch(report); }; signal.addEventListener('abort', abort, { once: true });
-    const task = Promise.resolve().then(async () => { current(op); const value = await execute(op); current(op); if(!op.readOnly)notifyAnalysisProjectStateChanged(); return value; }).finally(async () => { await op.cancelling?.catch(()=>{}); signal.removeEventListener('abort', abort); if (operation === op) operation = null; tasks.delete(task); }); op.settlement=task; tasks.add(task); return task;
+    const task = Promise.resolve().then(async () => {
+      current(op);
+      let value: T;
+      try { value = await execute(op); } catch (error) { current(op); throw error; }
+      current(op);
+      if(!op.readOnly)notifyAnalysisProjectStateChanged();
+      return value;
+    }).finally(async () => { await op.cancelling?.catch(()=>{}); signal.removeEventListener('abort', abort); if (operation === op) operation = null; tasks.delete(task); }); op.settlement=task; tasks.add(task); return task;
   }
   async function releaseToken(token: string) {
     const release = importedReleases.get(token);

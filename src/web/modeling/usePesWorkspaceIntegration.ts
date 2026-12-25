@@ -2,11 +2,12 @@ import {useEffect,useRef,useState} from 'react';
 import {desktopBridge} from '../../modeling/platform/desktop';
 import {PES_SCHEMA,type PesGeometry,type PesGroup,type PesNode,type PesProjectSnapshot} from '../../modeling/pes/contracts';
 import {PesController} from '../../modeling/pes/controller';
-import {pesEditableElectronicNode,pesElectronicSourceKey} from '../../modeling/pes/input-state';
+import {pesEditableElectronicNode,pesElectronicConfirmed,pesElectronicSourceKey} from '../../modeling/pes/input-state';
 import {protectedPesDocument,type WorkspaceDocumentEntry,type WorkspacePesGroup,type WorkspaceRegistry} from '../../modeling/workspace-registry';
 import type {WorkspacePesAsset} from '../../projects/workspace-snapshot';
 import type {BondOrderObservation,SharedModelConstraints} from '../../core/modeling/contracts';
-import type {BaseElectronicStateValues} from '../../core/base-electronic-state';
+import {baseElectronicStateParameterError,type BaseElectronicStateValues} from '../../core/base-electronic-state';
+import {canInheritConfirmedElectronicState,sameElectronicInventoryCompat} from '../advanced/electronic-state-sync';
 import type {Structure} from '../../core/types';
 import type {ModelCommand,ModelDocument,ModelSelection} from '../../modeling/contracts';
 import {isFrameBondCommand} from '../../core/modeling/frame-bond-overrides';
@@ -40,6 +41,9 @@ export function pesReaderVisible(context:{module:string;section?:string|null;doc
   if(context.module==='advanced'&&context.section==='path')return context.documentId===context.activeDocumentId;
   return context.projected===true&&context.documentId===context.displayedDocumentId;
 }
+/** Ordinary pre-optimization started outside the PES module keeps the user in
+ * their active module (e.g. modeling) instead of forcing a jump to advanced. */
+export const shouldPreservePesModuleOnOrdinaryOptimization = (module: string): boolean => module !== 'advanced';
 
 export function pesWorkspaceBindings(entries:readonly WorkspaceDocumentEntry[]):SavedPesDocuments{
   return Object.fromEntries(entries.flatMap(entry=>entry.pesGroup?[[entry.pesGroup.nodeId,{...entry.pesGroup,documentId:entry.id}]]:[]));
@@ -56,7 +60,13 @@ export function restoredPesBindings(value:unknown,entries:readonly WorkspaceDocu
 }
 export function currentPesRegistryGeometry(entry:WorkspaceDocumentEntry,geometry:PesGeometry,projected=false):PesGeometry{
   const current=entry.store.getSnapshot();
-  return {...geometry,documentId:entry.id,revision:current.revision,label:entry.label,structure:projected?geometry.structure:current.draft.structure};
+  const structure=projected?geometry.structure:current.draft.structure;
+  const selfConfirmed=(geometry as {electronicStateConfirmed?:boolean}).electronicStateConfirmed===true
+    &&canInheritConfirmedElectronicState({structure:geometry.structure,confirmed:true},structure);
+  const trustedConfirmed=selfConfirmed
+    ||canInheritConfirmedElectronicState({structure:current.draft.structure,confirmed:current.electronicStateConfirmed===true},structure);
+  return {...geometry,documentId:entry.id,revision:current.revision,label:entry.label,structure,
+    ...(trustedConfirmed?{electronicStateConfirmed:true}:{})} as PesGeometry;
 }
 export function pesLiveElectronicStore(registry:WorkspaceRegistry,group:PesGroup,geometry:PesGeometry){
   const node=pesEditableElectronicNode(group,geometry);
@@ -77,13 +87,13 @@ export function confirmPesLiveElectronicState(registry:WorkspaceRegistry,group:P
   entry.store.execute({type:'set-electronic-state',...values,confirmed:true});
 }
 /** A settled local OPT returns the last usable geometry to its original editable Store. */
-export function adoptPesOptimizationGeometry(registry:WorkspaceRegistry,context:{groupId:string;nodeId:string;source:PesGeometry;geometry:PesGeometry;bondOrderObservation?:BondOrderObservation}):Pick<PesGeometry,'revision'|'structure'>{
+export function adoptPesOptimizationGeometry(registry:WorkspaceRegistry,context:{groupId:string;nodeId:string;source:PesGeometry;geometry:PesGeometry;bondOrderObservation?:BondOrderObservation;variableCell?:true}):Pick<PesGeometry,'revision'|'structure'>{
   const {groupId,nodeId,source,geometry}=context;
   const entry=registry.getSnapshot().documents.find(row=>row.pesGroup?.groupId===groupId&&row.pesGroup.nodeId===nodeId);
   if(!entry||protectedPesDocument(entry))throw Error('优化所属编辑页面已关闭，结果未覆盖原结构。');
   const document=entry.store.getSnapshot();
   if(document.id!==source.documentId||document.revision!==source.revision)throw Error('优化期间原结构已变化，结果未覆盖当前结构。');
-  const adopted=entry.store.execute({type:'apply-optimization-geometry',structure:geometry.structure,documentId:source.documentId,expectedRevision:source.revision,bondOrderObservation:context.bondOrderObservation});
+  const adopted=entry.store.execute({type:'apply-optimization-geometry',structure:geometry.structure,documentId:source.documentId,expectedRevision:source.revision,bondOrderObservation:context.bondOrderObservation,variableCell:context.variableCell});
   return {revision:adopted.revision,structure:adopted.draft.structure};
 }
 /** Old OPT views become editable without discarding the last displayed geometry. */
@@ -406,7 +416,23 @@ export function usePesWorkspaceIntegration(registry:WorkspaceRegistry,onError:(e
       if(reuse.labelOrigin!=='manual')registry.namePesInitial(reuse.id,node.name);
       return registry.document(reuse.id);
     }
-    return registry.addPesDocument(node.geometry.structure,node.name,{groupId,nodeId:node.id,kind:node.kind});
+    const entry=registry.addPesDocument(node.geometry.structure,node.name,{groupId,nodeId:node.id,kind:node.kind});
+    const group=owner.current?.getSnapshot().groups.find(row=>row.id===groupId);
+    if(group){
+      const struct=entry.store.getSnapshot().draft.structure;
+      const initialStruct=group.nodes.find(row=>row.id===group.initialNodeId)?.geometry.structure;
+      const sameInventory=Boolean(initialStruct&&sameElectronicInventoryCompat(struct,initialStruct));
+      const geometryConfirmed=(node.geometry as {electronicStateConfirmed?:boolean}).electronicStateConfirmed===true
+        &&canInheritConfirmedElectronicState({structure:node.geometry.structure,confirmed:true},struct);
+      const groupConfirmed=geometryConfirmed||pesElectronicConfirmed(group,node.geometry)||(sameInventory&&Object.values(group.electronic.confirmationHistory??{}).some(
+        receipt=>receipt.charge===struct.charge&&receipt.multiplicity===struct.multiplicity,
+      ));
+      if(groupConfirmed&&Number.isSafeInteger(struct.charge)&&Number.isSafeInteger(struct.multiplicity)&&(struct.multiplicity??0)>=1
+        &&baseElectronicStateParameterError(struct,{charge:struct.charge!,multiplicity:struct.multiplicity!})===null){
+        entry.store.setElectronicState(struct.charge!,struct.multiplicity!,true);
+      }
+    }
+    return entry;
   }
   function reconcile(current:PesController){
     const known=new Set(registry.getSnapshot().documents.flatMap(entry=>{

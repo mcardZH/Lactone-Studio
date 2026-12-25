@@ -1,3 +1,4 @@
+import { deepJsonEqual } from '../../core/deep-equal';
 import { isPeriodic, minimumImage, requireConfirmedPeriodicity } from '../../core/periodic';
 import { effectiveSharedFreezes } from '../constraints';
 import { sameFixedConformerCell } from './sampling-preparation';
@@ -168,7 +169,7 @@ function compareFixedCellGeometry(moving: Structure, reference: Structure, movin
   const ids = mobileAtomIds(reference, referenceConstraints);
   if (candidate.size !== reference.atoms.length || moving.atoms.length !== reference.atoms.length
     || reference.atoms.some(atom => candidate.get(atom.id)?.element !== atom.element)
-    || JSON.stringify(ids) !== JSON.stringify(mobileAtomIds(moving, movingConstraints))) return { comparable: false, reason: 'atom-correspondence' };
+    || !deepJsonEqual(ids, mobileAtomIds(moving, movingConstraints))) return { comparable: false, reason: 'atom-correspondence' };
   const mobile = new Set(ids);
   try {
     let squared = 0;
@@ -323,12 +324,12 @@ function validateClusterGroup(group: ConformerClusterGroup): void {
     if (clusters.has(cluster.id) || rejection(rep,group.rmsdMatching) || conformerCalculationIdentityKey(rep.identity) !== key
       || (periodic ? !sameFixedConformerCell(rep.structure, first!)
         || atomKey(rep.structure) !== atomKey(first!) || group.fitScope !== 'periodic-mobile'
-        || JSON.stringify(mobileAtomIds(rep.structure, rep.constraints)) !== JSON.stringify(group.fitAtomIds)
-        || JSON.stringify(rep.constraints ?? null) !== JSON.stringify(group.clusters[0].representative.constraints ?? null)
+        || !deepJsonEqual(mobileAtomIds(rep.structure, rep.constraints), group.fitAtomIds)
+        || !deepJsonEqual(rep.constraints ?? null, group.clusters[0].representative.constraints ?? null)
         : group.comparisonSemantics==='element-geometry'
         ?elementCompositionKey(rep.structure)!==elementCompositionKey(first!)||elementConstraintProfile(rep.structure,rep.constraints).key!==firstConstraints!.key
         :(group.rmsdMatching==='symmetry'?!symmetryGraphsEquivalent(rep.structure,first!,rep.constraints,group.clusters[0].representative.constraints):atomKey(rep.structure) !== atomKey(first!) || graphKey(rep.structure) !== graphKey(first!))
-          ||group.rmsdMatching!=='symmetry'&&JSON.stringify(rep.constraints??null)!==JSON.stringify(group.clusters[0].representative.constraints??null))
+          ||group.rmsdMatching!=='symmetry'&&!deepJsonEqual(rep.constraints??null, group.clusters[0].representative.constraints??null))
       || !cluster.members.some(member => member.candidateId === rep.candidateId && member.energyHartree === rep.energyHartree)) throw new Error('构象可比组包含重复、无效或不可比的代表结构。');
     clusters.add(cluster.id);
     for (const member of cluster.members) {

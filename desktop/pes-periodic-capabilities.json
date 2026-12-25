@@ -1,73 +1,81 @@
 {
   "gfn0": {
-    "opt": ["lbfgs", "fire2"],
-    "scan": ["lbfgs-scan", "fire2-scan"],
+    "opt": ["lbfgs", "fire2", "precon-exp", "sqnm", "bfgs"],
+    "scan": ["lbfgs-scan", "fire2-scan", "sqnm-scan", "bfgs-scan", "precon-exp-scan"],
     "path": ["ci-neb", "fsm", "de-gsm"],
     "hessian": ["numeric"],
-    "ts": ["prfo", "dimer"],
+    "ts": ["auto-ts", "exp-prfo", "lanczos-minmode", "prfo", "dimer", "climb"],
     "irc": ["sella-irc"]
   },
   "gfn1": {
-    "opt": ["lbfgs", "fire2", "precon-exp"],
-    "scan": ["lbfgs-scan", "fire2-scan"],
+    "opt": ["lbfgs", "fire2", "precon-exp", "bfgs", "sqnm"],
+    "scan": ["lbfgs-scan", "fire2-scan", "sqnm-scan", "bfgs-scan", "precon-exp-scan"],
     "path": ["ci-neb", "fsm", "de-gsm"],
     "hessian": ["numeric"],
     "irc": ["sella-irc"],
-    "ts": ["prfo", "dimer"]
+    "ts": ["auto-ts", "exp-prfo", "lanczos-minmode", "prfo", "dimer", "climb"]
   },
   "gfn2": {
-    "opt": ["lbfgs", "fire2", "precon-exp"],
-    "scan": ["lbfgs-scan", "fire2-scan"],
+    "opt": ["lbfgs", "fire2", "precon-exp", "bfgs", "sqnm"],
+    "scan": ["lbfgs-scan", "fire2-scan", "sqnm-scan", "bfgs-scan", "precon-exp-scan"],
     "path": ["ci-neb", "fsm", "de-gsm"],
     "hessian": ["numeric"],
-    "ts": ["prfo", "dimer"],
+    "ts": ["auto-ts", "exp-prfo", "lanczos-minmode", "prfo", "dimer", "climb"],
     "irc": ["sella-irc"]
   },
   "gfnff": {
-    "opt": ["lbfgs", "fire2"],
-    "scan": ["lbfgs-scan", "fire2-scan"],
+    "opt": ["lbfgs", "fire2", "precon-exp", "sqnm", "bfgs"],
+    "scan": ["lbfgs-scan", "fire2-scan", "sqnm-scan", "bfgs-scan", "precon-exp-scan"],
     "path": ["ci-neb", "fsm", "de-gsm"],
     "hessian": ["numeric"],
-    "ts": ["prfo", "dimer"]
+    "ts": ["auto-ts", "exp-prfo", "lanczos-minmode", "prfo", "dimer", "climb"]
+  },
+  "pet-mad-1.6-s": {
+    "opt": ["lbfgs", "fire2", "precon-exp", "bfgs", "sqnm"],
+    "ts": ["auto-ts", "exp-prfo", "lanczos-minmode", "prfo", "dimer", "climb"],
+    "scan": ["lbfgs-scan", "fire2-scan", "sqnm-scan", "bfgs-scan", "precon-exp-scan"],
+    "path": ["ci-neb", "fsm", "de-gsm"],
+    "hessian": ["numeric"],
+    "irc": ["sella-irc"]
   },
   "pet-mad-1.6-xs": {
-    "opt": ["lbfgs", "fire2"],
-    "ts": ["prfo", "dimer"],
-    "scan": ["lbfgs-scan", "fire2-scan"],
+    "opt": ["lbfgs", "fire2", "precon-exp", "bfgs", "sqnm"],
+    "ts": ["auto-ts", "exp-prfo", "lanczos-minmode", "prfo", "dimer", "climb"],
+    "scan": ["lbfgs-scan", "fire2-scan", "sqnm-scan", "bfgs-scan", "precon-exp-scan"],
     "path": ["ci-neb", "fsm", "de-gsm"],
     "hessian": ["numeric"],
     "irc": ["sella-irc"]
   },
   "orb-v3-omat": {
-    "opt": ["lbfgs", "fire2"],
-    "ts": ["prfo", "dimer"],
-    "scan": ["lbfgs-scan", "fire2-scan"],
+    "opt": ["lbfgs", "fire2", "precon-exp", "bfgs", "sqnm"],
+    "ts": ["auto-ts", "exp-prfo", "lanczos-minmode", "prfo", "dimer", "climb"],
+    "scan": ["lbfgs-scan", "fire2-scan", "sqnm-scan", "bfgs-scan", "precon-exp-scan"],
     "path": ["ci-neb", "fsm", "de-gsm"],
     "hessian": ["numeric"],
     "irc": ["sella-irc"]
   },
   "mace-polar-1-m": {
-    "opt": ["lbfgs", "fire2"],
-    "scan": ["lbfgs-scan", "fire2-scan"],
+    "opt": ["lbfgs", "fire2", "precon-exp", "bfgs", "sqnm"],
+    "scan": ["lbfgs-scan", "fire2-scan", "sqnm-scan", "bfgs-scan", "precon-exp-scan"],
     "path": ["ci-neb", "fsm", "de-gsm"],
     "hessian": ["numeric"],
-    "ts": ["prfo", "dimer"],
+    "ts": ["auto-ts", "exp-prfo", "lanczos-minmode", "prfo", "dimer", "climb"],
     "irc": ["sella-irc"]
   },
   "mace-mh1-omat-pbe": {
-    "opt": ["lbfgs", "fire2"],
-    "scan": ["lbfgs-scan", "fire2-scan"],
+    "opt": ["lbfgs", "fire2", "precon-exp", "bfgs", "sqnm"],
+    "scan": ["lbfgs-scan", "fire2-scan", "sqnm-scan", "bfgs-scan", "precon-exp-scan"],
     "path": ["ci-neb", "fsm", "de-gsm"],
     "hessian": ["numeric"],
-    "ts": ["prfo", "dimer"],
+    "ts": ["auto-ts", "exp-prfo", "lanczos-minmode", "prfo", "dimer", "climb"],
     "irc": ["sella-irc"]
   },
   "mace-mh1-oc20": {
-    "opt": ["lbfgs", "fire2"],
-    "scan": ["lbfgs-scan", "fire2-scan"],
+    "opt": ["lbfgs", "fire2", "precon-exp", "bfgs", "sqnm"],
+    "scan": ["lbfgs-scan", "fire2-scan", "sqnm-scan", "bfgs-scan", "precon-exp-scan"],
     "path": ["ci-neb", "fsm", "de-gsm"],
     "hessian": ["numeric"],
-    "ts": ["prfo", "dimer"],
+    "ts": ["auto-ts", "exp-prfo", "lanczos-minmode", "prfo", "dimer", "climb"],
     "irc": ["sella-irc"]
   }
 }

@@ -1,3 +1,5 @@
+import { decodeChemistryLine } from './chemistry-text';
+
 /** FCHK record boundaries belong to core. Character payload is consumed by
  * count before any header recognition; H is an opaque 9A8 byte record. */
 export interface FchkField { label:string;type:string;count?:number;token?:string }
@@ -30,6 +32,8 @@ export function fchkNumericRecordTokens(text:string,type:string):string[]{
  * lossless; non-ASCII H text is ambiguous and requires original file bytes. */
 export function fchkCharacterRecord(raw:string,type:string,remaining:number,byteProven=false):{text:string;count:number}{
  const width=type==='C'?12:8,count=Math.min(remaining,type==='C'?5:9),expected=count*width;
+ // The scanner measured C before decoding; GB18030 and UTF-8 widths differ.
+ if(type==='C'&&byteProven)return{text:raw,count};
  const length=(s:string)=>type==='H'?s.length:new TextEncoder().encode(s).length;
  let text=raw;
  if(length(text)===expected+1&&text.endsWith('\r'))text=text.slice(0,-1);
@@ -40,7 +44,6 @@ export function fchkCharacterRecord(raw:string,type:string,remaining:number,byte
 export class FchkRecordScanner{
  private pending=new Uint8Array(0);private offset=0;private line=1;private records=0;
  private active:{label:string;type:'C'|'H';remaining:number}|null=null;
- private decoder=new TextDecoder('utf-8',{fatal:true});
  constructor(private options:{maxLineBytes?:number;textMode?:boolean;fchk?:boolean}={}){}
  push(bytes:Uint8Array,final=false):FchkRecord[]{return [...this.scan(bytes,final)];}
  *scan(bytes:Uint8Array,final=false):Generator<FchkRecord>{
@@ -63,7 +66,7 @@ export class FchkRecordScanner{
    if(character?.type==='H'){
     if(this.options.textMode&&payload.some(b=>b>127))throw new Error('FCHK H文本的原字节宽度不可证明，请提供原始文件字节。');
     text=Array.from(payload,b=>String.fromCharCode(b)).join('');
-   }else{text=this.decoder.decode(payload);if(text.includes('\0'))throw new Error('FCHK非H文本字段含二进制/UTF-16内容。');}
+   }else{text=decodeChemistryLine(payload);if(this.records===0)text=text.replace(/^\uFEFF/,'');if(text.includes('\0'))throw new Error('FCHK非H文本字段含二进制/UTF-16内容。');}
    const field=!character&&this.records>=2?fchkField(text):null;
    const record:FchkRecord={text,sourceLine:this.line,start:this.offset,end:this.offset+length+separator,...(field?{field}:{}),...(character?{character}:{})};this.records++;
    if(character){this.active!.remaining-=character.count;if(!this.active!.remaining)this.active=null;}

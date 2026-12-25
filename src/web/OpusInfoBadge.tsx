@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useTransientLayer } from './TransientLayer';
 
 export interface OpusInfoBadgeProps {
   /** Accessible label & tooltip heading shown on hover/click */
@@ -114,30 +115,17 @@ export default function OpusInfoBadge({
     };
   }, [isOpen, updatePosition]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const doc = triggerRef.current?.ownerDocument;
-    if (!doc) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (triggerRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
+  useTransientLayer({
+    open: isOpen,
+    triggerRef,
+    contentRef: popoverRef,
+    peerGroup: 'opus-info-badge',
+    onDismiss: (reason) => {
       setPinned(false);
       setHoverOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setPinned(false);
-        setHoverOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    doc.addEventListener('pointerdown', onPointerDown, true);
-    doc.addEventListener('keydown', onKeyDown, true);
-    return () => {
-      doc.removeEventListener('pointerdown', onPointerDown, true);
-      doc.removeEventListener('keydown', onKeyDown, true);
-    };
-  }, [isOpen]);
+      if (reason === 'escape') triggerRef.current?.focus();
+    },
+  });
 
   useEffect(() => () => clearCloseTimer(), [clearCloseTimer]);
 

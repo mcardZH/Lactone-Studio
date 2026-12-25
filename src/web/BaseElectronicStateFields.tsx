@@ -46,6 +46,8 @@ export interface BaseElectronicStateFieldsProps {
   rawInvalid?: { charge: boolean; multiplicity: boolean };
   embedded?: boolean;
   chargeFieldLabel?: string;
+  multiplicityFieldLabel?: string;
+  trainedState?: boolean;
   preserveNumericDraft?:boolean;
   /** Numeric-mode consumers submit the pair once for this exact atom scope. */
   atoms?:readonly Atom[];
@@ -89,8 +91,9 @@ export default function BaseElectronicStateFields(props:BaseElectronicStateField
   if(props.atoms&&props.onElectronicStateChange&&!props.rawText)return <PairedNumericElectronicFields {...props}/>;
   const { charge, multiplicity, disabled = false, confirmationDisabled=false, error, warning, confirmed = false,
   chargeLabel = '总电荷', multiplicityLabel = '自旋多重度', onChargeChange, onMultiplicityChange, onConfirm, confirmationLabel, confirmButtonText='确认', children, onReset,
-  rawText,onRawTextChange,onRawTextBlur,onRawTextCommit,rawInvalid,embedded=false,chargeFieldLabel='总电荷',preserveNumericDraft=false,atoms,onElectronicStateChange,
+  rawText,onRawTextChange,onRawTextBlur,onRawTextCommit,rawInvalid,embedded=false,chargeFieldLabel='总电荷',multiplicityFieldLabel='自旋多重度',trainedState=false,preserveNumericDraft=false,atoms,onElectronicStateChange,
   }=props;
+  const trainedTip=trainedState?'当前模型按固定训练态求值，不随电荷或自旋多重度改变能量；此处仅记录结构来源':undefined;
   const submitNumeric=(field:ElectronicStateEditField,value:number)=>(field==='charge'?onChargeChange:onMultiplicityChange)(value);
   const shown = (value: number) => Number.isFinite(value) ? value : '';
   const edited = (text: string) => text === '' ? Number.NaN : Number(text);
@@ -103,11 +106,11 @@ export default function BaseElectronicStateFields(props:BaseElectronicStateField
       <i aria-hidden="true" />待确认
     </span>
   ) : null;
-  return <section className={embedded?'base-electronic-state-card':'base-electronic-state-card shared-input-card'} aria-label="基础电荷与自旋多重度" data-input-section="electronic-state" data-state={error?'error':disabled?'unavailable':confirmed?'confirmed':'pending'}>
+  return <section className={embedded?'base-electronic-state-card':'base-electronic-state-card shared-input-card'} aria-label="基础电荷与自旋多重度" data-input-section="electronic-state" data-trained-state={trainedState?'true':undefined} data-state={error?'error':disabled?'unavailable':confirmed?'confirmed':'pending'}>
     {!embedded&&<header className="shared-input-card-header"><div className="opus-card-header-top"><h3 className="shared-input-card-title"><InputSectionIcon sectionKey="electronic-state"/>电荷与自旋多重度</h3>{pendingBadge}{onReset&&<div className="shared-input-card-actions"><InputSettingsAction reset ariaLabel="恢复电子态默认" onClick={onReset}>恢复默认</InputSettingsAction></div>}</div></header>}
     <InputSettingsRow className="base-electronic-state-fields">
-      <InputSettingsField label={chargeFieldLabel} controlWidth="short">{rawText?rawField('charge',chargeLabel):preserveNumericDraft?<InputSettingsNumericControl ariaLabel={chargeLabel} step={1} integer disabled={disabled} value={charge} onValue={value=>submitNumeric('charge',value)}/>:<NumericInput aria-label={chargeLabel} stepper step="1" disabled={disabled} value={shown(charge)} onChange={event => submitNumeric('charge',edited(event.target.value))} />}</InputSettingsField>
-      <InputSettingsField label="自旋多重度" controlWidth="short">{rawText?rawField('multiplicity',multiplicityLabel):preserveNumericDraft?<InputSettingsNumericControl ariaLabel={multiplicityLabel} step={1} integer min={1} disabled={disabled} value={multiplicity} onValue={value=>submitNumeric('multiplicity',value)}/>:<NumericInput aria-label={multiplicityLabel} stepper step="1" min="1" disabled={disabled} value={shown(multiplicity)} onChange={event => submitNumeric('multiplicity',edited(event.target.value))} />}</InputSettingsField>
+      <InputSettingsField label={chargeFieldLabel} controlWidth="short">{rawText?rawField('charge',chargeLabel):preserveNumericDraft?<InputSettingsNumericControl ariaLabel={chargeLabel} step={1} integer disabled={disabled} value={charge} onValue={value=>submitNumeric('charge',value)}/>:<NumericInput aria-label={chargeLabel} title={trainedTip} stepper step="1" disabled={disabled} value={shown(charge)} onChange={event => submitNumeric('charge',edited(event.target.value))} />}</InputSettingsField>
+      <InputSettingsField label={multiplicityFieldLabel} controlWidth="short">{rawText?rawField('multiplicity',multiplicityLabel):preserveNumericDraft?<InputSettingsNumericControl ariaLabel={multiplicityLabel} step={1} integer min={1} disabled={disabled} value={multiplicity} onValue={value=>submitNumeric('multiplicity',value)}/>:<NumericInput aria-label={multiplicityLabel} title={trainedTip} stepper step="1" min="1" disabled={disabled} value={shown(multiplicity)} onChange={event => submitNumeric('multiplicity',edited(event.target.value))} />}</InputSettingsField>
       {embedded&&pendingBadge}
       {onConfirm&&<button type="button" className="button button-primary electronic-state-confirm" aria-label={confirmationLabel??'确认基础电子态'} disabled={disabled||confirmationDisabled||!!error||confirmed} onClick={()=>onConfirm()}>{confirmed?'已确认':confirmButtonText}</button>}
       <ElectronicStateWarning message={warning}/>

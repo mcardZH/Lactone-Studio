@@ -1,5 +1,7 @@
 import type { Atom, Bond, Structure, TwoDStereoSource, Vector3 } from '../../core/types';
 import { builderDoubleBondConfiguration } from '../../core/builder-stereo';
+import { suggestedMultiplicity } from '../../core/elements';
+import { editableImportedStructureElectronicState } from '../../core/base-electronic-state';
 import { prepare2DHydrogens } from '../../core/modeling/hydrogen-policy';
 import { superposeViewAtoms } from '../view-superposition';
 import type { ChemistryPort, ChemistryResult, FragmentSnapshot } from '../contracts';
@@ -92,7 +94,7 @@ function stageHydrogens(structure: Structure): Structure {
   staged.structure.atoms = staged.structure.atoms.map(atom => ({ ...atom, ...(replacements.has(atom.id!) ? { id: replacements.get(atom.id!)! } : {}) }));
   if (staged.structure.layout2D) staged.structure.layout2D = Object.fromEntries(Object.entries(staged.structure.layout2D).map(([id, xy]) => [replacements.get(id) ?? id, xy]));
   staged.structure.sourceAtomIds = staged.structure.atoms.map(atom => atom.id!);
-  return staged.structure;
+  return editableImportedStructureElectronicState(staged.structure);
 }
 
 /** Prepare every connected component. A local invalid component remains an
@@ -211,8 +213,10 @@ export function composeTwoDAssembly(input: TwoDAssemblyInput, generated: Readonl
   const versions = new Map(results.map(({ result }) => [`${result.engine}\0${result.engineVersion}`, result]));
   const first = results[0].result;
   const warnings = [...new Set(results.flatMap(({ result }) => result.warnings))];
+  const charge = twoDFormalCharge(atoms);
+  if (charge === null) throw new Error('组合图的形式电荷无法确定，请核对原子电荷。');
   const structure: Structure = { id: `two-d-assembly:${input.sourceId}`, name: input.name, format: 'builder', dimension: 3, atoms, bonds,
-    charge: twoDFormalCharge(atoms), multiplicity: null, sourceAtomIds: atoms.map(atom => atom.id!), bondSource: 'drawn', layout2D,
+    charge, multiplicity: suggestedMultiplicity(atoms, charge), sourceAtomIds: atoms.map(atom => atom.id!), bondSource: 'drawn', layout2D,
     preparation: { status: 'ETKDGv3 初始三维结构' }, notes: ['二维各片段独立生成三维构型；按原图相对位置进行刚性摆放，片段间未添加化学键。',
       ...new Set(input.issues.filter(issue=>issue.code==='relative-stereo-representative').map(issue=>issue.message))] };
   return { fragment: { structure, assignments: { layers: [], basis: [], fragments: [], frozenAtomIds: [] }, auxiliaryRelations: [], deletedBonds: [] }, layoutScale, components,
